@@ -1,11 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../data/repositories/obat_repository.dart';
 import '../../domain/enums/farmasi_enums.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/obat.dart';
-import '../../domain/utils/obat_rules.dart';
 import '../../domain/utils/rupiah.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
@@ -437,7 +436,7 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
               ),
               const SizedBox(height: 14),
             ],
-            _SectionHeading(title: 'Informasi Utama (Input Cepat)'),
+            const _SectionHeading(title: 'Informasi Utama (Input Cepat)'),
             const SizedBox(height: 10),
             TextFormField(
               controller: _namaController,
@@ -641,7 +640,7 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
               ],
             ),
             const SizedBox(height: 22),
-            _SectionHeading(title: 'Satuan & Harga Jual (Rupiah Bulat)'),
+            const _SectionHeading(title: 'Satuan & Harga Jual (Rupiah Bulat)'),
             const SizedBox(height: 10),
             ..._satuanRows.map(_buildSatuanCard),
             SizedBox(
@@ -680,7 +679,7 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
               ],
             ),
             const SizedBox(height: 22),
-            _SectionHeading(title: 'Informasi Tambahan'),
+            const _SectionHeading(title: 'Informasi Tambahan'),
             const SizedBox(height: 10),
             TextFormField(
               controller: _zatAktifController,

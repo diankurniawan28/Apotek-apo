@@ -2,7 +2,7 @@ import 'package:apotek_app/app.dart';
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 

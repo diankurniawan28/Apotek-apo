@@ -1,0 +1,359 @@
+import 'package:flutter/material.dart';
+
+import '../../data/repositories/stok_repository.dart';
+import '../../domain/enums/farmasi_enums.dart';
+import '../../domain/models/domain_exceptions.dart';
+import '../../domain/models/obat.dart';
+import '../../domain/utils/fefo_allocator.dart';
+import '../../domain/utils/satuan_converter.dart';
+import '../../domain/utils/tanggal_ed_parser.dart';
+import '../theme/app_theme.dart';
+import '../widgets/farmasi_badges.dart';
+import '../widgets/sticky_save_bar.dart';
+
+class StokKeluarFefoScreen extends StatefulWidget {
+  const StokKeluarFefoScreen({
+    super.key,
+    required this.obatWithSatuan,
+    required this.stokRepository,
+    this.clock,
+  });
+
+  final ObatWithSatuan obatWithSatuan;
+  final StokRepository stokRepository;
+  final DateTime Function()? clock;
+
+  @override
+  State<StokKeluarFefoScreen> createState() => _StokKeluarFefoScreenState();
+}
+
+class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _qtyController = TextEditingController(text: '1');
+  final _noDokumenController = TextEditingController();
+  final _tujuanController = TextEditingController();
+  final _catatanController = TextEditingController();
+
+  JenisMutasi _jenisMutasi = JenisMutasi.penjualanDispensing;
+  late SatuanObat _selectedSatuan;
+  FefoAllocationPreview? _preview;
+  bool _loadingPreview = false;
+  bool _isSaving = false;
+  String? _errorMessage;
+
+  List<SatuanObat> get _satuanList => widget.obatWithSatuan.satuanList;
+  Obat get _obat => widget.obatWithSatuan.obat;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedSatuan = _satuanList.firstWhere(
+      (s) => s.isSatuanJualDefault,
+      orElse: () => _satuanList.first,
+    );
+    _refreshPreview();
+  }
+
+  @override
+  void dispose() {
+    _qtyController.dispose();
+    _noDokumenController.dispose();
+    _tujuanController.dispose();
+    _catatanController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refreshPreview() async {
+    final qty = int.tryParse(_qtyController.text.trim());
+    if (qty == null || qty <= 0) {
+      setState(() => _preview = null);
+      return;
+    }
+    setState(() => _loadingPreview = true);
+    try {
+      final preview = await widget.stokRepository.previewKeluarFefo(
+        obatId: _obat.id,
+        satuan: _selectedSatuan,
+        qtyInput: qty,
+        hariIni: (widget.clock ?? DateTime.now)(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _preview = preview;
+        _loadingPreview = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadingPreview = false);
+    }
+  }
+
+  Future<void> _simpan() async {
+    setState(() => _errorMessage = null);
+    if (!_formKey.currentState!.validate()) return;
+
+    try {
+      final qtyInput = int.tryParse(_qtyController.text.trim()) ?? 0;
+      setState(() => _isSaving = true);
+      await widget.stokRepository.catatKeluarFefo(
+        obatId: _obat.id,
+        jenisMutasi: _jenisMutasi,
+        satuan: _selectedSatuan,
+        qtyInput: qtyInput,
+        noDokumenRef: _noDokumenController.text,
+        sumberAtauTujuan: _tujuanController.text,
+        catatan: _catatanController.text,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on InsufficientStockException catch (e) {
+      setState(() {
+        _errorMessage = e.message;
+        _isSaving = false;
+      });
+      await _refreshPreview();
+    } on DomainValidationException catch (e) {
+      setState(() {
+        _errorMessage = e.message;
+        _isSaving = false;
+      });
+    } catch (e) {
+      setState(() {
+        _errorMessage = 'Gagal mencatat keluar FEFO: $e';
+        _isSaving = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final qty = int.tryParse(_qtyController.text.trim()) ?? 0;
+    final qtyDasar = qty > 0
+        ? konversiKeSatuanDasar(
+            qtyInput: qty,
+            faktorKeDasar: _selectedSatuan.faktorKeDasar,
+          )
+        : null;
+    final jenisFefoOptions = JenisMutasi.values
+        .where((j) => j.isFefoDispensing)
+        .toList();
+
+    return Scaffold(
+      backgroundColor: Colors.white,
+      appBar: AppBar(title: const Text('Keluar Stok (FEFO)')),
+      bottomNavigationBar: StickySaveBar(
+        label: 'Konfirmasi Keluar FEFO',
+        isSaving: _isSaving,
+        enabled: _preview?.cukup ?? false,
+        onPressed: _simpan,
+      ),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+          children: <Widget>[
+            Text(
+              _obat.namaObat,
+              style: const TextStyle(
+                fontSize: 16.5,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (_errorMessage != null) ...<Widget>[
+              InfoBannerBox(
+                text: _errorMessage!,
+                isWarning: true,
+                icon: Icons.error_outline,
+              ),
+              const SizedBox(height: 12),
+            ],
+            DropdownButtonFormField<JenisMutasi>(
+              key: ValueKey<JenisMutasi>(_jenisMutasi),
+              initialValue: _jenisMutasi,
+              isExpanded: true,
+              decoration:
+                  const InputDecoration(labelText: 'Jenis Mutasi Keluar FEFO'),
+              items: jenisFefoOptions
+                  .map(
+                    (j) => DropdownMenuItem<JenisMutasi>(
+                      value: j,
+                      child: Text(j.label),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (val) {
+                if (val != null) setState(() => _jenisMutasi = val);
+              },
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: DropdownButtonFormField<SatuanObat>(
+                    key: ValueKey<String>(_selectedSatuan.id),
+                    initialValue: _selectedSatuan,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Satuan'),
+                    items: _satuanList
+                        .map(
+                          (s) => DropdownMenuItem<SatuanObat>(
+                            value: s,
+                            child: Text(
+                              '${s.namaSatuan} (${s.faktorKeDasar} ${_obat.satuanDasar})',
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() => _selectedSatuan = val);
+                        _refreshPreview();
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextFormField(
+                    controller: _qtyController,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => _refreshPreview(),
+                    decoration: const InputDecoration(labelText: 'Jumlah *'),
+                    validator: (val) {
+                      final n = int.tryParse((val ?? '').trim());
+                      return (n == null || n <= 0) ? 'Harus > 0' : null;
+                    },
+                  ),
+                ),
+              ],
+            ),
+            if (qtyDasar != null) ...<Widget>[
+              const SizedBox(height: 8),
+              InfoBannerBox(
+                text:
+                    'Total permintaan dalam satuan dasar: $qtyDasar ${_obat.satuanDasar}.',
+              ),
+            ],
+            const SizedBox(height: 16),
+            const Text(
+              'Pratinjau Alokasi Batch (FEFO)',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.brandBlue,
+              ),
+            ),
+            const SizedBox(height: 8),
+            _buildPreviewSection(),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _noDokumenController,
+              decoration: const InputDecoration(
+                labelText: 'No. Dokumen / Referensi (Opsional)',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _tujuanController,
+              decoration: const InputDecoration(
+                labelText: 'Tujuan / Keterangan (Opsional)',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _catatanController,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Catatan (Opsional)',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPreviewSection() {
+    if (_loadingPreview) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 16),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    final preview = _preview;
+    if (preview == null) {
+      return const InfoBannerBox(
+        text: 'Masukkan jumlah keluar untuk melihat pratinjau alokasi batch.',
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (preview.blockedExpiredBatches.isNotEmpty) ...<Widget>[
+          InfoBannerBox(
+            isWarning: true,
+            icon: Icons.block,
+            text:
+                '${preview.blockedExpiredBatches.length} batch ED/hari-H otomatis diblokir dari alokasi jual.',
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (!preview.cukup)
+          InfoBannerBox(
+            isWarning: true,
+            icon: Icons.warning_amber_rounded,
+            text:
+                'Stok layak jual tidak cukup. Tersedia ${preview.totalTersediaLayakJual} ${_obat.satuanDasar}, kurang ${preview.kekurangan} ${_obat.satuanDasar}.',
+          ),
+        if (preview.items.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 8),
+          ...preview.items.map((item) {
+            final batch = item.batchSummary.batch;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              'Batch ${batch.nomorBatch}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'ED ${formatTanggalId(batch.tanggalEd)} | Sisa setelah ambil: ${item.saldoSesudah} ${_obat.satuanDasar}',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      StatusPill(
+                        text: '-${item.qtyDasarDiambil} ${_obat.satuanDasar}',
+                        color: AppTheme.brandBlue,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
+        ],
+      ],
+    );
+  }
+}

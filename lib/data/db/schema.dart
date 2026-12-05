@@ -133,11 +133,11 @@ const List<String> kSchemaStatements = <String>[
   ''',
   '''
   CREATE INDEX idx_mutasi_stok_obat_waktu
-  ON mutasi_stok(obat_id, waktu_mutasi DESC, rowid DESC)
+  ON mutasi_stok(obat_id, waktu_mutasi DESC)
   ''',
   '''
   CREATE INDEX idx_mutasi_stok_batch
-  ON mutasi_stok(batch_id, waktu_mutasi DESC, rowid DESC)
+  ON mutasi_stok(batch_id, waktu_mutasi DESC)
   ''',
   '''
   CREATE TRIGGER trg_mutasi_stok_no_update

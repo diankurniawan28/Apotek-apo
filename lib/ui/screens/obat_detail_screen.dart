@@ -348,12 +348,21 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
             ),
           ),
         ),
+        if (!obat.isAktif) ...<Widget>[
+          const SizedBox(height: 12),
+          const InfoBannerBox(
+            isWarning: true,
+            icon: Icons.archive_outlined,
+            text:
+                'Obat ini sedang diarsipkan. Aktifkan kembali untuk mencatat stok masuk atau keluar FEFO.',
+          ),
+        ],
         const SizedBox(height: 12),
         Row(
           children: <Widget>[
             Expanded(
               child: ElevatedButton.icon(
-                onPressed: _openStokMasuk,
+                onPressed: obat.isAktif ? _openStokMasuk : null,
                 icon: const Icon(Icons.add),
                 label: const Text('Stok Masuk'),
               ),
@@ -364,7 +373,7 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.submitTeal,
                 ),
-                onPressed: _openKeluarFefo,
+                onPressed: obat.isAktif ? _openKeluarFefo : null,
                 icon: const Icon(Icons.remove),
                 label: const Text('Keluar FEFO'),
               ),

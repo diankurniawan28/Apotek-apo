@@ -131,14 +131,60 @@ void main() {
       );
       expect(mutasiList.length, 3);
       expect(mutasiList.last.saldoAkhirObat, 29);
+      for (final m in mutasiList) {
+        expect(m.qtyKeluar, m.qtyInput * m.faktorKonversiInput);
+      }
+      expect(
+        mutasiList.fold<int>(0, (sum, m) => sum + m.qtyKeluar),
+        12,
+      );
 
-      // Permintaan 10 lagi harus ditolak karena sisa layak jual tinggal 9 (20 unit ED/hari-H tidak boleh diambil).
+      // Uji split lintas batch menggunakan satuan bertingkat (Strip = 10 Kapsul):
+      // batch B-LATER sisa 9 kapsul + batch baru B-PACK 15 kapsul -> keluar 2 Strip (20 kapsul)
+      // harus menghasilkan 9 kapsul (faktor 1) dan 11 kapsul (faktor 1) atau kelipatan tepat.
+      const strip = SatuanObat(
+        id: 'sat-fefo-strip',
+        obatId: 'obat-fefo-1',
+        namaSatuan: 'Strip',
+        faktorKeDasar: 10,
+        hargaJual: 14000,
+      );
+      await obatRepo.saveObat(
+        obat: detail.obat,
+        satuanList: <SatuanObat>[kapsul, strip],
+      );
+      await stokRepo.catatStokMasuk(
+        obatId: detail.obat.id,
+        jenisMutasi: JenisMutasi.pembelianPbf,
+        nomorBatch: 'B-PACK',
+        tanggalEdInput: '12/2027',
+        satuan: kapsul,
+        qtyInput: 15,
+        hargaBeliSatuanInput: 1000,
+        waktuMutasiOverride: today,
+      );
+      final packSplitMutasi = await stokRepo.catatKeluarFefo(
+        obatId: detail.obat.id,
+        jenisMutasi: JenisMutasi.penjualanDispensing,
+        satuan: strip,
+        qtyInput: 2,
+      );
+      expect(packSplitMutasi.length, 2);
+      for (final m in packSplitMutasi) {
+        expect(m.qtyKeluar, m.qtyInput * m.faktorKonversiInput);
+      }
+      expect(
+        packSplitMutasi.fold<int>(0, (sum, m) => sum + m.qtyKeluar),
+        20,
+      );
+
+      // Permintaan 5 lagi harus ditolak karena sisa layak jual tinggal 4 (20 unit ED/hari-H tidak boleh diambil).
       await expectLater(
         stokRepo.catatKeluarFefo(
           obatId: detail.obat.id,
           jenisMutasi: JenisMutasi.pemakaianRacikan,
           satuan: kapsul,
-          qtyInput: 10,
+          qtyInput: 5,
         ),
         throwsA(isA<InsufficientStockException>()),
       );

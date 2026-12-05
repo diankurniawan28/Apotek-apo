@@ -263,6 +263,22 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
     });
   }
 
+  void _setDefaultJual(_SatuanFormRow target) {
+    setState(() {
+      for (final r in _satuanRows) {
+        r.isJualDefault = identical(r, target);
+      }
+    });
+  }
+
+  void _setDefaultBeli(_SatuanFormRow target) {
+    setState(() {
+      for (final r in _satuanRows) {
+        r.isBeliDefault = identical(r, target);
+      }
+    });
+  }
+
   Future<void> _simpan() async {
     setState(() => _formError = null);
     if (!_formKey.currentState!.validate()) return;
@@ -906,6 +922,23 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
                         labelText: 'Barcode (Opsional)',
                       ),
                     ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: <Widget>[
+                  FilterChip(
+                    label: const Text('Default Jual'),
+                    selected: row.isJualDefault,
+                    onSelected: (_) => _setDefaultJual(row),
+                  ),
+                  FilterChip(
+                    label: const Text('Default Beli'),
+                    selected: row.isBeliDefault,
+                    onSelected: (_) => _setDefaultBeli(row),
                   ),
                 ],
               ),

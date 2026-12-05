@@ -257,6 +257,12 @@ class StokRepository {
           );
         }
 
+        // Pastikan tiap baris mutasi hasil split FEFO menjaga identitas qty_keluar == qty_input * faktor_konversi_input.
+        final exactPack = take % satuan.faktorKeDasar == 0;
+        final rowSatuanInput = exactPack ? satuan.namaSatuan : obat.satuanDasar;
+        final rowQtyInput = exactPack ? take ~/ satuan.faktorKeDasar : take;
+        final rowFaktor = exactPack ? satuan.faktorKeDasar : 1;
+
         final mutasi = MutasiStok(
           id: _uuid.v4(),
           waktuMutasi: waktuStr,
@@ -269,9 +275,9 @@ class StokRepository {
           qtyKeluar: take,
           efekStokAktif: -take,
           efekStokKarantina: 0,
-          satuanInput: satuan.namaSatuan,
-          qtyInput: qtyInput,
-          faktorKonversiInput: satuan.faktorKeDasar,
+          satuanInput: rowSatuanInput,
+          qtyInput: rowQtyInput,
+          faktorKonversiInput: rowFaktor,
           hargaSatuanDasar: hargaDasar,
           saldoAkhirBatch: item.saldoSesudah,
           saldoAkhirObat: runningObatSaldo,

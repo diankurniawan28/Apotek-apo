@@ -1,0 +1,370 @@
+import 'package:sqflite/sqflite.dart';
+
+import '../../domain/enums/farmasi_enums.dart';
+import '../../domain/models/domain_exceptions.dart';
+import '../../domain/models/obat.dart';
+import '../../domain/utils/alert_evaluator.dart';
+import '../../domain/utils/obat_rules.dart';
+import '../../domain/utils/tanggal_ed_parser.dart';
+import '../db/app_database.dart';
+
+class ObatRepository {
+  ObatRepository(
+    this._appDb, {
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
+
+  final AppDatabase _appDb;
+  final DateTime Function() _clock;
+
+  Database get _db => _appDb.db;
+
+  Future<String> generateNextSku() async {
+    final rows = await _db.rawQuery(
+      "SELECT kode_sku FROM obat WHERE kode_sku LIKE 'OBT-%'",
+    );
+    var maxNum = 0;
+    for (final row in rows) {
+      final sku = (row['kode_sku'] as String?) ?? '';
+      final match = RegExp(r'^OBT-(\d+)$').firstMatch(sku.trim());
+      if (match != null) {
+        final value = int.tryParse(match.group(1)!) ?? 0;
+        if (value > maxNum) {
+          maxNum = value;
+        }
+      }
+    }
+    final next = maxNum + 1;
+    return 'OBT-${next.toString().padLeft(4, '0')}';
+  }
+
+  Future<void> saveObat({
+    required Obat obat,
+    required List<SatuanObat> satuanList,
+  }) async {
+    validateObatDanSatuan(obat: obat, satuanList: satuanList);
+
+    try {
+      await _db.transaction((txn) async {
+        final existing = await txn.query(
+          'obat',
+          columns: <String>['id', 'created_at'],
+          where: 'id = ?',
+          whereArgs: <Object?>[obat.id],
+          limit: 1,
+        );
+
+        final dbMap = obat.toDbMap();
+        if (existing.isEmpty) {
+          await txn.insert('obat', dbMap);
+        } else {
+          dbMap.remove('created_at');
+          await txn.update(
+            'obat',
+            dbMap,
+            where: 'id = ?',
+            whereArgs: <Object?>[obat.id],
+          );
+        }
+
+        final existingSatuanRows = await txn.query(
+          'satuan_obat',
+          columns: <String>['id'],
+          where: 'obat_id = ?',
+          whereArgs: <Object?>[obat.id],
+        );
+        final existingIds =
+            existingSatuanRows.map((r) => r['id'] as String).toSet();
+        final incomingIds = satuanList.map((s) => s.id).toSet();
+
+        for (final removedId in existingIds.difference(incomingIds)) {
+          await txn.delete(
+            'satuan_obat',
+            where: 'id = ? AND obat_id = ?',
+            whereArgs: <Object?>[removedId, obat.id],
+          );
+        }
+
+        // Hapus keunikan flag dasar sementara selama update agar reorder/rename satuan tidak bentrok index unik parsial.
+        await txn.update(
+          'satuan_obat',
+          <String, Object?>{'is_satuan_dasar': 0},
+          where: 'obat_id = ?',
+          whereArgs: <Object?>[obat.id],
+        );
+
+        for (final satuan in satuanList) {
+          final satuanMap = satuan.copyWith(obatId: obat.id).toDbMap();
+          if (existingIds.contains(satuan.id)) {
+            await txn.update(
+              'satuan_obat',
+              satuanMap,
+              where: 'id = ?',
+              whereArgs: <Object?>[satuan.id],
+            );
+          } else {
+            await txn.insert('satuan_obat', satuanMap);
+          }
+        }
+      });
+    } on DatabaseException catch (e) {
+      final msg = e.toString();
+      if (msg.contains('idx_satuan_obat_barcode_unique') ||
+          msg.contains('satuan_obat.barcode')) {
+        throw const DuplicateBarcodeException(
+          'Barcode sudah dipakai pada satuan obat lain.',
+        );
+      }
+      if (msg.contains('obat.kode_sku')) {
+        throw const DomainValidationException(
+          'Kode SKU sudah digunakan obat lain.',
+        );
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> arsipkanObat(String obatId) async {
+    final nowIso = _clock().toIso8601String();
+    final updated = await _db.update(
+      'obat',
+      <String, Object?>{
+        'is_aktif': 0,
+        'updated_at': nowIso,
+      },
+      where: 'id = ?',
+      whereArgs: <Object?>[obatId],
+    );
+    if (updated == 0) {
+      throw const DomainValidationException('Obat tidak ditemukan.');
+    }
+  }
+
+  Future<void> aktifkanKembaliObat(String obatId) async {
+    final nowIso = _clock().toIso8601String();
+    final updated = await _db.update(
+      'obat',
+      <String, Object?>{
+        'is_aktif': 1,
+        'updated_at': nowIso,
+      },
+      where: 'id = ?',
+      whereArgs: <Object?>[obatId],
+    );
+    if (updated == 0) {
+      throw const DomainValidationException('Obat tidak ditemukan.');
+    }
+  }
+
+  Future<ObatWithSatuan?> getObatWithSatuan(String obatId) async {
+    final obatRows = await _db.query(
+      'obat',
+      where: 'id = ?',
+      whereArgs: <Object?>[obatId],
+      limit: 1,
+    );
+    if (obatRows.isEmpty) return null;
+
+    final satuanRows = await _db.query(
+      'satuan_obat',
+      where: 'obat_id = ?',
+      whereArgs: <Object?>[obatId],
+      orderBy: 'is_satuan_dasar DESC, faktor_ke_dasar ASC, nama_satuan ASC',
+    );
+    return ObatWithSatuan(
+      obat: Obat.fromDbMap(obatRows.first),
+      satuanList: satuanRows.map(SatuanObat.fromDbMap).toList(),
+    );
+  }
+
+  Future<ObatSummary?> getObatSummary(
+    String obatId, {
+    DateTime? hariIni,
+  }) async {
+    final result = await listObatSummaries(
+      hariIni: hariIni,
+      includeArchived: true,
+    );
+    for (final item in result.items) {
+      if (item.obat.id == obatId) return item;
+    }
+    return null;
+  }
+
+  Future<BerandaLoadResult> listObatSummaries({
+    DateTime? hariIni,
+    String query = '',
+    GolonganObat? golongan,
+    JenisSp? jenisSp,
+    bool includeArchived = false,
+    AlertFilter? alertFilter,
+  }) async {
+    final effectiveToday = hariIni ?? _clock();
+
+    final obatRows = await _db.query(
+      'obat',
+      orderBy: 'is_aktif DESC, nama_obat ASC',
+    );
+    final satuanRows = await _db.query(
+      'satuan_obat',
+      orderBy: 'is_satuan_dasar DESC, faktor_ke_dasar ASC, nama_satuan ASC',
+    );
+    final batchBalanceRows = await _db.rawQuery('''
+      SELECT
+        b.obat_id,
+        b.id AS batch_id,
+        b.tanggal_ed,
+        b.status_batch,
+        COALESCE(SUM(m.efek_stok_aktif), 0) AS saldo_aktif,
+        COALESCE(SUM(m.efek_stok_karantina), 0) AS saldo_karantina
+      FROM batch_obat b
+      LEFT JOIN mutasi_stok m ON m.batch_id = b.id
+      GROUP BY b.id
+      ORDER BY b.tanggal_ed ASC, b.tanggal_masuk ASC, b.nomor_batch ASC, b.id ASC
+    ''');
+
+    final satuanByObat = <String, List<SatuanObat>>{};
+    for (final row in satuanRows) {
+      final s = SatuanObat.fromDbMap(row);
+      satuanByObat.putIfAbsent(s.obatId, () => <SatuanObat>[]).add(s);
+    }
+
+    final batchesByObat = <String, List<Map<String, Object?>>>{};
+    for (final row in batchBalanceRows) {
+      final obatId = row['obat_id'] as String;
+      batchesByObat.putIfAbsent(obatId, () => <Map<String, Object?>>[]).add(row);
+    }
+
+    final allSummaries = <ObatSummary>[];
+    var totalObatAktif = 0;
+    var jumlahStokMenipis = 0;
+    var jumlahEdKritisAtauLewat = 0;
+    var jumlahWaspadaEd = 0;
+    var jumlahPraReturPbf = 0;
+
+    for (final row in obatRows) {
+      final obat = Obat.fromDbMap(row);
+      final satuanList = satuanByObat[obat.id] ?? const <SatuanObat>[];
+      final batchRows = batchesByObat[obat.id] ?? const <Map<String, Object?>>[];
+
+      var totalLayakJual = 0;
+      var totalEdAktif = 0;
+      var totalKarantina = 0;
+      String? edTerdekatIso;
+      StatusEdBatch? statusEdTerdekat;
+      var hasEdKritisAtauLewat = false;
+      var hasEdWaspada = false;
+      var hasPraReturPbf = false;
+
+      for (final bRow in batchRows) {
+        final saldoAktif = bRow['saldo_aktif'] as int;
+        final saldoKarantina = bRow['saldo_karantina'] as int;
+        final statusBatch = StatusBatch.fromDb(bRow['status_batch'] as String);
+        final tanggalEd = bRow['tanggal_ed'] as String;
+        totalKarantina += saldoKarantina;
+
+        if (statusBatch == StatusBatch.aktif && saldoAktif > 0) {
+          final sisaHari = hitungSisaHariEd(tanggalEd, effectiveToday);
+          final statusEd = evaluasiStatusEdDariSisaHari(
+            sisaHari: sisaHari,
+            statusReturPbf: obat.statusReturPbf,
+            batasReturEdHari: obat.batasReturEdHari,
+          );
+
+          edTerdekatIso ??= tanggalEd;
+          statusEdTerdekat ??= statusEd;
+
+          if (sisaHari <= 0) {
+            totalEdAktif += saldoAktif;
+            hasEdKritisAtauLewat = true;
+          } else {
+            totalLayakJual += saldoAktif;
+            if (statusEd == StatusEdBatch.kritis) {
+              hasEdKritisAtauLewat = true;
+            } else if (statusEd == StatusEdBatch.waspada) {
+              hasEdWaspada = true;
+            } else if (statusEd == StatusEdBatch.praReturPbf) {
+              hasPraReturPbf = true;
+            }
+          }
+        }
+      }
+
+      final stokMenipis = isStokMenipis(
+        stokMinimal: obat.stokMinimal,
+        totalStokLayakJual: totalLayakJual,
+      );
+
+      if (obat.isAktif) {
+        totalObatAktif++;
+        if (stokMenipis) jumlahStokMenipis++;
+        if (hasEdKritisAtauLewat) jumlahEdKritisAtauLewat++;
+        if (hasEdWaspada) jumlahWaspadaEd++;
+        if (hasPraReturPbf) jumlahPraReturPbf++;
+      }
+
+      allSummaries.add(
+        ObatSummary(
+          obat: obat,
+          satuanList: satuanList,
+          totalStokLayakJual: totalLayakJual,
+          totalStokEdAktif: totalEdAktif,
+          totalStokKarantina: totalKarantina,
+          edTerdekatIso: edTerdekatIso,
+          statusEdTerdekat: statusEdTerdekat,
+          hasEdKritisAtauLewat: hasEdKritisAtauLewat,
+          hasEdWaspada: hasEdWaspada,
+          hasPraReturPbf: hasPraReturPbf,
+          isStokMenipis: stokMenipis,
+        ),
+      );
+    }
+
+    final normalizedQuery = query.trim().toLowerCase();
+    final filtered = allSummaries.where((summary) {
+      final obat = summary.obat;
+      if (!includeArchived && !obat.isAktif) return false;
+      if (golongan != null && obat.golonganObat != golongan) return false;
+      if (jenisSp != null && obat.jenisSp != jenisSp) return false;
+
+      if (alertFilter != null) {
+        switch (alertFilter) {
+          case AlertFilter.stokMenipis:
+            if (!summary.isStokMenipis) return false;
+          case AlertFilter.edKritisAtauLewat:
+            if (!summary.hasEdKritisAtauLewat) return false;
+          case AlertFilter.waspadaEd:
+            if (!summary.hasEdWaspada) return false;
+          case AlertFilter.praReturPbf:
+            if (!summary.hasPraReturPbf) return false;
+        }
+      }
+
+      if (normalizedQuery.isNotEmpty) {
+        final matchNama =
+            obat.namaObat.toLowerCase().contains(normalizedQuery);
+        final matchZat =
+            (obat.zatAktif ?? '').toLowerCase().contains(normalizedQuery);
+        final matchSku = obat.kodeSku.toLowerCase().contains(normalizedQuery);
+        final matchBarcode = summary.satuanList.any(
+          (s) => (s.barcode ?? '').toLowerCase().contains(normalizedQuery),
+        );
+        if (!matchNama && !matchZat && !matchSku && !matchBarcode) {
+          return false;
+        }
+      }
+      return true;
+    }).toList();
+
+    return BerandaLoadResult(
+      ringkasan: BerandaRingkasan(
+        totalObatAktif: totalObatAktif,
+        jumlahStokMenipis: jumlahStokMenipis,
+        jumlahEdKritisAtauLewat: jumlahEdKritisAtauLewat,
+        jumlahWaspadaEd: jumlahWaspadaEd,
+        jumlahPraReturPbf: jumlahPraReturPbf,
+      ),
+      items: filtered,
+    );
+  }
+}

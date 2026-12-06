@@ -81,6 +81,22 @@ void main() {
     return (await obatRepo.getObatWithSatuan(id))!;
   }
 
+  Future<void> waitDialogCloseAndReload(WidgetTester tester) async {
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      final hasDialog = find.byType(AlertDialog).evaluate().isNotEmpty;
+      final isLoading =
+          find.byType(CircularProgressIndicator).evaluate().isNotEmpty;
+      if (!hasDialog && !isLoading) {
+        break;
+      }
+    }
+    await tester.pumpAndSettle();
+  }
+
   group('Regresi UI Dialog Retur Pelanggan v0.3.1+4', () {
     testWidgets(
       '_ReturPelangganDialog menampilkan estimasi refund neto live sesuai diskon_nota saat Qty diubah',
@@ -157,12 +173,21 @@ void main() {
         await tester.pumpAndSettle();
 
         await tester.tap(find.text('Simpan Retur'));
-        await tester.pumpAndSettle();
+        await waitDialogCloseAndReload(tester);
 
+        expect(find.byType(AlertDialog), findsNothing);
         final updated = await trxRepo.getTransaksiDetail(trx.transaksi.id);
         expect(updated!.returList.single.retur.totalNilaiRetur, 6000);
         expect(updated.transaksi.statusTransaksi, StatusTransaksi.returSebagian);
-        expect(find.textContaining('Rp 6.000'), findsWidgets);
+        expect(find.text('Retur Sebagian'), findsOneWidget);
+
+        final riwayatReturText = find.textContaining('Nilai retur: Rp 6.000');
+        await tester.scrollUntilVisible(
+          riwayatReturText,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(riwayatReturText, findsOneWidget);
       },
     );
 
@@ -275,8 +300,9 @@ void main() {
         await tester.pumpAndSettle();
 
         await tester.tap(find.text('Simpan Retur'));
-        await tester.pumpAndSettle();
+        await waitDialogCloseAndReload(tester);
 
+        expect(find.byType(AlertDialog), findsNothing);
         final updated = await trxRepo.getTransaksiDetail(trx.transaksi.id);
         expect(updated!.transaksi.statusTransaksi, StatusTransaksi.returPenuh);
         expect(updated.returList.first.retur.totalNilaiRetur, 0);

@@ -197,14 +197,14 @@ void main() {
         if (s.id == 'sat-inv-2') {
           return s.copyWith(barcode: null);
         }
-        return s.copyWith(barcode: '89999990001');
+        return s.copyWith(barcode: '89999990002');
       }).toList();
       await obatRepo.saveObat(obat: detail.obat, satuanList: updated);
       final reloaded = await obatRepo.getObatWithSatuan(detail.obat.id);
       expect(reloaded!.satuanList.map((s) => s.id).toSet(),
           <String>{'sat-inv-1', 'sat-inv-2'});
       expect(reloaded.satuanList.singleWhere((s) => s.id == 'sat-inv-1').barcode,
-          '89999990001');
+          '89999990002');
       expect(reloaded.satuanList.singleWhere((s) => s.id == 'sat-inv-2').barcode,
           isNull);
     });

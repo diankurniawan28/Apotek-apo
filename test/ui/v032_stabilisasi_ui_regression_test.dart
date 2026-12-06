@@ -463,15 +463,21 @@ void main() {
           .first;
       final chip80 = find.text('80 mm (48 kolom)');
       await tester.scrollUntilVisible(chip80, 250, scrollable: scroll);
+      await tester.ensureVisible(chip80);
+      await tester.pumpAndSettle();
       await tester.tap(chip80);
       await tester.pumpAndSettle();
 
       final cariPrinter = find.text('Cari Printer Paired');
       await tester.scrollUntilVisible(cariPrinter, 250, scrollable: scroll);
+      await tester.ensureVisible(cariPrinter);
+      await tester.pumpAndSettle();
       await tester.tap(cariPrinter);
       await tester.pumpAndSettle();
       final printerItem = find.text('RPP02N-Thermal');
       await tester.scrollUntilVisible(printerItem, 200, scrollable: scroll);
+      await tester.ensureVisible(printerItem);
+      await tester.pumpAndSettle();
       await tester.tap(printerItem);
       await tester.pumpAndSettle();
 

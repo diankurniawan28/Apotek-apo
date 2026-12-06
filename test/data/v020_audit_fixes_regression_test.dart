@@ -256,7 +256,7 @@ void main() {
         find.textContaining('Batas maksimal OWA belum diisi di Master Obat'),
         findsWidgets,
       );
-      final noResepField = find.text('Nomor Resep *');
+      final noResepField = find.text('Nomor / Kode Arsip Resep *');
       await tester.scrollUntilVisible(
         noResepField,
         200,

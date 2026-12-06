@@ -224,11 +224,15 @@ class _KasirScreenState extends State<KasirScreen> {
       return;
     }
 
-    final targetSatuan = preferredSatuan ??
+    final candidateSatuan = preferredSatuan ??
         summary.satuanList.firstWhere(
           (s) => s.isSatuanJualDefault,
           orElse: () => summary.satuanList.first,
         );
+    final targetSatuan = summary.satuanList.firstWhere(
+      (s) => s.id == candidateSatuan.id,
+      orElse: () => summary.satuanList.first,
+    );
 
     final batches = await _ensureBatchesLoaded(obat.id);
     if (!mounted) return;
@@ -797,9 +801,9 @@ class _KasirScreenState extends State<KasirScreen> {
                     Row(
                       children: <Widget>[
                         Expanded(
-                          child: DropdownButtonFormField<SatuanObat>(
+                          child: DropdownButtonFormField<String>(
                             key: ValueKey<String>('${line.lineKey}_${line.satuan.id}'),
-                            initialValue: line.satuan,
+                            initialValue: line.satuan.id,
                             isExpanded: true,
                             decoration: const InputDecoration(
                               labelText: 'Satuan',
@@ -810,8 +814,8 @@ class _KasirScreenState extends State<KasirScreen> {
                             ),
                             items: line.satuanList
                                 .map(
-                                  (s) => DropdownMenuItem<SatuanObat>(
-                                    value: s,
+                                  (s) => DropdownMenuItem<String>(
+                                    value: s.id,
                                     child: Text(
                                       '${s.namaSatuan} (${formatRupiah(s.hargaJual)})',
                                       overflow: TextOverflow.ellipsis,
@@ -821,6 +825,10 @@ class _KasirScreenState extends State<KasirScreen> {
                                 .toList(),
                             onChanged: (val) {
                               if (val == null) return;
+                              final picked = line.satuanList.firstWhere(
+                                (s) => s.id == val,
+                                orElse: () => line.satuan,
+                              );
                               final batches = _batchesByObat[obat.id] ??
                                   const <BatchStokSummary>[];
                               final avail = batches
@@ -829,15 +837,16 @@ class _KasirScreenState extends State<KasirScreen> {
                               final others =
                                   _totalQtyDasarInCartForObat(obat.id) -
                                       line.qtyDasar;
-                              if (others + (line.qtyInput * val.faktorKeDasar) >
+                              if (others +
+                                      (line.qtyInput * picked.faktorKeDasar) >
                                   avail) {
                                 _showSnack(
-                                  'Stok layak jual tidak cukup untuk satuan ${val.namaSatuan}.',
+                                  'Stok layak jual tidak cukup untuk satuan ${picked.namaSatuan}.',
                                 );
                                 return;
                               }
                               setState(() {
-                                line.satuan = val;
+                                line.satuan = picked;
                                 if (line.diskonItem > line.gross) {
                                   line.diskonItem = line.gross;
                                 }

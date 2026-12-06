@@ -459,10 +459,14 @@ class ObatRepository {
         final satuan = SatuanObat.fromDbMap(rows.first);
         final summary = await getObatSummary(satuan.obatId, hariIni: hariIni);
         if (summary != null) {
+          final matchedInList = summary.satuanList.firstWhere(
+            (s) => s.id == satuan.id,
+            orElse: () => satuan,
+          );
           return ScannedBarcodeLookupResult(
             parsed: parsed,
             obatSummary: summary,
-            matchedSatuan: satuan,
+            matchedSatuan: matchedInList,
           );
         }
       }

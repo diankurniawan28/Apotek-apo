@@ -43,10 +43,10 @@ class _FailingPengaturanRepository extends PengaturanRepository {
 
 class _DelayedHapusOpnameRepository extends StokOpnameRepository {
   _DelayedHapusOpnameRepository(
-    AppDatabase appDb, {
-    PengaturanRepository? pengaturanRepository,
-    DateTime Function()? clock,
-  }) : super(appDb, pengaturanRepository: pengaturanRepository, clock: clock);
+    super.appDb, {
+    super.pengaturanRepository,
+    super.clock,
+  });
 
   final Completer<void> masukHapus = Completer<void>();
   final Completer<void> tahanHapus = Completer<void>();

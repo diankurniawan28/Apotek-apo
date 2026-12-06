@@ -9,8 +9,10 @@ import '../../domain/models/mutasi_stok.dart';
 import '../../domain/models/obat.dart';
 import '../../domain/utils/rupiah.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
+import '../../services/barcode_scanner_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
+import '../widgets/segmented_toggle.dart';
 import 'obat_form_screen.dart';
 import 'stok_keluar_fefo_screen.dart';
 import 'stok_masuk_screen.dart';
@@ -22,12 +24,14 @@ class ObatDetailScreen extends StatefulWidget {
     required this.obatRepository,
     required this.stokRepository,
     this.clock,
+    this.barcodeScanner,
   });
 
   final String obatId;
   final ObatRepository obatRepository;
   final StokRepository stokRepository;
   final DateTime Function()? clock;
+  final BarcodeScanLauncher? barcodeScanner;
 
   @override
   State<ObatDetailScreen> createState() => _ObatDetailScreenState();
@@ -104,6 +108,7 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
           obatRepository: widget.obatRepository,
           existing: detail,
           clock: widget.clock,
+          barcodeScanner: widget.barcodeScanner,
         ),
       ),
     );
@@ -317,6 +322,11 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
                       text: obat.kondisiSuhu.label,
                       color: const Color(0xFF0369A1),
                     ),
+                    if (!obat.statusDijual)
+                      const StatusPill(
+                        text: 'Tidak Dijual',
+                        color: Color(0xFF9A3412),
+                      ),
                     if (!obat.isAktif)
                       const StatusPill(
                         text: 'Diarsipkan',
@@ -474,6 +484,28 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
                   label: 'Pabrik / Prinsipal',
                   value: obat.pabrikPrinsipal ?? '-',
                 ),
+                _DetailRow(
+                  label: 'Status Penjualan',
+                  value: obat.statusDijual ? 'Dijual' : 'Tidak Dijual',
+                ),
+                _DetailRow(
+                  label: 'Kategori Terapi',
+                  value: (obat.kategoriTerapi ?? '').trim().isEmpty
+                      ? '-'
+                      : obat.kategoriTerapi!,
+                ),
+                _DetailRow(
+                  label: 'Indikasi',
+                  value: (obat.indikasi ?? '').trim().isEmpty
+                      ? '-'
+                      : obat.indikasi!,
+                ),
+                _DetailRow(
+                  label: 'Catatan Lainnya',
+                  value: (obat.catatan ?? '').trim().isEmpty
+                      ? '-'
+                      : obat.catatan!,
+                ),
               ],
             ),
           ),
@@ -571,25 +603,28 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
                               _openAksiBatch(item, JenisMutasi.karantinaMasuk),
                           child: const Text('Karantina'),
                         ),
-                      if (item.saldoAktif > 0)
+                      if (batch.statusBatch != StatusBatch.dimusnahkan &&
+                          (item.saldoAktif > 0 || item.saldoKarantina > 0))
                         OutlinedButton(
                           onPressed: () =>
                               _openAksiBatch(item, JenisMutasi.returPbf),
                           child: const Text('Retur PBF'),
                         ),
-                      if (item.saldoAktif > 0)
+                      if (batch.statusBatch != StatusBatch.dimusnahkan &&
+                          (item.saldoAktif > 0 || item.saldoKarantina > 0))
                         OutlinedButton(
                           onPressed: () =>
                               _openAksiBatch(item, JenisMutasi.penarikanRecall),
                           child: const Text('Recall'),
                         ),
-                      OutlinedButton(
-                        onPressed: () => _openAksiBatch(
-                          item,
-                          JenisMutasi.returPelangganKarantina,
+                      if (batch.statusBatch != StatusBatch.dimusnahkan)
+                        OutlinedButton(
+                          onPressed: () => _openAksiBatch(
+                            item,
+                            JenisMutasi.returPelangganKarantina,
+                          ),
+                          child: const Text('Retur Pelanggan'),
                         ),
-                        child: const Text('Retur Pelanggan'),
-                      ),
                       if (item.saldoKarantina > 0)
                         ElevatedButton(
                           style: ElevatedButton.styleFrom(
@@ -752,7 +787,20 @@ class _BatchActionDialogState extends State<_BatchActionDialog> {
   final _tujuanController = TextEditingController();
   final _catatanController = TextEditingController();
   bool _submitting = false;
+  late bool _dariKarantina;
   String? _error;
+
+  bool get _supportsKarantinaSource =>
+      widget.initialJenis == JenisMutasi.returPbf ||
+      widget.initialJenis == JenisMutasi.penarikanRecall;
+
+  @override
+  void initState() {
+    super.initState();
+    _dariKarantina = _supportsKarantinaSource &&
+        widget.batchSummary.saldoAktif == 0 &&
+        widget.batchSummary.saldoKarantina > 0;
+  }
 
   @override
   void dispose() {
@@ -772,6 +820,7 @@ class _BatchActionDialogState extends State<_BatchActionDialog> {
     }
 
     setState(() => _submitting = true);
+    var succeeded = false;
     try {
       await widget.stokRepository.catatMutasiBatchSpesifik(
         obatId: widget.obat.id,
@@ -779,33 +828,43 @@ class _BatchActionDialogState extends State<_BatchActionDialog> {
         jenisMutasi: widget.initialJenis,
         satuan: widget.satuanDasar,
         qtyInput: qty,
+        dariKarantina: _supportsKarantinaSource && _dariKarantina,
         noDokumenRef: _refController.text,
         sumberAtauTujuan: _tujuanController.text,
         catatan: _catatanController.text,
       );
+      succeeded = true;
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on DomainValidationException catch (e) {
-      setState(() {
-        _error = e.message;
-        _submitting = false;
-      });
+      if (mounted) {
+        setState(() => _error = e.message);
+      }
     } on InsufficientStockException catch (e) {
-      setState(() {
-        _error = e.message;
-        _submitting = false;
-      });
+      if (mounted) {
+        setState(() => _error = e.message);
+      }
     } on BatchStatusException catch (e) {
-      setState(() {
-        _error = e.message;
-        _submitting = false;
-      });
+      if (mounted) {
+        setState(() => _error = e.message);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = 'Gagal memproses mutasi batch: $e');
+      }
+    } finally {
+      if (!succeeded && mounted) {
+        setState(() => _submitting = false);
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final isPemusnahan = widget.initialJenis == JenisMutasi.pemusnahan;
+    final hasBothSources = _supportsKarantinaSource &&
+        widget.batchSummary.saldoAktif > 0 &&
+        widget.batchSummary.saldoKarantina > 0;
     return AlertDialog(
       title: Text(widget.initialJenis.label),
       content: SingleChildScrollView(
@@ -818,6 +877,23 @@ class _BatchActionDialogState extends State<_BatchActionDialog> {
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 10),
+            if (hasBothSources) ...<Widget>[
+              SegmentedToggle(
+                label: 'Sumber Stok Potong',
+                leftLabel: 'Aktif (${widget.batchSummary.saldoAktif})',
+                rightLabel: 'Karantina (${widget.batchSummary.saldoKarantina})',
+                isLeftSelected: !_dariKarantina,
+                onChanged: (leftSelected) =>
+                    setState(() => _dariKarantina = !leftSelected),
+              ),
+              const SizedBox(height: 10),
+            ] else if (_supportsKarantinaSource && _dariKarantina) ...<Widget>[
+              InfoBannerBox(
+                text:
+                    'Dipotong dari Saldo Karantina (${widget.batchSummary.saldoKarantina} ${widget.obat.satuanDasar}).',
+              ),
+              const SizedBox(height: 10),
+            ],
             if (_error != null) ...<Widget>[
               InfoBannerBox(
                 text: _error!,

@@ -1,0 +1,64 @@
+enum StatusTransaksi {
+  selesai('selesai', 'Selesai'),
+  dibatalkan('dibatalkan', 'Dibatalkan'),
+  returSebagian('retur_sebagian', 'Retur Sebagian'),
+  returPenuh('retur_penuh', 'Retur Penuh');
+
+  const StatusTransaksi(this.dbValue, this.label);
+
+  final String dbValue;
+  final String label;
+
+  static StatusTransaksi fromDb(String value) {
+    return values.firstWhere(
+      (item) => item.dbValue == value,
+      orElse: () => throw ArgumentError('StatusTransaksi tidak dikenal: $value'),
+    );
+  }
+}
+
+enum MetodeBayar {
+  tunai('tunai', 'Tunai'),
+  transfer('transfer', 'Transfer'),
+  qris('qris', 'QRIS');
+
+  const MetodeBayar(this.dbValue, this.label);
+
+  final String dbValue;
+  final String label;
+
+  static MetodeBayar fromDb(String value) {
+    return values.firstWhere(
+      (item) => item.dbValue == value,
+      orElse: () => throw ArgumentError('MetodeBayar tidak dikenal: $value'),
+    );
+  }
+}
+
+enum KategoriKepatuhan {
+  reguler('reguler', 'Reguler / Bebas', 0),
+  owa('owa', 'Obat Wajib Apotek (OWA)', 1),
+  prekursorOotBt('prekursor_oot_bt', 'Prekursor / OOT Bebas Terbatas', 2),
+  kerasResep('keras_resep', 'Obat Keras (Wajib Resep)', 3),
+  nppOotKeras('npp_oot_keras', 'NPP / OOT Keras (Resep Lengkap)', 4);
+
+  const KategoriKepatuhan(this.dbValue, this.label, this.severity);
+
+  final String dbValue;
+  final String label;
+  final int severity;
+
+  static KategoriKepatuhan fromDb(String value) {
+    return values.firstWhere(
+      (item) => item.dbValue == value,
+      orElse: () =>
+          throw ArgumentError('KategoriKepatuhan tidak dikenal: $value'),
+    );
+  }
+}
+
+enum BarcodeKind {
+  gs1DataMatrixOr128,
+  bpomQr,
+  plain1dOrSku,
+}

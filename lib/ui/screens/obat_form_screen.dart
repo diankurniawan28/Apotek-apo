@@ -5,7 +5,9 @@ import '../../data/repositories/obat_repository.dart';
 import '../../domain/enums/farmasi_enums.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/obat.dart';
+import '../../domain/utils/pharmacy_barcode_parser.dart';
 import '../../domain/utils/rupiah.dart';
+import '../../services/barcode_scanner_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
 import '../widgets/segmented_toggle.dart';
@@ -17,11 +19,13 @@ class ObatFormScreen extends StatefulWidget {
     required this.obatRepository,
     this.existing,
     this.clock,
+    this.barcodeScanner,
   });
 
   final ObatRepository obatRepository;
   final ObatWithSatuan? existing;
   final DateTime Function()? clock;
+  final BarcodeScanLauncher? barcodeScanner;
 
   @override
   State<ObatFormScreen> createState() => _ObatFormScreenState();
@@ -61,6 +65,7 @@ class _SatuanFormRow {
 
 class _ObatFormScreenState extends State<ObatFormScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _scrollController = ScrollController();
   final _uuid = const Uuid();
 
   late final TextEditingController _skuController;
@@ -202,6 +207,7 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
 
   @override
   void dispose() {
+    _scrollController.dispose();
     _skuController.dispose();
     _namaController.dispose();
     _zatAktifController.dispose();
@@ -295,16 +301,50 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
     });
   }
 
+  void _scrollToTop() {
+    if (_scrollController.hasClients) {
+      _scrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  Future<void> _scanBarcodeForRow(_SatuanFormRow row) async {
+    final launcher = widget.barcodeScanner ?? openDefaultBarcodeScanner;
+    final raw = await launcher(context, title: 'Pindai Barcode Satuan');
+    if (!mounted || raw == null || raw.trim().isEmpty) return;
+    final parsed = parsePharmacyBarcode(raw);
+    final extracted = parsed.barcodeCandidates.isNotEmpty
+        ? parsed.barcodeCandidates.first
+        : parsed.raw;
+    setState(() {
+      row.barcodeController.text = extracted;
+    });
+  }
+
   Future<void> _simpan() async {
     setState(() => _formError = null);
-    if (!_formKey.currentState!.validate()) return;
+    if (!_formKey.currentState!.validate()) {
+      setState(() => _formError = 'Periksa kembali kolom yang bertanda merah.');
+      _scrollToTop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Periksa isian form yang belum valid.'),
+        ),
+      );
+      return;
+    }
 
     try {
       final hargaBeliRef = parseRupiahInput(
         _hargaBeliRefController.text,
         fieldName: 'Harga beli referensi',
       );
-      final stokMinimal = int.tryParse(_stokMinimalController.text.trim()) ?? -1;
+      final rawStokMin = _stokMinimalController.text.trim();
+      final stokMinimal =
+          rawStokMin.isEmpty ? 0 : (int.tryParse(rawStokMin) ?? -1);
       if (stokMinimal < 0) {
         throw const DomainValidationException(
           'Stok minimal wajib bilangan bulat >= 0.',
@@ -409,16 +449,19 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
         _formError = e.message;
         _isSaving = false;
       });
+      _scrollToTop();
     } on DuplicateBarcodeException catch (e) {
       setState(() {
         _formError = e.message;
         _isSaving = false;
       });
+      _scrollToTop();
     } catch (e) {
       setState(() {
         _formError = 'Gagal menyimpan obat: $e';
         _isSaving = false;
       });
+      _scrollToTop();
     }
   }
 
@@ -458,6 +501,7 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
       body: Form(
         key: _formKey,
         child: ListView(
+          controller: _scrollController,
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
           children: <Widget>[
             if (_formError != null) ...<Widget>[
@@ -622,6 +666,13 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
                     labelText: 'Batas Maksimal OWA ($_satuanDasar)',
                     hintText: 'Contoh: 20',
                   ),
+                  validator: (val) {
+                    if (!_isOwa) return null;
+                    final clean = (val ?? '').trim();
+                    if (clean.isEmpty) return null;
+                    final n = int.tryParse(clean);
+                    return (n == null || n <= 0) ? 'Harus angka > 0' : null;
+                  },
                 ),
               ],
             ],
@@ -700,6 +751,17 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
                       prefixText: 'Rp ',
                       suffixText: '/$_satuanDasar',
                     ),
+                    validator: (val) {
+                      try {
+                        parseRupiahInput(
+                          val ?? '',
+                          fieldName: 'Harga beli referensi',
+                        );
+                        return null;
+                      } on DomainValidationException catch (e) {
+                        return e.message;
+                      }
+                    },
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -711,6 +773,14 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
                       labelText: 'Stok Minimal',
                       suffixText: _satuanDasar,
                     ),
+                    validator: (val) {
+                      final clean = (val ?? '').trim();
+                      if (clean.isEmpty) return null;
+                      final n = int.tryParse(clean);
+                      return (n == null || n < 0)
+                          ? 'Harus angka >= 0'
+                          : null;
+                    },
                   ),
                 ),
               ],
@@ -793,6 +863,11 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
                   hintText: 'Misal: 90 atau 120',
                   suffixText: 'hari',
                 ),
+                validator: (val) {
+                  if (_statusReturPbf != StatusReturPbf.batasHari) return null;
+                  final n = int.tryParse((val ?? '').trim());
+                  return (n == null || n <= 0) ? 'Isi angka > 0 hari' : null;
+                },
               ),
             ],
             const SizedBox(height: 12),
@@ -907,6 +982,9 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
                       decoration: const InputDecoration(
                         labelText: 'Nama Satuan *',
                       ),
+                      validator: (val) => (val ?? '').trim().isEmpty
+                          ? 'Nama satuan wajib'
+                          : null,
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -918,6 +996,11 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
                       decoration: InputDecoration(
                         labelText: 'Isi ($_satuanDasar) *',
                       ),
+                      validator: (val) {
+                        if (row.isSatuanDasar) return null;
+                        final n = int.tryParse((val ?? '').trim());
+                        return (n == null || n < 1) ? 'Min 1' : null;
+                      },
                     ),
                   ),
                 ],
@@ -933,14 +1016,27 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
                         labelText: 'Harga Jual',
                         prefixText: 'Rp ',
                       ),
+                      validator: (val) {
+                        try {
+                          parseRupiahInput(val ?? '', fieldName: 'Harga jual');
+                          return null;
+                        } on DomainValidationException catch (e) {
+                          return e.message;
+                        }
+                      },
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: TextFormField(
                       controller: row.barcodeController,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Barcode (Opsional)',
+                        suffixIcon: IconButton(
+                          tooltip: 'Scan Barcode',
+                          onPressed: () => _scanBarcodeForRow(row),
+                          icon: const Icon(Icons.qr_code_scanner),
+                        ),
                       ),
                     ),
                   ),

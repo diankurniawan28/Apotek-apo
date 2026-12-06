@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/obat_repository.dart';
@@ -5,8 +8,10 @@ import '../../data/repositories/stok_repository.dart';
 import '../../data/seed/dummy_data_seeder.dart';
 import '../../domain/enums/farmasi_enums.dart';
 import '../../domain/models/obat.dart';
+import '../../domain/utils/pharmacy_barcode_parser.dart';
 import '../../domain/utils/rupiah.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
+import '../../services/barcode_scanner_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
 import 'obat_detail_screen.dart';
@@ -18,11 +23,19 @@ class BerandaScreen extends StatefulWidget {
     required this.obatRepository,
     required this.stokRepository,
     this.clock,
+    this.barcodeScanner,
+    this.refreshSignal,
+    this.onDataMutated,
+    this.showAppBar = true,
   });
 
   final ObatRepository obatRepository;
   final StokRepository stokRepository;
   final DateTime Function()? clock;
+  final BarcodeScanLauncher? barcodeScanner;
+  final ValueListenable<int>? refreshSignal;
+  final VoidCallback? onDataMutated;
+  final bool showAppBar;
 
   @override
   State<BerandaScreen> createState() => _BerandaScreenState();
@@ -40,22 +53,46 @@ class _BerandaScreenState extends State<BerandaScreen> {
   GolonganObat? _selectedGolongan;
   JenisSp? _selectedJenisSp;
   bool _includeArchived = false;
+  int _loadRequestSeq = 0;
+  Timer? _searchDebounce;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
   @override
   void initState() {
     super.initState();
+    widget.refreshSignal?.addListener(_onExternalRefresh);
     _loadData();
   }
 
   @override
+  void didUpdateWidget(covariant BerandaScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshSignal != widget.refreshSignal) {
+      oldWidget.refreshSignal?.removeListener(_onExternalRefresh);
+      widget.refreshSignal?.addListener(_onExternalRefresh);
+    }
+  }
+
+  @override
   void dispose() {
+    _searchDebounce?.cancel();
+    widget.refreshSignal?.removeListener(_onExternalRefresh);
     _searchController.dispose();
     super.dispose();
   }
 
+  void _onExternalRefresh() {
+    _loadData();
+  }
+
+  void _onSearchChanged() {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 200), _loadData);
+  }
+
   Future<void> _loadData() async {
+    final reqSeq = ++_loadRequestSeq;
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -69,13 +106,13 @@ class _BerandaScreenState extends State<BerandaScreen> {
         includeArchived: _includeArchived,
         alertFilter: _activeAlertFilter,
       );
-      if (!mounted) return;
+      if (!mounted || reqSeq != _loadRequestSeq) return;
       setState(() {
         _data = result;
         _isLoading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || reqSeq != _loadRequestSeq) return;
       setState(() {
         _errorMessage = 'Gagal memuat data obat: $e';
         _isLoading = false;
@@ -104,6 +141,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
         ),
       );
       await _loadData();
+      widget.onDataMutated?.call();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -122,11 +160,13 @@ class _BerandaScreenState extends State<BerandaScreen> {
         builder: (_) => ObatFormScreen(
           obatRepository: widget.obatRepository,
           clock: widget.clock,
+          barcodeScanner: widget.barcodeScanner,
         ),
       ),
     );
     if (saved == true) {
       await _loadData();
+      widget.onDataMutated?.call();
     }
   }
 
@@ -138,10 +178,50 @@ class _BerandaScreenState extends State<BerandaScreen> {
           obatRepository: widget.obatRepository,
           stokRepository: widget.stokRepository,
           clock: widget.clock,
+          barcodeScanner: widget.barcodeScanner,
         ),
       ),
     );
     await _loadData();
+    widget.onDataMutated?.call();
+  }
+
+  Future<void> _scanCariObat() async {
+    final launcher = widget.barcodeScanner ?? openDefaultBarcodeScanner;
+    final rawCode = await launcher(context, title: 'Scan Barcode / QR Obat');
+    if (!mounted || rawCode == null || rawCode.trim().isEmpty) return;
+
+    final lookup = await widget.obatRepository.findObatByScannedBarcode(
+      rawCode,
+      hariIni: _now(),
+      includeArchived: true,
+    );
+    if (!mounted) return;
+    if (lookup != null) {
+      setState(() {
+        _searchController.text = lookup.obatSummary.obat.kodeSku;
+        if (!lookup.obatSummary.obat.isAktif) {
+          _includeArchived = true;
+        }
+      });
+      await _loadData();
+      return;
+    }
+
+    final parsed = parsePharmacyBarcode(rawCode);
+    final fallbackQuery = parsed.barcodeCandidates.isNotEmpty
+        ? parsed.barcodeCandidates.first
+        : (parsed.nieBpom ?? parsed.raw);
+    setState(() {
+      _searchController.text = fallbackQuery;
+    });
+    await _loadData();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Kode "$fallbackQuery" tidak ditemukan di master obat.'),
+      ),
+    );
   }
 
   void _toggleAlertFilter(AlertFilter? filter) {
@@ -173,30 +253,33 @@ class _BerandaScreenState extends State<BerandaScreen> {
         _includeArchived;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Apotek Pribadi'),
-        actions: <Widget>[
-          IconButton(
-            tooltip: 'Muat Contoh Data Dummy',
-            onPressed: _isSeeding ? null : _muatContohDummy,
-            icon: _isSeeding
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                    ),
-                  )
-                : const Icon(Icons.playlist_add_check_circle_outlined),
-          ),
-          IconButton(
-            tooltip: 'Muat Ulang',
-            onPressed: _loadData,
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
+      appBar: widget.showAppBar
+          ? AppBar(
+              title: const Text('Apotek Pribadi'),
+              actions: <Widget>[
+                IconButton(
+                  tooltip: 'Muat Contoh Data Dummy',
+                  onPressed: _isSeeding ? null : _muatContohDummy,
+                  icon: _isSeeding
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor:
+                                AlwaysStoppedAnimation<Color>(Colors.white),
+                          ),
+                        )
+                      : const Icon(Icons.playlist_add_check_circle_outlined),
+                ),
+                IconButton(
+                  tooltip: 'Muat Ulang',
+                  onPressed: _loadData,
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
+            )
+          : null,
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _openTambahObat,
         icon: const Icon(Icons.add),
@@ -332,13 +415,15 @@ class _BerandaScreenState extends State<BerandaScreen> {
           children: <Widget>[
             TextField(
               controller: _searchController,
-              onChanged: (_) => _loadData(),
+              onChanged: (_) => _onSearchChanged(),
               decoration: InputDecoration(
                 hintText: 'Cari nama obat, zat aktif, SKU, atau barcode',
                 prefixIcon: const Icon(Icons.search),
-                suffixIcon: _searchController.text.isEmpty
-                    ? null
-                    : IconButton(
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (_searchController.text.isNotEmpty)
+                      IconButton(
                         tooltip: 'Hapus pencarian',
                         onPressed: () {
                           _searchController.clear();
@@ -346,6 +431,13 @@ class _BerandaScreenState extends State<BerandaScreen> {
                         },
                         icon: const Icon(Icons.close),
                       ),
+                    IconButton(
+                      tooltip: 'Scan Barcode',
+                      onPressed: _scanCariObat,
+                      icon: const Icon(Icons.qr_code_scanner),
+                    ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 10),
@@ -617,6 +709,11 @@ class _BerandaScreenState extends State<BerandaScreen> {
                       StatusPill(
                         text: obat.kondisiSuhu.shortLabel,
                         color: const Color(0xFF0369A1),
+                      ),
+                    if (!obat.statusDijual)
+                      const StatusPill(
+                        text: 'Tidak Dijual',
+                        color: Color(0xFF9A3412),
                       ),
                     if (!obat.isAktif)
                       const StatusPill(

@@ -52,8 +52,13 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
       (s) => s.isSatuanBeliDefault,
       orElse: () => _satuanList.first,
     );
+    _updateSatuanDanHargaBeli(_selectedSatuan);
+  }
+
+  void _updateSatuanDanHargaBeli(SatuanObat satuan) {
+    _selectedSatuan = satuan;
     _hargaBeliController.text =
-        '${_obat.hargaBeliReferensi * _selectedSatuan.faktorKeDasar}';
+        '${_obat.hargaBeliReferensi * satuan.faktorKeDasar}';
   }
 
   @override
@@ -220,7 +225,7 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
                         .toList(),
                     onChanged: (val) {
                       if (val != null) {
-                        setState(() => _selectedSatuan = val);
+                        setState(() => _updateSatuanDanHargaBeli(val));
                       }
                     },
                   ),
@@ -288,6 +293,8 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
               keyboardType: TextInputType.number,
               decoration: InputDecoration(
                 labelText: 'Harga Beli per ${_selectedSatuan.namaSatuan}',
+                helperText:
+                    'Referensi: ${formatRupiah(_obat.hargaBeliReferensi)} / ${_obat.satuanDasar} (x${_selectedSatuan.faktorKeDasar})',
                 prefixText: 'Rp ',
               ),
             ),

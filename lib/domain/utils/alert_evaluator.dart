@@ -42,6 +42,20 @@ StatusEdBatch evaluasiStatusEdDariSisaHari({
   return StatusEdBatch.aman;
 }
 
+bool isBatchPraReturPbf({
+  required int sisaHari,
+  required StatusReturPbf statusReturPbf,
+  int? batasReturEdHari,
+}) {
+  if (sisaHari <= 0 || statusReturPbf == StatusReturPbf.tidakBisa) {
+    return false;
+  }
+  final limit = statusReturPbf == StatusReturPbf.batasHari
+      ? (batasReturEdHari ?? kDefaultPraReturPbfHari)
+      : kDefaultPraReturPbfHari;
+  return limit > 0 && sisaHari <= limit;
+}
+
 bool isStokMenipis({
   required int stokMinimal,
   required int totalStokLayakJual,

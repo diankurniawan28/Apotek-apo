@@ -221,6 +221,7 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
         appBar: AppBar(
           title: Text(_detail?.pembelian.nomorPenerimaan ?? 'Detail Faktur PBF'),
           leading: IconButton(
+            tooltip: 'Back',
             icon: const Icon(Icons.arrow_back),
             onPressed: () => Navigator.of(context).pop(_mutated),
           ),

@@ -180,6 +180,7 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
         appBar: AppBar(
           title: Text(_detail?.transaksi.nomorNota ?? 'Detail Transaksi'),
           leading: IconButton(
+            tooltip: 'Back',
             icon: const Icon(Icons.arrow_back),
             onPressed: () => Navigator.of(context).pop(_mutated),
           ),

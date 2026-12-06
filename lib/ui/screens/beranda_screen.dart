@@ -303,6 +303,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
             )
           : null,
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: 'fab_beranda_tambah_obat',
         onPressed: _openTambahObat,
         icon: const Icon(Icons.add),
         label: const Text('Tambah Obat'),

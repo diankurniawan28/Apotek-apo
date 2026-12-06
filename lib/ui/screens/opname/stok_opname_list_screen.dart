@@ -237,6 +237,7 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
         appBar: AppBar(
           title: const Text('Stok Opname & Karantina'),
           leading: IconButton(
+            tooltip: 'Back',
             icon: const Icon(Icons.arrow_back),
             onPressed: () => Navigator.of(context).pop(_mutated),
           ),
@@ -249,6 +250,7 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
           ],
         ),
         floatingActionButton: FloatingActionButton.extended(
+          heroTag: 'fab_stok_opname_mulai',
           onPressed: _openMulaiOpnameDialog,
           icon: const Icon(Icons.fact_check_outlined),
           label: const Text('Mulai Opname'),

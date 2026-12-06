@@ -216,6 +216,7 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: 'fab_pembelian_hub',
         onPressed: fabAction,
         icon: const Icon(Icons.add),
         label: Text(fabLabel),

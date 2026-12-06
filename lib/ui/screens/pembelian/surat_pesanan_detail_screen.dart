@@ -230,6 +230,7 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
         appBar: AppBar(
           title: Text(_detail?.suratPesanan.nomorSp ?? 'Detail Surat Pesanan'),
           leading: IconButton(
+            tooltip: 'Back',
             icon: const Icon(Icons.arrow_back),
             onPressed: () => Navigator.of(context).pop(_mutated),
           ),

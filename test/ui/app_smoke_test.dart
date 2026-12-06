@@ -88,8 +88,15 @@ void main() {
       await tester.tap(dummyBtn);
       await tester.pumpAndSettle();
 
-      expect(find.text('Stok Opname'), findsOneWidget);
-      await tester.tap(find.text('Stok Opname'));
+      final stokOpnameBtn = find.text('Stok Opname');
+      await tester.scrollUntilVisible(
+        stokOpnameBtn,
+        -250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(stokOpnameBtn, findsOneWidget);
+      await tester.tap(stokOpnameBtn);
       await tester.pumpAndSettle();
       expect(find.text('Stok Opname & Karantina'), findsOneWidget);
       await tester.pageBack();

@@ -184,10 +184,11 @@ void main() {
         expect(line.length, lessThanOrEqualTo(32));
       }
       final full58 = lines58.join(' ').replaceAll(RegExp(r'\s+'), ' ');
+      final compact58 = lines58.map((l) => l.trim()).join();
       expect(full58, contains('Mandiri Utama'));
       expect(full58, contains('Harapan Jaya'));
       expect(full58, contains('021-88997766 ext. 102'));
-      expect(full58, contains('DINKES-PROV/XII/2026'));
+      expect(compact58, contains('DINKES-PROV/XII/2026'));
       expect(full58, contains('apotek kami hari ini!'));
 
       final encodedReceipt = ascii.decode(

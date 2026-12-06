@@ -126,10 +126,15 @@ void main() {
       await tester.tap(find.text('Simpan'));
       await tester.pumpAndSettle();
 
-      expect(
-        find.text('Batas maksimal OWA wajib diisi (> 0)'),
-        findsOneWidget,
+      expect(find.text('Periksa isian form yang belum valid.'), findsOneWidget);
+      final owaErr = find.text('Batas maksimal OWA wajib diisi (> 0)');
+      await tester.scrollUntilVisible(
+        owaErr,
+        250,
+        scrollable: find.byType(Scrollable).first,
       );
+      await tester.pumpAndSettle();
+      expect(owaErr, findsOneWidget);
       expect((await obatRepo.listObatSummaries(hariIni: today)).items, isEmpty);
     });
 

@@ -160,7 +160,51 @@ void main() {
         );
         await seedBaseCatalogAndStock(oldDb);
 
-        if (startVersion >= 2) {
+        if (startVersion == 2) {
+          // Sisipkan transaksi versi skema v2 asli (tanpa item_jumlah_sesuai_resep & tanpa metode_refund).
+          await oldDb.db.rawInsert('''
+            INSERT INTO transaksi (
+              id, nomor_nota, waktu_transaksi, status_transaksi, subtotal,
+              diskon_nota, pajak_nominal, pembulatan_nominal, total_bayar,
+              metode_bayar, nominal_diterima, kembalian, nama_kasir, created_at
+            ) VALUES (
+              'trx-leg-v2', 'TRX-LEG-V2-01', '2026-12-02 09:00:00', 'retur_sebagian',
+              2500, 0, 0, 0, 2500, 'tunai', 3000, 500, 'Owner', '2026-12-02T09:00:00Z'
+            )
+          ''');
+          await oldDb.db.rawInsert('''
+            INSERT INTO transaksi_info_farmasi (
+              id, transaksi_id, kategori_kepatuhan, verifikasi_resep_asli,
+              konfirmasi_usia_18_wajar, konfirmasi_edukasi_owa, konfirmasi_cek_lasa,
+              peringatan_rantai_dingin_tampil, created_at
+            ) VALUES (
+              'info-leg-v2', 'trx-leg-v2', 'reguler', 0, 0, 0, 0, 0, '2026-12-02T09:00:00Z'
+            )
+          ''');
+          final batches = await StokRepository(oldDb).listBatchSummaries('o-legacy');
+          await oldDb.db.rawInsert('''
+            INSERT INTO mutasi_stok (
+              id, waktu_mutasi, obat_id, batch_id, nomor_batch_snapshot,
+              tanggal_ed_snapshot, jenis_mutasi, qty_masuk, qty_keluar,
+              efek_stok_aktif, efek_stok_karantina, satuan_input, qty_input,
+              faktor_konversi_input, harga_satuan_dasar, saldo_akhir_batch,
+              saldo_akhir_obat, jenis_ref, no_dokumen_ref, petugas
+            ) VALUES (
+              'm-leg-v2-sale', '2026-12-02 09:00:00', 'o-legacy', ?,
+              'B-LEG-01', '2028-12-31', 'penjualan_dispensing', 0, 5,
+              -5, 0, 'Tablet', 5, 1, 500, 25, 25, 'transaksi', 'TRX-LEG-V2-01', 'Owner'
+            )
+          ''', <Object?>[batches.single.batch.id]);
+          await oldDb.db.rawInsert('''
+            INSERT INTO retur_penjualan (
+              id, nomor_retur, transaksi_id, waktu_retur, alasan_retur,
+              total_nilai_retur, petugas, created_at
+            ) VALUES (
+              'r-leg-$startVersion', 'RTR-LEG-01', 'trx-leg-v2', '2026-12-02 10:00:00',
+              'Kemasan rusak', 500, 'Owner', '2026-12-02T10:00:00Z'
+            )
+          ''');
+        } else if (startVersion >= 3) {
           final trxRepo = TransaksiRepository(oldDb);
           final obatRepo = ObatRepository(oldDb);
           final detail = (await obatRepo.getObatWithSatuan('o-legacy'))!;
@@ -176,7 +220,7 @@ void main() {
             metodeBayar: MetodeBayar.tunai,
             nominalDiterima: 5000,
           );
-          // Insert retur penjualan tanpa metode_refund (simulasi v2/v3).
+          // Insert retur penjualan tanpa metode_refund (simulasi v3).
           await oldDb.db.rawInsert('''
             INSERT INTO retur_penjualan (
               id, nomor_retur, transaksi_id, waktu_retur, alasan_retur,

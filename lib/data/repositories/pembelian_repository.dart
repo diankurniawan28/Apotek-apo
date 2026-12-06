@@ -1676,7 +1676,7 @@ class PembelianRepository {
         final totalSetelah = spi.qtyDiterimaDasar + entry.value;
         if (totalSetelah > spi.qtyPesanDasar) {
           throw DomainValidationException(
-            'Total penerimaan "${spi.namaObatSnapshot}" ($totalSetelah ${spi.satuanDasarSnapshot}) melebihi jumlah pada Surat Pesanan ${sp.nomorSp} (${spi.qtyPesanDasar} ${spi.satuanDasarSnapshot}).',
+            'Total penerimaan "${spi.namaObatSnapshot}" ($totalSetelah unit dasar) melebihi jumlah pada Surat Pesanan ${sp.nomorSp} (${spi.qtyPesanDasar} unit dasar).',
           );
         }
       }

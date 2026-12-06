@@ -1,0 +1,516 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../data/repositories/pengaturan_repository.dart';
+import '../../data/repositories/transaksi_repository.dart';
+import '../../domain/enums/kasir_enums.dart';
+import '../../domain/models/transaksi.dart';
+import '../../domain/utils/rupiah.dart';
+import '../../domain/utils/tanggal_ed_parser.dart';
+import '../../services/thermal_printer_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/farmasi_badges.dart';
+import 'transaksi_detail_screen.dart';
+
+class RiwayatScreen extends StatefulWidget {
+  const RiwayatScreen({
+    super.key,
+    required this.transaksiRepository,
+    required this.pengaturanRepository,
+    required this.thermalPrinterService,
+    this.clock,
+    this.refreshSignal,
+    this.onDataMutated,
+  });
+
+  final TransaksiRepository transaksiRepository;
+  final PengaturanRepository pengaturanRepository;
+  final ThermalPrinterService thermalPrinterService;
+  final DateTime Function()? clock;
+  final ValueListenable<int>? refreshSignal;
+  final VoidCallback? onDataMutated;
+
+  @override
+  State<RiwayatScreen> createState() => _RiwayatScreenState();
+}
+
+class _RiwayatScreenState extends State<RiwayatScreen> {
+  final TextEditingController _searchController = TextEditingController();
+  Timer? _debounce;
+  int _loadSeq = 0;
+
+  bool _isLoading = true;
+  String? _errorMessage;
+  RingkasanHarian? _ringkasan;
+  List<TransaksiSummary> _items = const <TransaksiSummary>[];
+
+  StatusTransaksi? _statusFilter;
+  DateTime? _selectedDate;
+
+  DateTime _now() => (widget.clock ?? DateTime.now)();
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedDate = _now();
+    widget.refreshSignal?.addListener(_onExternalRefresh);
+    _loadData();
+  }
+
+  @override
+  void didUpdateWidget(covariant RiwayatScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshSignal != widget.refreshSignal) {
+      oldWidget.refreshSignal?.removeListener(_onExternalRefresh);
+      widget.refreshSignal?.addListener(_onExternalRefresh);
+    }
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    widget.refreshSignal?.removeListener(_onExternalRefresh);
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onExternalRefresh() {
+    _loadData();
+  }
+
+  void _onSearchChanged() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 180), _loadData);
+  }
+
+  Future<void> _loadData() async {
+    final seq = ++_loadSeq;
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final dateTarget = _selectedDate ?? _now();
+      final ringkasan = await widget.transaksiRepository.getRingkasanHarian(
+        tanggal: dateTarget,
+      );
+      final list = await widget.transaksiRepository.listTransaksiSummaries(
+        query: _searchController.text,
+        statusFilter: _statusFilter,
+        tanggalIso: _selectedDate != null ? formatIsoDate(_selectedDate!) : null,
+      );
+      if (!mounted || seq != _loadSeq) return;
+      setState(() {
+        _ringkasan = ringkasan;
+        _items = list;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted || seq != _loadSeq) return;
+      setState(() {
+        _errorMessage = 'Gagal memuat riwayat transaksi: $e';
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate ?? _now(),
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _selectedDate = picked);
+    _loadData();
+  }
+
+  Future<void> _openDetail(TransaksiSummary summary) async {
+    final mutated = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => TransaksiDetailScreen(
+          transaksiId: summary.transaksi.id,
+          transaksiRepository: widget.transaksiRepository,
+          pengaturanRepository: widget.pengaturanRepository,
+          thermalPrinterService: widget.thermalPrinterService,
+          clock: widget.clock,
+        ),
+      ),
+    );
+    await _loadData();
+    if (mutated == true) {
+      widget.onDataMutated?.call();
+    }
+  }
+
+  Color _statusColor(StatusTransaksi status) {
+    switch (status) {
+      case StatusTransaksi.selesai:
+        return const Color(0xFF1B7F3A);
+      case StatusTransaksi.returSebagian:
+        return const Color(0xFFB45309);
+      case StatusTransaksi.returPenuh:
+        return const Color(0xFF9A3412);
+      case StatusTransaksi.dibatalkan:
+        return AppTheme.dangerRed;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Riwayat Transaksi'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'Muat Ulang',
+            onPressed: _loadData,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: _buildBody(),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_isLoading && _ringkasan == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_errorMessage != null && _ringkasan == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const Icon(
+                Icons.error_outline,
+                size: 44,
+                color: AppTheme.dangerRed,
+              ),
+              const SizedBox(height: 12),
+              Text(_errorMessage!, textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              ElevatedButton(
+                onPressed: _loadData,
+                child: const Text('Coba Lagi'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final ringkasan = _ringkasan;
+    return RefreshIndicator(
+      onRefresh: _loadData,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+        children: <Widget>[
+          if (ringkasan != null) _buildDailySummaryCard(ringkasan),
+          const SizedBox(height: 12),
+          _buildFilters(),
+          const SizedBox(height: 12),
+          if (_items.isEmpty)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  children: <Widget>[
+                    const Icon(
+                      Icons.receipt_long_outlined,
+                      size: 44,
+                      color: AppTheme.textSecondary,
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Belum ada transaksi yang cocok.',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15.5,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _selectedDate != null
+                          ? 'Tidak ada nota pada ${formatTanggalId(formatIsoDate(_selectedDate!))}.'
+                          : 'Belum ada transaksi tersimpan.',
+                      style: const TextStyle(color: AppTheme.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            ..._items.map(_buildTransaksiCard),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDailySummaryCard(RingkasanHarian r) {
+    final labelTanggal = _selectedDate != null
+        ? formatTanggalId(formatIsoDate(_selectedDate!))
+        : 'Hari Ini (${formatTanggalId(formatIsoDate(_now()))})';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              'Ringkasan Harian - $labelTanggal',
+              style: const TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.brandBlue,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: _MiniStat(
+                    label: 'Omzet Bersih',
+                    value: formatRupiah(r.totalOmzetBersih),
+                    color: AppTheme.submitTeal,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _MiniStat(
+                    label: 'Nota Aktif / Void',
+                    value: '${r.jumlahTransaksiSelesai} / ${r.jumlahDibatalkan}',
+                    color: AppTheme.brandBlue,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Tunai: ${formatRupiah(r.totalTunai)} | Non-Tunai: ${formatRupiah(r.totalNonTunai)} | Nota Retur: ${r.jumlahRetur}',
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFilters() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            TextField(
+              controller: _searchController,
+              onChanged: (_) => _onSearchChanged(),
+              decoration: InputDecoration(
+                hintText: 'Cari nomor nota, pasien, atau kasir',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _searchController.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Hapus pencarian',
+                        onPressed: () {
+                          _searchController.clear();
+                          _loadData();
+                        },
+                        icon: const Icon(Icons.close),
+                      ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: <Widget>[
+                FilterChip(
+                  label: Text(
+                    _selectedDate != null
+                        ? formatTanggalId(formatIsoDate(_selectedDate!))
+                        : 'Semua Tanggal',
+                  ),
+                  selected: _selectedDate != null,
+                  onSelected: (_) {
+                    if (_selectedDate != null) {
+                      setState(() => _selectedDate = null);
+                    } else {
+                      setState(() => _selectedDate = _now());
+                    }
+                    _loadData();
+                  },
+                ),
+                ActionChip(
+                  avatar: const Icon(Icons.calendar_today_outlined, size: 16),
+                  label: const Text('Pilih Tanggal'),
+                  onPressed: _pickDate,
+                ),
+                ChoiceChip(
+                  label: const Text('Semua Status'),
+                  selected: _statusFilter == null,
+                  onSelected: (_) {
+                    setState(() => _statusFilter = null);
+                    _loadData();
+                  },
+                ),
+                for (final status in StatusTransaksi.values)
+                  ChoiceChip(
+                    label: Text(status.label),
+                    selected: _statusFilter == status,
+                    onSelected: (_) {
+                      setState(() => _statusFilter = status);
+                      _loadData();
+                    },
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTransaksiCard(TransaksiSummary s) {
+    final trx = s.transaksi;
+    final statusColor = _statusColor(trx.statusTransaksi);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Card(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => _openDetail(s),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        trx.nomorNota,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      formatRupiah(trx.totalBayar),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                        fontFeatures: <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${trx.waktuTransaksi} | ${trx.metodeBayar.label} | ${s.jumlahJenisItem} item (${s.totalQtyDasar} unit dasar)',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+                if ((s.namaPasien ?? '').trim().isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 3),
+                  Text(
+                    'Pasien: ${s.namaPasien}',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: <Widget>[
+                    StatusPill(
+                      text: trx.statusTransaksi.label,
+                      color: statusColor,
+                      filled: trx.statusTransaksi == StatusTransaksi.dibatalkan,
+                    ),
+                    StatusPill(
+                      text: s.kategoriKepatuhan.label,
+                      color: const Color(0xFF1E40AF),
+                    ),
+                    if (s.hasLasa)
+                      const StatusPill(
+                        text: 'LASA',
+                        color: Color(0xFFB45309),
+                      ),
+                    if (s.hasColdChain)
+                      const StatusPill(
+                        text: 'Rantai Dingin',
+                        color: Color(0xFF0369A1),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniStat extends StatelessWidget {
+  const _MiniStat({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppTheme.fieldFill,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 12,
+              color: AppTheme.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 15.5,
+              fontWeight: FontWeight.w800,
+              color: color,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

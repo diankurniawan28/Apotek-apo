@@ -1,0 +1,134 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../data/repositories/obat_repository.dart';
+import '../../data/repositories/pengaturan_repository.dart';
+import '../../data/repositories/stok_repository.dart';
+import '../../data/repositories/transaksi_repository.dart';
+import '../../services/barcode_scanner_service.dart';
+import '../../services/thermal_printer_service.dart';
+import 'beranda_screen.dart';
+import 'kasir_screen.dart';
+import 'pengaturan_screen.dart';
+import 'riwayat_screen.dart';
+
+class HomeShellScreen extends StatefulWidget {
+  const HomeShellScreen({
+    super.key,
+    required this.obatRepository,
+    required this.stokRepository,
+    required this.transaksiRepository,
+    required this.pengaturanRepository,
+    this.thermalPrinterService,
+    this.barcodeScanner,
+    this.clock,
+    this.initialTabIndex = 0,
+  });
+
+  final ObatRepository obatRepository;
+  final StokRepository stokRepository;
+  final TransaksiRepository transaksiRepository;
+  final PengaturanRepository pengaturanRepository;
+  final ThermalPrinterService? thermalPrinterService;
+  final BarcodeScanLauncher? barcodeScanner;
+  final DateTime Function()? clock;
+  final int initialTabIndex;
+
+  @override
+  State<HomeShellScreen> createState() => _HomeShellScreenState();
+}
+
+class _HomeShellScreenState extends State<HomeShellScreen> {
+  late int _currentIndex;
+  final ValueNotifier<int> _refreshSignal = ValueNotifier<int>(0);
+  late final ThermalPrinterService _printerService;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentIndex = widget.initialTabIndex.clamp(0, 3);
+    _printerService =
+        widget.thermalPrinterService ?? MethodChannelThermalPrinterService();
+  }
+
+  @override
+  void dispose() {
+    _refreshSignal.dispose();
+    super.dispose();
+  }
+
+  void _notifyDataMutated() {
+    _refreshSignal.value++;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: IndexedStack(
+        index: _currentIndex,
+        children: <Widget>[
+          KasirScreen(
+            obatRepository: widget.obatRepository,
+            stokRepository: widget.stokRepository,
+            transaksiRepository: widget.transaksiRepository,
+            pengaturanRepository: widget.pengaturanRepository,
+            thermalPrinterService: _printerService,
+            barcodeScanner: widget.barcodeScanner,
+            clock: widget.clock,
+            refreshSignal: _refreshSignal,
+            onTransactionCompleted: _notifyDataMutated,
+          ),
+          BerandaScreen(
+            obatRepository: widget.obatRepository,
+            stokRepository: widget.stokRepository,
+            clock: widget.clock,
+            barcodeScanner: widget.barcodeScanner,
+            refreshSignal: _refreshSignal,
+            onDataMutated: _notifyDataMutated,
+          ),
+          RiwayatScreen(
+            transaksiRepository: widget.transaksiRepository,
+            pengaturanRepository: widget.pengaturanRepository,
+            thermalPrinterService: _printerService,
+            clock: widget.clock,
+            refreshSignal: _refreshSignal,
+            onDataMutated: _notifyDataMutated,
+          ),
+          PengaturanScreen(
+            pengaturanRepository: widget.pengaturanRepository,
+            thermalPrinterService: _printerService,
+            clock: widget.clock,
+            onSaved: _notifyDataMutated,
+          ),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _currentIndex,
+        onDestinationSelected: (index) {
+          setState(() => _currentIndex = index);
+        },
+        destinations: const <NavigationDestination>[
+          NavigationDestination(
+            icon: Icon(Icons.point_of_sale_outlined),
+            selectedIcon: Icon(Icons.point_of_sale),
+            label: 'Kasir',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.inventory_2_outlined),
+            selectedIcon: Icon(Icons.inventory_2),
+            label: 'Stok & Obat',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.receipt_long_outlined),
+            selectedIcon: Icon(Icons.receipt_long),
+            label: 'Riwayat',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings),
+            label: 'Pengaturan',
+          ),
+        ],
+      ),
+    );
+  }
+}

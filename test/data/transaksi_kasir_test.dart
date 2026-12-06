@@ -387,6 +387,64 @@ void main() {
         KategoriKepatuhan.prekursorOotBt,
       );
 
+      // 3b. Prekursor Golongan Keras (meski isOwa=true) wajib tetap kerasResep (tidak boleh turun ke prekursorOotBt/owa).
+      final prekursorKeras = await createObat(
+        id: 'o-pre-krs',
+        sku: 'OBT-0014',
+        nama: 'Prekursor Keras Uji',
+        golongan: GolonganObat.keras,
+        jenisSp: JenisSp.prekursor,
+        wajibResep: true,
+        isOwa: true,
+        batasMaksOwa: 10,
+      );
+      await stokRepo.catatStokMasuk(
+        obatId: prekursorKeras.obat.id,
+        jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'B-PRE-KRS',
+        tanggalEdInput: '12/2028',
+        satuan: prekursorKeras.satuanList.first,
+        qtyInput: 20,
+        hargaBeliSatuanInput: 500,
+      );
+      await expectLater(
+        trxRepo.simpanPenjualan(
+          items: <CartItemRequest>[
+            CartItemRequest(
+              obat: prekursorKeras.obat,
+              satuan: prekursorKeras.satuanList.first,
+              qtyInput: 2,
+            ),
+          ],
+          infoFarmasi: const InfoFarmasiInput(
+            namaPasien: 'Pasien Prekursor',
+            konfirmasiUsia18Wajar: true,
+          ),
+          metodeBayar: MetodeBayar.tunai,
+          nominalDiterima: 5000,
+        ),
+        throwsA(isA<DomainValidationException>()),
+      );
+      final prekursorKerasOk = await trxRepo.simpanPenjualan(
+        items: <CartItemRequest>[
+          CartItemRequest(
+            obat: prekursorKeras.obat,
+            satuan: prekursorKeras.satuanList.first,
+            qtyInput: 2,
+          ),
+        ],
+        infoFarmasi: const InfoFarmasiInput(
+          namaPasien: 'Pasien Prekursor',
+          verifikasiResepAsli: true,
+        ),
+        metodeBayar: MetodeBayar.tunai,
+        nominalDiterima: 5000,
+      );
+      expect(
+        prekursorKerasOk.infoFarmasi.kategoriKepatuhan,
+        KategoriKepatuhan.kerasResep,
+      );
+
       // 4. NPP + LASA + Cold Chain: hard-block jika salah satu field NPP atau cek LASA kosong.
       await expectLater(
         trxRepo.simpanPenjualan(

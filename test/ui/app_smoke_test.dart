@@ -94,11 +94,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Pengaturan Apotek & Struk'), findsOneWidget);
 
+      final pengaturanScroll = find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
       final cariPrinterBtn = find.text('Cari Printer Paired');
       await tester.scrollUntilVisible(
         cariPrinterBtn,
         250,
-        scrollable: find.byType(Scrollable).last,
+        scrollable: pengaturanScroll,
       );
       await tester.pumpAndSettle();
       await tester.tap(cariPrinterBtn);
@@ -107,7 +113,7 @@ void main() {
       await tester.scrollUntilVisible(
         printerItem,
         200,
-        scrollable: find.byType(Scrollable).last,
+        scrollable: pengaturanScroll,
       );
       await tester.pumpAndSettle();
       expect(printerItem, findsOneWidget);
@@ -151,7 +157,12 @@ void main() {
       await tester.scrollUntilVisible(
         notaItem,
         200,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
       );
       await tester.pumpAndSettle();
       expect(notaItem, findsOneWidget);

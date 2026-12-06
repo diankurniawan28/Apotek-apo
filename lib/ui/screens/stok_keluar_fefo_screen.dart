@@ -201,14 +201,17 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
               ),
               const SizedBox(height: 12),
             ],
-            if (_errorMessage != null) ...<Widget>[
-              InfoBannerBox(
-                text: _errorMessage!,
-                isWarning: true,
-                icon: Icons.error_outline,
-              ),
-              const SizedBox(height: 12),
-            ],
+            if (_errorMessage != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: InfoBannerBox(
+                  text: _errorMessage!,
+                  isWarning: true,
+                  icon: Icons.error_outline,
+                ),
+              )
+            else
+              const SizedBox.shrink(),
             DropdownButtonFormField<JenisMutasi>(
               key: ValueKey<JenisMutasi>(_jenisMutasi),
               initialValue: _jenisMutasi,

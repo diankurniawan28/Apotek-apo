@@ -115,7 +115,11 @@ KategoriKepatuhan _evaluasiObatTunggal({
     return KategoriKepatuhan.nppOotKeras;
   }
 
-  // 2. Obat Keras non-OWA, Prekursor Golongan Keras, item wajib_resep non-OWA, atau OWA melebihi batas.
+  // 2. Prekursor Golongan Keras, Keras non-OWA, item wajib_resep non-OWA, atau OWA melebihi batas.
+  if (obat.jenisSp == JenisSp.prekursor &&
+      obat.golonganObat == GolonganObat.keras) {
+    return KategoriKepatuhan.kerasResep;
+  }
   if (obat.isOwa && obat.batasMaksOwa != null && totalQtyDasar > obat.batasMaksOwa!) {
     owaExceededOut.add(
       OwaExceedLimitInfo(

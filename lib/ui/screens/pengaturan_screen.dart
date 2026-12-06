@@ -308,14 +308,17 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
         children: <Widget>[
-          if (_errorMessage != null) ...<Widget>[
-            InfoBannerBox(
-              text: _errorMessage!,
-              isWarning: true,
-              icon: Icons.error_outline,
-            ),
-            const SizedBox(height: 12),
-          ],
+          if (_errorMessage != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: InfoBannerBox(
+                text: _errorMessage!,
+                isWarning: true,
+                icon: Icons.error_outline,
+              ),
+            )
+          else
+            const SizedBox.shrink(),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),

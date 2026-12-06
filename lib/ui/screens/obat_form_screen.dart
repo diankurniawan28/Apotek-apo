@@ -504,14 +504,18 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
           controller: _scrollController,
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
           children: <Widget>[
-            if (_formError != null) ...<Widget>[
-              InfoBannerBox(
-                text: _formError!,
-                isWarning: true,
-                icon: Icons.error_outline,
-              ),
-              const SizedBox(height: 14),
-            ],
+            // Pertahankan slot banner error tetap ada agar FormFieldState tidak terbuang saat error muncul/hilang.
+            if (_formError != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: InfoBannerBox(
+                  text: _formError!,
+                  isWarning: true,
+                  icon: Icons.error_outline,
+                ),
+              )
+            else
+              const SizedBox.shrink(),
             const _SectionHeading(title: 'Informasi Utama (Input Cepat)'),
             const SizedBox(height: 10),
             TextFormField(

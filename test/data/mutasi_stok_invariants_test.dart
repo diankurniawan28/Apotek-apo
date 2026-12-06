@@ -195,7 +195,7 @@ void main() {
       final detail = await createSampleObat();
       final updated = detail.satuanList.map((s) {
         if (s.id == 'sat-inv-1') {
-          return s.copyWith(namaSatuan: 'Kapsul Box', barcode: '89999990001');
+          return s.copyWith(barcode: '89999990001');
         }
         return s.copyWith(namaSatuan: 'Strip Baru', barcode: null);
       }).toList();
@@ -203,8 +203,10 @@ void main() {
       final reloaded = await obatRepo.getObatWithSatuan(detail.obat.id);
       expect(reloaded!.satuanList.map((s) => s.id).toSet(),
           <String>{'sat-inv-1', 'sat-inv-2'});
-      expect(reloaded.satuanList.singleWhere((s) => s.id == 'sat-inv-1').namaSatuan,
-          'Kapsul Box');
+      expect(reloaded.satuanList.singleWhere((s) => s.id == 'sat-inv-1').barcode,
+          '89999990001');
+      expect(reloaded.satuanList.singleWhere((s) => s.id == 'sat-inv-2').namaSatuan,
+          'Strip Baru');
     });
 
     test('rekonsiliasi saldo aktif dan karantina cocok dengan ringkasan batch dan obat', () async {

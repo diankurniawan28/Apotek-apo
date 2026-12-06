@@ -75,13 +75,17 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
     final selectedObatIds = <String>{};
     final obatSearchCtrl = TextEditingController();
     String? dlgErr;
+    var isSubmitting = false;
 
     final created = await showDialog<StokOpnameDetail>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => DialogLifecycleScope(
         onDispose: obatSearchCtrl.dispose,
         child: StatefulBuilder(
-          builder: (ctx, setDlgState) => AlertDialog(
+          builder: (ctx, setDlgState) => PopScope<Object?>(
+            canPop: !isSubmitting,
+            child: AlertDialog(
           title: const Text('Mulai Sesi Stok Opname'),
           content: SingleChildScrollView(
             child: Column(
@@ -231,28 +235,46 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
           ),
           actions: <Widget>[
             TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
+              onPressed: isSubmitting ? null : () => Navigator.of(ctx).pop(),
               child: const Text('Batal'),
             ),
             ElevatedButton(
-              onPressed: () async {
-                try {
-                  final d = await widget.stokOpnameRepository.mulaiSesiOpname(
-                    modeOpname: selectedMode,
-                    lokasiRak: selectedRak,
-                    selectedObatIds: selectedObatIds.toList(),
-                    sertakanSaldoNol: sertakanSaldoNol,
-                  );
-                  if (ctx.mounted) Navigator.of(ctx).pop(d);
-                } on DomainValidationException catch (e) {
-                  setDlgState(() => dlgErr = e.message);
-                } catch (e) {
-                  setDlgState(() => dlgErr = 'Gagal memulai opname: $e');
-                }
-              },
-              child: const Text('Mulai Sesi'),
+              onPressed: isSubmitting
+                  ? null
+                  : () async {
+                      setDlgState(() {
+                        isSubmitting = true;
+                        dlgErr = null;
+                      });
+                      try {
+                        final d =
+                            await widget.stokOpnameRepository.mulaiSesiOpname(
+                          modeOpname: selectedMode,
+                          lokasiRak: selectedRak,
+                          selectedObatIds: selectedObatIds.toList(),
+                          sertakanSaldoNol: sertakanSaldoNol,
+                        );
+                        if (ctx.mounted) Navigator.of(ctx).pop(d);
+                      } on DomainValidationException catch (e) {
+                        if (ctx.mounted) {
+                          setDlgState(() {
+                            isSubmitting = false;
+                            dlgErr = e.message;
+                          });
+                        }
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setDlgState(() {
+                            isSubmitting = false;
+                            dlgErr = 'Gagal memulai opname: $e';
+                          });
+                        }
+                      }
+                    },
+              child: Text(isSubmitting ? 'Memulai...' : 'Mulai Sesi'),
             ),
             ],
+          ),
           ),
         ),
       ),

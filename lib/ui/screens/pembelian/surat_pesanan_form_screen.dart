@@ -38,6 +38,7 @@ class SuratPesananFormScreen extends StatefulWidget {
 }
 
 class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
+  final _scrollController = ScrollController();
   final _nomorSpCtrl = TextEditingController();
   final _tanggalSpCtrl = TextEditingController();
   final _apotekerCtrl = TextEditingController();
@@ -52,6 +53,7 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
 
   bool _loading = true;
   bool _saving = false;
+  bool _savedAnyDraft = false;
   String? _error;
   String? _draftId;
 
@@ -136,6 +138,7 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
 
   @override
   void dispose() {
+    _scrollController.dispose();
     _nomorSpCtrl.dispose();
     _tanggalSpCtrl.dispose();
     _apotekerCtrl.dispose();
@@ -254,7 +257,7 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
                       if (id == null) return;
                       final next = await widget.obatRepository
                           .getObatWithSatuan(id);
-                      if (next == null) return;
+                      if (next == null || !ctx.mounted) return;
                       setDlgState(() {
                         selectedObat = next.obat;
                         satuanList = next.satuanList;
@@ -328,6 +331,13 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
               ),
               ElevatedButton(
                 onPressed: () {
+                  if (_lines.any((l) => l.obat.id == selectedObat.id)) {
+                    setDlgState(
+                      () => dialogError =
+                          'Obat "${selectedObat.namaObat}" sudah ada di daftar SP. Hapus baris lama jika ingin mengubah jumlah.',
+                    );
+                    return;
+                  }
                   final qty = int.tryParse(qtyCtrl.text.trim()) ?? 0;
                   if (qty <= 0) {
                     setDlgState(() => dialogError = 'Jumlah pesan harus > 0.');
@@ -399,6 +409,7 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
             .toList(),
       );
       _draftId = saved.suratPesanan.id;
+      _savedAnyDraft = true;
       if (kirimLangsung) {
         await widget.pembelianRepository.kirimSuratPesanan(
           saved.suratPesanan.id,
@@ -414,12 +425,26 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
         _error = e.message;
         _saving = false;
       });
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _error = 'Gagal menyimpan Surat Pesanan: $e';
         _saving = false;
       });
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
     }
   }
 
@@ -428,7 +453,20 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
     final isEdit = _draftId != null;
     final wajibApj = _jenisSp != JenisSp.reguler;
 
-    return Scaffold(
+    final supplierOptions = <Supplier>[
+      ..._suppliers,
+      if (_selectedSupplier != null &&
+          !_suppliers.any((s) => s.id == _selectedSupplier!.id))
+        _selectedSupplier!,
+    ];
+
+    return PopScope<bool>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        Navigator.of(context).pop(_savedAnyDraft);
+      },
+      child: Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
         title: Text(isEdit ? 'Ubah Draft SP' : 'Buat Surat Pesanan'),
@@ -470,6 +508,7 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
+              controller: _scrollController,
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
               children: <Widget>[
                 if (_error != null) ...<Widget>[
@@ -514,12 +553,12 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
                   initialValue: _selectedSupplier?.id,
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Supplier *'),
-                  items: _suppliers
+                  items: supplierOptions
                       .map(
                         (s) => DropdownMenuItem<String>(
                           value: s.id,
                           child: Text(
-                            '${s.namaSupplier} (${s.jenisPemasok.shortLabel})',
+                            '${s.namaSupplier} (${s.jenisPemasok.shortLabel})${s.isAktif ? '' : ' [Diarsipkan]'}',
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -529,7 +568,7 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
                     if (id == null) return;
                     setState(() {
                       _selectedSupplier =
-                          _suppliers.firstWhere((s) => s.id == id);
+                          supplierOptions.firstWhere((s) => s.id == id);
                     });
                   },
                 ),
@@ -657,6 +696,7 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
                   }),
               ],
             ),
+      ),
     );
   }
 }

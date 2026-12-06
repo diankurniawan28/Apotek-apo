@@ -50,6 +50,28 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
     }
   }
 
+  Future<void> _toggleTorchSafe() async {
+    try {
+      await _controller.toggleTorch();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Senter tidak tersedia pada perangkat ini: $e')),
+      );
+    }
+  }
+
+  Future<void> _switchCameraSafe() async {
+    try {
+      await _controller.switchCamera();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal mengganti kamera: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -63,7 +85,7 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
               return IconButton(
                 tooltip: torchOn ? 'Matikan Senter' : 'Nyalakan Senter',
                 onPressed: state.isInitialized
-                    ? () => unawaited(_controller.toggleTorch())
+                    ? () => unawaited(_toggleTorchSafe())
                     : null,
                 icon: Icon(torchOn ? Icons.flash_on : Icons.flash_off),
               );
@@ -71,7 +93,7 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
           ),
           IconButton(
             tooltip: 'Ganti Kamera',
-            onPressed: () => unawaited(_controller.switchCamera()),
+            onPressed: () => unawaited(_switchCameraSafe()),
             icon: const Icon(Icons.cameraswitch_outlined),
           ),
         ],

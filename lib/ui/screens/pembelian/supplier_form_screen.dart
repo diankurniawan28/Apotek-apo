@@ -127,15 +127,18 @@ class _SupplierFormScreenState extends State<SupplierFormScreen> {
 
     final nowIso = _now().toIso8601String();
     final existing = widget.existing;
+    final isPbf = _jenisPemasok.isPbf;
+    final isPbfNarkotika = _jenisPemasok == JenisPemasok.pbfNarkotika;
     final model = Supplier(
       id: existing?.id ?? _uuid.v4(),
       kodeSupplier: _kodeCtrl.text.trim(),
       namaSupplier: _namaCtrl.text.trim(),
       jenisPemasok: _jenisPemasok,
-      noIzinPbf: _noIzinPbfCtrl.text.trim(),
-      noSertifikatCdob: _noCdobCtrl.text.trim(),
-      tglBerlakuCdob: _tglCdobCtrl.text.trim(),
-      noIzinKhususNarkotika: _noIzinNarkotikaCtrl.text.trim(),
+      noIzinPbf: isPbf ? _noIzinPbfCtrl.text.trim() : null,
+      noSertifikatCdob: isPbf ? _noCdobCtrl.text.trim() : null,
+      tglBerlakuCdob: isPbf ? _tglCdobCtrl.text.trim() : null,
+      noIzinKhususNarkotika:
+          isPbfNarkotika ? _noIzinNarkotikaCtrl.text.trim() : null,
       alamat: _alamatCtrl.text.trim(),
       telepon: _teleponCtrl.text.trim(),
       namaSales: _salesCtrl.text.trim(),

@@ -38,10 +38,13 @@ class PembelianDetailScreen extends StatefulWidget {
 
 class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
   bool _loading = true;
+  bool _submitting = false;
   bool _mutated = false;
   String? _error;
   PembelianDetail? _detail;
   PembelianReversalEligibility? _reversalEligibility;
+
+  DateTime _now() => (widget.clock ?? DateTime.now)();
 
   @override
   void initState() {
@@ -102,7 +105,8 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
 
   Future<void> _postingDraft() async {
     final d = _detail;
-    if (d == null) return;
+    if (d == null || _submitting) return;
+    setState(() => _submitting = true);
     try {
       await widget.pembelianRepository.postingPembelian(d.pembelian.id);
       _mutated = true;
@@ -117,12 +121,24 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.message)),
       );
+    } on InsufficientStockException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memposting faktur: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
   Future<void> _hapusDraft() async {
     final d = _detail;
-    if (d == null) return;
+    if (d == null || _submitting) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -146,6 +162,7 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
+    setState(() => _submitting = true);
     try {
       await widget.pembelianRepository.hapusDraftPembelian(d.pembelian.id);
       if (!mounted) return;
@@ -160,12 +177,104 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Gagal menghapus draft faktur: $e')),
       );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _openLunasiDialog() async {
+    final d = _detail;
+    if (d == null || _submitting) return;
+    final tglCtrl = TextEditingController(text: formatIsoDate(_now()));
+    final catatanCtrl = TextEditingController();
+    String? dlgErr;
+    final result = await showDialog<({String tanggal, String catatan})>(
+      context: context,
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: () {
+          tglCtrl.dispose();
+          catatanCtrl.dispose();
+        },
+        child: StatefulBuilder(
+          builder: (ctx, setDlgState) => AlertDialog(
+            title: const Text('Tandai Faktur Tempo Lunas'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (dlgErr != null) ...<Widget>[
+                  InfoBannerBox(isWarning: true, text: dlgErr!),
+                  const SizedBox(height: 8),
+                ],
+                TextField(
+                  controller: tglCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Tanggal Pelunasan (YYYY-MM-DD) *',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: catatanCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Catatan / Referensi Transfer (Opsional)',
+                  ),
+                ),
+              ],
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Batal'),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.submitTeal,
+                ),
+                onPressed: () {
+                  try {
+                    final tglIso = parseTanggalEd(tglCtrl.text.trim());
+                    Navigator.of(ctx).pop(
+                      (tanggal: tglIso, catatan: catatanCtrl.text.trim()),
+                    );
+                  } on DomainValidationException catch (e) {
+                    setDlgState(() => dlgErr = e.message);
+                  }
+                },
+                child: const Text('Konfirmasi Lunas'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() => _submitting = true);
+    try {
+      await widget.pembelianRepository.lunasiPembelian(
+        pembelianId: d.pembelian.id,
+        tanggalLunasInput: result.tanggal,
+        catatanPelunasan: result.catatan,
+      );
+      _mutated = true;
+      await _loadData();
+    } on DomainValidationException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal mencatat pelunasan faktur: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
   Future<void> _openBatalReversalDialog() async {
     final d = _detail;
-    if (d == null) return;
+    if (d == null || _submitting) return;
     final reasonCtrl = TextEditingController();
     String? dlgErr;
     final reason = await showDialog<String>(
@@ -221,6 +330,7 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
     );
     if (reason == null || !mounted) return;
 
+    setState(() => _submitting = true);
     try {
       await widget.pembelianRepository.batalkanPembelian(
         pembelianId: d.pembelian.id,
@@ -233,6 +343,18 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.message)),
       );
+    } on InsufficientStockException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal melakukan reversal faktur: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
@@ -316,11 +438,22 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
                 Text(
                   'Pembayaran: ${p.metodePembayaran.label} (${p.statusPembayaran.label})${p.tanggalJatuhTempo != null ? ' | Tempo ${formatTanggalId(p.tanggalJatuhTempo!)}' : ''}',
                 ),
+                if (p.tanggalLunas != null)
+                  Text(
+                    'Lunas pada: ${formatTanggalId(p.tanggalLunas!)}${(p.catatanPelunasan ?? '').isNotEmpty ? ' (${p.catatanPelunasan})' : ''}',
+                  ),
                 if ((p.nomorSpReferensi ?? '').isNotEmpty)
                   Text('Referensi SP: ${p.nomorSpReferensi}'),
                 if (p.adaItemCcp)
                   Text(
-                    'Cold Chain: ${formatSuhuPersepuluh(p.suhuTerimaCSepuluh)} | Coolbox: ${p.kondisiCoolboxIcepack?.label ?? '-'} | VVM: ${p.statusVvm?.dbValue ?? '-'}',
+                    'Cold Chain: '
+                    '${p.suhuTerimaKulkasCSepuluh != null ? 'Kulkas ${formatSuhuPersepuluh(p.suhuTerimaKulkasCSepuluh)}' : ''}'
+                    '${p.suhuTerimaKulkasCSepuluh != null && p.suhuTerimaBekuCSepuluh != null ? ' / ' : ''}'
+                    '${p.suhuTerimaBekuCSepuluh != null ? 'Beku ${formatSuhuPersepuluh(p.suhuTerimaBekuCSepuluh)}' : ''}'
+                    '${p.suhuTerimaKulkasCSepuluh == null && p.suhuTerimaBekuCSepuluh == null ? formatSuhuPersepuluh(p.suhuTerimaCSepuluh) : ''}'
+                    ' | Coolbox: ${p.kondisiCoolboxIcepack?.label ?? '-'}'
+                    ' | VVM: ${p.statusVvm?.dbValue ?? '-'}'
+                    '${(p.kondisiVvmKontainer ?? '').isNotEmpty ? ' | Kontainer: ${p.kondisiVvmKontainer}' : ''}',
                   ),
                 const Divider(height: 18),
                 Text('Subtotal Bruto: ${formatRupiah(p.subtotalBruto)}'),
@@ -355,7 +488,7 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
             children: <Widget>[
               Expanded(
                 child: OutlinedButton(
-                  onPressed: _openEditDraft,
+                  onPressed: _submitting ? null : _openEditDraft,
                   child: const Text('Edit Draft'),
                 ),
               ),
@@ -365,7 +498,7 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppTheme.submitTeal,
                   ),
-                  onPressed: _postingDraft,
+                  onPressed: _submitting ? null : _postingDraft,
                   child: const Text('Posting ke Stok'),
                 ),
               ),
@@ -377,10 +510,23 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
               foregroundColor: AppTheme.dangerRed,
               side: const BorderSide(color: AppTheme.dangerRed),
             ),
-            onPressed: _hapusDraft,
+            onPressed: _submitting ? null : _hapusDraft,
             child: const Text('Hapus Draft'),
           ),
           const SizedBox(height: 12),
+        ],
+        if (p.statusFaktur == StatusFaktur.diposting &&
+            p.metodePembayaran == MetodePembayaranPembelian.tempo &&
+            p.statusPembayaran == StatusPembayaranPembelian.belumLunas) ...<Widget>[
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.submitTeal,
+            ),
+            onPressed: _submitting ? null : _openLunasiDialog,
+            icon: const Icon(Icons.payments_outlined),
+            label: const Text('Tandai Lunas (Pelunasan Tempo)'),
+          ),
+          const SizedBox(height: 10),
         ],
         if (p.statusFaktur == StatusFaktur.diposting && elig != null) ...<Widget>[
           if (elig.allowed)
@@ -389,7 +535,7 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
                 foregroundColor: AppTheme.dangerRed,
                 side: const BorderSide(color: AppTheme.dangerRed),
               ),
-              onPressed: _openBatalReversalDialog,
+              onPressed: _submitting ? null : _openBatalReversalDialog,
               icon: const Icon(Icons.undo),
               label: const Text('Batal / Reversal Faktur'),
             )

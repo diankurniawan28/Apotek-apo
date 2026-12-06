@@ -53,11 +53,14 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
   late final TextEditingController _tanggalResepController;
   late final TextEditingController _namaDokterController;
   late final TextEditingController _sipDokterController;
+  late final TextEditingController _dokterKontakController;
   late final TextEditingController _namaPasienController;
+  late final TextEditingController _pasienIdentitasRingkasController;
   late final TextEditingController _alamatPasienController;
   late final TextEditingController _noHpPasienController;
   late final TextEditingController _usiaPasienController;
   late final TextEditingController _noIdentitasController;
+  late final TextEditingController _verifikasiIdentitas18Controller;
   late final TextEditingController _catatanPenyerahanController;
 
   MetodeBayar _metodeBayar = MetodeBayar.tunai;
@@ -67,6 +70,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
   bool _konfirmasiCekLasa = false;
   bool _itemJumlahSesuaiResep = false;
   bool _isSaving = false;
+  bool _transactionCommitted = false;
   String? _errorMessage;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
@@ -85,20 +89,24 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
     _catatanController = TextEditingController();
 
     _noResepController = TextEditingController();
-    _tanggalResepController =
-        TextEditingController(text: formatIsoDate(_now()));
+    _tanggalResepController = TextEditingController(
+      text: widget.evaluasi.requiresResep ? formatIsoDate(_now()) : '',
+    );
     _namaDokterController = TextEditingController();
     _sipDokterController = TextEditingController();
+    _dokterKontakController = TextEditingController();
     _namaPasienController = TextEditingController();
+    _pasienIdentitasRingkasController = TextEditingController();
     _alamatPasienController = TextEditingController();
     _noHpPasienController = TextEditingController();
     _usiaPasienController = TextEditingController();
     _noIdentitasController = TextEditingController();
+    _verifikasiIdentitas18Controller = TextEditingController();
     _catatanPenyerahanController = TextEditingController();
 
-    final summary = _computePreviewSummary(nominalOverride: 0);
+    final bill = _computeBillSummary();
     _nominalDiterimaController =
-        TextEditingController(text: '${summary?.totalBayar ?? 0}');
+        TextEditingController(text: '${bill?.totalBayar ?? 0}');
   }
 
   @override
@@ -113,16 +121,20 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
     _tanggalResepController.dispose();
     _namaDokterController.dispose();
     _sipDokterController.dispose();
+    _dokterKontakController.dispose();
     _namaPasienController.dispose();
+    _pasienIdentitasRingkasController.dispose();
     _alamatPasienController.dispose();
     _noHpPasienController.dispose();
     _usiaPasienController.dispose();
     _noIdentitasController.dispose();
+    _verifikasiIdentitas18Controller.dispose();
     _catatanPenyerahanController.dispose();
     super.dispose();
   }
 
-  RingkasanPembayaran? _computePreviewSummary({int? nominalOverride}) {
+  /// Menghitung ringkasan tagihan independen dari parsing input nominal diterima.
+  RingkasanPembayaran? _computeBillSummary() {
     try {
       final diskon = parseRupiahInput(
         _diskonNotaController.text,
@@ -137,21 +149,30 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         kelipatan: widget.pengaturan.pembulatanTunaiKelipatan,
       );
       final totalBayar = sebelumBulat + pembulatan;
-      final diterima = nominalOverride ??
-          (_metodeBayar == MetodeBayar.tunai
-              ? parseRupiahInput(
-                  _nominalDiterimaController.text,
-                  fieldName: 'Nominal diterima',
-                )
-              : totalBayar);
       return RingkasanPembayaran(
         subtotal: subtotal,
         diskonNota: diskon,
         pajakNominal: 0,
         pembulatanNominal: pembulatan,
         totalBayar: totalBayar,
-        nominalDiterima: diterima,
-        kembalian: diterima >= totalBayar ? diterima - totalBayar : 0,
+        nominalDiterima: totalBayar,
+        kembalian: 0,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  int? _tryParseCashReceived({required int totalBayar}) {
+    final raw = _nominalDiterimaController.text.trim();
+    if (raw.isEmpty) {
+      return totalBayar == 0 ? 0 : null;
+    }
+    try {
+      return parseRupiahInput(
+        raw,
+        fieldName: 'Nominal diterima',
+        allowEmptyAsZero: totalBayar == 0,
       );
     } catch (_) {
       return null;
@@ -165,11 +186,12 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
   }
 
   Future<void> _pickTanggalResep() async {
+    final now = _now();
     final picked = await showDatePicker(
       context: context,
-      initialDate: _now(),
+      initialDate: now,
       firstDate: DateTime(2020),
-      lastDate: DateTime(2100),
+      lastDate: DateTime(now.year, now.month, now.day),
     );
     if (picked == null || !mounted) return;
     setState(() {
@@ -178,36 +200,46 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
   }
 
   Future<void> _simpanTransaksi() async {
+    if (_isSaving) return;
     setState(() => _errorMessage = null);
     try {
       final diskonNota = parseRupiahInput(
         _diskonNotaController.text,
         fieldName: 'Diskon nota',
       );
+      final bill = _computeBillSummary();
+      final totalBayarExpected = bill?.totalBayar ?? 0;
       final int? nominalDiterima = _metodeBayar == MetodeBayar.tunai
           ? parseRupiahInput(
               _nominalDiterimaController.text,
               fieldName: 'Nominal diterima',
-              allowEmptyAsZero: false,
+              allowEmptyAsZero: totalBayarExpected == 0,
             )
           : null;
 
+      final ev = widget.evaluasi;
       final infoInput = InfoFarmasiInput(
-        noResep: _noResepController.text,
-        tanggalResep: _tanggalResepController.text,
-        namaDokter: _namaDokterController.text,
-        sipDokter: _sipDokterController.text,
+        noResep: ev.requiresResep ? _noResepController.text : null,
+        tanggalResep: ev.requiresResep ? _tanggalResepController.text : null,
+        namaDokter: ev.requiresResep ? _namaDokterController.text : null,
+        sipDokter: ev.requiresResep ? _sipDokterController.text : null,
+        dokterKontak: ev.requiresResep ? _dokterKontakController.text : null,
         namaPasien: _namaPasienController.text,
+        pasienIdentitasRingkas: _pasienIdentitasRingkasController.text,
         alamatPasien: _alamatPasienController.text,
         noHpPasien: _noHpPasienController.text,
         usiaPasien: _usiaPasienController.text,
         noIdentitasPembeli: _noIdentitasController.text,
-        verifikasiResepAsli: _verifikasiResepAsli,
-        konfirmasiUsia18Wajar: _konfirmasiUsia18Wajar,
-        konfirmasiEdukasiOwa: _konfirmasiEdukasiOwa,
-        konfirmasiCekLasa: _konfirmasiCekLasa,
+        verifikasiIdentitas18: ev.requiresPrekursorOotBtCheck
+            ? _verifikasiIdentitas18Controller.text
+            : null,
+        verifikasiResepAsli: ev.requiresResep && _verifikasiResepAsli,
+        konfirmasiUsia18Wajar:
+            ev.requiresPrekursorOotBtCheck && _konfirmasiUsia18Wajar,
+        konfirmasiEdukasiOwa: ev.requiresOwaCheck && _konfirmasiEdukasiOwa,
+        konfirmasiCekLasa: ev.hasLasa && _konfirmasiCekLasa,
         catatanPenyerahan: _catatanPenyerahanController.text,
-        itemJumlahSesuaiResep: _itemJumlahSesuaiResep,
+        itemJumlahSesuaiResep: ev.requiresResep && _itemJumlahSesuaiResep,
       );
 
       setState(() => _isSaving = true);
@@ -221,6 +253,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         namaKasir: _kasirController.text,
         catatan: _catatanController.text,
       );
+      _transactionCommitted = true;
       final latestPengaturan =
           await widget.pengaturanRepository.getPengaturan();
       if (!mounted) return;
@@ -246,6 +279,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
   }
 
   void _handleError(String message) {
+    if (!mounted) return;
     setState(() {
       _errorMessage = message;
       _isSaving = false;
@@ -261,36 +295,53 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final preview = _computePreviewSummary();
-    final totalBayar = preview?.totalBayar ?? 0;
+    final bill = _computeBillSummary();
+    final totalBayar = bill?.totalBayar ?? 0;
     final ev = widget.evaluasi;
 
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(title: const Text('Checkout & Kepatuhan')),
-      bottomNavigationBar: StickySaveBar(
-        label: 'Bayar & Simpan (${formatRupiah(totalBayar)})',
-        isSaving: _isSaving,
-        onPressed: _simpanTransaksi,
-      ),
-      body: ListView(
-        controller: _scrollController,
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-        children: <Widget>[
-          if (_errorMessage != null) ...<Widget>[
-            InfoBannerBox(
-              text: _errorMessage!,
-              isWarning: true,
-              icon: Icons.error_outline,
-            ),
-            const SizedBox(height: 12),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          Navigator.of(context).pop(_transactionCommitted);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        appBar: AppBar(
+          title: const Text('Checkout & Kepatuhan'),
+          leading: IconButton(
+            tooltip: 'Back',
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => Navigator.of(context).pop(_transactionCommitted),
+          ),
+        ),
+        bottomNavigationBar: StickySaveBar(
+          label: bill != null
+              ? 'Bayar & Simpan (${formatRupiah(totalBayar)})'
+              : 'Bayar & Simpan',
+          isSaving: _isSaving,
+          onPressed: _simpanTransaksi,
+        ),
+        body: ListView(
+          controller: _scrollController,
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+          children: <Widget>[
+            if (_errorMessage != null) ...<Widget>[
+              InfoBannerBox(
+                text: _errorMessage!,
+                isWarning: true,
+                icon: Icons.error_outline,
+              ),
+              const SizedBox(height: 12),
+            ],
+            _buildItemsSummaryCard(),
+            const SizedBox(height: 14),
+            _buildComplianceSection(ev),
+            const SizedBox(height: 14),
+            _buildPaymentSection(bill),
           ],
-          _buildItemsSummaryCard(),
-          const SizedBox(height: 14),
-          _buildComplianceSection(ev),
-          const SizedBox(height: 14),
-          _buildPaymentSection(preview),
-        ],
+        ),
       ),
     );
   }
@@ -434,28 +485,39 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               ),
               const SizedBox(height: 10),
             ],
-            if (ev.kategori == KategoriKepatuhan.reguler)
+            if (!ev.requiresResep &&
+                !ev.requiresPrekursorOotBtCheck &&
+                !ev.requiresOwaCheck)
               const InfoBannerBox(
                 text:
                     'Kategori Reguler / Obat Bebas: tidak memerlukan formulir kepatuhan tambahan.',
               ),
-            if (ev.kategori == KategoriKepatuhan.nppOotKeras) ...<Widget>[
-              const InfoBannerBox(
+            if (ev.requiresResep) ...<Widget>[
+              InfoBannerBox(
                 isWarning: true,
-                icon: Icons.gpp_maybe_outlined,
-                text:
-                    'Wajib resep asli lengkap (NPP / OOT Golongan Keras). Hard-block jika data resep atau pasien tidak lengkap.',
+                icon: ev.requiresNppOotKerasCheck
+                    ? Icons.gpp_maybe_outlined
+                    : Icons.medical_information_outlined,
+                text: ev.requiresNppOotKerasCheck
+                    ? 'Wajib resep asli lengkap (NPP / OOT Golongan Keras): nomor/kode arsip resep, tanggal resep, nama & SIP dokter, nama & alamat pasien, serta skrining resep oleh Apoteker.'
+                    : (ev.owaTanpaBatas.isNotEmpty
+                        ? 'OWA tanpa batas maksimal di Master Obat wajib resep dokter lengkap (nomor resep, tanggal resep, nama & SIP dokter, nama pasien, skrining kesesuaian, & verifikasi resep asli).'
+                        : (ev.owaMelebihiBatas.isNotEmpty
+                            ? 'OWA melebihi batas wajib resep dokter lengkap (nomor resep, tanggal resep, nama & SIP dokter, nama pasien, skrining kesesuaian, & verifikasi resep asli).'
+                            : 'Penjualan Obat Keras / Prekursor Keras wajib atas resep dokter lengkap (hard-block tanpa resep sesuai PerBPOM 5/2026).')),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: _noResepController,
-                decoration: const InputDecoration(labelText: 'Nomor Resep *'),
+                decoration: const InputDecoration(
+                  labelText: 'Nomor / Kode Arsip Resep *',
+                ),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: _tanggalResepController,
                 decoration: InputDecoration(
-                  labelText: 'Tanggal Resep *',
+                  labelText: 'Tanggal Resep (YYYY-MM-DD) *',
                   suffixIcon: IconButton(
                     tooltip: 'Pilih tanggal resep',
                     onPressed: _pickTanggalResep,
@@ -464,14 +526,33 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                 ),
               ),
               const SizedBox(height: 10),
-              TextField(
-                controller: _namaDokterController,
-                decoration: const InputDecoration(labelText: 'Nama Dokter *'),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: TextField(
+                      controller: _namaDokterController,
+                      decoration: const InputDecoration(
+                        labelText: 'Nama Dokter *',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: _sipDokterController,
+                      decoration: const InputDecoration(
+                        labelText: 'Nomor SIP Dokter *',
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 10),
               TextField(
-                controller: _sipDokterController,
-                decoration: const InputDecoration(labelText: 'SIP Dokter (Opsional)'),
+                controller: _dokterKontakController,
+                decoration: const InputDecoration(
+                  labelText: 'Alamat / Telepon Dokter (Opsional)',
+                ),
               ),
               const SizedBox(height: 10),
               TextField(
@@ -480,9 +561,20 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               ),
               const SizedBox(height: 10),
               TextField(
+                controller: _pasienIdentitasRingkasController,
+                decoration: const InputDecoration(
+                  labelText: 'Identitas Ringkas Pasien: Umur/JK/BB (Opsional)',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
                 controller: _alamatPasienController,
                 maxLines: 2,
-                decoration: const InputDecoration(labelText: 'Alamat Pasien *'),
+                decoration: InputDecoration(
+                  labelText: ev.requiresNppOotKerasCheck
+                      ? 'Alamat Pasien *'
+                      : 'Alamat Pasien (Opsional)',
+                ),
               ),
               const SizedBox(height: 10),
               Row(
@@ -491,33 +583,36 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                     child: TextField(
                       controller: _noHpPasienController,
                       keyboardType: TextInputType.phone,
-                      decoration: const InputDecoration(labelText: 'No. HP (Opsional)'),
+                      decoration: const InputDecoration(
+                        labelText: 'No. HP (Opsional)',
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: TextField(
                       controller: _usiaPasienController,
-                      decoration: const InputDecoration(labelText: 'Usia (Opsional)'),
+                      decoration: const InputDecoration(
+                        labelText: 'Usia (Opsional)',
+                      ),
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 6),
-              if (ev.requiresFullOwaResep)
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: _itemJumlahSesuaiResep,
-                  onChanged: (v) =>
-                      setState(() => _itemJumlahSesuaiResep = v ?? false),
-                  title: const Text(
-                    'Item dan jumlah diserahkan sesuai resep *',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                    ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _itemJumlahSesuaiResep,
+                onChanged: (v) =>
+                    setState(() => _itemJumlahSesuaiResep = v ?? false),
+                title: const Text(
+                  'Skrining kelengkapan resep & kesesuaian obat, kekuatan, dosis, serta jumlah *',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
+              ),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 value: _verifikasiResepAsli,
@@ -529,123 +624,47 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                 ),
               ),
             ],
-            if (ev.kategori == KategoriKepatuhan.kerasResep) ...<Widget>[
-              InfoBannerBox(
-                isWarning: true,
-                icon: Icons.medical_information_outlined,
-                text: ev.owaTanpaBatas.isNotEmpty
-                    ? 'OWA tanpa batas maksimal di Master Obat wajib resep dokter lengkap: nomor dan tanggal resep, nama dokter, nama pasien, kecocokan item/jumlah, serta verifikasi resep asli oleh Apoteker.'
-                    : (ev.owaMelebihiBatas.isNotEmpty
-                        ? 'OWA yang melebihi batas wajib resep lengkap: nomor dan tanggal resep, nama dokter, nama pasien, serta verifikasi resep asli oleh Apoteker.'
-                        : 'Penjualan Obat Keras non-OWA wajib atas resep dokter (hard-block non-resep).'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _namaPasienController,
-                decoration: const InputDecoration(labelText: 'Nama Pasien *'),
-              ),
-              if (ev.requiresFullOwaResep) ...<Widget>[
-                const SizedBox(height: 10),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: _itemJumlahSesuaiResep,
-                  onChanged: (v) =>
-                      setState(() => _itemJumlahSesuaiResep = v ?? false),
-                  title: const Text(
-                    'Item dan jumlah diserahkan sesuai resep *',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-              if (ev.requiresFullOwaResep) ...<Widget>[
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _tanggalResepController,
-                  decoration: InputDecoration(
-                    labelText: 'Tanggal Resep *',
-                    suffixIcon: IconButton(
-                      tooltip: 'Pilih tanggal resep',
-                      onPressed: _pickTanggalResep,
-                      icon: const Icon(Icons.calendar_today_outlined),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-              ],
-              const SizedBox(height: 10),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: TextField(
-                      controller: _noResepController,
-                      decoration: InputDecoration(
-                        labelText: ev.requiresFullOwaResep
-                            ? 'Nomor Resep *'
-                            : 'Nomor Resep (Opsional)',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: _namaDokterController,
-                      decoration: InputDecoration(
-                        labelText: ev.requiresFullOwaResep
-                            ? 'Nama Dokter *'
-                            : 'Nama Dokter (Opsional)',
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: _verifikasiResepAsli,
-                onChanged: (v) =>
-                    setState(() => _verifikasiResepAsli = v ?? false),
-                title: Text(
-                  ev.requiresFullOwaResep
-                      ? 'Resep asli diterima & diverifikasi Apoteker *'
-                      : 'Ada resep dokter *',
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-            if (ev.kategori == KategoriKepatuhan.prekursorOotBt) ...<Widget>[
+            if (ev.requiresPrekursorOotBtCheck) ...<Widget>[
+              if (ev.requiresResep) const Divider(height: 20),
               const InfoBannerBox(
                 isWarning: true,
                 icon: Icons.warning_amber_rounded,
                 text:
-                    'Peringatan Keras Prekursor / OOT Bebas Terbatas: waspadai penyalahgunaan dan pastikan pembelian dalam jumlah wajar.',
+                    'Prekursor / OOT Bebas Terbatas (PerBPOM 5/2026 butir 4.48): wajib verifikasi bukti identitas pembeli usia >= 18 tahun dan kewajaran jumlah terapi.',
               ),
+              if (!ev.requiresResep) ...<Widget>[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _namaPasienController,
+                  decoration: const InputDecoration(
+                    labelText: 'Nama Pembeli / Pasien *',
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
               TextField(
-                controller: _namaPasienController,
+                controller: _verifikasiIdentitas18Controller,
                 decoration: const InputDecoration(
-                  labelText: 'Nama Pembeli / Pasien *',
+                  labelText: 'Verifikasi Identitas Pembeli >= 18 th (KTP/SIM) *',
+                  hintText: 'Contoh: KTP diperiksa, usia >= 18 th',
                 ),
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _noIdentitasController,
-                decoration: const InputDecoration(
-                  labelText: 'No. Identitas KTP/SIM (Opsional)',
+              if (!ev.requiresResep) ...<Widget>[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _noIdentitasController,
+                  decoration: const InputDecoration(
+                    labelText: 'Referensi No. Identitas Ringkas (Opsional)',
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _alamatPasienController,
-                decoration: const InputDecoration(
-                  labelText: 'Alamat (Opsional)',
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _alamatPasienController,
+                  decoration: const InputDecoration(
+                    labelText: 'Alamat (Opsional)',
+                  ),
                 ),
-              ),
+              ],
               const SizedBox(height: 6),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
@@ -653,43 +672,47 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                 onChanged: (v) =>
                     setState(() => _konfirmasiUsia18Wajar = v ?? false),
                 title: const Text(
-                  'Usia >= 18 tahun (cek kartu identitas) & jumlah wajar *',
+                  'Usia >= 18 tahun (bukti identitas dicek) & jumlah terapi wajar *',
                   style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
                 ),
               ),
             ],
-            if (ev.kategori == KategoriKepatuhan.owa) ...<Widget>[
+            if (ev.requiresOwaCheck) ...<Widget>[
+              if (ev.requiresResep || ev.requiresPrekursorOotBtCheck)
+                const Divider(height: 20),
               const InfoBannerBox(
                 text:
                     'Obat Wajib Apotek (OWA): catat nama pasien dan berikan edukasi/konseling.',
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _namaPasienController,
-                decoration: const InputDecoration(labelText: 'Nama Pasien *'),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: TextField(
-                      controller: _usiaPasienController,
-                      decoration: const InputDecoration(
-                        labelText: 'Usia (Opsional)',
+              if (!ev.requiresResep && !ev.requiresPrekursorOotBtCheck) ...<Widget>[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _namaPasienController,
+                  decoration: const InputDecoration(labelText: 'Nama Pasien *'),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: TextField(
+                        controller: _usiaPasienController,
+                        decoration: const InputDecoration(
+                          labelText: 'Usia (Opsional)',
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: _alamatPasienController,
-                      decoration: const InputDecoration(
-                        labelText: 'Alamat (Opsional)',
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: _alamatPasienController,
+                        decoration: const InputDecoration(
+                          labelText: 'Alamat (Opsional)',
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 6),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
@@ -702,7 +725,9 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                 ),
               ),
             ],
-            if (ev.kategori != KategoriKepatuhan.reguler) ...<Widget>[
+            if (ev.requiresResep ||
+                ev.requiresPrekursorOotBtCheck ||
+                ev.requiresOwaCheck) ...<Widget>[
               const SizedBox(height: 6),
               TextField(
                 controller: _catatanPenyerahanController,
@@ -736,8 +761,18 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
     );
   }
 
-  Widget _buildPaymentSection(RingkasanPembayaran? preview) {
-    final totalBayar = preview?.totalBayar ?? 0;
+  Widget _buildPaymentSection(RingkasanPembayaran? bill) {
+    final totalBayar = bill?.totalBayar ?? 0;
+    final parsedCash = bill != null && _metodeBayar == MetodeBayar.tunai
+        ? _tryParseCashReceived(totalBayar: totalBayar)
+        : null;
+    final shortfall = parsedCash != null && parsedCash < totalBayar
+        ? totalBayar - parsedCash
+        : 0;
+    final change = parsedCash != null && parsedCash >= totalBayar
+        ? parsedCash - totalBayar
+        : 0;
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -763,20 +798,26 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            if (preview != null) ...<Widget>[
-              _PayRow('Subtotal', formatRupiah(preview.subtotal)),
-              if (preview.diskonNota > 0)
-                _PayRow('Diskon Nota', '-${formatRupiah(preview.diskonNota)}'),
-              if (preview.pembulatanNominal != 0)
+            if (bill != null) ...<Widget>[
+              _PayRow('Subtotal', formatRupiah(bill.subtotal)),
+              if (bill.diskonNota > 0)
+                _PayRow('Diskon Nota', '-${formatRupiah(bill.diskonNota)}'),
+              if (bill.pembulatanNominal != 0)
                 _PayRow(
                   'Pembulatan Tunai',
-                  '${preview.pembulatanNominal > 0 ? '+' : '-'}${formatRupiah(preview.pembulatanNominal.abs())}',
+                  '${bill.pembulatanNominal > 0 ? '+' : '-'}${formatRupiah(bill.pembulatanNominal.abs())}',
                 ),
               const Divider(height: 16),
               _PayRow(
                 'TOTAL BAYAR',
-                formatRupiah(preview.totalBayar),
+                formatRupiah(bill.totalBayar),
                 bold: true,
+              ),
+              const SizedBox(height: 12),
+            ] else ...<Widget>[
+              const InfoBannerBox(
+                isWarning: true,
+                text: 'Format diskon nota tidak valid atau melebihi subtotal.',
               ),
               const SizedBox(height: 12),
             ],
@@ -794,7 +835,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                   onSelected: (_) {
                     setState(() {
                       _metodeBayar = m;
-                      final next = _computePreviewSummary(nominalOverride: 0);
+                      final next = _computeBillSummary();
                       if (m == MetodeBayar.tunai && next != null) {
                         _nominalDiterimaController.text = '${next.totalBayar}';
                       }
@@ -820,8 +861,11 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                 runSpacing: 6,
                 children: <Widget>[
                   ActionChip(
-                    label: Text('Pas (${formatRupiah(totalBayar)})'),
-                    onPressed: () => _setCashNominal(totalBayar),
+                    label: Text(
+                      bill != null ? 'Pas (${formatRupiah(totalBayar)})' : 'Pas',
+                    ),
+                    onPressed:
+                        bill != null ? () => _setCashNominal(totalBayar) : null,
                   ),
                   for (final denom in <int>[10000, 20000, 50000, 100000])
                     ActionChip(
@@ -830,13 +874,26 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                     ),
                 ],
               ),
-              if (preview != null) ...<Widget>[
+              if (bill != null) ...<Widget>[
                 const SizedBox(height: 10),
-                _PayRow(
-                  'Kembalian',
-                  formatRupiah(preview.kembalian),
-                  bold: true,
-                ),
+                if (parsedCash == null)
+                  const InfoBannerBox(
+                    isWarning: true,
+                    text:
+                        'Masukkan nominal uang tunai diterima dalam bilangan bulat Rupiah.',
+                  )
+                else if (shortfall > 0)
+                  InfoBannerBox(
+                    isWarning: true,
+                    text:
+                        'Nominal diterima kurang ${formatRupiah(shortfall)} dari total bayar.',
+                  )
+                else
+                  _PayRow(
+                    'Kembalian',
+                    formatRupiah(change),
+                    bold: true,
+                  ),
               ],
             ] else ...<Widget>[
               TextField(

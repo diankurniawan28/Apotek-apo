@@ -1,3 +1,4 @@
+import org.gradle.api.GradleException
 import java.io.FileInputStream
 import java.util.Properties
 
@@ -23,6 +24,14 @@ val hasReleaseKeystore =
         releaseStorePassword.isNotEmpty() &&
         releaseKeyAlias.isNotEmpty() &&
         releaseKeyPassword.isNotEmpty()
+
+if (keystorePropertiesFile.exists() && !hasReleaseKeystore) {
+    throw GradleException(
+        "Konfigurasi release signing pada android/key.properties tidak lengkap atau file keystore tidak ditemukan " +
+            "(storeFile='${releaseStoreFileProp.ifEmpty { "<kosong>" }}'). " +
+            "Build dihentikan agar tidak jatuh diam-diam ke debug signing.",
+    )
+}
 
 android {
     namespace = "id.apotekpribadi.app"

@@ -54,7 +54,9 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
   final _petugasCtrl = TextEditingController(text: 'Owner');
   final _apotekerCtrl = TextEditingController();
   final _sipaCtrl = TextEditingController();
-  final _suhuCtrl = TextEditingController();
+  final _suhuKulkasCtrl = TextEditingController();
+  final _suhuBekuCtrl = TextEditingController();
+  final _kondisiVvmKontainerCtrl = TextEditingController();
   final _catatanCtrl = TextEditingController();
 
   MetodePembayaranPembelian _metodePembayaran =
@@ -63,6 +65,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
   StatusVvm? _statusVvm;
   bool _verifikasiFisikSesuai = false;
   String? _draftId;
+  bool _savedAnyDraft = false;
 
   Supplier? _selectedSupplier;
   SuratPesananDetail? _selectedSpDetail;
@@ -93,12 +96,13 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
     _petugasCtrl.text = e?.petugasPenerima ?? 'Owner';
     _apotekerCtrl.text = e?.namaApotekerVerifikasi ?? '';
     _sipaCtrl.text = e?.nomorSipaVerifikasi ?? '';
-    _suhuCtrl.text = e?.suhuTerimaCSepuluh != null
-        ? () {
-            final s = e!.suhuTerimaCSepuluh!;
-            return '${s < 0 ? '-' : ''}${s.abs() ~/ 10},${s.abs() % 10}';
-          }()
-        : '';
+    String formatSuhuField(int? s) {
+      if (s == null) return '';
+      return '${s < 0 ? '-' : ''}${s.abs() ~/ 10},${s.abs() % 10}';
+    }
+    _suhuKulkasCtrl.text = formatSuhuField(e?.suhuTerimaKulkasCSepuluh);
+    _suhuBekuCtrl.text = formatSuhuField(e?.suhuTerimaBekuCSepuluh);
+    _kondisiVvmKontainerCtrl.text = e?.kondisiVvmKontainer ?? '';
     _metodePembayaran = e?.metodePembayaran ?? MetodePembayaranPembelian.tunai;
     _kondisiCoolbox = e?.kondisiCoolboxIcepack ?? KondisiCoolbox.baik;
     _statusVvm = e?.statusVvm;
@@ -160,6 +164,16 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
             );
           }
         }
+        final legacySuhu = widget.existing!.pembelian.suhuTerimaCSepuluh;
+        if (legacySuhu != null) {
+          final formatted =
+              '${legacySuhu < 0 ? '-' : ''}${legacySuhu.abs() ~/ 10},${legacySuhu.abs() % 10}';
+          if (_hasDinginKulkas && !_hasBeku && _suhuKulkasCtrl.text.isEmpty) {
+            _suhuKulkasCtrl.text = formatted;
+          } else if (_hasBeku && !_hasDinginKulkas && _suhuBekuCtrl.text.isEmpty) {
+            _suhuBekuCtrl.text = formatted;
+          }
+        }
       }
 
       if (_selectedSupplier == null && suppliers.isNotEmpty) {
@@ -200,9 +214,33 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
     _petugasCtrl.dispose();
     _apotekerCtrl.dispose();
     _sipaCtrl.dispose();
-    _suhuCtrl.dispose();
+    _suhuKulkasCtrl.dispose();
+    _suhuBekuCtrl.dispose();
+    _kondisiVvmKontainerCtrl.dispose();
     _catatanCtrl.dispose();
     super.dispose();
+  }
+
+  void _clearLineSpItemLinks() {
+    for (var i = 0; i < _lines.length; i++) {
+      final line = _lines[i];
+      if (line.suratPesananItemId != null) {
+        _lines[i] = _FakturLineDraft(
+          suratPesananItemId: null,
+          obat: line.obat,
+          satuan: line.satuan,
+          nomorBatch: line.nomorBatch,
+          tanggalEdInput: line.tanggalEdInput,
+          qtyBeliInput: line.qtyBeliInput,
+          qtyBonusInput: line.qtyBonusInput,
+          hargaBeliSatuan: line.hargaBeliSatuan,
+          diskonItem: line.diskonItem,
+          ppnMasukanItem: line.ppnMasukanItem,
+          konfirmasiEdDekat: line.konfirmasiEdDekat,
+          catatan: line.catatan,
+        );
+      }
+    }
   }
 
   Future<void> _onSelectSupplier(Supplier supplier) async {
@@ -217,6 +255,8 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
       if (_selectedSpDetail != null &&
           _selectedSpDetail!.suratPesanan.supplierId != supplier.id) {
         _selectedSpDetail = null;
+        _nomorSpRefCtrl.clear();
+        _clearLineSpItemLinks();
       }
       if (_metodePembayaran == MetodePembayaranPembelian.tempo) {
         _recalculateDueDate();
@@ -315,6 +355,10 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
         })
         .map((s) => s.obat)
         .toList();
+    if (existingLine != null &&
+        !allowedObats.any((o) => o.id == existingLine.obat.id)) {
+      allowedObats.insert(0, existingLine.obat);
+    }
     if (allowedObats.isEmpty) {
       setState(() {
         _error = 'Tidak ada obat yang cocok dengan filter SP.';
@@ -322,13 +366,25 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
       return;
     }
 
-    Obat selectedObat = existingLine?.obat ??
-        (fromSpItem != null
-            ? allowedObats.firstWhere(
-                (o) => o.id == fromSpItem.obatId,
-                orElse: () => allowedObats.first,
-              )
-            : allowedObats.first);
+    Obat selectedObat;
+    if (existingLine != null) {
+      selectedObat = existingLine.obat;
+    } else if (fromSpItem != null) {
+      final matched = allowedObats
+          .cast<Obat?>()
+          .firstWhere((o) => o!.id == fromSpItem.obatId, orElse: () => null);
+      if (matched == null) {
+        setState(() {
+          _error =
+              'Obat "${fromSpItem.namaObatSnapshot}" dari Surat Pesanan tidak ditemukan pada daftar obat aktif (kemungkinan diarsipkan atau jenis SP berubah). Aktifkan kembali di master obat terlebih dahulu.';
+        });
+        return;
+      }
+      selectedObat = matched;
+    } else {
+      selectedObat = allowedObats.first;
+    }
+    var currentSpItemId = fromSpItem?.id ?? existingLine?.suratPesananItemId;
 
     final withSatuan = await widget.obatRepository.getObatWithSatuan(
       selectedObat.id,
@@ -422,7 +478,9 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                           (o) => DropdownMenuItem<String>(
                             value: o.id,
                             child: Text(
-                              o.namaObat,
+                              o.isAktif
+                                  ? o.namaObat
+                                  : '${o.namaObat} [Diarsipkan]',
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
@@ -434,8 +492,11 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                             if (id == null) return;
                             final next = await widget.obatRepository
                                 .getObatWithSatuan(id);
-                            if (next == null) return;
+                            if (next == null || !ctx.mounted) return;
                             setDlgState(() {
+                              if (selectedObat.id != next.obat.id) {
+                                currentSpItemId = null;
+                              }
                               selectedObat = next.obat;
                               satuanList = next.satuanList;
                               selectedSatuan = satuanList.firstWhere(
@@ -470,6 +531,8 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                       setDlgState(() {
                         selectedSatuan =
                             satuanList.firstWhere((s) => s.id == sid);
+                        hargaCtrl.text =
+                            '${selectedObat.hargaBeliReferensi * selectedSatuan.faktorKeDasar}';
                       });
                     },
                   ),
@@ -628,9 +691,14 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                       );
                     }
                     parseTanggalEd(edCtrl.text.trim());
-                    final qB = int.tryParse(qtyBeliCtrl.text.trim()) ?? -1;
-                    final qBonus =
-                        int.tryParse(qtyBonusCtrl.text.trim()) ?? -1;
+                    final rawQtyBeli = qtyBeliCtrl.text.trim();
+                    final rawQtyBonus = qtyBonusCtrl.text.trim();
+                    final qB = rawQtyBeli.isEmpty
+                        ? 0
+                        : (int.tryParse(rawQtyBeli) ?? -1);
+                    final qBonus = rawQtyBonus.isEmpty
+                        ? 0
+                        : (int.tryParse(rawQtyBonus) ?? -1);
                     if (qB < 0 || qBonus < 0 || (qB + qBonus <= 0)) {
                       throw const DomainValidationException(
                         'Qty beli + bonus wajib > 0.',
@@ -655,13 +723,14 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                     }
                     SuratPesananItem? resolvedSpItem = fromSpItem;
                     if (resolvedSpItem == null && _selectedSpDetail != null) {
-                      final targetSpiId = existingLine?.suratPesananItemId;
+                      final targetSpiId = currentSpItemId;
                       resolvedSpItem = _selectedSpDetail!.items
                           .cast<SuratPesananItem?>()
                           .firstWhere(
                             (spi) =>
                                 (targetSpiId != null &&
-                                    spi!.id == targetSpiId) ||
+                                    spi!.id == targetSpiId &&
+                                    spi.obatId == selectedObat.id) ||
                                 (targetSpiId == null &&
                                     spi!.obatId == selectedObat.id),
                             orElse: () => null,
@@ -702,8 +771,9 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                     }
                     Navigator.of(ctx).pop(
                       _FakturLineDraft(
-                        suratPesananItemId:
-                            resolvedSpItem?.id ?? existingLine?.suratPesananItemId,
+                        suratPesananItemId: _selectedSpDetail != null
+                            ? resolvedSpItem?.id
+                            : null,
                         obat: selectedObat,
                         satuan: selectedSatuan,
                         nomorBatch: batchCtrl.text.trim(),
@@ -758,9 +828,13 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
         _diskonFakturCtrl.text,
         fieldName: 'Diskon faktur',
       );
-      int? suhuSepuluh;
-      if (_adaItemCcp && _suhuCtrl.text.trim().isNotEmpty) {
-        suhuSepuluh = parseSuhuPersepuluh(_suhuCtrl.text);
+      int? suhuKulkasSepuluh;
+      if (_hasDinginKulkas && _suhuKulkasCtrl.text.trim().isNotEmpty) {
+        suhuKulkasSepuluh = parseSuhuPersepuluh(_suhuKulkasCtrl.text);
+      }
+      int? suhuBekuSepuluh;
+      if (_hasBeku && _suhuBekuCtrl.text.trim().isNotEmpty) {
+        suhuBekuSepuluh = parseSuhuPersepuluh(_suhuBekuCtrl.text);
       }
 
       final saved = await widget.pembelianRepository.saveDraftPembelian(
@@ -778,9 +852,13 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
         petugasPenerima: _petugasCtrl.text,
         namaApotekerVerifikasi: _apotekerCtrl.text,
         nomorSipaVerifikasi: _sipaCtrl.text,
-        suhuTerimaCSepuluh: suhuSepuluh,
+        suhuTerimaCSepuluh: suhuKulkasSepuluh ?? suhuBekuSepuluh,
+        suhuTerimaKulkasCSepuluh: suhuKulkasSepuluh,
+        suhuTerimaBekuCSepuluh: suhuBekuSepuluh,
         kondisiCoolboxIcepack: _adaItemCcp ? _kondisiCoolbox : null,
         statusVvm: _adaItemCcp ? _statusVvm : null,
+        kondisiVvmKontainer:
+            _adaItemCcp ? _kondisiVvmKontainerCtrl.text : null,
         verifikasiFisikSesuai: _verifikasiFisikSesuai,
         catatan: _catatanCtrl.text,
         items: _lines
@@ -803,6 +881,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
             .toList(),
       );
       _draftId = saved.pembelian.id;
+      _savedAnyDraft = true;
 
       if (postNow) {
         await widget.pembelianRepository.postingPembelian(saved.pembelian.id);
@@ -843,7 +922,20 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
           );
     final calc = _previewCalculation();
 
-    return Scaffold(
+    final supplierOptions = <Supplier>[
+      ..._suppliers,
+      if (_selectedSupplier != null &&
+          !_suppliers.any((s) => s.id == _selectedSupplier!.id))
+        _selectedSupplier!,
+    ];
+
+    return PopScope<bool>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        Navigator.of(context).pop(_savedAnyDraft);
+      },
+      child: Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
         title: Text(
@@ -911,12 +1003,12 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                   initialValue: _selectedSupplier?.id,
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Supplier *'),
-                  items: _suppliers
+                  items: supplierOptions
                       .map(
                         (s) => DropdownMenuItem<String>(
                           value: s.id,
                           child: Text(
-                            '${s.namaSupplier} (${s.jenisPemasok.shortLabel})',
+                            '${s.namaSupplier} (${s.jenisPemasok.shortLabel})${s.isAktif ? '' : ' [Diarsipkan]'}',
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -924,7 +1016,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                       .toList(),
                   onChanged: (id) {
                     if (id == null) return;
-                    final s = _suppliers.firstWhere((e) => e.id == id);
+                    final s = supplierOptions.firstWhere((e) => e.id == id);
                     _onSelectSupplier(s);
                   },
                 ),
@@ -932,49 +1024,86 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                 Builder(
                   builder: (_) {
                     final selectedSpId = _selectedSpDetail?.suratPesanan.id;
+                    final spStillReceivable = _selectedSpDetail != null &&
+                        _selectedSpDetail!.suratPesanan.statusSp.canReceiveFaktur;
                     final validSpId = selectedSpId != null &&
                             _availableSps.any(
                               (s) => s.suratPesanan.id == selectedSpId,
                             )
                         ? selectedSpId
                         : null;
-                    return DropdownButtonFormField<String?>(
-                      key: ValueKey<String?>(validSpId),
-                      initialValue: validSpId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Surat Pesanan (Wajib utk NPP/OOT/Prekursor)',
-                      ),
-                      items: <DropdownMenuItem<String?>>[
-                        const DropdownMenuItem<String?>(
-                          value: null,
-                          child: Text('Tanpa SP (Jalur Cepat SP Reguler)'),
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        DropdownButtonFormField<String?>(
+                          key: ValueKey<String?>(validSpId),
+                          initialValue: validSpId,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText:
+                                'Surat Pesanan (Wajib utk NPP/OOT/Prekursor)',
+                          ),
+                          items: <DropdownMenuItem<String?>>[
+                            const DropdownMenuItem<String?>(
+                              value: null,
+                              child: Text('Tanpa SP (Jalur Cepat SP Reguler)'),
+                            ),
+                            ..._availableSps.map(
+                              (s) => DropdownMenuItem<String?>(
+                                value: s.suratPesanan.id,
+                                child: Text(
+                                  '${s.suratPesanan.nomorSp} (${s.suratPesanan.jenisSp.label} - ${s.suratPesanan.statusSp.label})',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                          ],
+                          onChanged: (spId) async {
+                            if (spId == null) {
+                              setState(() {
+                                _selectedSpDetail = null;
+                                _nomorSpRefCtrl.clear();
+                                _clearLineSpItemLinks();
+                              });
+                              return;
+                            }
+                            final d = await widget.pembelianRepository
+                                .getSuratPesananDetail(spId);
+                            if (!mounted) return;
+                            setState(() {
+                              _selectedSpDetail = d;
+                              _clearLineSpItemLinks();
+                              if (d != null) {
+                                _nomorSpRefCtrl.text = d.suratPesanan.nomorSp;
+                              }
+                            });
+                          },
                         ),
-                        ..._availableSps.map(
-                          (s) => DropdownMenuItem<String?>(
-                            value: s.suratPesanan.id,
-                            child: Text(
-                              '${s.suratPesanan.nomorSp} (${s.suratPesanan.jenisSp.label} - ${s.suratPesanan.statusSp.label})',
-                              overflow: TextOverflow.ellipsis,
+                        if (_selectedSpDetail != null &&
+                            !spStillReceivable) ...<Widget>[
+                          const SizedBox(height: 8),
+                          InfoBannerBox(
+                            isWarning: true,
+                            text:
+                                'SP ${_selectedSpDetail!.suratPesanan.nomorSp} sudah berstatus ${_selectedSpDetail!.suratPesanan.statusSp.label} dan tidak dapat menerima faktur lagi. Lepas tautan SP untuk melanjutkan.',
+                          ),
+                          const SizedBox(height: 6),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                setState(() {
+                                  _selectedSpDetail = null;
+                                  _nomorSpRefCtrl.clear();
+                                  _clearLineSpItemLinks();
+                                });
+                              },
+                              icon: const Icon(Icons.link_off),
+                              label: const Text('Lepas Tautan SP'),
                             ),
                           ),
-                        ),
+                        ],
                       ],
-                      onChanged: (spId) async {
-                        if (spId == null) {
-                          setState(() => _selectedSpDetail = null);
-                          return;
-                        }
-                        final d = await widget.pembelianRepository
-                            .getSuratPesananDetail(spId);
-                        if (!mounted) return;
-                        setState(() {
-                          _selectedSpDetail = d;
-                          if (d != null) {
-                            _nomorSpRefCtrl.text = d.suratPesanan.nomorSp;
-                          }
-                        });
-                      },
                     );
                   },
                 ),
@@ -1271,15 +1400,29 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                               color: Color(0xFF0369A1),
                             ),
                           ),
-                          const SizedBox(height: 8),
-                          TextField(
-                            controller: _suhuCtrl,
-                            onChanged: (_) => setState(() {}),
-                            decoration: InputDecoration(
-                              labelText: 'Suhu Terima (°C) *',
-                              hintText: _hasBeku ? '-18,0' : '4,5',
+                          if (_hasDinginKulkas) ...<Widget>[
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: _suhuKulkasCtrl,
+                              onChanged: (_) => setState(() {}),
+                              decoration: const InputDecoration(
+                                labelText: 'Suhu Zona Kulkas 2–8 °C *',
+                                hintText: '4,5',
+                              ),
                             ),
-                          ),
+                          ],
+                          if (_hasBeku) ...<Widget>[
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: _suhuBekuCtrl,
+                              onChanged: (_) => setState(() {}),
+                              decoration: const InputDecoration(
+                                labelText:
+                                    'Suhu Zona Beku -25 s.d. -15 °C *',
+                                hintText: '-18,0',
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 8),
                           const Text('Kondisi Coolbox / Ice Pack *'),
                           Wrap(
@@ -1307,27 +1450,42 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                               );
                             }).toList(),
                           ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _kondisiVvmKontainerCtrl,
+                            decoration: const InputDecoration(
+                              labelText:
+                                  'Catatan VVM / Kontainer / Logger (Opsional)',
+                              hintText: 'Mis. Segel coolbox utuh, logger OK',
+                            ),
+                          ),
                           if (_statusVvm != null && _statusVvm!.isRejected)
                             const Padding(
                               padding: EdgeInsets.only(top: 8),
                               child: InfoBannerBox(
                                 isWarning: true,
                                 text:
-                                    'VVM C/D: paparan panas melewati batas — posting ke stok ditolak. Tolak dan kembalikan barang ke kurir PBF.',
+                                    'VVM C/D: paparan panas melewati batas — posting ke stok aktif ditolak. Tolak/kembalikan barang ke kurir PBF atau alihkan ke karantina deviasi terpisah.',
                               ),
                             ),
                           Builder(
                             builder: (_) {
                               var suhuAbnormal = false;
                               try {
-                                if (_suhuCtrl.text.trim().isNotEmpty) {
-                                  final s = parseSuhuPersepuluh(_suhuCtrl.text);
-                                  suhuAbnormal = isSuhuCcpDiLuarRentang(
-                                    suhuSepuluh: s,
-                                    hasDinginKulkas: _hasDinginKulkas,
-                                    hasBeku: _hasBeku,
-                                  );
-                                }
+                                final sKulkas = _hasDinginKulkas &&
+                                        _suhuKulkasCtrl.text.trim().isNotEmpty
+                                    ? parseSuhuPersepuluh(_suhuKulkasCtrl.text)
+                                    : null;
+                                final sBeku = _hasBeku &&
+                                        _suhuBekuCtrl.text.trim().isNotEmpty
+                                    ? parseSuhuPersepuluh(_suhuBekuCtrl.text)
+                                    : null;
+                                suhuAbnormal = isSuhuCcpZonaDiLuarRentang(
+                                  suhuKulkasSepuluh: sKulkas,
+                                  suhuBekuSepuluh: sBeku,
+                                  hasDinginKulkas: _hasDinginKulkas,
+                                  hasBeku: _hasBeku,
+                                );
                               } catch (_) {}
                               final isDeviasi = suhuAbnormal ||
                                   _kondisiCoolbox == KondisiCoolbox.bermasalah;
@@ -1337,7 +1495,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                                 child: InfoBannerBox(
                                   isWarning: true,
                                   text:
-                                      'Deviasi Cold Chain (suhu luar rentang normal atau coolbox/ice pack bermasalah): posting ke stok ditolak. Tolak dan kembalikan barang ke kurir PBF.',
+                                      'Deviasi Cold Chain (suhu zona luar rentang normal atau coolbox/ice pack bermasalah): posting ke stok aktif ditolak. Tolak/kembalikan ke kurir PBF atau alihkan ke karantina deviasi terpisah.',
                                 ),
                               );
                             },
@@ -1370,6 +1528,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                 ),
               ],
             ),
+      ),
     );
   }
 }

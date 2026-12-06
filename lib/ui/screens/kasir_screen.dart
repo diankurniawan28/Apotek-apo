@@ -39,6 +39,7 @@ class _KasirCartLine {
   SatuanObat satuan;
   int qtyInput;
   int diskonItem = 0;
+  int satuanDropdownRev = 0;
 
   int get qtyDasar => konversiKeSatuanDasar(
         qtyInput: qtyInput,
@@ -95,6 +96,7 @@ class _KasirScreenState extends State<KasirScreen> {
   List<ObatSummary> _catalog = const <ObatSummary>[];
   final Map<String, List<BatchStokSummary>> _batchesByObat =
       <String, List<BatchStokSummary>>{};
+  String? _batchesLoadedDateIso;
 
   final List<_KasirCartLine> _cart = <_KasirCartLine>[];
   String? _scanInfoBanner;
@@ -143,14 +145,20 @@ class _KasirScreenState extends State<KasirScreen> {
     });
     try {
       final today = _now();
+      final todayIso = formatIsoDate(today);
       final res = await widget.obatRepository.listObatSummaries(
         hariIni: today,
         query: _searchController.text,
       );
       if (!mounted || seq != _loadSeq) return;
 
-      // Sinkronkan juga data batch untuk item yang sudah ada di keranjang.
-      for (final line in _cart) {
+      // Invalidate seluruh cache batch lama agar restock/void/SO langsung terbaca.
+      final freshBatches = <String, List<BatchStokSummary>>{};
+      final cartSnapshot = List<_KasirCartLine>.of(_cart);
+      final removedObatNames = <String>[];
+      final toRemove = <_KasirCartLine>[];
+
+      for (final line in cartSnapshot) {
         final detail =
             await widget.obatRepository.getObatWithSatuan(line.obat.id);
         final batches = await widget.stokRepository.listBatchSummaries(
@@ -158,20 +166,47 @@ class _KasirScreenState extends State<KasirScreen> {
           hariIni: today,
         );
         if (!mounted || seq != _loadSeq) return;
-        if (detail != null) {
-          line.obat = detail.obat;
-          line.satuanList = detail.satuanList;
-          final matched = detail.satuanList
-              .cast<SatuanObat?>()
-              .firstWhere((s) => s!.id == line.satuan.id, orElse: () => null);
-          if (matched != null) {
-            line.satuan = matched;
-          }
+        if (detail == null ||
+            !detail.obat.isAktif ||
+            !detail.obat.statusDijual ||
+            detail.satuanList.isEmpty) {
+          toRemove.add(line);
+          removedObatNames.add(line.obat.namaObat);
+          continue;
         }
-        _batchesByObat[line.obat.id] = batches;
+        line.obat = detail.obat;
+        line.satuanList = detail.satuanList;
+        final matched = detail.satuanList
+            .cast<SatuanObat?>()
+            .firstWhere((s) => s!.id == line.satuan.id, orElse: () => null);
+        if (matched != null) {
+          line.satuan = matched;
+        } else {
+          // Fallback ke satuan dasar yang valid jika satuan lama dihapus di Master Obat.
+          line.satuan = detail.satuanList.firstWhere(
+            (s) => s.isSatuanDasar,
+            orElse: () => detail.satuanList.first,
+          );
+          line.satuanDropdownRev++;
+        }
+        if (line.diskonItem > line.gross) {
+          line.diskonItem = line.gross;
+        }
+        freshBatches[line.obat.id] = batches;
       }
 
       setState(() {
+        _batchesByObat
+          ..clear()
+          ..addAll(freshBatches);
+        _batchesLoadedDateIso = todayIso;
+        if (toRemove.isNotEmpty) {
+          for (final r in toRemove) {
+            _cart.remove(r);
+          }
+          _scanInfoBanner =
+              'Item dikeluarkan dari keranjang karena diarsipkan/tidak dijual: ${removedObatNames.join(', ')}.';
+        }
         _catalog = res.items;
         _isLoading = false;
       });
@@ -185,11 +220,17 @@ class _KasirScreenState extends State<KasirScreen> {
   }
 
   Future<List<BatchStokSummary>> _ensureBatchesLoaded(String obatId) async {
+    final today = _now();
+    final todayIso = formatIsoDate(today);
+    if (_batchesLoadedDateIso != todayIso) {
+      _batchesByObat.clear();
+      _batchesLoadedDateIso = todayIso;
+    }
     final cached = _batchesByObat[obatId];
     if (cached != null) return cached;
     final loaded = await widget.stokRepository.listBatchSummaries(
       obatId,
-      hariIni: _now(),
+      hariIni: today,
     );
     _batchesByObat[obatId] = loaded;
     return loaded;
@@ -229,7 +270,7 @@ class _KasirScreenState extends State<KasirScreen> {
           (s) => s.isSatuanJualDefault,
           orElse: () => summary.satuanList.first,
         );
-    final targetSatuan = summary.satuanList.firstWhere(
+    var targetSatuan = summary.satuanList.firstWhere(
       (s) => s.id == candidateSatuan.id,
       orElse: () => summary.satuanList.first,
     );
@@ -241,6 +282,24 @@ class _KasirScreenState extends State<KasirScreen> {
         .fold<int>(0, (sum, b) => sum + b.saldoAktif);
 
     final alreadyInCart = _totalQtyDasarInCartForObat(obat.id);
+    final remainingLayak = availableLayak - alreadyInCart;
+    String? autoFallbackMsg;
+
+    if (preferredSatuan == null &&
+        remainingLayak > 0 &&
+        remainingLayak < targetSatuan.faktorKeDasar) {
+      final fitting = summary.satuanList
+          .where((s) => s.faktorKeDasar <= remainingLayak)
+          .toList()
+        ..sort((a, b) => b.faktorKeDasar.compareTo(a.faktorKeDasar));
+      if (fitting.isNotEmpty) {
+        final originalSatuan = targetSatuan;
+        targetSatuan = fitting.first;
+        autoFallbackMsg =
+            'Sisa stok layak jual "${obat.namaObat}" ($remainingLayak ${obat.satuanDasar}) tidak cukup untuk 1 ${originalSatuan.namaSatuan}; otomatis dipilih ${targetSatuan.namaSatuan}.';
+      }
+    }
+
     final neededAfterAdd = alreadyInCart + targetSatuan.faktorKeDasar;
 
     if (availableLayak < neededAfterAdd) {
@@ -261,8 +320,12 @@ class _KasirScreenState extends State<KasirScreen> {
       }
     }
 
+    if (autoFallbackMsg != null) {
+      _showSnack(autoFallbackMsg);
+    }
+
     setState(() {
-      _scanInfoBanner = batchMismatchMsg;
+      _scanInfoBanner = batchMismatchMsg ?? autoFallbackMsg;
       final existingIdx = _cart.indexWhere(
         (c) => c.obat.id == obat.id && c.satuan.id == targetSatuan.id,
       );
@@ -387,59 +450,64 @@ class _KasirScreenState extends State<KasirScreen> {
     String? dialogError;
     final result = await showDialog<int>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: Text('Diskon Item (${line.obat.namaObat})'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text('Subtotal kotor: ${formatRupiah(line.gross)}'),
-              const SizedBox(height: 10),
-              TextField(
-                controller: ctrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Diskon Item (Rp)',
-                  prefixText: 'Rp ',
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: ctrl.dispose,
+        child: StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: Text('Diskon Item (${line.obat.namaObat})'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text('Subtotal kotor: ${formatRupiah(line.gross)}'),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: ctrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Diskon Item (Rp)',
+                    prefixText: 'Rp ',
+                  ),
                 ),
-              ),
-              if (dialogError != null) ...<Widget>[
-                const SizedBox(height: 8),
-                Text(
-                  dialogError!,
-                  style: const TextStyle(color: AppTheme.dangerRed, fontSize: 12),
-                ),
+                if (dialogError != null) ...<Widget>[
+                  const SizedBox(height: 8),
+                  Text(
+                    dialogError!,
+                    style:
+                        const TextStyle(color: AppTheme.dangerRed, fontSize: 12),
+                  ),
+                ],
               ],
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Batal'),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  try {
+                    final val =
+                        parseRupiahInput(ctrl.text, fieldName: 'Diskon');
+                    if (val > line.gross) {
+                      setDialogState(
+                        () => dialogError =
+                            'Diskon tidak boleh melebihi subtotal item.',
+                      );
+                      return;
+                    }
+                    Navigator.of(ctx).pop(val);
+                  } on DomainValidationException catch (e) {
+                    setDialogState(() => dialogError = e.message);
+                  }
+                },
+                child: const Text('Terapkan'),
+              ),
             ],
           ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Batal'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                try {
-                  final val = parseRupiahInput(ctrl.text, fieldName: 'Diskon');
-                  if (val > line.gross) {
-                    setDialogState(
-                      () => dialogError = 'Diskon tidak boleh melebihi subtotal item.',
-                    );
-                    return;
-                  }
-                  Navigator.of(ctx).pop(val);
-                } on DomainValidationException catch (e) {
-                  setDialogState(() => dialogError = e.message);
-                }
-              },
-              child: const Text('Terapkan'),
-            ),
-          ],
         ),
       ),
     );
-    ctrl.dispose();
     if (result != null && mounted) {
       setState(() => line.diskonItem = result);
     }
@@ -817,7 +885,9 @@ class _KasirScreenState extends State<KasirScreen> {
                       children: <Widget>[
                         Expanded(
                           child: DropdownButtonFormField<String>(
-                            key: ValueKey<String>('${line.lineKey}_${line.satuan.id}'),
+                            key: ValueKey<String>(
+                              '${line.lineKey}_${line.satuan.id}_${line.satuanDropdownRev}',
+                            ),
                             initialValue: line.satuan.id,
                             isExpanded: true,
                             decoration: const InputDecoration(
@@ -858,6 +928,7 @@ class _KasirScreenState extends State<KasirScreen> {
                                 _showSnack(
                                   'Stok layak jual tidak cukup untuk satuan ${picked.namaSatuan}.',
                                 );
+                                setState(() => line.satuanDropdownRev++);
                                 return;
                               }
                               setState(() {
@@ -1011,9 +1082,30 @@ class _KasirScreenState extends State<KasirScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              ElevatedButton(
-                onPressed: canSell ? () => _addSummaryToCart(summary) : null,
-                child: const Text('+ Tambah'),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  ElevatedButton(
+                    onPressed: canSell ? () => _addSummaryToCart(summary) : null,
+                    child: const Text('+ Tambah'),
+                  ),
+                  if (canSell && summary.satuanList.length > 1)
+                    TextButton(
+                      onPressed: () async {
+                        final picked = await _pickSatuanDialog(summary);
+                        if (picked != null && mounted) {
+                          await _addSummaryToCart(
+                            summary,
+                            preferredSatuan: picked,
+                          );
+                        }
+                      },
+                      child: const Text(
+                        'Pilih Satuan',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                ],
               ),
             ],
           ),

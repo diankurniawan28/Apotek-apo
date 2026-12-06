@@ -36,10 +36,11 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
   final _tujuanController = TextEditingController();
   final _catatanController = TextEditingController();
 
-  JenisMutasi _jenisMutasi = JenisMutasi.penjualanDispensing;
+  JenisMutasi _jenisMutasi = JenisMutasi.pemakaianRacikan;
   late SatuanObat _selectedSatuan;
   FefoAllocationPreview? _preview;
   bool _loadingPreview = false;
+  bool _previewPending = false;
   bool _isSaving = false;
   String? _errorMessage;
   String? _previewError;
@@ -56,9 +57,6 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
       (s) => s.isSatuanJualDefault,
       orElse: () => _satuanList.first,
     );
-    if (!_obat.statusDijual) {
-      _jenisMutasi = JenisMutasi.pemakaianRacikan;
-    }
     _refreshPreview();
   }
 
@@ -74,6 +72,7 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
 
   void _schedulePreviewRefresh() {
     _previewDebounce?.cancel();
+    setState(() => _previewPending = true);
     _previewDebounce = Timer(
       const Duration(milliseconds: 180),
       _refreshPreview,
@@ -88,11 +87,13 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
         _preview = null;
         _previewError = null;
         _loadingPreview = false;
+        _previewPending = false;
       });
       return;
     }
     setState(() {
       _loadingPreview = true;
+      _previewPending = false;
       _previewError = null;
     });
     try {
@@ -107,6 +108,7 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
         _preview = preview;
         _previewError = null;
         _loadingPreview = false;
+        _previewPending = false;
       });
     } catch (e) {
       if (!mounted || reqSeq != _previewSeq) return;
@@ -114,11 +116,13 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
         _preview = null;
         _previewError = 'Gagal memuat pratinjau FEFO: $e';
         _loadingPreview = false;
+        _previewPending = false;
       });
     }
   }
 
   Future<void> _simpan() async {
+    if (_isSaving || _previewPending || _loadingPreview) return;
     setState(() => _errorMessage = null);
     if (!_formKey.currentState!.validate()) return;
 
@@ -137,17 +141,20 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on InsufficientStockException catch (e) {
+      if (!mounted) return;
       setState(() {
         _errorMessage = e.message;
         _isSaving = false;
       });
       await _refreshPreview();
     } on DomainValidationException catch (e) {
+      if (!mounted) return;
       setState(() {
         _errorMessage = e.message;
         _isSaving = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _errorMessage = 'Gagal mencatat keluar FEFO: $e';
         _isSaving = false;
@@ -165,7 +172,7 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
           )
         : null;
     final jenisFefoOptions = JenisMutasi.values
-        .where((j) => j.isFefoDispensing)
+        .where((j) => j.isManualFefoAllowed)
         .toList();
 
     return Scaffold(
@@ -174,8 +181,10 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
       bottomNavigationBar: StickySaveBar(
         label: 'Konfirmasi Keluar FEFO',
         isSaving: _isSaving,
-        enabled:
-            !_loadingPreview && _previewError == null && (_preview?.cukup ?? false),
+        enabled: !_loadingPreview &&
+            !_previewPending &&
+            _previewError == null &&
+            (_preview?.cukup ?? false),
         onPressed: _simpan,
       ),
       body: Form(
@@ -197,7 +206,14 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
                 isWarning: true,
                 icon: Icons.block,
                 text:
-                    'Obat ini berstatus Tidak Dijual sehingga opsi Penjualan / Dispensing dinonaktifkan.',
+                    'Obat ini berstatus Tidak Dijual. Jalur keluar FEFO manual hanya untuk pemakaian racikan/internal; penjualan tetap melalui modul Kasir.',
+              ),
+              const SizedBox(height: 12),
+            ] else ...<Widget>[
+              const InfoBannerBox(
+                icon: Icons.info_outline,
+                text:
+                    'Jalur keluar FEFO manual hanya untuk pemakaian racikan / internal. Penjualan ke pasien wajib melalui modul Kasir.',
               ),
               const SizedBox(height: 12),
             ],

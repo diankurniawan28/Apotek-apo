@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -48,6 +50,8 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
   final _searchCtrl = TextEditingController();
+  Timer? _searchDebounce;
+  int _loadSeq = 0;
 
   bool _loading = true;
   String? _error;
@@ -85,6 +89,7 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     widget.refreshSignal?.removeListener(_onExternalRefresh);
     _tabController.dispose();
     _searchCtrl.dispose();
@@ -95,7 +100,13 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
     _loadData();
   }
 
+  void _onSearchChanged() {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 180), _loadData);
+  }
+
   Future<void> _loadData() async {
+    final seq = ++_loadSeq;
     setState(() {
       _loading = true;
       _error = null;
@@ -118,7 +129,7 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
       final fakturs = await fakturFuture;
       final sps = await spFuture;
       final sups = await supFuture;
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _fakturList = fakturs;
         _spList = sps;
@@ -126,7 +137,7 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _error = 'Gagal memuat modul pembelian: $e';
         _loading = false;
@@ -227,7 +238,7 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: TextField(
               controller: _searchCtrl,
-              onChanged: (_) => _loadData(),
+              onChanged: (_) => _onSearchChanged(),
               decoration: InputDecoration(
                 hintText: 'Cari nomor faktur, nomor SP, atau nama supplier',
                 prefixIcon: const Icon(Icons.search),

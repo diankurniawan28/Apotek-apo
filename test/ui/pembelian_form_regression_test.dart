@@ -410,8 +410,12 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Obat Daftar 30'), findsOneWidget);
-        await tester.tap(find.text('Obat Daftar 30'));
+        final obat30Tile = find.widgetWithText(
+          CheckboxListTile,
+          'Obat Daftar 30',
+        );
+        expect(obat30Tile, findsOneWidget);
+        await tester.tap(obat30Tile);
         await tester.pumpAndSettle();
         expect(find.text('Pilih Obat (1 dipilih):'), findsOneWidget);
       },

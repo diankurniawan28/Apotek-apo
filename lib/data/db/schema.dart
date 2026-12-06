@@ -419,7 +419,16 @@ Simpan obat sesuai petunjuk. Semoga lekas sembuh.',
   ''',
 ];
 
+const List<String> kSchemaV3Statements = <String>[
+  '''
+  ALTER TABLE transaksi_info_farmasi
+  ADD COLUMN item_jumlah_sesuai_resep INTEGER NOT NULL DEFAULT 0
+  CHECK (item_jumlah_sesuai_resep IN (0, 1))
+  ''',
+];
+
 const List<String> kSchemaStatements = <String>[
   ...kSchemaV1Statements,
   ...kSchemaV2Statements,
+  ...kSchemaV3Statements,
 ];

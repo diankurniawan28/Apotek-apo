@@ -346,30 +346,42 @@ void main() {
           tanggalResep: '2026-12-06',
           namaDokter: 'dr. Sinta',
           verifikasiResepAsli: true,
+          itemJumlahSesuaiResep: false,
         ),
         const InfoFarmasiInput(
           namaPasien: 'Budi',
           tanggalResep: '2026-12-06',
           namaDokter: 'dr. Sinta',
           verifikasiResepAsli: true,
+          itemJumlahSesuaiResep: true,
         ),
         const InfoFarmasiInput(
           namaPasien: 'Budi',
           noResep: 'R/001',
           namaDokter: 'dr. Sinta',
           verifikasiResepAsli: true,
+          itemJumlahSesuaiResep: true,
         ),
         const InfoFarmasiInput(
           namaPasien: 'Budi',
           noResep: 'R/001',
           tanggalResep: '2026-12-06',
           verifikasiResepAsli: true,
+          itemJumlahSesuaiResep: true,
         ),
         const InfoFarmasiInput(
           namaPasien: 'Budi',
           noResep: 'R/001',
           tanggalResep: '2026-12-06',
           namaDokter: 'dr. Sinta',
+          itemJumlahSesuaiResep: true,
+        ),
+        const InfoFarmasiInput(
+          namaPasien: 'Budi',
+          noResep: 'R/001',
+          tanggalResep: '2026-12-06',
+          namaDokter: 'dr. Sinta',
+          verifikasiResepAsli: true,
         ),
       ]) {
         await expectLater(
@@ -390,6 +402,7 @@ void main() {
           tanggalResep: '2026-12-06',
           namaDokter: 'dr. Sinta',
           verifikasiResepAsli: true,
+          itemJumlahSesuaiResep: true,
         ),
         metodeBayar: MetodeBayar.tunai,
         nominalDiterima: 50000,
@@ -398,6 +411,7 @@ void main() {
         owaOverWithResep.infoFarmasi.kategoriKepatuhan,
         KategoriKepatuhan.kerasResep,
       );
+      expect(owaOverWithResep.infoFarmasi.itemJumlahSesuaiResep, isTrue);
 
       // 3. OOT Bebas Terbatas: wajib nama pembeli + konfirmasi usia >= 18 & wajar.
       await expectLater(

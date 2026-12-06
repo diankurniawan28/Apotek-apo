@@ -65,6 +65,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
   bool _konfirmasiUsia18Wajar = false;
   bool _konfirmasiEdukasiOwa = false;
   bool _konfirmasiCekLasa = false;
+  bool _itemJumlahSesuaiResep = false;
   bool _isSaving = false;
   String? _errorMessage;
 
@@ -206,6 +207,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         konfirmasiEdukasiOwa: _konfirmasiEdukasiOwa,
         konfirmasiCekLasa: _konfirmasiCekLasa,
         catatanPenyerahan: _catatanPenyerahanController.text,
+        itemJumlahSesuaiResep: _itemJumlahSesuaiResep,
       );
 
       setState(() => _isSaving = true);
@@ -517,6 +519,22 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                 controller: _namaPasienController,
                 decoration: const InputDecoration(labelText: 'Nama Pasien *'),
               ),
+              if (ev.owaMelebihiBatas.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 10),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _itemJumlahSesuaiResep,
+                  onChanged: (v) =>
+                      setState(() => _itemJumlahSesuaiResep = v ?? false),
+                  title: const Text(
+                    'Item dan jumlah diserahkan sesuai resep *',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
               if (ev.owaMelebihiBatas.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 10),
                 TextField(

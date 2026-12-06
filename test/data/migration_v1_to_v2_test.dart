@@ -90,7 +90,7 @@ void main() {
         );
         await v1Db.close();
 
-        // 2. Buka ulang dengan schemaVersion = 2 (onUpgrade v1 -> v2).
+        // 2. Open at the current database version.
         final v2Db = await AppDatabase.openAtPath(
           dbPath,
           factory: databaseFactoryFfiNoIsolate,
@@ -132,6 +132,15 @@ void main() {
         expect(pengaturan.modePkp, isFalse);
         expect(pengaturan.pembulatanTunaiKelipatan, 0);
         expect(pengaturan.footerStruk, kDefaultFooterStruk);
+
+        // Kolom v3 item_jumlah_sesuai_resep terbentuk pada transaksi_info_farmasi.
+        final infoColumns = await v2Db.db.rawQuery(
+          'PRAGMA table_info(transaksi_info_farmasi)',
+        );
+        expect(
+          infoColumns.map((row) => row['name']),
+          contains('item_jumlah_sesuai_resep'),
+        );
 
         // Idempotensi: ubah nama apotek lalu jalankan applyV2Schema ulang tidak menimpa setting user.
         await v2PengaturanRepo.savePengaturan(

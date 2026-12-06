@@ -254,6 +254,7 @@ class TransaksiInfoFarmasi {
     this.konfirmasiCekLasa = false,
     this.peringatanRantaiDinginTampil = false,
     this.catatanPenyerahan,
+    this.itemJumlahSesuaiResep = false,
     required this.createdAt,
   });
 
@@ -276,6 +277,7 @@ class TransaksiInfoFarmasi {
   final bool konfirmasiCekLasa;
   final bool peringatanRantaiDinginTampil;
   final String? catatanPenyerahan;
+  final bool itemJumlahSesuaiResep;
   final String createdAt;
 
   Map<String, Object?> toDbMap() {
@@ -300,6 +302,7 @@ class TransaksiInfoFarmasi {
       'peringatan_rantai_dingin_tampil':
           peringatanRantaiDinginTampil ? 1 : 0,
       'catatan_penyerahan': _trimOrNull(catatanPenyerahan),
+      'item_jumlah_sesuai_resep': itemJumlahSesuaiResep ? 1 : 0,
       'created_at': createdAt,
     };
   }
@@ -327,7 +330,8 @@ class TransaksiInfoFarmasi {
       peringatanRantaiDinginTampil:
           (map['peringatan_rantai_dingin_tampil'] as int) == 1,
       catatanPenyerahan: map['catatan_penyerahan'] as String?,
-      createdAt: map['created_at'] as String,
+        itemJumlahSesuaiResep: (map['item_jumlah_sesuai_resep'] as int) == 1,
+        createdAt: map['created_at'] as String,
     );
   }
 }
@@ -554,6 +558,7 @@ class InfoFarmasiInput {
     this.konfirmasiEdukasiOwa = false,
     this.konfirmasiCekLasa = false,
     this.catatanPenyerahan,
+    this.itemJumlahSesuaiResep = false,
   });
 
   final String? resepId;
@@ -571,6 +576,7 @@ class InfoFarmasiInput {
   final bool konfirmasiEdukasiOwa;
   final bool konfirmasiCekLasa;
   final String? catatanPenyerahan;
+  final bool itemJumlahSesuaiResep;
 }
 
 class ReturItemRequest {

@@ -211,9 +211,14 @@ void validateInfoFarmasi({
           'Nama pasien wajib diisi untuk obat keras / resep dokter.',
         );
       }
+      if (owaOverLimit && !input.itemJumlahSesuaiResep) {
+        throw const DomainValidationException(
+          'Konfirmasi bahwa item dan jumlah sesuai resep wajib untuk OWA yang melebihi batas.',
+        );
+      }
       if (!input.verifikasiResepAsli) {
         throw const DomainValidationException(
-          'Penjualan Obat Keras (atau OWA melebihi batas) mewajibkan konfirmasi resep dokter.',
+          'Penjualan Obat Keras (atau OWA melebihi batas) mewajibkan verifikasi resep asli oleh Apoteker.',
         );
       }
     case KategoriKepatuhan.prekursorOotBt:

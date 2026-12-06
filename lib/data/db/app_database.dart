@@ -10,7 +10,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 2;
+  static const int schemaVersion = 3;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -80,6 +80,9 @@ class AppDatabase {
     if (version >= 2) {
       await applyV2Schema(db);
     }
+    if (version >= 3) {
+      await applyV3Schema(db);
+    }
   }
 
   static Future<void> _onUpgrade(
@@ -89,6 +92,9 @@ class AppDatabase {
   ) async {
     if (oldVersion < 2 && newVersion >= 2) {
       await applyV2Schema(db);
+    }
+    if (oldVersion < 3 && newVersion >= 3) {
+      await applyV3Schema(db);
     }
   }
 
@@ -112,6 +118,12 @@ class AppDatabase {
       ''',
       <Object?>[kDefaultFooterStruk, ts],
     );
+  }
+
+  static Future<void> applyV3Schema(DatabaseExecutor db) async {
+    for (final statement in kSchemaV3Statements) {
+      await db.execute(statement);
+    }
   }
 
   Future<void> close() => db.close();

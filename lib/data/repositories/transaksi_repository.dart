@@ -220,6 +220,7 @@ class TransaksiRepository {
         konfirmasiCekLasa: infoFarmasi.konfirmasiCekLasa,
         peringatanRantaiDinginTampil: evaluasi.hasColdChain,
         catatanPenyerahan: infoFarmasi.catatanPenyerahan,
+        itemJumlahSesuaiResep: infoFarmasi.itemJumlahSesuaiResep,
         createdAt: nowIso,
       );
       await txn.insert('transaksi_info_farmasi', infoRow.toDbMap());

@@ -335,14 +335,60 @@ void main() {
         ),
         throwsA(isA<DomainValidationException>()),
       );
+      final overLimitItems = <CartItemRequest>[
+        CartItemRequest(obat: owa.obat, satuan: owa.satuanList[1], qtyInput: 1),
+        CartItemRequest(obat: owa.obat, satuan: owa.satuanList[0], qtyInput: 11),
+      ];
+      for (final incompleteInfo in <InfoFarmasiInput>[
+        const InfoFarmasiInput(
+          namaPasien: 'Budi',
+          noResep: 'R/001',
+          tanggalResep: '2026-12-06',
+          namaDokter: 'dr. Sinta',
+          verifikasiResepAsli: true,
+        ),
+        const InfoFarmasiInput(
+          namaPasien: 'Budi',
+          tanggalResep: '2026-12-06',
+          namaDokter: 'dr. Sinta',
+          verifikasiResepAsli: true,
+        ),
+        const InfoFarmasiInput(
+          namaPasien: 'Budi',
+          noResep: 'R/001',
+          namaDokter: 'dr. Sinta',
+          verifikasiResepAsli: true,
+        ),
+        const InfoFarmasiInput(
+          namaPasien: 'Budi',
+          noResep: 'R/001',
+          tanggalResep: '2026-12-06',
+          verifikasiResepAsli: true,
+        ),
+        const InfoFarmasiInput(
+          namaPasien: 'Budi',
+          noResep: 'R/001',
+          tanggalResep: '2026-12-06',
+          namaDokter: 'dr. Sinta',
+        ),
+      ]) {
+        await expectLater(
+          trxRepo.simpanPenjualan(
+            items: overLimitItems,
+            infoFarmasi: incompleteInfo,
+            metodeBayar: MetodeBayar.tunai,
+            nominalDiterima: 50000,
+          ),
+          throwsA(isA<DomainValidationException>()),
+        );
+      }
       final owaOverWithResep = await trxRepo.simpanPenjualan(
-        items: <CartItemRequest>[
-          CartItemRequest(obat: owa.obat, satuan: owa.satuanList[1], qtyInput: 1),
-          CartItemRequest(obat: owa.obat, satuan: owa.satuanList[0], qtyInput: 11),
-        ],
+        items: overLimitItems,
         infoFarmasi: const InfoFarmasiInput(
           namaPasien: 'Budi',
           noResep: 'R/001',
+          tanggalResep: '2026-12-06',
+          namaDokter: 'dr. Sinta',
           verifikasiResepAsli: true,
         ),
         metodeBayar: MetodeBayar.tunai,

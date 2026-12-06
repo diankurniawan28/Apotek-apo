@@ -190,6 +190,22 @@ void validateInfoFarmasi({
         );
       }
     case KategoriKepatuhan.kerasResep:
+      final owaOverLimit = evaluasi.owaMelebihiBatas.isNotEmpty;
+      if (owaOverLimit && clean(input.noResep).isEmpty) {
+        throw const DomainValidationException(
+          'Nomor resep wajib diisi untuk OWA yang melebihi batas.',
+        );
+      }
+      if (owaOverLimit && clean(input.tanggalResep).isEmpty) {
+        throw const DomainValidationException(
+          'Tanggal resep wajib diisi untuk OWA yang melebihi batas.',
+        );
+      }
+      if (owaOverLimit && clean(input.namaDokter).isEmpty) {
+        throw const DomainValidationException(
+          'Nama dokter wajib diisi untuk OWA yang melebihi batas.',
+        );
+      }
       if (clean(input.namaPasien).isEmpty) {
         throw const DomainValidationException(
           'Nama pasien wajib diisi untuk obat keras / resep dokter.',

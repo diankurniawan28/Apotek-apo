@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/pembelian_repository.dart';
@@ -13,6 +15,7 @@ import 'package:apotek_app/domain/enums/pembelian_enums.dart';
 import 'package:apotek_app/domain/models/obat.dart';
 import 'package:apotek_app/domain/models/pembelian.dart';
 import 'package:apotek_app/domain/models/pengaturan_apotek.dart';
+import 'package:apotek_app/domain/models/stok_opname.dart';
 import 'package:apotek_app/domain/models/supplier.dart';
 import 'package:apotek_app/domain/models/surat_pesanan.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
@@ -35,6 +38,29 @@ class _FailingPengaturanRepository extends PengaturanRepository {
   @override
   Future<PengaturanApotek> getPengaturan() {
     throw StateError('Simulasi DB gagal muat pengaturan');
+  }
+}
+
+class _DelayedHapusOpnameRepository extends StokOpnameRepository {
+  _DelayedHapusOpnameRepository(
+    AppDatabase appDb, {
+    PengaturanRepository? pengaturanRepository,
+    DateTime Function()? clock,
+  }) : super(appDb, pengaturanRepository: pengaturanRepository, clock: clock);
+
+  final Completer<void> masukHapus = Completer<void>();
+  final Completer<void> tahanHapus = Completer<void>();
+  int jumlahHapus = 0;
+
+  @override
+  Future<StokOpnameDetail> hapusItemTemuan({
+    required String stokOpnameId,
+    required String itemId,
+  }) async {
+    jumlahHapus++;
+    if (!masukHapus.isCompleted) masukHapus.complete();
+    await tahanHapus.future;
+    return super.hapusItemTemuan(stokOpnameId: stokOpnameId, itemId: itemId);
   }
 }
 
@@ -520,6 +546,96 @@ void main() {
 
       final stillDraft = (await soRepo.getStokOpnameDetail(draft.opname.id))!;
       expect(stillDraft.opname.statusOpname, StatusOpname.draft);
+    });
+
+    testWidgets('P0-2 UI: hapus batch temuan SO terkunci re-entrant & Simpan/Finalisasi tidak menimpa qty fisik baris lain', (tester) async {
+      tester.view.physicalSize = const Size(1080, 2220);
+      tester.view.devicePixelRatio = 2.625;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final delayed = _DelayedHapusOpnameRepository(
+        appDb,
+        pengaturanRepository: pengaturanRepo,
+        clock: () => fixedToday,
+      );
+      await seedObat(id: 'o-so-p02', sku: 'OBT-SOP02', nama: 'Obat SO Hapus Batch');
+      final draft = await delayed.mulaiSesiOpname(modeOpname: ModeOpname.penuh);
+      await delayed.tambahBatchTemuan(
+        stokOpnameId: draft.opname.id,
+        obatId: 'o-so-p02',
+        nomorBatch: 'B-P02-TEMUAN',
+        tanggalEdInput: '12/2028',
+        qtyFisikLayak: 3,
+        alasanSelisih: 'Ditemukan di gudang',
+      );
+      final initial = (await delayed.getStokOpnameDetail(draft.opname.id))!;
+      expect(initial.items.length, 2);
+      final normalItem = initial.items.singleWhere((i) => !i.isBatchTemuan);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StokOpnameFormScreen(
+            stokOpnameId: draft.opname.id,
+            stokOpnameRepository: delayed,
+            obatRepository: obatRepo,
+            clock: () => fixedToday,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final fisikLayakFields = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == 'Fisik Layak',
+      );
+      final normalIndex = initial.items.indexOf(normalItem);
+      await tester.enterText(fisikLayakFields.at(normalIndex), '7');
+      await tester.pumpAndSettle();
+
+      final hapusBtn = find.byTooltip('Hapus batch temuan');
+      expect(hapusBtn, findsOneWidget);
+
+      // P0-2a: tap hapus ganda tanpa pump di antaranya -> hanya 1 eksekusi, tidak crash.
+      await tester.tap(hapusBtn);
+      await tester.tap(hapusBtn);
+      await tester.pumpAndSettle();
+
+      expect(delayed.jumlahHapus, 1);
+      expect(delayed.masukHapus.isCompleted, isTrue,
+          reason: 'Hapus pertama harus menahan di dalam hapusItemTemuan.');
+
+      // P0-2b: selama proses hapus berjalan, Simpan Draft & Finalisasi terkunci _saving.
+      final simpanBtn =
+          find.widgetWithText(OutlinedButton, 'Simpan Draft');
+      final finalisasiBtn =
+          find.widgetWithText(ElevatedButton, 'Finalisasi Berita Acara');
+      expect(
+        tester.widget<OutlinedButton>(simpanBtn).onPressed,
+        isNull,
+        reason: 'Simpan Draft harus nonaktif selama penghapusan berjalan.',
+      );
+      expect(
+        tester.widget<ElevatedButton>(finalisasiBtn).onPressed,
+        isNull,
+        reason: 'Finalisasi harus nonaktif selama penghapusan berjalan.',
+      );
+
+      // P0-2c: tap Simpan/Finalisasi tetap tidak mengubah data (guard handler).
+      await tester.tap(simpanBtn);
+      await tester.tap(finalisasiBtn);
+      await tester.pump();
+      expect(find.text('Finalisasi Berita Acara Stok Opname?'), findsNothing);
+
+      delayed.tahanHapus.complete();
+      await tester.pumpAndSettle();
+
+      final reloaded = (await delayed.getStokOpnameDetail(draft.opname.id))!;
+      expect(reloaded.items.length, 1);
+      expect(reloaded.items.single.id, normalItem.id);
+      expect(reloaded.items.single.qtyFisikLayak, 7,
+          reason: 'Qty fisik baris lain tidak boleh tertimpa 0 oleh race hapus.');
+      expect(reloaded.items.single.qtyFisikRusakEd, normalItem.qtyFisikRusakEd);
+      expect(reloaded.opname.statusOpname, StatusOpname.draft);
     });
   });
 }

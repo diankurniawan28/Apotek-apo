@@ -236,10 +236,6 @@ class AppDatabase {
     for (final statement in kSchemaV6TablesStatements) {
       await db.execute(statement);
     }
-    for (final indexSql in kSchemaV6MutasiHlcIndexes) {
-      await db.execute(indexSql);
-    }
-
     await db.rawInsert(
       '''
       INSERT OR IGNORE INTO sync_state (
@@ -328,6 +324,11 @@ class AppDatabase {
         column: 'synced_at',
         alterSql: 'ALTER TABLE $table ADD COLUMN synced_at TEXT',
       );
+    }
+
+    // Indeks HLC dibuat setelah kolom hlc_timestamp dijamin ada (DB baru maupun upgrade).
+    for (final indexSql in kSchemaV6MutasiHlcIndexes) {
+      await db.execute(indexSql);
     }
 
     // Drop sementara trigger immutable agar backfill deterministik aman, lalu recreate persis utuh di finally.

@@ -42,6 +42,9 @@ jobs:
       - name: Run Flutter unit, integration, and widget tests
         run: flutter test --reporter expanded
 
+      - name: Run Python sync_server tests
+        run: python3 -m unittest discover -s sync_server/tests -v
+
   build_android_apk:
     name: Build Android APK
     needs: analyze_and_test

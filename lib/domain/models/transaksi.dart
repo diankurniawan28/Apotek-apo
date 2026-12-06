@@ -22,6 +22,8 @@ class Transaksi {
     this.dibatalkanPada,
     this.alasanBatal,
     this.dibatalkanOleh,
+    this.sourceDeviceId,
+    this.syncedAt,
     required this.createdAt,
   });
 
@@ -43,9 +45,11 @@ class Transaksi {
   final String? dibatalkanPada;
   final String? alasanBatal;
   final String? dibatalkanOleh;
+  final String? sourceDeviceId;
+  final String? syncedAt;
   final String createdAt;
 
-  Map<String, Object?> toDbMap() {
+  Map<String, Object?> toDbMap({bool includeV5 = true}) {
     return <String, Object?>{
       'id': id,
       'nomor_nota': nomorNota,
@@ -65,6 +69,8 @@ class Transaksi {
       'dibatalkan_pada': _trimOrNull(dibatalkanPada),
       'alasan_batal': _trimOrNull(alasanBatal),
       'dibatalkan_oleh': _trimOrNull(dibatalkanOleh),
+      if (includeV5) 'source_device_id': _trimOrNull(sourceDeviceId),
+      if (includeV5) 'synced_at': _trimOrNull(syncedAt),
       'created_at': createdAt,
     };
   }
@@ -90,6 +96,8 @@ class Transaksi {
       dibatalkanPada: map['dibatalkan_pada'] as String?,
       alasanBatal: map['alasan_batal'] as String?,
       dibatalkanOleh: map['dibatalkan_oleh'] as String?,
+      sourceDeviceId: map['source_device_id'] as String?,
+      syncedAt: map['synced_at'] as String?,
       createdAt: map['created_at'] as String,
     );
   }
@@ -116,6 +124,7 @@ class TransaksiItem {
     required this.hargaSatuan,
     this.diskonItem = 0,
     required this.subtotalItem,
+    this.urutanBaris = 0,
   });
 
   final String id;
@@ -137,8 +146,9 @@ class TransaksiItem {
   final int hargaSatuan;
   final int diskonItem;
   final int subtotalItem;
+  final int urutanBaris;
 
-  Map<String, Object?> toDbMap() {
+  Map<String, Object?> toDbMap({bool includeV5 = true}) {
     return <String, Object?>{
       'id': id,
       'transaksi_id': transaksiId,
@@ -159,6 +169,7 @@ class TransaksiItem {
       'harga_satuan': hargaSatuan,
       'diskon_item': diskonItem,
       'subtotal_item': subtotalItem,
+      if (includeV5) 'urutan_baris': urutanBaris,
     };
   }
 
@@ -185,6 +196,7 @@ class TransaksiItem {
       hargaSatuan: map['harga_satuan'] as int,
       diskonItem: map['diskon_item'] as int,
       subtotalItem: map['subtotal_item'] as int,
+      urutanBaris: (map['urutan_baris'] as int?) ?? 0,
     );
   }
 }
@@ -198,6 +210,7 @@ class TransaksiItemBatch {
     required this.nomorBatchSnapshot,
     required this.tanggalEdSnapshot,
     required this.qtyDasar,
+    this.urutanBaris = 0,
   });
 
   final String id;
@@ -207,8 +220,9 @@ class TransaksiItemBatch {
   final String nomorBatchSnapshot;
   final String tanggalEdSnapshot;
   final int qtyDasar;
+  final int urutanBaris;
 
-  Map<String, Object?> toDbMap() {
+  Map<String, Object?> toDbMap({bool includeV5 = true}) {
     return <String, Object?>{
       'id': id,
       'transaksi_item_id': transaksiItemId,
@@ -217,6 +231,7 @@ class TransaksiItemBatch {
       'nomor_batch_snapshot': nomorBatchSnapshot,
       'tanggal_ed_snapshot': tanggalEdSnapshot,
       'qty_dasar': qtyDasar,
+      if (includeV5) 'urutan_baris': urutanBaris,
     };
   }
 
@@ -229,6 +244,7 @@ class TransaksiItemBatch {
       nomorBatchSnapshot: map['nomor_batch_snapshot'] as String,
       tanggalEdSnapshot: map['tanggal_ed_snapshot'] as String,
       qtyDasar: map['qty_dasar'] as int,
+      urutanBaris: (map['urutan_baris'] as int?) ?? 0,
     );
   }
 }
@@ -359,6 +375,8 @@ class ReturPenjualan {
     this.metodeRefund,
     this.petugas = 'Owner',
     this.catatan,
+    this.sourceDeviceId,
+    this.syncedAt,
     required this.createdAt,
   });
 
@@ -371,9 +389,11 @@ class ReturPenjualan {
   final MetodeBayar? metodeRefund;
   final String petugas;
   final String? catatan;
+  final String? sourceDeviceId;
+  final String? syncedAt;
   final String createdAt;
 
-  Map<String, Object?> toDbMap() {
+  Map<String, Object?> toDbMap({bool includeV5 = true}) {
     return <String, Object?>{
       'id': id,
       'nomor_retur': nomorRetur,
@@ -384,6 +404,8 @@ class ReturPenjualan {
       'metode_refund': metodeRefund?.dbValue,
       'petugas': petugas.trim().isEmpty ? 'Owner' : petugas.trim(),
       'catatan': _trimOrNull(catatan),
+      if (includeV5) 'source_device_id': _trimOrNull(sourceDeviceId),
+      if (includeV5) 'synced_at': _trimOrNull(syncedAt),
       'created_at': createdAt,
     };
   }
@@ -401,6 +423,8 @@ class ReturPenjualan {
           rawMetode == null ? null : MetodeBayar.fromDb(rawMetode),
       petugas: map['petugas'] as String,
       catatan: map['catatan'] as String?,
+      sourceDeviceId: map['source_device_id'] as String?,
+      syncedAt: map['synced_at'] as String?,
       createdAt: map['created_at'] as String,
     );
   }
@@ -415,6 +439,7 @@ class ReturPenjualanItem {
     required this.mutasiStokId,
     required this.qtyDasar,
     required this.nilaiReturItem,
+    this.urutanBaris = 0,
   });
 
   final String id;
@@ -424,8 +449,9 @@ class ReturPenjualanItem {
   final String mutasiStokId;
   final int qtyDasar;
   final int nilaiReturItem;
+  final int urutanBaris;
 
-  Map<String, Object?> toDbMap() {
+  Map<String, Object?> toDbMap({bool includeV5 = true}) {
     return <String, Object?>{
       'id': id,
       'retur_penjualan_id': returPenjualanId,
@@ -434,6 +460,7 @@ class ReturPenjualanItem {
       'mutasi_stok_id': mutasiStokId,
       'qty_dasar': qtyDasar,
       'nilai_retur_item': nilaiReturItem,
+      if (includeV5) 'urutan_baris': urutanBaris,
     };
   }
 
@@ -446,6 +473,7 @@ class ReturPenjualanItem {
       mutasiStokId: map['mutasi_stok_id'] as String,
       qtyDasar: map['qty_dasar'] as int,
       nilaiReturItem: map['nilai_retur_item'] as int,
+      urutanBaris: (map['urutan_baris'] as int?) ?? 0,
     );
   }
 }

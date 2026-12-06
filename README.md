@@ -7,68 +7,75 @@ Aplikasi operasional apotek pribadi **offline-first** berbasis **Flutter** dan *
 | Fase / Rilis | Versi | Status | Ringkasan Cakupan |
 | :--- | :--- | :--- | :--- |
 | **Fase 0 — Fondasi Master & Mutasi** | `v0.1.0` | Selesai | Master Obat Farmasi RI (12 golongan, 5 jenis SP, satuan bertingkat `int`, kondisi suhu FI VI, soft-archive), batch FEFO + tie-breaker FIFO, buku mutasi `mutasi_stok` append-only, karantina & pemusnahan wajib BAP. |
-| **Fase 1 — Kasir POS, Kepatuhan, & Cetak Struk** | `v0.2.0` | Selesai | Kasir POS FEFO, pemindai barcode EAN/GS1/2D BPOM (kamera & USB/Bluetooth HID), kepatuhan penjualan (Resep, OWA, Prekursor/OOT/BT, NPP), riwayat nota, retur pelanggan ke karantina, pembatalan (void) atomik, dan cetak struk Bluetooth ESC/POS (58 mm & 80 mm). |
-| **Fase 2 — Pembelian PBF, Surat Pesanan, & Stok Opname** | `v0.3.0` | Selesai | Master Supplier PBF/CDOB/Narkotika, Surat Pesanan (Reguler, Prekursor, OOT, Psikotropika, Narkotika 1-item + terbilang), penerimaan faktur PBF & HPP rata-rata, kontrol Cold Chain (CDOB / PerBPOM 5/2026), reversal faktur, serta Stok Opname multi-mode & Cek Fisik Karantina. |
-| **Hotfix Stabilitas** | `v0.3.1` | Selesai | Perbaikan crash lifecycle dialog & pembaruan stabilitas minor pasca-Fase 2. |
-| **Gelombang Stabilisasi Audit** | `v0.3.2+5` | Selesai | Penutupan seluruh temuan audit `v0.3.1` (2 P0, 25 P1, 22 P2, dan hardening P3): skema SQLite `v5`, kepatuhan penjualan komposit (R1), Cold Chain multi-zona Kulkas/Beku terpisah (R2), pemisahan saldo unit vs status kualitas tingkat lot (R3), pelunasan faktur tempo, hardening kasir/opname/pembelian, keamanan `allowBackup=false`, dan pengerasan CI/signing Android. Dirilis sebagai `v0.3.2`. |
-| **Fase 3 — Sinkronisasi 2 Perangkat (LAN/Offline)** | `v0.4.0` | Direncanakan | Sinkronisasi lokal antar perangkat apotek tanpa cloud wajib. |
-| **Fase 4 — Pelaporan Regulasi (SIPNAP, Laporan OOT/Prekursor, Keuangan)** | — | Direncanakan | Ekspor laporan rutin regulasi & pembukuan kas/utang-piutang. |
-| **Fase 5 — Manajemen Shift, Multi-Petugas, & Audit Trail Lanjutan** | — | Direncanakan | Kontrol akses petugas, buka/tutup kas per shift, dan rekap selisih kas. |
-| **Fase 6 — Backup Terenkripsi & Pemulihan Perangkat** | — | Direncanakan | Ekspor/impor cadangan database lokal terenkripsi. |
+| **Fase 1 — Kasir POS, Kepatuhan, & Cetak Struk** | `v0.2.0` | Selesai | Kasir POS FEFO, pemindai barcode EAN/GS1/2D BPOM, kepatuhan penjualan, retur pelanggan ke karantina, void atomik, dan cetak struk Bluetooth ESC/POS. |
+| **Fase 2 — Pembelian PBF, Surat Pesanan, & Stok Opname** | `v0.3.0` | Selesai | Master Supplier PBF/CDOB/Narkotika, Surat Pesanan, penerimaan faktur PBF, Cold Chain multi-zona, reversal faktur, dan Stok Opname multi-mode. |
+| **Hotfix Stabilitas** | `v0.3.1` | Selesai | Perbaikan stabilitas pasca-Fase 2. |
+| **Gelombang Stabilisasi Audit** | `v0.3.2+5` | Selesai | Skema SQLite `v5`, temuan audit P0/P1/P2, hardening kasir/opname/pembelian, dan signing Android. Dirilis sebagai `v0.3.2` pada `main` commit `998c974`. |
+| **Fase 3 — Sinkronisasi 2 Perangkat** | `v0.4.0+6` | Dalam pengerjaan | Sync idempoten dua perangkat, rekonsiliasi stok gabungan, pembatasan perangkat pendamping, server privat, dan layar pengaturan/rekonsiliasi. |
 
 ## Arsitektur & Invarian Inti
 
-1. **Uang & Stok Eksak (`int` / `BigInt`)**: seluruh nominal Rupiah (`>= 0`) disimpan sebagai `INTEGER` dan dihitung memakai aritmetika bilangan bulat (`int` / `BigInt` largest-remainder untuk pembagian diskon/HPP/retur), tanpa `double`/`float` untuk uang di `lib/domain` dan `lib/data`.
-2. **Buku Mutasi Append-Only & FEFO**: saldo aktif dan saldo karantina selalu dihitung dari `SUM(efek_stok_aktif)` dan `SUM(efek_stok_karantina)` pada `mutasi_stok` (dilindungi trigger SQLite `BEFORE UPDATE` & `BEFORE DELETE`). Pengeluaran FEFO otomatis memblokir batch dengan `tanggal_ed <= hari_ini` dan batch berstatus non-aktif (`karantina_lot`, `recall`, `dimusnahkan_lot`).
-3. **Pemisahan Saldo Unit vs Status Kualitas Tingkat Lot (R3)**: mutasi unit parsial (`karantina_masuk`, `retur_pbf`, `penarikan_recall`, `pemusnahan`, `stok_opname`) hanya mengubah saldo unit dan tidak pernah otomatis mengunci `status_batch` lot. Pengubahan `status_batch` (`aktif`, `karantina_lot`, `recall`, `dimusnahkan_lot`) dilakukan secara eksplisit untuk kebijakan tingkat lot (mis. Recall BPOM).
-4. **Kepatuhan Dispensing Komposit (R1)**: evaluasi kepatuhan pada satu nota mendukung kombinasi item (mis. Prekursor/OOT BT + OWA + Keras Resep / NPP). Penjualan resep wajib mencantumkan No. Resep, Tanggal Resep valid (`<= hari_ini`), Nama Dokter, SIP Dokter, Nama Pasien, serta verifikasi keaslian resep; Prekursor/OOT/BT wajib verifikasi identitas & usia `>= 18 tahun`.
-5. **Cold Chain Multi-Zona (R2)**: penerimaan faktur PBF memisahkan suhu zona **Kulkas (`2,0–8,0 °C`)** dan zona **Beku (`-25,0 s.d. -15,0 °C`)** beserta kondisi coolbox/ice pack, VVM, dan catatan kontainer/logger. Deviasi suhu, coolbox bermasalah, atau VVM C/D memblokir posting ke stok aktif.
-6. **Skema SQLite `v5`**: mendukung migrasi deterministik `v1 → v2 → v3 → v4 → v5` dengan `PRAGMA foreign_keys = ON` pasca-migrasi, pemeriksaan `PRAGMA foreign_key_check`, trigger immutabilitas dokumen final (`mutasi_stok`, `transaksi`, `transaksi_info_farmasi`, `pembelian`, `stok_opname`), serta transisi terkontrol pelunasan faktur tempo (`belum_lunas → lunas`).
-7. **Keamanan Data Android**: `android:allowBackup="false"` untuk mencegah cadangan cloud tak terenkripsi atas data transaksi/pasien, serta proteksi fail-closed pada konfigurasi signing rilis Android.
+1. Uang Rupiah dan kuantitas stok diproses sebagai bilangan bulat, tanpa floating point.
+2. Saldo stok berasal dari buku mutasi append-only per batch dan ED, dengan alokasi FEFO.
+3. Dokumen final dan mutasi dilindungi trigger immutable; draft tetap dapat diedit sesuai aturan domain.
+4. Fitur sinkronisasi menjaga data lokal offline-first dan tidak menghapus atau menimpa mutasi.
+5. Pengujian memakai data dummy, tanpa data pasien atau transaksi asli.
+
+## Cakupan Fitur (Fase 0 – Fase 3)
+
+### Fase 0 (`v0.1.0+1`) — Master Obat, Batch FEFO, & Buku Mutasi Stok
+- **Master Obat (Standar Farmasi RI):** pemisahan `bentuk_sediaan` dan `kekuatan`, pemisahan `golongan_obat` (12 golongan) dan `jenis_sp` (5 jenis SP), kunci otomatis `wajib_resep` dan `lemari_khusus_npp` untuk Narkotika/Psikotropika, kondisi suhu penyimpanan FI VI, satuan bertingkat dengan `faktor_ke_dasar` integer, serta soft-archive (`is_aktif`) tanpa hard-delete.
+- **Invarian Uang & Stok:** seluruh nominal uang memakai integer Rupiah (`int`/`BigInt`, tanpa `double`/`float`); seluruh stok dan mutasi memakai integer satuan dasar.
+- **Buku Mutasi Append-Only & FEFO:** saldo batch dihitung dari `SUM(efek_stok_*)` pada `mutasi_stok` (dilindungi trigger SQLite `BEFORE UPDATE` dan `BEFORE DELETE`), alokasi FEFO memblokir `tanggal_ed <= hari_ini`, tie-breaker FIFO (`tanggal_masuk`, `nomor_batch`, `id`), serta alur karantina, retur karantina, dan pemusnahan wajib No. BAP.
+
+### Fase 1 (`v0.2.0+2`) — Kasir, Scan Barcode, & Printer Thermal Bluetooth
+- **Kasir & Checkout Kepatuhan:** scan barcode/QR (EAN-13, GS1, NIE BPOM), alokasi FEFO otomatis, diskon item & diskon nota, pembulatan tunai opsional, validasi resep/OWA/LASA/rantai dingin, serta penyimpanan transaksi atomik.
+- **Void & Retur Pelanggan:** pembatalan nota (void) dan retur pelanggan masuk karantina dengan buku mutasi append-only.
+- **Struk & Printer Bluetooth ESC/POS:** pemformatan struk dengan profil apotek dan cetak thermal Bluetooth dengan timeout aman; kegagalan cetak tidak membatalkan transaksi yang sudah tersimpan.
+
+### Fase 2 (`v0.3.0+3`) & Hotfix (`v0.3.1+4`) — Pembelian PBF, Stok Opname, & Alokasi Retur
+- **Pembelian PBF & Surat Pesanan:** manajemen Supplier PBF, Surat Pesanan (Reguler, Prekursor, OOT, Psikotropika, Narkotika) dengan pemisahan SP Terkendali dan pembatasan kuota + item SP, penerimaan faktur PBF (parsial/penuh, bonus, PPN masukan, perhitungan HPP dengan `BigInt` anti-overflow `int64`), penolakan keras (*hard-block* Opsi A) saat deviasi Cold Chain / CCP (suhu luar rentang, coolbox/icepack bermasalah, atau VVM C/D), dan reversal/pembatalan faktur sync-safe.
+- **Stok Opname & Karantina:** sesi opname penuh/parsial/cek karantina, penolakan batch non-aktif & ED pada finalisasi, kewajiban investigasi + APJ/SIPA untuk selisih obat terkendali, serta status pajak Non-PKP UMKM (`mode_pkp = 0`).
+- **Hotfix `v0.3.1+4`:** alokasi diskon nota & pembulatan tunai berbasis *largest-remainder* deterministik (`BigInt` tanpa float) dan *cap dua lapis* (per item & per transaksi) pada retur penjualan.
+
+### Fase 3 (`v0.4.0+6`) — Sinkronisasi 2 Perangkat Android
+- **Migrasi SQLite `v1/v2/v3/v4/v5 → v6`:** penghapusan ketergantungan `rowid` lokal melalui `urutan_baris` (6 tabel anak), stempel kausal HLC (`hlc_timestamp`) dan jejak `source_device_id`, tabel `sync_state`, `sync_outbox`, `sync_applied_events`, `sync_id_alias`, `sync_konflik`, serta `sync_audit_log` append-only.
+- **Penomoran Lintas Perangkat & Resolusi Natural Key:** semua nomor dokumen menyertakan `device_code` (`TRX-<CODE>-...`, `RTR-<CODE>-...`, `PB-<CODE>-...`, `SP-*-<CODE>-...`, `SO-<CODE>-...`, `REC-<CODE>-...`, `OBT-<CODE>-...`, `SUP-<CODE>-...`) dengan kompatibilitas baca nomor lama; resolusi natural key `batch_obat`, `satuan_obat`/barcode, SKU/kode supplier kembar (`-SYNC-<CODE>`), dan faktur PBF ganda (`-KONFLIK-<CODE>`).
+- **Protokol Sync Idempoten & Kepatuhan Farmasi RI:**
+  - Enqueue atomik ke `sync_outbox` (dokumen `draft` dan konfigurasi printer Bluetooth tetap lokal per perangkat).
+  - `mutasi_stok` append-only (`INSERT OR IGNORE` by `id`) dan idempoten via `sync_applied_events`.
+  - Deteksi otomatis saldo gabungan negatif (oversell offline serentak) → tahan batch dari FEFO/keluar baru + buka tiket `sync_konflik` (`kritis_terkendali` untuk NPP/OOT/Prekursor) + Berita Acara Rekonsiliasi Sync (`selisih_administratif_sync` vs `kehilangan_fisik_terkonfirmasi`, banner PerBPOM 12/2025 Pasal 10 & Permenkes 5/2023 Pasal 86–88).
+  - Kontrol perangkat `pendamping` (`batasi_terkendali_utama = 1` default) untuk penjualan offline NPP/OOT/Prekursor, SP Terkendali, dan finalisasi SO, dengan buka-kunci APJ tercatat di `sync_audit_log`.
+  - Resolusi konflik Master Obat & Status Batch **monotonik konservatif** (status lebih ketat menang; `dimusnahkan` hanya sah jika ada mutasi `pemusnahan` + No. BAP resmi).
+- **Server Sync Privat (`sync_server/`):** Python 3.12 stdlib murni + SQLite WAL (`server.py`, `storage.py`, `backup.py` dengan `sqlite3.Connection.backup()` & `--verify-restore`, template `sync_server/deploy/` non-aktif untuk `systemd` & `tailscale serve`). Klien Flutter (`lib/services/sync_client.dart`) memakai `dart:io` `HttpClient` dan mewajibkan `https://` selain loopback pengujian.
 
 ## Struktur Direktori
+- `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync, model data, aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), dan pembelian (`BigInt`), parser ED/barcode, serta pemformat struk ESC/POS.
+- `lib/data/`: skema SQLite `v1–v6` + trigger append-only/immutable (`schema.dart`, `app_database.dart`), repository domain (`obat`, `stok`, `transaksi`, `pengaturan`, `supplier`, `pembelian`, `stok_opname`, `sync`), helper sync DB, dan seeder data dummy.
+- `lib/services/`: layanan scanner barcode, printer thermal Bluetooth, dan `HttpSyncClient` (`dart:io`).
+- `lib/ui/`: tema aplikasi, widget kepatuhan farmasi, shell 5 tab (`Kasir`, `Stok & Obat`, `Pembelian`, `Riwayat`, `Pengaturan`), layar `SyncScreen`, `SyncReconciliationScreen`, serta banner peringatan konflik sync.
+- `sync_server/`: server REST/JSON Python 3.12 stdlib murni (`server.py`, `storage.py`, `backup.py`), template deployment (`deploy/`), dan suite uji (`tests/test_sync_server.py`, `tests/test_backup.py`).
+- `test/`: unit test domain (`test/domain/`), integration test SQLite & sync 2 perangkat (`test/data/`), serta widget test (`test/ui/`).
 
-```text
-lib/
-├── data/
-│   ├── db/            # Skema SQLite v5, trigger immutabilitas, AppDatabase & migrasi v1..v5
-│   ├── repositories/  # Obat, Stok, Transaksi, Supplier, Pembelian/SP, Stok Opname, Pengaturan
-│   └── seed/          # Seeder data contoh dummy (tanpa data pasien nyata)
-├── domain/
-│   ├── enums/         # Enum farmasi, kasir, pembelian, opname, status lot & kepatuhan
-│   ├── models/        # Model immutable & pemetaan DB (Obat, Batch, Transaksi, Pembelian, SO, dll.)
-│   └── utils/         # Kalkulator Rupiah/BigInt, FEFO, Kepatuhan R1, Cold Chain R2, Barcode GS1/BPOM, Struk & ESC/POS
-├── services/          # Layanan native thermal printer Bluetooth Classic (SPP)
-└── ui/
-    ├── screens/       # Beranda, Kasir, Checkout, Riwayat, Detail Nota, Master Obat, Pembelian/SP, Stok Opname, Pengaturan
-    ├── theme/         # Tema UI mobile
-    └── widgets/       # Komponen badge farmasi, dialog lifecycle, sticky save bar
-android/
-└── app/
-    ├── build.gradle.kts                      # Konfigurasi build & signing fail-closed
-    └── src/main/
-        ├── AndroidManifest.xml               # Izin kamera & Bluetooth + allowBackup="false"
-        └── kotlin/id/apotekpribadi/app/
-            └── MainActivity.kt               # Bridge MethodChannel Bluetooth ESC/POS + timeout write/flush
-test/
-├── domain/            # Unit test kalkulator, barcode, struk/ESC-POS, aturan farmasi
-├── data/              # Integration test SQLite nyata (sqflite_common_ffi) & migrasi v1..v5
-└── ui/                # Widget & regression test layar utama
-```
+## CI/CD, Pengujian, & Penandatanganan Rilis Android
+Workflow `.github/workflows/ci.yml` berjalan otomatis pada `push`, `pull_request` ke `main`, dan tag `v*`:
+1. **Job `analyze_and_test`:**
+   - `flutter pub get`
+   - `flutter analyze --fatal-infos --fatal-warnings`
+   - `flutter test` (seluruh unit, integrasi SQLite, migrasi `v1–v6`, sync 2 perangkat, dan widget test)
+   - `python3 -m unittest discover -s sync_server/tests -v` (pengujian server sync, pairing, push/pull idempoten, revoke, dan backup + verify-restore)
+2. **Job `build_android_apk`:**
+   - Membangun APK rilis Android (`flutter build apk --release`) dan memverifikasi tanda tangan APK.
+   - **Release signing** memerlukan 4 GitHub Secrets berikut di *Settings → Secrets and variables → Actions*:
+     1. `ANDROID_KEYSTORE_BASE64`
+     2. `ANDROID_KEYSTORE_PASSWORD`
+     3. `ANDROID_KEY_ALIAS`
+     4. `ANDROID_KEY_PASSWORD`
+   - Pada branch/PR tanpa 4 secrets, CI memakai fallback debug signing (`SIGNING_STATUS=DEBUG_FALLBACK_NO_RELEASE_KEYSTORE`); saat 4 secrets terpasang penuh, CI menandatangani dengan keystore permanen (`SIGNING_STATUS=RELEASE_SIGNED`).
+   - Pada **tag `v*`**, ke-4 secrets wajib terisi penuh (*fail fast* jika kosong).
 
-## Pengujian, CI/CD, & Penandatanganan APK Android
-
-Seluruh analisis statis, pengujian unit/integrasi/widget, dan build APK Android dijalankan secara otomatis melalui **GitHub Actions** (`.github/workflows/ci.yml`) pada setiap `push`, `pull_request` ke `main`, dan tag `v*`:
-
-- **Job `analyze_and_test`**:
-  - `flutter analyze --fatal-infos --fatal-warnings` (wajib 0 issues)
-  - `flutter test --reporter expanded` dengan `sqflite_common_ffi` (`libsqlite3-dev`)
-- **Job `build_android_apk`**:
-  - Membangun `flutter build apk --release` dan memverifikasi integritas `libapp.so` + `SHA256SUMS.txt`.
-  - Memerlukan 4 GitHub Secrets di *Settings → Secrets and variables → Actions* untuk penandatanganan rilis:
-    1. `ANDROID_KEYSTORE_BASE64`
-    2. `ANDROID_KEYSTORE_PASSWORD`
-    3. `ANDROID_KEY_ALIAS`
-    4. `ANDROID_KEY_PASSWORD`
-  - **Isolasi & Fail-Closed**: secret produksi hanya aktif pada konteks repositori tepercaya (tidak pernah pada PR fork eksternal). Tag `v*` wajib `RELEASE_SIGNED`; jika `key.properties` ada tetapi tidak lengkap/hilang keystore-nya, Gradle gagal cepat (*fail-closed*).
-  - **Verifikasi Sertifikat**: saat `RELEASE_SIGNED`, CI menjalankan `apksigner verify --print-certs --verbose`, menolak sertifikat `CN=Android Debug`, memverifikasi DN `CN=Apotek Pribadi, OU=Release, O=Dian, C=ID`, dan mencetak sidik jari `SHA-256`.
+## Aturan Operasional & Batas Verifikasi
+- **Build & Tes Flutter:** selalu dijalankan melalui GitHub Actions (tidak membangun Flutter/Android SDK secara lokal di VPS).
+- **Kerahasiaan Data & Keystore:** gunakan hanya data dummy untuk pengujian; keystore rilis hanya disimpan di GitHub Secrets dan cadangan aman pemilik.
+- **Deployment Server Sync:** berkas di `sync_server/deploy/` merupakan template non-aktif untuk disiapkan administrator infrastruktur di belakang Tailscale (`tailscale serve` HTTPS tailnet-only + backup harian).
+- **Batas Verifikasi Otomatis:** CI memverifikasi analisis statis, unit/integration/widget test Flutter (SQLite FFI), unittest server Python, dan integritas tanda tangan APK. Pengujian fisik pada perangkat Android nyata (kamera barcode, Bluetooth thermal printer, serta jaringan Tailscale antar-HP) tetap memerlukan verifikasi langsung di perangkat target.

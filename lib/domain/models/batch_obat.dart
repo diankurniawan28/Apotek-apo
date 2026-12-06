@@ -77,6 +77,7 @@ class BatchStokSummary {
     required this.saldoKarantina,
     required this.sisaHari,
     required this.statusEd,
+    this.ditahanRekonsiliasi = false,
   });
 
   final BatchObat batch;
@@ -84,9 +85,11 @@ class BatchStokSummary {
   final int saldoKarantina;
   final int sisaHari;
   final StatusEdBatch statusEd;
+  final bool ditahanRekonsiliasi;
 
   bool get bisaDijualFefo =>
       batch.statusBatch == StatusBatch.aktif &&
+      !ditahanRekonsiliasi &&
       saldoAktif > 0 &&
       sisaHari > 0;
 

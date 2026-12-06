@@ -6,6 +6,7 @@ import '../../data/repositories/pengaturan_repository.dart';
 import '../../data/repositories/stok_opname_repository.dart';
 import '../../data/repositories/stok_repository.dart';
 import '../../data/repositories/supplier_repository.dart';
+import '../../data/repositories/sync_repository.dart';
 import '../../data/repositories/transaksi_repository.dart';
 import '../../services/barcode_scanner_service.dart';
 import '../../services/thermal_printer_service.dart';
@@ -25,6 +26,7 @@ class HomeShellScreen extends StatefulWidget {
     required this.supplierRepository,
     required this.pembelianRepository,
     required this.stokOpnameRepository,
+    this.syncRepository,
     this.thermalPrinterService,
     this.barcodeScanner,
     this.clock,
@@ -38,6 +40,7 @@ class HomeShellScreen extends StatefulWidget {
   final SupplierRepository supplierRepository;
   final PembelianRepository pembelianRepository;
   final StokOpnameRepository stokOpnameRepository;
+  final SyncRepository? syncRepository;
   final ThermalPrinterService? thermalPrinterService;
   final BarcodeScanLauncher? barcodeScanner;
   final DateTime Function()? clock;
@@ -91,6 +94,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             obatRepository: widget.obatRepository,
             stokRepository: widget.stokRepository,
             stokOpnameRepository: widget.stokOpnameRepository,
+            syncRepository: widget.syncRepository,
             clock: widget.clock,
             barcodeScanner: widget.barcodeScanner,
             refreshSignal: _refreshSignal,
@@ -108,6 +112,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           RiwayatScreen(
             transaksiRepository: widget.transaksiRepository,
             pengaturanRepository: widget.pengaturanRepository,
+            syncRepository: widget.syncRepository,
             thermalPrinterService: _printerService,
             clock: widget.clock,
             refreshSignal: _refreshSignal,
@@ -116,6 +121,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           PengaturanScreen(
             pengaturanRepository: widget.pengaturanRepository,
             thermalPrinterService: _printerService,
+            syncRepository: widget.syncRepository,
+            refreshSignal: _refreshSignal,
             clock: widget.clock,
             onSaved: _notifyDataMutated,
           ),

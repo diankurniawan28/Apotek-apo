@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/repositories/obat_repository.dart';
 import '../../data/repositories/stok_opname_repository.dart';
 import '../../data/repositories/stok_repository.dart';
+import '../../data/repositories/sync_repository.dart';
 import '../../data/seed/dummy_data_seeder.dart';
 import '../../domain/enums/farmasi_enums.dart';
 import '../../domain/models/obat.dart';
@@ -18,6 +19,7 @@ import '../widgets/farmasi_badges.dart';
 import 'obat_detail_screen.dart';
 import 'obat_form_screen.dart';
 import 'opname/stok_opname_list_screen.dart';
+import 'sync_reconciliation_screen.dart';
 
 class BerandaScreen extends StatefulWidget {
   const BerandaScreen({
@@ -25,6 +27,7 @@ class BerandaScreen extends StatefulWidget {
     required this.obatRepository,
     required this.stokRepository,
     this.stokOpnameRepository,
+    this.syncRepository,
     this.clock,
     this.barcodeScanner,
     this.refreshSignal,
@@ -35,6 +38,7 @@ class BerandaScreen extends StatefulWidget {
   final ObatRepository obatRepository;
   final StokRepository stokRepository;
   final StokOpnameRepository? stokOpnameRepository;
+  final SyncRepository? syncRepository;
   final DateTime Function()? clock;
   final BarcodeScanLauncher? barcodeScanner;
   final ValueListenable<int>? refreshSignal;
@@ -59,6 +63,8 @@ class _BerandaScreenState extends State<BerandaScreen> {
   bool _includeArchived = false;
   int _loadRequestSeq = 0;
   Timer? _searchDebounce;
+  int _openSyncConflicts = 0;
+  int _openCriticalSyncConflicts = 0;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
@@ -110,9 +116,20 @@ class _BerandaScreenState extends State<BerandaScreen> {
         includeArchived: _includeArchived,
         alertFilter: _activeAlertFilter,
       );
+      var openConflicts = 0;
+      var criticalConflicts = 0;
+      final syncRepo = widget.syncRepository;
+      if (syncRepo != null) {
+        openConflicts = await syncRepo.countOpenConflicts();
+        criticalConflicts = await syncRepo.countOpenConflicts(
+          criticalOnly: true,
+        );
+      }
       if (!mounted || reqSeq != _loadRequestSeq) return;
       setState(() {
         _data = result;
+        _openSyncConflicts = openConflicts;
+        _openCriticalSyncConflicts = criticalConflicts;
         _isLoading = false;
       });
     } catch (e) {
@@ -315,6 +332,93 @@ class _BerandaScreenState extends State<BerandaScreen> {
     );
   }
 
+  Future<void> _openSyncReconciliation() async {
+    final syncRepo = widget.syncRepository;
+    if (syncRepo == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => SyncReconciliationScreen(
+          syncRepository: syncRepo,
+          onReconciled: () {
+            widget.onDataMutated?.call();
+          },
+        ),
+      ),
+    );
+    await _loadData();
+    widget.onDataMutated?.call();
+  }
+
+  Widget _buildSyncConflictBanner() {
+    final isCritical = _openCriticalSyncConflicts > 0;
+    final bgColor =
+        isCritical ? const Color(0xFFFEF2F2) : const Color(0xFFFFFBEB);
+    final borderColor =
+        isCritical ? AppTheme.dangerRed : const Color(0xFFD97706);
+    final fgColor =
+        isCritical ? AppTheme.dangerRed : const Color(0xFF92400E);
+    return Container(
+      key: const ValueKey<String>('beranda_sync_conflict_banner'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor, width: 1.2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(
+                isCritical
+                    ? Icons.gpp_maybe_rounded
+                    : Icons.warning_amber_rounded,
+                color: fgColor,
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isCritical
+                      ? 'Konflik Sync Kritis Obat Terkendali'
+                      : 'Konflik Sync Terbuka Perlu Rekonsiliasi',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: fgColor,
+                    fontSize: 13.5,
+                  ),
+                ),
+              ),
+              StatusPill(
+                text: '$_openSyncConflicts',
+                color: borderColor,
+                filled: true,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            isCritical
+                ? 'Ada $_openCriticalSyncConflicts konflik obat terkendali (total $_openSyncConflicts konflik terbuka). Batch terdampak ditahan dan data pelaporan SIPNAP/BPOM belum dapat difinalisasi sebelum rekonsiliasi APJ selesai.'
+                : 'Ada $_openSyncConflicts konflik sync terbuka. Batch terdampak ditahan dari FEFO sampai Berita Acara Rekonsiliasi selesai.',
+            style: TextStyle(color: fgColor, fontSize: 12.5, height: 1.35),
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: ElevatedButton.icon(
+              onPressed: _openSyncReconciliation,
+              icon: const Icon(Icons.fact_check_outlined, size: 18),
+              label: const Text('Buka Rekonsiliasi'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildBody(
     BerandaRingkasan? ringkasan,
     List<ObatSummary> items,
@@ -358,6 +462,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
         children: <Widget>[
+          if (_openSyncConflicts > 0) _buildSyncConflictBanner(),
           if (widget.stokOpnameRepository != null) ...<Widget>[
             OutlinedButton.icon(
               onPressed: _openStokOpname,

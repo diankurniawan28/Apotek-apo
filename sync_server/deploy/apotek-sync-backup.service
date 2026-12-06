@@ -1,0 +1,14 @@
+[Unit]
+Description=Apotek Pribadi Sync Server Daily SQLite WAL Backup
+
+[Service]
+Type=oneshot
+User=apoteksync
+Group=apoteksync
+WorkingDirectory=/opt/apotek-sync
+EnvironmentFile=/etc/apotek-sync/sync.env
+ExecStart=/usr/bin/python3 -m sync_server.backup --db /var/lib/apotek-sync/apotek_sync.db --backup-dir /var/lib/apotek-sync/backups --verify
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/apotek-sync

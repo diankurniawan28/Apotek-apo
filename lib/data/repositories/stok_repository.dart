@@ -12,6 +12,7 @@ import '../../domain/utils/rupiah.dart';
 import '../../domain/utils/satuan_converter.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
+import 'sync_db_helper.dart';
 
 class StokRepository {
   StokRepository(
@@ -43,11 +44,14 @@ class StokRepository {
     final args = batchId == null
         ? <Object?>[obatId]
         : <Object?>[obatId, batchId];
+    final hasV5 = await hasV5SyncSchema(_db);
     final rows = await _db.query(
       'mutasi_stok',
       where: where,
       whereArgs: args,
-      orderBy: 'waktu_mutasi DESC, rowid DESC',
+      orderBy: hasV5
+          ? 'waktu_mutasi DESC, hlc_timestamp DESC, id DESC'
+          : 'waktu_mutasi DESC, id DESC',
     );
     return rows.map(MutasiStok.fromDbMap).toList();
   }
@@ -129,8 +133,12 @@ class StokRepository {
         limit: 1,
       );
 
+      final hasV5 = await hasV5SyncSchema(txn);
+      final hlcAlloc = hasV5 ? await allocateNextHlc(txn, now: now) : null;
+      final isNewBatch = existingBatchRows.isEmpty;
+
       BatchObat batch;
-      if (existingBatchRows.isEmpty) {
+      if (isNewBatch) {
         batch = BatchObat(
           id: _uuid.v4(),
           obatId: obatId,
@@ -180,9 +188,29 @@ class StokRepository {
         sumberAtauTujuan: sumberAtauTujuan,
         petugas: petugas,
         catatan: catatan,
+        sourceDeviceId: hlcAlloc?.deviceId,
+        hlcTimestamp: hlcAlloc?.hlc,
       );
 
-      await txn.insert('mutasi_stok', mutasi.toDbMap());
+      await txn.insert('mutasi_stok', mutasi.toDbMap(includeV5: hasV5));
+
+      if (hasV5) {
+        await enqueueOutboxEvent(
+          txn,
+          aggregateType: 'mutasi_stok',
+          aggregateId: mutasi.id,
+          eventType: 'stok_masuk_recorded',
+          hlcOverride: hlcAlloc?.hlc,
+          payload: <String, Object?>{
+            'obat_id': obatId,
+            'is_new_batch': isNewBatch,
+            'batch': batch.toDbMap(),
+            'mutasi': mutasi.toDbMap(includeV5: true),
+          },
+          now: now,
+          uuid: _uuid,
+        );
+      }
 
       final saldoKarantina = await _getSaldoKarantinaBatch(txn, batch.id);
       final sisaHari = hitungSisaHariEd(batch.tanggalEd, now);
@@ -265,6 +293,16 @@ class StokRepository {
           'Obat sedang diarsipkan dan tidak dapat dikeluarkan lewat FEFO. Aktifkan kembali terlebih dahulu.',
         );
       }
+      if (jenisMutasi == JenisMutasi.penjualanDispensing && !obat.statusDijual) {
+        throw const DomainValidationException(
+          'Obat berstatus Tidak Dijual dan tidak dapat dijual.',
+        );
+      }
+      await assertCompanionAllowedForControlledObat(
+        txn,
+        obat: obat,
+        actionLabel: 'Stok keluar',
+      );
       final verifiedSatuan = await _verifySatuanAgainstDb(txn, obatId, satuan);
       final qtyDasar = konversiKeSatuanDasar(
         qtyInput: qtyInput,
@@ -281,6 +319,12 @@ class StokRepository {
       );
 
       if (!preview.cukup) {
+        if (preview.blockedConflictBatches.isNotEmpty &&
+            preview.totalTersediaLayakJual < qtyDasar) {
+          throw InsufficientStockException(
+            'Stok layak jual tidak cukup (tersedia ${preview.totalTersediaLayakJual} ${obat.satuanDasar}, diminta $qtyDasar ${obat.satuanDasar}; ada batch yang sedang ditahan untuk rekonsiliasi sync).',
+          );
+        }
         if (preview.blockedExpiredBatches.isNotEmpty &&
             preview.totalTersediaLayakJual < qtyDasar) {
           throw InsufficientStockException(
@@ -292,8 +336,10 @@ class StokRepository {
         );
       }
 
+      final hasV5 = await hasV5SyncSchema(txn);
       var runningObatSaldo = await _getSaldoAktifObat(txn, obatId);
       final created = <MutasiStok>[];
+      String? lastHlc;
 
       for (final item in preview.items) {
         final take = item.qtyDasarDiambil;
@@ -306,11 +352,13 @@ class StokRepository {
 
         // Pastikan tiap baris mutasi hasil split FEFO menjaga identitas qty_keluar == qty_input * faktor_konversi_input.
         final exactPack = take % verifiedSatuan.faktorKeDasar == 0;
-        final rowSatuanInput =
-            exactPack ? verifiedSatuan.namaSatuan : obat.satuanDasar;
-        final rowQtyInput =
-            exactPack ? take ~/ verifiedSatuan.faktorKeDasar : take;
+        final rowSatuanInput = exactPack ? verifiedSatuan.namaSatuan : obat.satuanDasar;
+        final rowQtyInput = exactPack ? take ~/ verifiedSatuan.faktorKeDasar : take;
         final rowFaktor = exactPack ? verifiedSatuan.faktorKeDasar : 1;
+        final hlcAlloc = hasV5 ? await allocateNextHlc(txn, now: now) : null;
+        if (hlcAlloc != null) {
+          lastHlc = hlcAlloc.hlc;
+        }
 
         final mutasi = MutasiStok(
           id: _uuid.v4(),
@@ -335,9 +383,28 @@ class StokRepository {
           sumberAtauTujuan: sumberAtauTujuan,
           petugas: petugas,
           catatan: catatan,
+          sourceDeviceId: hlcAlloc?.deviceId,
+          hlcTimestamp: hlcAlloc?.hlc,
         );
-        await txn.insert('mutasi_stok', mutasi.toDbMap());
+        await txn.insert('mutasi_stok', mutasi.toDbMap(includeV5: hasV5));
         created.add(mutasi);
+      }
+
+      if (hasV5 && created.isNotEmpty) {
+        await enqueueOutboxEvent(
+          txn,
+          aggregateType: 'mutasi_stok',
+          aggregateId: created.first.id,
+          eventType: 'stok_keluar_fefo_recorded',
+          hlcOverride: lastHlc,
+          payload: <String, Object?>{
+            'obat_id': obatId,
+            'mutasi_list':
+                created.map((m) => m.toDbMap(includeV5: true)).toList(),
+          },
+          now: now,
+          uuid: _uuid,
+        );
       }
 
       return created;
@@ -396,6 +463,11 @@ class StokRepository {
 
     return _db.transaction((txn) async {
       final obat = await _getObatOrThrow(txn, obatId);
+      await assertCompanionAllowedForControlledObat(
+        txn,
+        obat: obat,
+        actionLabel: 'Mutasi stok batch spesifik',
+      );
       final verifiedSatuan = await _verifySatuanAgainstDb(txn, obatId, satuan);
       final qtyDasar = konversiKeSatuanDasar(
         qtyInput: qtyInput,
@@ -495,6 +567,9 @@ class StokRepository {
         );
       }
 
+      final hasV5 = await hasV5SyncSchema(txn);
+      final hlcAlloc = hasV5 ? await allocateNextHlc(txn, now: now) : null;
+
       final mutasi = MutasiStok(
         id: _uuid.v4(),
         waktuMutasi: waktuStr,
@@ -518,9 +593,11 @@ class StokRepository {
         sumberAtauTujuan: sumberAtauTujuan,
         petugas: petugas,
         catatan: catatan,
+        sourceDeviceId: hlcAlloc?.deviceId,
+        hlcTimestamp: hlcAlloc?.hlc,
       );
 
-      await txn.insert('mutasi_stok', mutasi.toDbMap());
+      await txn.insert('mutasi_stok', mutasi.toDbMap(includeV5: hasV5));
 
       return mutasi;
     });
@@ -589,6 +666,7 @@ class StokRepository {
     DateTime hariIni,
   ) async {
     final obat = await _getObatOrThrow(executor, obatId);
+    final heldIds = await getHeldBatchIds(executor, obatId: obatId);
     final rows = await executor.rawQuery('''
       SELECT
         b.*,
@@ -616,6 +694,7 @@ class StokRepository {
           statusReturPbf: obat.statusReturPbf,
           batasReturEdHari: obat.batasReturEdHari,
         ),
+        ditahanRekonsiliasi: heldIds.contains(batch.id),
       );
     }).toList();
   }

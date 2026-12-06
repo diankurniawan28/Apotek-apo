@@ -19,6 +19,8 @@ class StokOpname {
     this.totalNilaiSelisihMasuk = 0,
     this.totalNilaiSelisihKeluar = 0,
     this.catatanBeritaAcara,
+    this.sourceDeviceId,
+    this.syncedAt,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -39,10 +41,12 @@ class StokOpname {
   final int totalNilaiSelisihMasuk;
   final int totalNilaiSelisihKeluar;
   final String? catatanBeritaAcara;
+  final String? sourceDeviceId;
+  final String? syncedAt;
   final String createdAt;
   final String updatedAt;
 
-  Map<String, Object?> toDbMap() {
+  Map<String, Object?> toDbMap({bool includeV5 = true}) {
     return <String, Object?>{
       'id': id,
       'nomor_ba': nomorBa.trim(),
@@ -60,6 +64,8 @@ class StokOpname {
       'total_nilai_selisih_masuk': totalNilaiSelisihMasuk,
       'total_nilai_selisih_keluar': totalNilaiSelisihKeluar,
       'catatan_berita_acara': _trimOrNull(catatanBeritaAcara),
+      if (includeV5) 'source_device_id': _trimOrNull(sourceDeviceId),
+      if (includeV5) 'synced_at': _trimOrNull(syncedAt),
       'created_at': createdAt,
       'updated_at': updatedAt,
     };
@@ -83,6 +89,8 @@ class StokOpname {
       totalNilaiSelisihMasuk: map['total_nilai_selisih_masuk'] as int,
       totalNilaiSelisihKeluar: map['total_nilai_selisih_keluar'] as int,
       catatanBeritaAcara: map['catatan_berita_acara'] as String?,
+      sourceDeviceId: map['source_device_id'] as String?,
+      syncedAt: map['synced_at'] as String?,
       createdAt: map['created_at'] as String,
       updatedAt: map['updated_at'] as String,
     );
@@ -115,6 +123,7 @@ class StokOpnameItem {
     this.hasilInvestigasi,
     this.mutasiOpnameId,
     this.mutasiKarantinaId,
+    this.urutanBaris = 0,
   });
 
   final String id;
@@ -141,6 +150,7 @@ class StokOpnameItem {
   final String? hasilInvestigasi;
   final String? mutasiOpnameId;
   final String? mutasiKarantinaId;
+  final int urutanBaris;
 
   int get totalFisik => qtyFisikLayak + qtyFisikRusakEd;
 
@@ -151,7 +161,7 @@ class StokOpnameItem {
       jenisSpSnapshot == JenisSp.oot ||
       jenisSpSnapshot == JenisSp.prekursor;
 
-  Map<String, Object?> toDbMap() {
+  Map<String, Object?> toDbMap({bool includeV5 = true}) {
     return <String, Object?>{
       'id': id,
       'stok_opname_id': stokOpnameId,
@@ -177,6 +187,7 @@ class StokOpnameItem {
       'hasil_investigasi': _trimOrNull(hasilInvestigasi),
       'mutasi_opname_id': _trimOrNull(mutasiOpnameId),
       'mutasi_karantina_id': _trimOrNull(mutasiKarantinaId),
+      if (includeV5) 'urutan_baris': urutanBaris,
     };
   }
 
@@ -208,6 +219,7 @@ class StokOpnameItem {
       hasilInvestigasi: map['hasil_investigasi'] as String?,
       mutasiOpnameId: map['mutasi_opname_id'] as String?,
       mutasiKarantinaId: map['mutasi_karantina_id'] as String?,
+      urutanBaris: (map['urutan_baris'] as int?) ?? 0,
     );
   }
 }

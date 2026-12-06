@@ -127,7 +127,7 @@ HppFakturCalculation hitungFakturDanHpp({
     );
   }
 
-  // Alokasi diskon faktur proporsional menggunakan BigInt + Largest Remainder agar anti-overflow int64 & jumlah biaya bersih == total_faktur persis tanpa float.
+  // Alokasi diskon faktur proporsional memakai BigInt dan Largest Remainder, menjaga total tepat dan mencegah overflow int64 tanpa float.
   final shares = List<int>.filled(items.length, 0);
   if (diskonFaktur > 0 && sumTotalBiayaItem > 0) {
     final bigDiskon = BigInt.from(diskonFaktur);

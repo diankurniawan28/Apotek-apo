@@ -153,23 +153,25 @@ void main() {
             await oldDb.db.rawInsert('''
               INSERT INTO transaksi_item (
                 id, transaksi_id, obat_id, satuan_id, nama_obat_snapshot,
-                golongan_obat_snapshot, jenis_sp_snapshot, satuan_nama_snapshot,
+                golongan_obat_snapshot, jenis_sp_snapshot, is_owa_snapshot,
+                is_lasa_snapshot, kondisi_suhu_snapshot, satuan_nama_snapshot,
                 faktor_konversi, qty_input, qty_dasar, harga_satuan,
                 diskon_item, subtotal_item
               ) VALUES (
                 'z-item-pertama', 'trx-ord-1', 'o-mig-1', 's-mig-1', 'Paracetamol Migrasi',
-                'bebas', 'reguler', 'Tablet', 1, 1, 1, 1000, 0, 1000
+                'bebas', 'reguler', 0, 0, 'suhu_ruang', 'Tablet', 1, 1, 1, 1000, 0, 1000
               )
             ''');
             await oldDb.db.rawInsert('''
               INSERT INTO transaksi_item (
                 id, transaksi_id, obat_id, satuan_id, nama_obat_snapshot,
-                golongan_obat_snapshot, jenis_sp_snapshot, satuan_nama_snapshot,
+                golongan_obat_snapshot, jenis_sp_snapshot, is_owa_snapshot,
+                is_lasa_snapshot, kondisi_suhu_snapshot, satuan_nama_snapshot,
                 faktor_konversi, qty_input, qty_dasar, harga_satuan,
                 diskon_item, subtotal_item
               ) VALUES (
                 'a-item-kedua', 'trx-ord-1', 'o-mig-2', 's-mig-2', 'Ibuprofen Migrasi',
-                'bebas_terbatas', 'reguler', 'Tablet', 1, 1, 1, 1000, 0, 1000
+                'bebas_terbatas', 'reguler', 0, 0, 'suhu_ruang', 'Tablet', 1, 1, 1, 1000, 0, 1000
               )
             ''');
             await oldDb.db.rawInsert('''

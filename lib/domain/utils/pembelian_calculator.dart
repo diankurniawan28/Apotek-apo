@@ -127,7 +127,7 @@ HppFakturCalculation hitungFakturDanHpp({
     );
   }
 
-  // Alokasi proporsional BigInt + Largest Remainder menjaga total tepat dan mencegah overflow int64 tanpa float.
+  // Alokasi proporsional BigInt + Largest Remainder menjaga total tepat dan mencegah overflow int64.
   final shares = List<int>.filled(items.length, 0);
   if (diskonFaktur > 0 && sumTotalBiayaItem > 0) {
     final bigDiskon = BigInt.from(diskonFaktur);

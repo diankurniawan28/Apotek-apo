@@ -975,17 +975,6 @@ class StokOpnameRepository {
             mutasiKarantina.toDbMap(includeV5: hasV5),
           );
           createdMutasiMaps.add(mutasiKarantina.toDbMap(includeV5: true));
-          // R3: quarantining the lot is limited to zero eligible physical quantity.
-          if (item.qtyFisikLayak == 0) {
-            await txn.update('batch_obat',
-              <String, Object?>{'status_batch': StatusBatch.karantinaLot.dbValue},
-              where: 'id = ?', whereArgs: <Object?>[resolvedBatchId]);
-            quarantinedBatchIds.add(resolvedBatchId);
-            touchedBatches[resolvedBatchId] = <String, Object?>{
-              ...?touchedBatches[resolvedBatchId],
-              'status_batch': StatusBatch.karantinaLot.dbValue,
-            };
-          }
         }
 
         // Update stok_opname_item SEBELUM mengunci header stok_opname menjadi 'final'.

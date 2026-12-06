@@ -2144,9 +2144,9 @@ class SyncRepository {
     final nomorBatch = (batchMap['nomor_batch'] as String).trim();
     final tanggalEd = batchMap['tanggal_ed'] as String;
     final remoteHarga = (batchMap['harga_beli_satuan_dasar'] as int?) ?? 0;
-    final rawStatus = requestedStatusOverride ??
-        (batchMap['status_batch'] as String?) ??
-        'aktif';
+    final rawStatus = _normalizeRemoteBatchStatus(
+      requestedStatusOverride ?? (batchMap['status_batch'] as String?) ?? 'aktif',
+    );
 
     final obatRows = await txn.query(
       'obat',
@@ -3305,6 +3305,14 @@ class SyncRepository {
       ''',
       <Object?>[toBatchId, fromBatchId],
     );
+  }
+
+  String _normalizeRemoteBatchStatus(String value) {
+    return switch (value) {
+      'karantina' => StatusBatch.karantinaLot.dbValue,
+      'dimusnahkan' => StatusBatch.dimusnahkanLot.dbValue,
+      _ => value,
+    };
   }
 
   Future<bool> _hasValidPemusnahanMutation(

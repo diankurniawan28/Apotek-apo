@@ -639,7 +639,7 @@ void main() {
           ),
         ],
         alasanRetur: 'Retur sisa A pasca over-refund',
-        waktuReturOverride: tgl5a,
+        waktuReturOverride: tgl5a.add(const Duration(minutes: 10)),
       );
       expect(afterA.returList.first.retur.totalNilaiRetur, 0);
       expect(afterA.returList.first.items.single.nilaiReturItem, 0);
@@ -656,7 +656,7 @@ void main() {
           ),
         ],
         alasanRetur: 'Retur B dibatasi sisa cap nota',
-        waktuReturOverride: tgl5a,
+        waktuReturOverride: tgl5a.add(const Duration(minutes: 20)),
       );
       expect(afterB.returList.first.retur.totalNilaiRetur, 8000);
       expect(afterB.transaksi.statusTransaksi, StatusTransaksi.returPenuh);
@@ -788,7 +788,7 @@ void main() {
           ),
         ],
         alasanRetur: 'Retur sisa pasca over-refund total',
-        waktuReturOverride: tgl5b,
+        waktuReturOverride: tgl5b.add(const Duration(minutes: 10)),
       );
       expect(final5b.returList.first.retur.totalNilaiRetur, 0);
       for (final ri in final5b.returList.first.items) {

@@ -192,6 +192,7 @@ void main() {
           metodeBayar: MetodeBayar.tunai,
           diskonNota: 10000,
           nominalDiterima: 10000,
+          waktuTransaksiOverride: DateTime(2026, 12, 10, 9, 45),
         );
         final item = trx.items.single.item;
         final batchId = trx.items.single.batches.single.batchId;
@@ -205,7 +206,7 @@ void main() {
               faktor_konversi_input, harga_satuan_dasar, saldo_akhir_batch,
               saldo_akhir_obat, jenis_ref, no_dokumen_ref, petugas
             ) VALUES (
-              'm-ui-old', '2026-12-10 10:05:00', ?, ?, 'B-OBT-UIR2', '2028-12-31',
+              'm-ui-old', '2026-12-10 09:50:00', ?, ?, 'B-OBT-UIR2', '2028-12-31',
               'retur_pelanggan_karantina', 4, 0, 0, 4, 'Tablet', 4, 1, 1000, 10, 10,
               'retur_penjualan', 'RTR-UI-OLD', 'Owner'
             )
@@ -215,8 +216,8 @@ void main() {
               id, nomor_retur, transaksi_id, waktu_retur, alasan_retur,
               total_nilai_retur, metode_refund, petugas, created_at
             ) VALUES (
-              'ret-ui-old', 'RTR-UI-OLD', ?, '2026-12-10 10:05:00', 'Over refund lama',
-              12000, 'tunai', 'Owner', '2026-12-10T10:05:00Z'
+              'ret-ui-old', 'RTR-UI-OLD', ?, '2026-12-10 09:50:00', 'Over refund lama',
+              12000, 'tunai', 'Owner', '2026-12-10T09:50:00Z'
             )
           ''', <Object?>[trx.transaksi.id]);
           await txn.rawInsert('''

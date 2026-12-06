@@ -181,12 +181,13 @@ void main() {
     test('P1-1, P1-2, P1-3: Transliterasi satuan dosis struk, wrapping lr() tanpa potong nominal, ringkasan retur, & PPN historis', () {
       const cfg = PengaturanApotek(
         namaApotek: 'Apotek Uji',
+        footerStruk: 'Terima kasih.',
         lebarKertasMm: 58,
         modePkp: false,
         updatedAt: '2026-12-06T00:00:00Z',
       );
-      final detail = TransaksiDetail(
-        transaksi: const Transaksi(
+      const detail = TransaksiDetail(
+        transaksi: Transaksi(
           id: 'trx-str',
           nomorNota: 'TRX-20261206-0099',
           waktuTransaksi: '2026-12-06 10:00:00',
@@ -201,13 +202,13 @@ void main() {
           kembalian: 6800000,
           createdAt: '2026-12-06T10:00:00Z',
         ),
-        infoFarmasi: const TransaksiInfoFarmasi(
+        infoFarmasi: TransaksiInfoFarmasi(
           id: 'inf-str',
           transaksiId: 'trx-str',
           kategoriKepatuhan: KategoriKepatuhan.reguler,
           createdAt: '2026-12-06T10:00:00Z',
         ),
-        items: const <TransaksiItemDetail>[
+        items: <TransaksiItemDetail>[
           TransaksiItemDetail(
             item: TransaksiItem(
               id: 'ti-str',
@@ -232,7 +233,7 @@ void main() {
             qtyDireturPerBatch: <String, int>{},
           ),
         ],
-        returList: const <ReturPenjualanDetail>[
+        returList: <ReturPenjualanDetail>[
           ReturPenjualanDetail(
             retur: ReturPenjualan(
               id: 'ret-1',
@@ -273,38 +274,39 @@ void main() {
 
     test('P1-11: Parser barcode ]e0, AI 3/4-digit, kurung di batch, HID tanpa FNC1, & SKU fallback BPOM QR', () async {
       final sym = parsePharmacyBarcode(']e001089912345678931728123110LOTX123');
-      expect(sym.gtin, '08991234567893');
-      expect(sym.expiryIso, '2028-12-31');
+      expect(sym.gtin14, '08991234567893');
+      expect(sym.expiryDateIso, '2028-12-31');
       expect(sym.batchNumber, 'LOTX123');
 
       final ai4 = parsePharmacyBarcode(
         '(01)08991234567893(3102)000500(17)280630(10)B(2026)A(21)SN99',
       );
-      expect(ai4.gtin, '08991234567893');
-      expect(ai4.expiryIso, '2028-06-30');
+      expect(ai4.gtin14, '08991234567893');
+      expect(ai4.expiryDateIso, '2028-06-30');
       expect(ai4.batchNumber, 'B(2026)A');
 
       // HID tanpa \x1D setelah AI 10 diikuti AI 17.
       final hid = parsePharmacyBarcode('010899123456789310BATCH9917280815');
-      expect(hid.gtin, '08991234567893');
+      expect(hid.gtin14, '08991234567893');
       expect(hid.batchNumber, 'BATCH99');
-      expect(hid.expiryIso, '2028-08-15');
+      expect(hid.expiryDateIso, '2028-08-15');
 
       // BPOM QR dengan fallback raw + lookup case-insensitive aktif di ObatRepository.
-      final bpomQr = parsePharmacyBarcode('https://cekbpom.pom.go.id/?nie=DBL1234567801A1');
-      expect(bpomQr.format, BarcodeFormatType.bpomQr);
-      expect(bpomQr.barcodeCandidates, contains('https://cekbpom.pom.go.id/?nie=DBL1234567801A1'));
+      const bpomRaw = '(90)DBL1234567801A1(10)B01(17)281231';
+      final bpomQr = parsePharmacyBarcode(bpomRaw);
+      expect(bpomQr.kind, BarcodeKind.bpomQr);
+      expect(bpomQr.barcodeCandidates, contains(bpomRaw));
 
       final obat = await seedObat(
         id: 'o-sku-ci',
         sku: 'OBT-CI01',
         nama: 'Obat SKU Case Insensitive',
       );
-      final found = await obatRepo.findByBarcodeOrSku('obt-ci01');
+      final found = await obatRepo.findObatByScannedBarcode('obt-ci01');
       expect(found, isNotNull);
-      expect(found!.obat.id, obat.obat.id);
+      expect(found!.obatSummary.obat.id, obat.obat.id);
       await obatRepo.arsipkanObat(obat.obat.id);
-      expect(await obatRepo.findByBarcodeOrSku('obt-ci01'), isNull);
+      expect(await obatRepo.findObatByScannedBarcode('obt-ci01'), isNull);
     });
 
     test('P1-12 & P1-13 (R1): Keranjang komposit menegakkan seluruh checklist kepatuhan sekaligus (Prekursor BT + OWA + Keras Resep)', () async {
@@ -358,7 +360,7 @@ void main() {
             namaPasien: 'Pasien Komposit',
             verifikasiResepAsli: true,
             itemJumlahSesuaiResep: true,
-            verifikasiIdentitas18: true,
+            verifikasiIdentitas18: 'KTP-3271',
             konfirmasiUsia18Wajar: true,
             konfirmasiEdukasiOwa: false,
           ),
@@ -380,7 +382,7 @@ void main() {
             namaPasien: 'Pasien Komposit',
             verifikasiResepAsli: true,
             itemJumlahSesuaiResep: true,
-            verifikasiIdentitas18: false,
+            verifikasiIdentitas18: null,
             konfirmasiUsia18Wajar: true,
             konfirmasiEdukasiOwa: true,
           ),
@@ -403,7 +405,7 @@ void main() {
           pasienIdentitasRingkas: 'KTP-3271',
           verifikasiResepAsli: true,
           itemJumlahSesuaiResep: true,
-          verifikasiIdentitas18: true,
+          verifikasiIdentitas18: 'KTP dicek (>= 18 th)',
           konfirmasiUsia18Wajar: true,
           konfirmasiEdukasiOwa: true,
         ),
@@ -413,7 +415,7 @@ void main() {
       expect(ok.infoFarmasi.sipDokter, 'SIP-RINA-01');
       expect(ok.infoFarmasi.dokterKontak, '08123456789');
       expect(ok.infoFarmasi.pasienIdentitasRingkas, 'KTP-3271');
-      expect(ok.infoFarmasi.verifikasiIdentitas18, isTrue);
+      expect(ok.infoFarmasi.verifikasiIdentitas18, 'KTP dicek (>= 18 th)');
     });
 
     test('P1-14, P1-15, P2-8: Aturan OWA ketat, blokir jalur manual mutasi transaksional, & verifikasi satuan DB', () async {
@@ -832,15 +834,19 @@ void main() {
       expect(hitungPpnMasukan11Persen(100000000000000000), 11000000000000000);
 
       // P2-3: Pembulatan tunai tidak pernah membuat tagihan > 0 menjadi Rp 0; non-tunai tolak nominalDiterima > totalBayar.
-      final smallBill = hitungPembayaran(
-        subtotal: 200,
+      final smallBill = hitungRingkasanPembayaran(
+        subtotalItems: const <int>[200],
+        diskonNota: 0,
         metodeBayar: MetodeBayar.tunai,
-        pembulatanTunaiKelipatan: 500,
+        nominalDiterima: 500,
+        kelipatanPembulatanTunai: 500,
       );
-      expect(smallBill.totalBayar, 500);
+      expect(smallBill.pembulatanNominal, 0);
+      expect(smallBill.totalBayar, 200);
       expect(
-        () => hitungPembayaran(
-          subtotal: 10000,
+        () => hitungRingkasanPembayaran(
+          subtotalItems: const <int>[10000],
+          diskonNota: 0,
           metodeBayar: MetodeBayar.qris,
           nominalDiterima: 15000,
         ),

@@ -439,7 +439,7 @@ void main() {
         ],
         infoFarmasi: const InfoFarmasiInput(
           namaPasien: 'Sari',
-          verifikasiIdentitas18: true,
+          verifikasiIdentitas18: 'KTP terverifikasi (>= 18 th)',
           konfirmasiUsia18Wajar: true,
         ),
         metodeBayar: MetodeBayar.transfer,
@@ -478,7 +478,7 @@ void main() {
           ],
           infoFarmasi: const InfoFarmasiInput(
             namaPasien: 'Pasien Prekursor',
-            verifikasiIdentitas18: true,
+            verifikasiIdentitas18: 'KTP terverifikasi (>= 18 th)',
             konfirmasiUsia18Wajar: true,
           ),
           metodeBayar: MetodeBayar.tunai,

@@ -21,6 +21,28 @@ class BatchObat {
   final StatusBatch statusBatch;
   final String createdAt;
 
+  BatchObat copyWith({
+    String? id,
+    String? obatId,
+    String? nomorBatch,
+    String? tanggalEd,
+    String? tanggalMasuk,
+    int? hargaBeliSatuanDasar,
+    StatusBatch? statusBatch,
+    String? createdAt,
+  }) {
+    return BatchObat(
+      id: id ?? this.id,
+      obatId: obatId ?? this.obatId,
+      nomorBatch: nomorBatch ?? this.nomorBatch,
+      tanggalEd: tanggalEd ?? this.tanggalEd,
+      tanggalMasuk: tanggalMasuk ?? this.tanggalMasuk,
+      hargaBeliSatuanDasar: hargaBeliSatuanDasar ?? this.hargaBeliSatuanDasar,
+      statusBatch: statusBatch ?? this.statusBatch,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
   Map<String, Object?> toDbMap() {
     return <String, Object?>{
       'id': id,

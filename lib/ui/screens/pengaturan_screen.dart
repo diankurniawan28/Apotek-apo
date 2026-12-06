@@ -1,0 +1,612 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../data/repositories/pengaturan_repository.dart';
+import '../../domain/models/domain_exceptions.dart';
+import '../../domain/models/pengaturan_apotek.dart';
+import '../../domain/utils/esc_pos_encoder.dart';
+import '../../services/thermal_printer_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/farmasi_badges.dart';
+import '../widgets/sticky_save_bar.dart';
+
+class PengaturanScreen extends StatefulWidget {
+  const PengaturanScreen({
+    super.key,
+    required this.pengaturanRepository,
+    required this.thermalPrinterService,
+    this.clock,
+    this.onSaved,
+  });
+
+  final PengaturanRepository pengaturanRepository;
+  final ThermalPrinterService thermalPrinterService;
+  final DateTime Function()? clock;
+  final VoidCallback? onSaved;
+
+  @override
+  State<PengaturanScreen> createState() => _PengaturanScreenState();
+}
+
+class _PengaturanScreenState extends State<PengaturanScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _namaApotekCtrl = TextEditingController();
+  final _alamatCtrl = TextEditingController();
+  final _teleponCtrl = TextEditingController();
+  final _siaCtrl = TextEditingController();
+  final _apotekerCtrl = TextEditingController();
+  final _sipaCtrl = TextEditingController();
+  final _kasirCtrl = TextEditingController();
+  final _footerCtrl = TextEditingController();
+
+  bool _isLoading = true;
+  bool _isSaving = false;
+  bool _loadingPrinters = false;
+  bool _testingPrint = false;
+  String? _errorMessage;
+  String? _printerStatusMessage;
+  bool _printerStatusWarning = false;
+
+  late PengaturanApotek _current;
+  List<PairedBluetoothPrinter> _pairedPrinters =
+      const <PairedBluetoothPrinter>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPengaturan();
+  }
+
+  @override
+  void dispose() {
+    _namaApotekCtrl.dispose();
+    _alamatCtrl.dispose();
+    _teleponCtrl.dispose();
+    _siaCtrl.dispose();
+    _apotekerCtrl.dispose();
+    _sipaCtrl.dispose();
+    _kasirCtrl.dispose();
+    _footerCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadPengaturan() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final cfg = await widget.pengaturanRepository.getPengaturan();
+      if (!mounted) return;
+      _applyToForm(cfg);
+      setState(() {
+        _current = cfg;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'Gagal memuat pengaturan: $e';
+        _isLoading = false;
+      });
+    }
+  }
+
+  void _applyToForm(PengaturanApotek cfg) {
+    _namaApotekCtrl.text = cfg.namaApotek;
+    _alamatCtrl.text = cfg.alamatApotek ?? '';
+    _teleponCtrl.text = cfg.teleponApotek ?? '';
+    _siaCtrl.text = cfg.nomorSia ?? '';
+    _apotekerCtrl.text = cfg.namaApoteker ?? '';
+    _sipaCtrl.text = cfg.nomorSipa ?? '';
+    _kasirCtrl.text = cfg.namaKasirDefault;
+    _footerCtrl.text = cfg.footerStruk;
+  }
+
+  PengaturanApotek _buildModelFromForm() {
+    return _current.copyWith(
+      namaApotek: _namaApotekCtrl.text.trim(),
+      alamatApotek: _alamatCtrl.text,
+      clearAlamatApotek: _alamatCtrl.text.trim().isEmpty,
+      teleponApotek: _teleponCtrl.text,
+      clearTeleponApotek: _teleponCtrl.text.trim().isEmpty,
+      nomorSia: _siaCtrl.text,
+      clearNomorSia: _siaCtrl.text.trim().isEmpty,
+      namaApoteker: _apotekerCtrl.text,
+      clearNamaApoteker: _apotekerCtrl.text.trim().isEmpty,
+      nomorSipa: _sipaCtrl.text,
+      clearNomorSipa: _sipaCtrl.text.trim().isEmpty,
+      namaKasirDefault: _kasirCtrl.text.trim(),
+      footerStruk: _footerCtrl.text.trim(),
+    );
+  }
+
+  Future<void> _simpanPengaturan() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _isSaving = true;
+      _errorMessage = null;
+    });
+    try {
+      final saved =
+          await widget.pengaturanRepository.savePengaturan(_buildModelFromForm());
+      if (!mounted) return;
+      setState(() {
+        _current = saved;
+        _isSaving = false;
+      });
+      widget.onSaved?.call();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Pengaturan apotek tersimpan.')),
+      );
+    } on DomainValidationException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = e.message;
+        _isSaving = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'Gagal menyimpan pengaturan: $e';
+        _isSaving = false;
+      });
+    }
+  }
+
+  Future<void> _cariPrinterPaired() async {
+    setState(() {
+      _loadingPrinters = true;
+      _printerStatusMessage = null;
+      _printerStatusWarning = false;
+    });
+    try {
+      final list = await widget.thermalPrinterService.listPairedDevices();
+      if (!mounted) return;
+      setState(() {
+        _pairedPrinters = list;
+        _loadingPrinters = false;
+        if (list.isEmpty) {
+          _printerStatusWarning = true;
+          _printerStatusMessage =
+              'Belum ada perangkat Bluetooth terpasang (paired). Buka Setelan Bluetooth HP untuk pairing terlebih dahulu.';
+        }
+      });
+    } on PrinterException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingPrinters = false;
+        _printerStatusWarning = true;
+        _printerStatusMessage = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingPrinters = false;
+        _printerStatusWarning = true;
+        _printerStatusMessage = 'Gagal memuat daftar printer: $e';
+      });
+    }
+  }
+
+  Future<void> _pilihPrinter(PairedBluetoothPrinter device) async {
+    try {
+      final updated = await widget.pengaturanRepository.savePrinter(
+        macAddress: device.address,
+        printerName: device.name,
+      );
+      if (!mounted) return;
+      setState(() {
+        _current = updated;
+        _printerStatusWarning = false;
+        _printerStatusMessage =
+            'Printer default diatur ke ${device.name} (${device.address}).';
+      });
+      widget.onSaved?.call();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _printerStatusWarning = true;
+        _printerStatusMessage = 'Gagal menyimpan printer: $e';
+      });
+    }
+  }
+
+  Future<void> _hapusPrinter() async {
+    final updated = await widget.pengaturanRepository.clearPrinter();
+    if (!mounted) return;
+    setState(() {
+      _current = updated;
+      _printerStatusWarning = false;
+      _printerStatusMessage = 'Printer default dihapus.';
+    });
+    widget.onSaved?.call();
+  }
+
+  Future<void> _tesCetak() async {
+    final mac = _current.printerMacAddress;
+    if (mac == null || mac.trim().isEmpty) {
+      setState(() {
+        _printerStatusWarning = true;
+        _printerStatusMessage = 'Pilih printer Bluetooth terlebih dahulu.';
+      });
+      return;
+    }
+
+    setState(() {
+      _testingPrint = true;
+      _printerStatusMessage = null;
+      _printerStatusWarning = false;
+    });
+    try {
+      final model = _buildModelFromForm();
+      final bytes = EscPosEncoder.encodeTestPrint(model);
+      await widget.thermalPrinterService.printBytes(address: mac, bytes: bytes);
+      if (!mounted) return;
+      setState(() {
+        _testingPrint = false;
+        _printerStatusWarning = false;
+        _printerStatusMessage =
+            'Tes cetak berhasil dikirim ke ${_current.printerNama ?? mac}.';
+      });
+    } on PrinterException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _testingPrint = false;
+        _printerStatusWarning = true;
+        _printerStatusMessage = 'Tes cetak gagal: ${e.message}';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _testingPrint = false;
+        _printerStatusWarning = true;
+        _printerStatusMessage = 'Tes cetak gagal: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Pengaturan Apotek & Struk')),
+      bottomNavigationBar: _isLoading
+          ? null
+          : StickySaveBar(
+              label: 'Simpan Pengaturan',
+              isSaving: _isSaving,
+              onPressed: _simpanPengaturan,
+            ),
+      body: _buildBody(),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_errorMessage != null && _namaApotekCtrl.text.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(_errorMessage!),
+              const SizedBox(height: 12),
+              ElevatedButton(
+                onPressed: _loadPengaturan,
+                child: const Text('Coba Lagi'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Form(
+      key: _formKey,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+        children: <Widget>[
+          if (_errorMessage != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: InfoBannerBox(
+                text: _errorMessage!,
+                isWarning: true,
+                icon: Icons.error_outline,
+              ),
+            )
+          else
+            const SizedBox.shrink(),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Text(
+                    'Profil Apotek (Header Struk)',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.brandBlue,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: _namaApotekCtrl,
+                    decoration: const InputDecoration(labelText: 'Nama Apotek *'),
+                    validator: (val) => (val ?? '').trim().isEmpty
+                        ? 'Nama apotek wajib diisi.'
+                        : null,
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: _alamatCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(labelText: 'Alamat Apotek'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: _teleponCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(labelText: 'Nomor Telepon'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: _siaCtrl,
+                    decoration: const InputDecoration(labelText: 'Nomor SIA'),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: TextFormField(
+                          controller: _apotekerCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Nama Apoteker',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _sipaCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Nomor SIPA',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: _kasirCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nama Kasir Default',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Text(
+                    'Format Struk & Pembulatan',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.brandBlue,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Lebar Kertas Thermal',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    children: <Widget>[
+                      ChoiceChip(
+                        label: const Text('58 mm (32 kolom)'),
+                        selected: _current.lebarKertasMm == 58,
+                        onSelected: (_) => setState(
+                          () => _current = _current.copyWith(lebarKertasMm: 58),
+                        ),
+                      ),
+                      ChoiceChip(
+                        label: const Text('80 mm (48 kolom)'),
+                        selected: _current.lebarKertasMm == 80,
+                        onSelected: (_) => setState(
+                          () => _current = _current.copyWith(lebarKertasMm: 80),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: _current.tampilkanBatchEdStruk,
+                    onChanged: (v) => setState(
+                      () => _current =
+                          _current.copyWith(tampilkanBatchEdStruk: v),
+                    ),
+                    title: const Text('Tampilkan Batch & ED di Struk'),
+                    subtitle: const Text(
+                      'Default OFF agar struk ringkas; nyalakan bila ingin mencantumkan nomor batch & ED per item.',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<int>(
+                    key: ValueKey<int>(_current.pembulatanTunaiKelipatan),
+                    initialValue: _current.pembulatanTunaiKelipatan,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Pembulatan Tunai',
+                    ),
+                    items: const <DropdownMenuItem<int>>[
+                      DropdownMenuItem<int>(
+                        value: 0,
+                        child: Text('Tanpa Pembulatan (Rp 0)'),
+                      ),
+                      DropdownMenuItem<int>(
+                        value: 100,
+                        child: Text('Kelipatan Rp 100 terdekat'),
+                      ),
+                      DropdownMenuItem<int>(
+                        value: 500,
+                        child: Text('Kelipatan Rp 500 terdekat'),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) {
+                        setState(
+                          () => _current =
+                              _current.copyWith(pembulatanTunaiKelipatan: v),
+                        );
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: _current.modePkp,
+                    onChanged: (v) => setState(
+                      () => _current = _current.copyWith(modePkp: v),
+                    ),
+                    title: const Text('Mode Pengusaha Kena Pajak (PKP)'),
+                    subtitle: const Text(
+                      'Default Non-PKP UMKM (PMK 197/2013 jo. PMK 164/2023): struk tanpa baris PPN terpisah.',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    controller: _footerCtrl,
+                    maxLines: 3,
+                    decoration: const InputDecoration(labelText: 'Footer Struk'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Text(
+                    'Printer Thermal Bluetooth (ESC/POS)',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.brandBlue,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (_current.printerMacAddress != null) ...<Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            'Printer aktif: ${_current.printerNama ?? 'Printer'}\nMAC: ${_current.printerMacAddress}',
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _hapusPrinter,
+                          child: const Text('Hapus'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                  ] else
+                    const Text(
+                      'Belum ada printer default terpilih.',
+                      style: TextStyle(color: AppTheme.textSecondary),
+                    ),
+                  if (_printerStatusMessage != null) ...<Widget>[
+                    const SizedBox(height: 8),
+                    InfoBannerBox(
+                      text: _printerStatusMessage!,
+                      isWarning: _printerStatusWarning,
+                      icon: _printerStatusWarning
+                          ? Icons.warning_amber_rounded
+                          : Icons.print_outlined,
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed:
+                              _loadingPrinters ? null : _cariPrinterPaired,
+                          icon: const Icon(Icons.bluetooth_searching),
+                          label: Text(
+                            _loadingPrinters
+                                ? 'Memuat...'
+                                : 'Cari Printer Paired',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: _testingPrint ? null : _tesCetak,
+                          icon: const Icon(Icons.print_outlined),
+                          label: Text(
+                            _testingPrint ? 'Mencetak...' : 'Tes Cetak',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_pairedPrinters.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Pilih Printer Terpasang:',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    ..._pairedPrinters.map((d) {
+                      final selected = _current.printerMacAddress == d.address;
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          selected
+                              ? Icons.check_circle
+                              : Icons.bluetooth_connected,
+                          color: selected
+                              ? const Color(0xFF1B7F3A)
+                              : AppTheme.brandBlue,
+                        ),
+                        title: Text(d.name),
+                        subtitle: Text(d.address),
+                        trailing: Text(selected ? 'Aktif' : 'Pilih'),
+                        onTap: () => _pilihPrinter(d),
+                      );
+                    }),
+                  ],
+                  const SizedBox(height: 10),
+                  const InfoBannerBox(
+                    text:
+                        'Panduan Pairing: 1) Nyalakan printer Bluetooth thermal. 2) Buka Pengaturan Bluetooth Android lalu Pair perangkat printer (PIN umumnya 0000 atau 1234). 3) Kembali ke layar ini dan ketuk Cari Printer Paired.',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

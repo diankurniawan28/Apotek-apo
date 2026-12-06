@@ -52,8 +52,13 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
       (s) => s.isSatuanBeliDefault,
       orElse: () => _satuanList.first,
     );
+    _updateSatuanDanHargaBeli(_selectedSatuan);
+  }
+
+  void _updateSatuanDanHargaBeli(SatuanObat satuan) {
+    _selectedSatuan = satuan;
     _hargaBeliController.text =
-        '${_obat.hargaBeliReferensi * _selectedSatuan.faktorKeDasar}';
+        '${_obat.hargaBeliReferensi * satuan.faktorKeDasar}';
   }
 
   @override
@@ -174,14 +179,17 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            if (_errorMessage != null) ...<Widget>[
-              InfoBannerBox(
-                text: _errorMessage!,
-                isWarning: true,
-                icon: Icons.error_outline,
-              ),
-              const SizedBox(height: 12),
-            ],
+            if (_errorMessage != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: InfoBannerBox(
+                  text: _errorMessage!,
+                  isWarning: true,
+                  icon: Icons.error_outline,
+                ),
+              )
+            else
+              const SizedBox.shrink(),
             DropdownButtonFormField<JenisMutasi>(
               key: ValueKey<JenisMutasi>(_jenisMutasi),
               initialValue: _jenisMutasi,
@@ -220,7 +228,7 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
                         .toList(),
                     onChanged: (val) {
                       if (val != null) {
-                        setState(() => _selectedSatuan = val);
+                        setState(() => _updateSatuanDanHargaBeli(val));
                       }
                     },
                   ),
@@ -288,6 +296,8 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
               keyboardType: TextInputType.number,
               decoration: InputDecoration(
                 labelText: 'Harga Beli per ${_selectedSatuan.namaSatuan}',
+                helperText:
+                    'Referensi: ${formatRupiah(_obat.hargaBeliReferensi)} / ${_obat.satuanDasar} (x${_selectedSatuan.faktorKeDasar})',
                 prefixText: 'Rp ',
               ),
             ),

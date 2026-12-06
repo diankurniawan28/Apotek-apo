@@ -1,0 +1,1009 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../data/repositories/obat_repository.dart';
+import '../../data/repositories/pengaturan_repository.dart';
+import '../../data/repositories/stok_repository.dart';
+import '../../data/repositories/transaksi_repository.dart';
+import '../../domain/enums/farmasi_enums.dart';
+import '../../domain/models/batch_obat.dart';
+import '../../domain/models/domain_exceptions.dart';
+import '../../domain/models/obat.dart';
+import '../../domain/models/transaksi.dart';
+import '../../domain/utils/fefo_allocator.dart';
+import '../../domain/utils/kepatuhan_evaluator.dart';
+import '../../domain/utils/rupiah.dart';
+import '../../domain/utils/satuan_converter.dart';
+import '../../domain/utils/tanggal_ed_parser.dart';
+import '../../services/barcode_scanner_service.dart';
+import '../../services/thermal_printer_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/farmasi_badges.dart';
+import '../widgets/sticky_save_bar.dart';
+import 'kasir_checkout_screen.dart';
+
+class _KasirCartLine {
+  _KasirCartLine({
+    required this.lineKey,
+    required this.obat,
+    required this.satuanList,
+    required this.satuan,
+    required this.qtyInput,
+  });
+
+  final String lineKey;
+  Obat obat;
+  List<SatuanObat> satuanList;
+  SatuanObat satuan;
+  int qtyInput;
+  int diskonItem = 0;
+
+  int get qtyDasar => konversiKeSatuanDasar(
+        qtyInput: qtyInput,
+        faktorKeDasar: satuan.faktorKeDasar,
+      );
+
+  int get gross => qtyInput * satuan.hargaJual;
+
+  int get subtotalItem => gross - diskonItem;
+
+  CartItemRequest toRequest() => CartItemRequest(
+        obat: obat,
+        satuan: satuan,
+        qtyInput: qtyInput,
+        diskonItem: diskonItem,
+      );
+}
+
+class KasirScreen extends StatefulWidget {
+  const KasirScreen({
+    super.key,
+    required this.obatRepository,
+    required this.stokRepository,
+    required this.transaksiRepository,
+    required this.pengaturanRepository,
+    required this.thermalPrinterService,
+    this.barcodeScanner,
+    this.clock,
+    this.refreshSignal,
+    this.onTransactionCompleted,
+  });
+
+  final ObatRepository obatRepository;
+  final StokRepository stokRepository;
+  final TransaksiRepository transaksiRepository;
+  final PengaturanRepository pengaturanRepository;
+  final ThermalPrinterService thermalPrinterService;
+  final BarcodeScanLauncher? barcodeScanner;
+  final DateTime Function()? clock;
+  final ValueListenable<int>? refreshSignal;
+  final VoidCallback? onTransactionCompleted;
+
+  @override
+  State<KasirScreen> createState() => _KasirScreenState();
+}
+
+class _KasirScreenState extends State<KasirScreen> {
+  final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
+  int _loadSeq = 0;
+
+  bool _isLoading = true;
+  String? _errorMessage;
+  List<ObatSummary> _catalog = const <ObatSummary>[];
+  final Map<String, List<BatchStokSummary>> _batchesByObat =
+      <String, List<BatchStokSummary>>{};
+
+  final List<_KasirCartLine> _cart = <_KasirCartLine>[];
+  String? _scanInfoBanner;
+  int _lineCounter = 0;
+
+  DateTime _now() => (widget.clock ?? DateTime.now)();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.refreshSignal?.addListener(_onExternalRefresh);
+    _loadCatalog();
+  }
+
+  @override
+  void didUpdateWidget(covariant KasirScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshSignal != widget.refreshSignal) {
+      oldWidget.refreshSignal?.removeListener(_onExternalRefresh);
+      widget.refreshSignal?.addListener(_onExternalRefresh);
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    widget.refreshSignal?.removeListener(_onExternalRefresh);
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onExternalRefresh() {
+    _loadCatalog();
+  }
+
+  void _onSearchChanged() {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 180), _loadCatalog);
+  }
+
+  Future<void> _loadCatalog() async {
+    final seq = ++_loadSeq;
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final today = _now();
+      final res = await widget.obatRepository.listObatSummaries(
+        hariIni: today,
+        query: _searchController.text,
+      );
+      if (!mounted || seq != _loadSeq) return;
+
+      // Sinkronkan juga data batch untuk item yang sudah ada di keranjang.
+      for (final line in _cart) {
+        final detail =
+            await widget.obatRepository.getObatWithSatuan(line.obat.id);
+        final batches = await widget.stokRepository.listBatchSummaries(
+          line.obat.id,
+          hariIni: today,
+        );
+        if (!mounted || seq != _loadSeq) return;
+        if (detail != null) {
+          line.obat = detail.obat;
+          line.satuanList = detail.satuanList;
+          final matched = detail.satuanList
+              .cast<SatuanObat?>()
+              .firstWhere((s) => s!.id == line.satuan.id, orElse: () => null);
+          if (matched != null) {
+            line.satuan = matched;
+          }
+        }
+        _batchesByObat[line.obat.id] = batches;
+      }
+
+      setState(() {
+        _catalog = res.items;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted || seq != _loadSeq) return;
+      setState(() {
+        _errorMessage = 'Gagal memuat katalog kasir: $e';
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<List<BatchStokSummary>> _ensureBatchesLoaded(String obatId) async {
+    final cached = _batchesByObat[obatId];
+    if (cached != null) return cached;
+    final loaded = await widget.stokRepository.listBatchSummaries(
+      obatId,
+      hariIni: _now(),
+    );
+    _batchesByObat[obatId] = loaded;
+    return loaded;
+  }
+
+  int _totalQtyDasarInCartForObat(String obatId) {
+    var total = 0;
+    for (final line in _cart) {
+      if (line.obat.id == obatId) {
+        total += line.qtyDasar;
+      }
+    }
+    return total;
+  }
+
+  Future<void> _addSummaryToCart(
+    ObatSummary summary, {
+    SatuanObat? preferredSatuan,
+    String? scannedBatchNumber,
+  }) async {
+    final obat = summary.obat;
+    if (!obat.isAktif) {
+      _showSnack('Obat "${obat.namaObat}" sedang diarsipkan.');
+      return;
+    }
+    if (!obat.statusDijual) {
+      _showSnack('Obat "${obat.namaObat}" berstatus Tidak Dijual.');
+      return;
+    }
+    if (summary.satuanList.isEmpty) {
+      _showSnack('Obat "${obat.namaObat}" belum memiliki satuan jual.');
+      return;
+    }
+
+    final candidateSatuan = preferredSatuan ??
+        summary.satuanList.firstWhere(
+          (s) => s.isSatuanJualDefault,
+          orElse: () => summary.satuanList.first,
+        );
+    final targetSatuan = summary.satuanList.firstWhere(
+      (s) => s.id == candidateSatuan.id,
+      orElse: () => summary.satuanList.first,
+    );
+
+    final batches = await _ensureBatchesLoaded(obat.id);
+    if (!mounted) return;
+    final availableLayak = batches
+        .where((b) => b.bisaDijualFefo)
+        .fold<int>(0, (sum, b) => sum + b.saldoAktif);
+
+    final alreadyInCart = _totalQtyDasarInCartForObat(obat.id);
+    final neededAfterAdd = alreadyInCart + targetSatuan.faktorKeDasar;
+
+    if (availableLayak < neededAfterAdd) {
+      _showSnack(
+        'Stok layak jual "${obat.namaObat}" tidak cukup (tersedia $availableLayak ${obat.satuanDasar}, butuh $neededAfterAdd ${obat.satuanDasar}).',
+      );
+      return;
+    }
+
+    String? batchMismatchMsg;
+    if (scannedBatchNumber != null && scannedBatchNumber.trim().isNotEmpty) {
+      final eligibleFefo = batches.where((b) => b.bisaDijualFefo).toList()
+        ..sort((a, b) => compareBatchFefo(a.batch, b.batch));
+      if (eligibleFefo.isNotEmpty &&
+          eligibleFefo.first.batch.nomorBatch != scannedBatchNumber.trim()) {
+        batchMismatchMsg =
+            'Info scan: Batch ${scannedBatchNumber.trim()} berbeda dengan batch FEFO terdepan (${eligibleFefo.first.batch.nomorBatch}). Alokasi tetap mengikuti FEFO.';
+      }
+    }
+
+    setState(() {
+      _scanInfoBanner = batchMismatchMsg;
+      final existingIdx = _cart.indexWhere(
+        (c) => c.obat.id == obat.id && c.satuan.id == targetSatuan.id,
+      );
+      if (existingIdx >= 0) {
+        _cart[existingIdx].qtyInput += 1;
+      } else {
+        _cart.add(
+          _KasirCartLine(
+            lineKey: 'line_${++_lineCounter}',
+            obat: obat,
+            satuanList: summary.satuanList,
+            satuan: targetSatuan,
+            qtyInput: 1,
+          ),
+        );
+      }
+    });
+  }
+
+  Future<void> _scanDanTambah() async {
+    final launcher = widget.barcodeScanner ?? openDefaultBarcodeScanner;
+    final raw = await launcher(context, title: 'Scan Barcode / QR di Kasir');
+    if (!mounted || raw == null || raw.trim().isEmpty) return;
+
+    final lookup = await widget.obatRepository.findObatByScannedBarcode(
+      raw,
+      hariIni: _now(),
+      includeArchived: true,
+    );
+    if (!mounted) return;
+
+    if (lookup == null) {
+      _showSnack('Barcode atau kode BPOM hasil scan tidak ditemukan.');
+      return;
+    }
+
+    final summary = lookup.obatSummary;
+    if (!summary.obat.isAktif) {
+      _showSnack('Obat "${summary.obat.namaObat}" sedang diarsipkan.');
+      return;
+    }
+    if (!summary.obat.statusDijual) {
+      _showSnack('Obat "${summary.obat.namaObat}" berstatus Tidak Dijual.');
+      return;
+    }
+
+    SatuanObat? chosenSatuan = lookup.matchedSatuan;
+    if (chosenSatuan == null && summary.satuanList.length > 1) {
+      chosenSatuan = await _pickSatuanDialog(summary);
+      if (!mounted || chosenSatuan == null) return;
+    }
+
+    await _addSummaryToCart(
+      summary,
+      preferredSatuan: chosenSatuan,
+      scannedBatchNumber: lookup.parsed.batchNumber,
+    );
+  }
+
+  Future<SatuanObat?> _pickSatuanDialog(ObatSummary summary) {
+    return showDialog<SatuanObat>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Pilih Satuan - ${summary.obat.namaObat}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: summary.satuanList.map((s) {
+            return ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                '${s.namaSatuan}${s.isSatuanJualDefault ? ' (Default)' : ''}',
+              ),
+              subtitle: Text(
+                'Isi ${s.faktorKeDasar} ${summary.obat.satuanDasar} | ${formatRupiah(s.hargaJual)}',
+              ),
+              trailing: const Icon(Icons.add_circle_outline),
+              onTap: () => Navigator.of(ctx).pop(s),
+            );
+          }).toList(),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Batal'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _ubahQty(_KasirCartLine line, int delta) {
+    final nextQty = line.qtyInput + delta;
+    if (nextQty <= 0) {
+      setState(() => _cart.remove(line));
+      return;
+    }
+    if (delta > 0) {
+      final batches = _batchesByObat[line.obat.id] ?? const <BatchStokSummary>[];
+      final availableLayak = batches
+          .where((b) => b.bisaDijualFefo)
+          .fold<int>(0, (sum, b) => sum + b.saldoAktif);
+      final currentOthers =
+          _totalQtyDasarInCartForObat(line.obat.id) - line.qtyDasar;
+      final needed = currentOthers + (nextQty * line.satuan.faktorKeDasar);
+      if (needed > availableLayak) {
+        _showSnack(
+          'Stok layak jual "${line.obat.namaObat}" tidak mencukupi ($availableLayak ${line.obat.satuanDasar}).',
+        );
+        return;
+      }
+    }
+    setState(() {
+      line.qtyInput = nextQty;
+      if (line.diskonItem > line.gross) {
+        line.diskonItem = line.gross;
+      }
+    });
+  }
+
+  Future<void> _editDiskonItem(_KasirCartLine line) async {
+    final ctrl = TextEditingController(text: '${line.diskonItem}');
+    String? dialogError;
+    final result = await showDialog<int>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('Diskon Item (${line.obat.namaObat})'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text('Subtotal kotor: ${formatRupiah(line.gross)}'),
+              const SizedBox(height: 10),
+              TextField(
+                controller: ctrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Diskon Item (Rp)',
+                  prefixText: 'Rp ',
+                ),
+              ),
+              if (dialogError != null) ...<Widget>[
+                const SizedBox(height: 8),
+                Text(
+                  dialogError!,
+                  style: const TextStyle(color: AppTheme.dangerRed, fontSize: 12),
+                ),
+              ],
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                try {
+                  final val = parseRupiahInput(ctrl.text, fieldName: 'Diskon');
+                  if (val > line.gross) {
+                    setDialogState(
+                      () => dialogError = 'Diskon tidak boleh melebihi subtotal item.',
+                    );
+                    return;
+                  }
+                  Navigator.of(ctx).pop(val);
+                } on DomainValidationException catch (e) {
+                  setDialogState(() => dialogError = e.message);
+                }
+              },
+              child: const Text('Terapkan'),
+            ),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
+    if (result != null && mounted) {
+      setState(() => line.diskonItem = result);
+    }
+  }
+
+  Map<String, List<FefoAllocationItem>> _computeSequentialFefoPreviews() {
+    final result = <String, List<FefoAllocationItem>>{};
+    final today = _now();
+    final workingBatchesByObat = <String, List<BatchStokSummary>>{
+      for (final entry in _batchesByObat.entries)
+        entry.key: List<BatchStokSummary>.from(entry.value),
+    };
+
+    for (final line in _cart) {
+      final batches = workingBatchesByObat[line.obat.id];
+      if (batches == null) {
+        result[line.lineKey] = const <FefoAllocationItem>[];
+        continue;
+      }
+      final preview = previewFefoAllocation(
+        batches: batches,
+        qtyDasarDiminta: line.qtyDasar,
+        hariIni: today,
+      );
+      result[line.lineKey] = preview.items;
+      final sisaById = <String, int>{
+        for (final alloc in preview.items)
+          alloc.batchSummary.batch.id: alloc.saldoSesudah,
+      };
+      workingBatchesByObat[line.obat.id] = batches.map((b) {
+        final nextSaldo = sisaById[b.batch.id];
+        if (nextSaldo == null) return b;
+        return BatchStokSummary(
+          batch: b.batch,
+          saldoAktif: nextSaldo,
+          saldoKarantina: b.saldoKarantina,
+          sisaHari: b.sisaHari,
+          statusEd: b.statusEd,
+        );
+      }).toList();
+    }
+    return result;
+  }
+
+  bool _isCartStockEnough(EvaluasiKepatuhan evaluasi) {
+    if (_cart.isEmpty) return false;
+    final today = _now();
+    for (final entry in evaluasi.totalQtyDasarPerObat.entries) {
+      final batches = _batchesByObat[entry.key];
+      if (batches == null) return false;
+      final preview = previewFefoAllocation(
+        batches: batches,
+        qtyDasarDiminta: entry.value,
+        hariIni: today,
+      );
+      if (!preview.cukup) return false;
+    }
+    return true;
+  }
+
+  Future<void> _lanjutCheckout() async {
+    if (_cart.isEmpty) return;
+    final requests = _cart.map((l) => l.toRequest()).toList();
+    final evaluasi = evaluasiKepatuhanKeranjang(requests);
+    final pengaturan = await widget.pengaturanRepository.getPengaturan();
+    if (!mounted) return;
+
+    final completed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => KasirCheckoutScreen(
+          items: requests,
+          evaluasi: evaluasi,
+          pengaturan: pengaturan,
+          transaksiRepository: widget.transaksiRepository,
+          pengaturanRepository: widget.pengaturanRepository,
+          thermalPrinterService: widget.thermalPrinterService,
+          clock: widget.clock,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (completed == true) {
+      setState(() {
+        _cart.clear();
+        _scanInfoBanner = null;
+      });
+      await _loadCatalog();
+      widget.onTransactionCompleted?.call();
+    }
+  }
+
+  void _showSnack(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final requests = _cart.map((c) => c.toRequest()).toList();
+    final evaluasi = _cart.isEmpty ? null : evaluasiKepatuhanKeranjang(requests);
+    final subtotal = _cart.fold<int>(0, (sum, c) => sum + c.subtotalItem);
+    final totalQtyInput = _cart.fold<int>(0, (sum, c) => sum + c.qtyInput);
+    final canCheckout = evaluasi != null && _isCartStockEnough(evaluasi);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Kasir Apotek'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'Scan Barcode / QR',
+            onPressed: _scanDanTambah,
+            icon: const Icon(Icons.qr_code_scanner),
+          ),
+          if (_cart.isNotEmpty)
+            IconButton(
+              tooltip: 'Kosongkan Keranjang',
+              onPressed: () => setState(() {
+                _cart.clear();
+                _scanInfoBanner = null;
+              }),
+              icon: const Icon(Icons.delete_sweep_outlined),
+            ),
+        ],
+      ),
+      bottomNavigationBar: StickySaveBar(
+        label: _cart.isEmpty
+            ? 'Keranjang Kosong'
+            : 'Checkout ($totalQtyInput item | ${formatRupiah(subtotal)})',
+        enabled: canCheckout,
+        onPressed: canCheckout ? _lanjutCheckout : null,
+      ),
+      body: _buildBody(evaluasi),
+    );
+  }
+
+  Widget _buildBody(EvaluasiKepatuhan? evaluasi) {
+    if (_isLoading && _catalog.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_errorMessage != null && _catalog.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const Icon(
+                Icons.error_outline,
+                size: 44,
+                color: AppTheme.dangerRed,
+              ),
+              const SizedBox(height: 12),
+              Text(_errorMessage!, textAlign: TextAlign.center),
+              const SizedBox(height: 14),
+              ElevatedButton(
+                onPressed: _loadCatalog,
+                child: const Text('Coba Lagi'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final fefoPreviews = _computeSequentialFefoPreviews();
+
+    return RefreshIndicator(
+      onRefresh: _loadCatalog,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: TextField(
+                  controller: _searchController,
+                  onChanged: (_) => _onSearchChanged(),
+                  decoration: InputDecoration(
+                    hintText: 'Cari obat, SKU, atau barcode',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: _searchController.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Hapus pencarian',
+                            onPressed: () {
+                              _searchController.clear();
+                              _loadCatalog();
+                            },
+                            icon: const Icon(Icons.close),
+                          ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                height: 50,
+                child: ElevatedButton.icon(
+                  onPressed: _scanDanTambah,
+                  icon: const Icon(Icons.qr_code_scanner),
+                  label: const Text('Scan'),
+                ),
+              ),
+            ],
+          ),
+          if (_scanInfoBanner != null) ...<Widget>[
+            const SizedBox(height: 10),
+            InfoBannerBox(
+              text: _scanInfoBanner!,
+              icon: Icons.info_outline,
+            ),
+          ],
+          if (evaluasi != null) ...<Widget>[
+            const SizedBox(height: 14),
+            _buildCartSection(evaluasi, fefoPreviews),
+          ],
+          const SizedBox(height: 16),
+          const Text(
+            'Katalog Obat Siap Jual',
+            style: TextStyle(
+              fontSize: 15.5,
+              fontWeight: FontWeight.w700,
+              color: AppTheme.brandBlue,
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (_catalog.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(20),
+                child: Text(
+                  'Tidak ada obat aktif ditemukan. Tambah obat atau muat contoh dummy di tab Stok & Obat.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppTheme.textSecondary),
+                ),
+              ),
+            )
+          else
+            ..._catalog.map(_buildCatalogCard),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCartSection(
+    EvaluasiKepatuhan evaluasi,
+    Map<String, List<FefoAllocationItem>> fefoPreviews,
+  ) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                const Expanded(
+                  child: Text(
+                    'Keranjang Penjualan',
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                ),
+                StatusPill(
+                  text: evaluasi.kategori.label,
+                  color: const Color(0xFF1E40AF),
+                ),
+              ],
+            ),
+            if (evaluasi.hasLasa ||
+                evaluasi.hasColdChain ||
+                evaluasi.owaMelebihiBatas.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: <Widget>[
+                  if (evaluasi.hasLasa)
+                    const StatusPill(
+                      text: 'Cek Ganda LASA',
+                      color: Color(0xFFB45309),
+                      filled: true,
+                    ),
+                  if (evaluasi.hasColdChain)
+                    const StatusPill(
+                      text: 'Rantai Dingin (2-8 C / Beku)',
+                      color: Color(0xFF0369A1),
+                      filled: true,
+                    ),
+                  if (evaluasi.owaMelebihiBatas.isNotEmpty)
+                    const StatusPill(
+                      text: 'OWA > Batas: Wajib Resep',
+                      color: AppTheme.dangerRed,
+                      filled: true,
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 10),
+            const Divider(height: 1, color: AppTheme.borderSubtle),
+            const SizedBox(height: 10),
+            ..._cart.map((line) {
+              final allocs = fefoPreviews[line.lineKey] ?? const <FefoAllocationItem>[];
+              final obat = line.obat;
+              final kekuatanBentuk = <String>[
+                if ((obat.kekuatan ?? '').isNotEmpty) obat.kekuatan!,
+                if ((obat.bentukSediaan ?? '').isNotEmpty) obat.bentukSediaan!,
+              ].join(' ');
+
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                obat.namaObat,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14.5,
+                                ),
+                              ),
+                              if (kekuatanBentuk.isNotEmpty)
+                                Text(
+                                  kekuatanBentuk,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: obat.isLasa
+                                        ? FontWeight.w800
+                                        : FontWeight.w400,
+                                    color: obat.isLasa
+                                        ? const Color(0xFFB45309)
+                                        : AppTheme.textSecondary,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Hapus item',
+                          onPressed: () => setState(() => _cart.remove(line)),
+                          icon: const Icon(
+                            Icons.delete_outline,
+                            color: AppTheme.dangerRed,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            key: ValueKey<String>('${line.lineKey}_${line.satuan.id}'),
+                            initialValue: line.satuan.id,
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                              labelText: 'Satuan',
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                            ),
+                            items: line.satuanList
+                                .map(
+                                  (s) => DropdownMenuItem<String>(
+                                    value: s.id,
+                                    child: Text(
+                                      '${s.namaSatuan} (${formatRupiah(s.hargaJual)})',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: (val) {
+                              if (val == null) return;
+                              final picked = line.satuanList.firstWhere(
+                                (s) => s.id == val,
+                                orElse: () => line.satuan,
+                              );
+                              final batches = _batchesByObat[obat.id] ??
+                                  const <BatchStokSummary>[];
+                              final avail = batches
+                                  .where((b) => b.bisaDijualFefo)
+                                  .fold<int>(0, (sum, b) => sum + b.saldoAktif);
+                              final others =
+                                  _totalQtyDasarInCartForObat(obat.id) -
+                                      line.qtyDasar;
+                              if (others +
+                                      (line.qtyInput * picked.faktorKeDasar) >
+                                  avail) {
+                                _showSnack(
+                                  'Stok layak jual tidak cukup untuk satuan ${picked.namaSatuan}.',
+                                );
+                                return;
+                              }
+                              setState(() {
+                                line.satuan = picked;
+                                if (line.diskonItem > line.gross) {
+                                  line.diskonItem = line.gross;
+                                }
+                              });
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton.outlined(
+                          tooltip: 'Kurangi',
+                          onPressed: () => _ubahQty(line, -1),
+                          icon: const Icon(Icons.remove),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Text(
+                            '${line.qtyInput}',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        IconButton.outlined(
+                          tooltip: 'Tambah',
+                          onPressed: () => _ubahQty(line, 1),
+                          icon: const Icon(Icons.add),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            'FEFO: ${allocs.isEmpty ? 'Stok kurang' : allocs.map((a) => '${a.batchSummary.batch.nomorBatch} (${a.qtyDasarDiambil})').join(', ')}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => _editDiskonItem(line),
+                          child: Text(
+                            line.diskonItem > 0
+                                ? 'Diskon -${formatRupiah(line.diskonItem)}'
+                                : '+ Diskon',
+                          ),
+                        ),
+                        Text(
+                          formatRupiah(line.subtotalItem),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCatalogCard(ObatSummary summary) {
+    final obat = summary.obat;
+    final canSell = obat.isAktif &&
+        obat.statusDijual &&
+        summary.totalStokLayakJual > 0 &&
+        summary.satuanList.isNotEmpty;
+    final defaultSatuan = summary.satuanList.isNotEmpty
+        ? summary.satuanList.firstWhere(
+            (s) => s.isSatuanJualDefault,
+            orElse: () => summary.satuanList.first,
+          )
+        : null;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      obat.namaObat,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'Layak jual: ${summary.totalStokLayakJual} ${obat.satuanDasar} | ${defaultSatuan != null ? '${formatRupiah(defaultSatuan.hargaJual)}/${defaultSatuan.namaSatuan}' : formatRupiah(obat.hargaJualDasar)}',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: <Widget>[
+                        GolonganBadge(golongan: obat.golonganObat),
+                        if (obat.isOwa)
+                          const StatusPill(
+                            text: 'OWA',
+                            color: Color(0xFF0F766E),
+                          ),
+                        if (obat.isLasa)
+                          const StatusPill(
+                            text: 'LASA',
+                            color: Color(0xFFB45309),
+                          ),
+                        if (obat.kondisiSuhu == KondisiSuhu.dinginKulkas ||
+                            obat.kondisiSuhu == KondisiSuhu.beku)
+                          StatusPill(
+                            text: obat.kondisiSuhu.shortLabel,
+                            color: const Color(0xFF0369A1),
+                          ),
+                        if (!obat.statusDijual)
+                          const StatusPill(
+                            text: 'Tidak Dijual',
+                            color: Color(0xFF9A3412),
+                          ),
+                        if (summary.edTerdekatIso != null &&
+                            summary.statusEdTerdekat != null)
+                          StatusPill(
+                            text: 'ED ${formatTanggalId(summary.edTerdekatIso!)}',
+                            color: colorForStatusEd(summary.statusEdTerdekat!),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton(
+                onPressed: canSell ? () => _addSummaryToCart(summary) : null,
+                child: const Text('+ Tambah'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

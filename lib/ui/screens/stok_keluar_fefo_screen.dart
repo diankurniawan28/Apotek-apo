@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/stok_repository.dart';
@@ -40,6 +42,9 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
   bool _loadingPreview = false;
   bool _isSaving = false;
   String? _errorMessage;
+  String? _previewError;
+  int _previewSeq = 0;
+  Timer? _previewDebounce;
 
   List<SatuanObat> get _satuanList => widget.obatWithSatuan.satuanList;
   Obat get _obat => widget.obatWithSatuan.obat;
@@ -51,11 +56,15 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
       (s) => s.isSatuanJualDefault,
       orElse: () => _satuanList.first,
     );
+    if (!_obat.statusDijual) {
+      _jenisMutasi = JenisMutasi.pemakaianRacikan;
+    }
     _refreshPreview();
   }
 
   @override
   void dispose() {
+    _previewDebounce?.cancel();
     _qtyController.dispose();
     _noDokumenController.dispose();
     _tujuanController.dispose();
@@ -63,13 +72,29 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
     super.dispose();
   }
 
+  void _schedulePreviewRefresh() {
+    _previewDebounce?.cancel();
+    _previewDebounce = Timer(
+      const Duration(milliseconds: 180),
+      _refreshPreview,
+    );
+  }
+
   Future<void> _refreshPreview() async {
+    final reqSeq = ++_previewSeq;
     final qty = int.tryParse(_qtyController.text.trim());
     if (qty == null || qty <= 0) {
-      setState(() => _preview = null);
+      setState(() {
+        _preview = null;
+        _previewError = null;
+        _loadingPreview = false;
+      });
       return;
     }
-    setState(() => _loadingPreview = true);
+    setState(() {
+      _loadingPreview = true;
+      _previewError = null;
+    });
     try {
       final preview = await widget.stokRepository.previewKeluarFefo(
         obatId: _obat.id,
@@ -77,14 +102,19 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
         qtyInput: qty,
         hariIni: (widget.clock ?? DateTime.now)(),
       );
-      if (!mounted) return;
+      if (!mounted || reqSeq != _previewSeq) return;
       setState(() {
         _preview = preview;
+        _previewError = null;
         _loadingPreview = false;
       });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _loadingPreview = false);
+    } catch (e) {
+      if (!mounted || reqSeq != _previewSeq) return;
+      setState(() {
+        _preview = null;
+        _previewError = 'Gagal memuat pratinjau FEFO: $e';
+        _loadingPreview = false;
+      });
     }
   }
 
@@ -144,7 +174,8 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
       bottomNavigationBar: StickySaveBar(
         label: 'Konfirmasi Keluar FEFO',
         isSaving: _isSaving,
-        enabled: _preview?.cukup ?? false,
+        enabled:
+            !_loadingPreview && _previewError == null && (_preview?.cukup ?? false),
         onPressed: _simpan,
       ),
       body: Form(
@@ -161,30 +192,53 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            if (_errorMessage != null) ...<Widget>[
-              InfoBannerBox(
-                text: _errorMessage!,
+            if (!_obat.statusDijual) ...<Widget>[
+              const InfoBannerBox(
                 isWarning: true,
-                icon: Icons.error_outline,
+                icon: Icons.block,
+                text:
+                    'Obat ini berstatus Tidak Dijual sehingga opsi Penjualan / Dispensing dinonaktifkan.',
               ),
               const SizedBox(height: 12),
             ],
+            if (_errorMessage != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: InfoBannerBox(
+                  text: _errorMessage!,
+                  isWarning: true,
+                  icon: Icons.error_outline,
+                ),
+              )
+            else
+              const SizedBox.shrink(),
             DropdownButtonFormField<JenisMutasi>(
               key: ValueKey<JenisMutasi>(_jenisMutasi),
               initialValue: _jenisMutasi,
               isExpanded: true,
               decoration:
                   const InputDecoration(labelText: 'Jenis Mutasi Keluar FEFO'),
-              items: jenisFefoOptions
-                  .map(
-                    (j) => DropdownMenuItem<JenisMutasi>(
-                      value: j,
-                      child: Text(j.label),
-                    ),
-                  )
-                  .toList(),
+              items: jenisFefoOptions.map((j) {
+                final disabled =
+                    j == JenisMutasi.penjualanDispensing && !_obat.statusDijual;
+                return DropdownMenuItem<JenisMutasi>(
+                  value: j,
+                  enabled: !disabled,
+                  child: Text(
+                    disabled ? '${j.label} (Tidak Dijual)' : j.label,
+                    style: disabled
+                        ? const TextStyle(color: AppTheme.textSecondary)
+                        : null,
+                  ),
+                );
+              }).toList(),
               onChanged: (val) {
-                if (val != null) setState(() => _jenisMutasi = val);
+                if (val == null) return;
+                if (val == JenisMutasi.penjualanDispensing &&
+                    !_obat.statusDijual) {
+                  return;
+                }
+                setState(() => _jenisMutasi = val);
               },
             ),
             const SizedBox(height: 12),
@@ -219,7 +273,7 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
                   child: TextFormField(
                     controller: _qtyController,
                     keyboardType: TextInputType.number,
-                    onChanged: (_) => _refreshPreview(),
+                    onChanged: (_) => _schedulePreviewRefresh(),
                     decoration: const InputDecoration(labelText: 'Jumlah *'),
                     validator: (val) {
                       final n = int.tryParse((val ?? '').trim());
@@ -280,6 +334,14 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 16),
         child: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (_previewError != null) {
+      return InfoBannerBox(
+        text: _previewError!,
+        isWarning: true,
+        icon: Icons.error_outline,
       );
     }
 

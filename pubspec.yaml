@@ -1,7 +1,7 @@
 name: apotek_app
 description: Aplikasi manajemen stok dan master obat apotek pribadi offline-first.
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: ^3.10.0
@@ -10,6 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.1.0
+  mobile_scanner: ^7.5.0
   path: ^1.9.1
   sqflite: ^2.4.6
   sqflite_common_ffi: ^2.4.7

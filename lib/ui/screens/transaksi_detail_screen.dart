@@ -1,0 +1,918 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../data/repositories/pengaturan_repository.dart';
+import '../../data/repositories/transaksi_repository.dart';
+import '../../domain/enums/kasir_enums.dart';
+import '../../domain/models/domain_exceptions.dart';
+import '../../domain/models/pengaturan_apotek.dart';
+import '../../domain/models/transaksi.dart';
+import '../../domain/utils/esc_pos_encoder.dart';
+import '../../domain/utils/receipt_formatter.dart';
+import '../../domain/utils/rupiah.dart';
+import '../../domain/utils/tanggal_ed_parser.dart';
+import '../../services/thermal_printer_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/farmasi_badges.dart';
+
+class TransaksiDetailScreen extends StatefulWidget {
+  const TransaksiDetailScreen({
+    super.key,
+    required this.transaksiId,
+    required this.transaksiRepository,
+    required this.pengaturanRepository,
+    required this.thermalPrinterService,
+    this.clock,
+  });
+
+  final String transaksiId;
+  final TransaksiRepository transaksiRepository;
+  final PengaturanRepository pengaturanRepository;
+  final ThermalPrinterService thermalPrinterService;
+  final DateTime Function()? clock;
+
+  @override
+  State<TransaksiDetailScreen> createState() => _TransaksiDetailScreenState();
+}
+
+class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
+  bool _isLoading = true;
+  String? _errorMessage;
+  TransaksiDetail? _detail;
+  PengaturanApotek? _pengaturan;
+  bool _mutated = false;
+
+  bool _isPrinting = false;
+  String? _printBanner;
+  bool _printFailed = false;
+
+  DateTime _now() => (widget.clock ?? DateTime.now)();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final detail = await widget.transaksiRepository.getTransaksiDetail(
+        widget.transaksiId,
+      );
+      final pengaturan = await widget.pengaturanRepository.getPengaturan();
+      if (!mounted) return;
+      if (detail == null) {
+        setState(() {
+          _errorMessage = 'Data transaksi tidak ditemukan.';
+          _isLoading = false;
+        });
+        return;
+      }
+      setState(() {
+        _detail = detail;
+        _pengaturan = pengaturan;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'Gagal memuat detail transaksi: $e';
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _cetakUlang() async {
+    final detail = _detail;
+    final pengaturan = _pengaturan;
+    if (detail == null || pengaturan == null) return;
+
+    final mac = pengaturan.printerMacAddress;
+    if (mac == null || mac.trim().isEmpty) {
+      setState(() {
+        _printFailed = true;
+        _printBanner =
+            'Printer Bluetooth belum dipilih. Atur terlebih dahulu di tab Pengaturan.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isPrinting = true;
+      _printBanner = null;
+      _printFailed = false;
+    });
+    try {
+      final bytes = EscPosEncoder.encodeReceipt(
+        detail: detail,
+        pengaturan: pengaturan,
+      );
+      await widget.thermalPrinterService.printBytes(address: mac, bytes: bytes);
+      if (!mounted) return;
+      setState(() {
+        _isPrinting = false;
+        _printFailed = false;
+        _printBanner = 'Cetak ulang berhasil dikirim ke ${pengaturan.printerNama ?? mac}.';
+      });
+    } on PrinterException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isPrinting = false;
+        _printFailed = true;
+        _printBanner = 'Gagal cetak ulang: ${e.message}';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isPrinting = false;
+        _printFailed = true;
+        _printBanner = 'Gagal cetak ulang: $e';
+      });
+    }
+  }
+
+  Future<void> _openVoidDialog() async {
+    final detail = _detail;
+    if (detail == null) return;
+    final updated = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => _VoidTransaksiDialog(
+        detail: detail,
+        transaksiRepository: widget.transaksiRepository,
+        todayIso: formatIsoDate(_now()),
+      ),
+    );
+    if (updated == true) {
+      _mutated = true;
+      await _loadData();
+    }
+  }
+
+  Future<void> _openReturDialog() async {
+    final detail = _detail;
+    if (detail == null) return;
+    final updated = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => _ReturPelangganDialog(
+        detail: detail,
+        transaksiRepository: widget.transaksiRepository,
+      ),
+    );
+    if (updated == true) {
+      _mutated = true;
+      await _loadData();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          Navigator.of(context).pop(_mutated);
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(_detail?.transaksi.nomorNota ?? 'Detail Transaksi'),
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => Navigator.of(context).pop(_mutated),
+          ),
+        ),
+        body: _buildBody(),
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_errorMessage != null || _detail == null || _pengaturan == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(_errorMessage ?? 'Data tidak tersedia'),
+              const SizedBox(height: 12),
+              ElevatedButton(
+                onPressed: _loadData,
+                child: const Text('Muat Ulang'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final detail = _detail!;
+    final trx = detail.transaksi;
+    final info = detail.infoFarmasi;
+    final pengaturan = _pengaturan!;
+    final canVoid =
+        trx.statusTransaksi == StatusTransaksi.selesai && !detail.hasRetur;
+    final canRetur = trx.statusTransaksi == StatusTransaksi.selesai ||
+        trx.statusTransaksi == StatusTransaksi.returSebagian;
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: <Widget>[
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        trx.nomorNota,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    StatusPill(
+                      text: trx.statusTransaksi.label,
+                      color: trx.statusTransaksi == StatusTransaksi.dibatalkan
+                          ? AppTheme.dangerRed
+                          : (trx.statusTransaksi == StatusTransaksi.selesai
+                              ? const Color(0xFF1B7F3A)
+                              : const Color(0xFFB45309)),
+                      filled: trx.statusTransaksi == StatusTransaksi.dibatalkan,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Waktu: ${trx.waktuTransaksi} | Kasir: ${trx.namaKasir}',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+                if (trx.statusTransaksi == StatusTransaksi.dibatalkan) ...<Widget>[
+                  const SizedBox(height: 10),
+                  InfoBannerBox(
+                    isWarning: true,
+                    icon: Icons.cancel_outlined,
+                    text:
+                        'Dibatalkan pada ${trx.dibatalkanPada ?? '-'} (${trx.dibatalkanOleh ?? '-'})\nAlasan: ${trx.alasanBatal ?? '-'}',
+                  ),
+                ],
+                const Divider(height: 18),
+                _RowVal('Subtotal', formatRupiah(trx.subtotal)),
+                if (trx.diskonNota > 0)
+                  _RowVal('Diskon Nota', '-${formatRupiah(trx.diskonNota)}'),
+                if (trx.pembulatanNominal != 0)
+                  _RowVal(
+                    'Pembulatan Tunai',
+                    '${trx.pembulatanNominal > 0 ? '+' : '-'}${formatRupiah(trx.pembulatanNominal.abs())}',
+                  ),
+                _RowVal(
+                  'Total Bayar (${trx.metodeBayar.label})',
+                  formatRupiah(trx.totalBayar),
+                  bold: true,
+                ),
+                if (trx.metodeBayar == MetodeBayar.tunai) ...<Widget>[
+                  _RowVal('Diterima', formatRupiah(trx.nominalDiterima)),
+                  _RowVal('Kembalian', formatRupiah(trx.kembalian)),
+                ] else if ((trx.referensiPembayaran ?? '').isNotEmpty)
+                  _RowVal('Referensi', trx.referensiPembayaran!),
+              ],
+            ),
+          ),
+        ),
+        if (_printBanner != null) ...<Widget>[
+          const SizedBox(height: 10),
+          InfoBannerBox(
+            text: _printBanner!,
+            isWarning: _printFailed,
+            icon: _printFailed
+                ? Icons.print_disabled_outlined
+                : Icons.print_outlined,
+          ),
+        ],
+        const SizedBox(height: 12),
+        ElevatedButton.icon(
+          onPressed: _isPrinting ? null : _cetakUlang,
+          icon: const Icon(Icons.print_outlined),
+          label: const Text('Cetak Ulang Struk'),
+        ),
+        if (canVoid || canRetur) ...<Widget>[
+          const SizedBox(height: 10),
+          Row(
+            children: <Widget>[
+              if (canVoid)
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.dangerRed,
+                      side: const BorderSide(color: AppTheme.dangerRed),
+                    ),
+                    onPressed: _openVoidDialog,
+                    icon: const Icon(Icons.cancel_outlined),
+                    label: const Text('Void (Belum Keluar)'),
+                  ),
+                ),
+              if (canVoid && canRetur) const SizedBox(width: 10),
+              if (canRetur)
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _openReturDialog,
+                    icon: const Icon(Icons.assignment_return_outlined),
+                    label: const Text('Retur (Karantina)'),
+                  ),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Text(
+                  'Informasi Kepatuhan Farmasi',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15,
+                    color: AppTheme.brandBlue,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _RowVal('Kategori', info.kategoriKepatuhan.label),
+                if ((info.namaPasien ?? '').isNotEmpty)
+                  _RowVal('Pasien / Pembeli', info.namaPasien!),
+                if ((info.alamatPasien ?? '').isNotEmpty)
+                  _RowVal('Alamat', info.alamatPasien!),
+                if ((info.noResep ?? '').isNotEmpty)
+                  _RowVal('No. Resep', info.noResep!),
+                if ((info.tanggalResep ?? '').isNotEmpty)
+                  _RowVal('Tanggal Resep', info.tanggalResep!),
+                if ((info.namaDokter ?? '').isNotEmpty)
+                  _RowVal('Dokter', info.namaDokter!),
+                if ((info.noIdentitasPembeli ?? '').isNotEmpty)
+                  _RowVal('No. Identitas', info.noIdentitasPembeli!),
+                if ((info.catatanPenyerahan ?? '').isNotEmpty)
+                  _RowVal('Catatan KIE', info.catatanPenyerahan!),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Text(
+                  'Item & Alokasi Batch FEFO',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15,
+                    color: AppTheme.brandBlue,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ...detail.items.map((itemDetail) {
+                  final item = itemDetail.item;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                item.namaObatSnapshot,
+                                style: const TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                            Text(
+                              formatRupiah(item.subtotalItem),
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          '${item.qtyInput} ${item.satuanNamaSnapshot} (${item.qtyDasar} unit dasar) x ${formatRupiah(item.hargaSatuan)}${item.diskonItem > 0 ? ' | Diskon -${formatRupiah(item.diskonItem)}' : ''}',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                        for (final b in itemDetail.batches)
+                          Text(
+                            '  Batch ${b.nomorBatchSnapshot} (ED ${b.tanggalEdSnapshot}): ${b.qtyDasar} terjual${(itemDetail.qtyDireturPerBatch[b.batchId] ?? 0) > 0 ? ', ${itemDetail.qtyDireturPerBatch[b.batchId]} diretur' : ''}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+        ),
+        if (detail.returList.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 14),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Text(
+                    'Riwayat Retur Pelanggan (Karantina)',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
+                      color: Color(0xFFB45309),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ...detail.returList.map((r) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            '${r.retur.nomorRetur} | ${r.retur.waktuRetur}',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          Text(
+                            'Nilai retur: ${formatRupiah(r.retur.totalNilaiRetur)} | Alasan: ${r.retur.alasanRetur}',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 14),
+        const Text(
+          'Pratinjau Struk',
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 14.5,
+            color: AppTheme.brandBlue,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: AppTheme.borderSubtle),
+          ),
+          child: SelectableText(
+            formatReceiptText(detail: detail, pengaturan: pengaturan),
+            style: const TextStyle(
+              fontFamily: 'monospace',
+              fontSize: 12,
+              height: 1.35,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _VoidTransaksiDialog extends StatefulWidget {
+  const _VoidTransaksiDialog({
+    required this.detail,
+    required this.transaksiRepository,
+    required this.todayIso,
+  });
+
+  final TransaksiDetail detail;
+  final TransaksiRepository transaksiRepository;
+  final String todayIso;
+
+  @override
+  State<_VoidTransaksiDialog> createState() => _VoidTransaksiDialogState();
+}
+
+class _VoidTransaksiDialogState extends State<_VoidTransaksiDialog> {
+  final _alasanController = TextEditingController();
+  bool _konfirmasiFisikBelumKeluar = false;
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _alasanController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    setState(() {
+      _error = null;
+      _submitting = true;
+    });
+    var succeeded = false;
+    try {
+      await widget.transaksiRepository.batalkanTransaksi(
+        transaksiId: widget.detail.transaksi.id,
+        alasanBatal: _alasanController.text,
+        konfirmasiFisikBelumKeluar: _konfirmasiFisikBelumKeluar,
+      );
+      succeeded = true;
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on DomainValidationException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } on BatchStatusException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Gagal void transaksi: $e');
+    } finally {
+      if (!succeeded && mounted) {
+        setState(() => _submitting = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final trxDate = widget.detail.transaksi.waktuTransaksi.substring(0, 10);
+    final isDifferentDay = trxDate != widget.todayIso;
+
+    return AlertDialog(
+      title: const Text('Void Transaksi (Belum Keluar)'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const InfoBannerBox(
+              text:
+                  'Void mengembalikan stok ke stok layak jual. Gunakan HANYA bila fisik obat belum keluar dari apotek.',
+            ),
+            if (isDifferentDay) ...<Widget>[
+              const SizedBox(height: 8),
+              InfoBannerBox(
+                isWarning: true,
+                icon: Icons.warning_amber_rounded,
+                text:
+                    'Perhatian: Transaksi dibuat pada $trxDate (berbeda dengan hari ini ${widget.todayIso}). Pastikan fisik obat benar-benar belum keluar.',
+              ),
+            ],
+            if (widget.detail.hasNppOrOotItem) ...<Widget>[
+              const SizedBox(height: 8),
+              const InfoBannerBox(
+                isWarning: true,
+                icon: Icons.gpp_maybe_outlined,
+                text:
+                    'Item NPP / OOT: Wajib menandai "BATAL" pada resep fisik dan menyimpan arsip resep.',
+              ),
+            ],
+            if (_error != null) ...<Widget>[
+              const SizedBox(height: 8),
+              InfoBannerBox(
+                isWarning: true,
+                icon: Icons.error_outline,
+                text: _error!,
+              ),
+            ],
+            const SizedBox(height: 10),
+            TextField(
+              controller: _alasanController,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Alasan Pembatalan (Void) *',
+                hintText: 'Misal: salah input item di konter',
+              ),
+            ),
+            const SizedBox(height: 8),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _konfirmasiFisikBelumKeluar,
+              onChanged: (v) =>
+                  setState(() => _konfirmasiFisikBelumKeluar = v ?? false),
+              title: const Text(
+                'Pastikan fisik obat belum keluar dari apotek *',
+                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Tutup'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(backgroundColor: AppTheme.dangerRed),
+          onPressed: _submitting ? null : _submit,
+          child: const Text('Konfirmasi Void'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ReturPelangganDialog extends StatefulWidget {
+  const _ReturPelangganDialog({
+    required this.detail,
+    required this.transaksiRepository,
+  });
+
+  final TransaksiDetail detail;
+  final TransaksiRepository transaksiRepository;
+
+  @override
+  State<_ReturPelangganDialog> createState() => _ReturPelangganDialogState();
+}
+
+class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
+  final _alasanController = TextEditingController();
+  final _catatanController = TextEditingController();
+  final Map<String, TextEditingController> _qtyControllers =
+      <String, TextEditingController>{};
+  final List<_ReturRowTarget> _targets = <_ReturRowTarget>[];
+
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final itemDetail in widget.detail.items) {
+      for (final batch in itemDetail.batches) {
+        final sisa = itemDetail.sisaUntukBatch(batch);
+        if (sisa <= 0) continue;
+        final key = '${itemDetail.item.id}::${batch.batchId}';
+        _qtyControllers[key] = TextEditingController(text: '0');
+        _targets.add(
+          _ReturRowTarget(
+            key: key,
+            itemDetail: itemDetail,
+            batch: batch,
+            maxQty: sisa,
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _alasanController.dispose();
+    _catatanController.dispose();
+    for (final c in _qtyControllers.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    setState(() {
+      _error = null;
+    });
+
+    final requests = <ReturItemRequest>[];
+    for (final t in _targets) {
+      final raw = _qtyControllers[t.key]!.text.trim();
+      final qty = raw.isEmpty ? 0 : (int.tryParse(raw) ?? -1);
+      if (qty < 0) {
+        setState(() => _error = 'Qty retur harus bilangan bulat >= 0.');
+        return;
+      }
+      if (qty > t.maxQty) {
+        setState(
+          () => _error =
+              'Qty retur ${t.itemDetail.item.namaObatSnapshot} batch ${t.batch.nomorBatchSnapshot} melebihi sisa (${t.maxQty}).',
+        );
+        return;
+      }
+      if (qty > 0) {
+        requests.add(
+          ReturItemRequest(
+            transaksiItemId: t.itemDetail.item.id,
+            batchId: t.batch.batchId,
+            qtyDasar: qty,
+          ),
+        );
+      }
+    }
+
+    if (requests.isEmpty) {
+      setState(() => _error = 'Isi jumlah retur (> 0) minimal pada satu batch.');
+      return;
+    }
+
+    setState(() => _submitting = true);
+    var succeeded = false;
+    try {
+      await widget.transaksiRepository.catatReturPenjualan(
+        transaksiId: widget.detail.transaksi.id,
+        items: requests,
+        alasanRetur: _alasanController.text,
+        catatan: _catatanController.text,
+      );
+      succeeded = true;
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on DomainValidationException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } on BatchStatusException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Gagal mencatat retur: $e');
+    } finally {
+      if (!succeeded && mounted) {
+        setState(() => _submitting = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Retur Pelanggan (Karantina)'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const InfoBannerBox(
+              text:
+                  'Obat sudah keluar dari apotek. Qty retur masuk ke Stok Karantina (TIDAK menambah stok layak jual).',
+            ),
+            if (widget.detail.hasNppOrOotItem) ...<Widget>[
+              const SizedBox(height: 8),
+              const InfoBannerBox(
+                isWarning: true,
+                icon: Icons.gpp_maybe_outlined,
+                text:
+                    'PERINGATAN KERAS NPP / OOT: Obat retur wajib disimpan di area karantina terkunci dan pemusnahannya wajib disaksikan Dinkes/BPOM (Permenkes 5/2023).',
+              ),
+            ],
+            if (_error != null) ...<Widget>[
+              const SizedBox(height: 8),
+              InfoBannerBox(
+                isWarning: true,
+                icon: Icons.error_outline,
+                text: _error!,
+              ),
+            ],
+            const SizedBox(height: 10),
+            ..._targets.map((t) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            t.itemDetail.item.namaObatSnapshot,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                          Text(
+                            'Batch ${t.batch.nomorBatchSnapshot} | Maks: ${t.maxQty} unit dasar',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 84,
+                      child: TextField(
+                        controller: _qtyControllers[t.key],
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Qty',
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+            TextField(
+              controller: _alasanController,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Alasan Retur *',
+                hintText: 'Misal: pasien alergi / kemasan rusak',
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _catatanController,
+              decoration: const InputDecoration(
+                labelText: 'Catatan (Opsional)',
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Batal'),
+        ),
+        ElevatedButton(
+          onPressed: _submitting ? null : _submit,
+          child: const Text('Simpan Retur'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ReturRowTarget {
+  const _ReturRowTarget({
+    required this.key,
+    required this.itemDetail,
+    required this.batch,
+    required this.maxQty,
+  });
+
+  final String key;
+  final TransaksiItemDetail itemDetail;
+  final TransaksiItemBatch batch;
+  final int maxQty;
+}
+
+class _RowVal extends StatelessWidget {
+  const _RowVal(this.label, this.value, {this.bold = false});
+
+  final String label;
+  final String value;
+  final bool bold;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          SizedBox(
+            width: 140,
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 13,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

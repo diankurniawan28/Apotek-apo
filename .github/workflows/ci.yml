@@ -1,4 +1,4 @@
-name: CI Fase 0 Apotek Pribadi
+name: CI Apotek Pribadi
 
 on:
   push:
@@ -105,7 +105,7 @@ jobs:
             SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
             APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | sort -V | tail -n 1)"
             test -n "$APKSIGNER"
-            "$APKSIGNER" verify --verbose "$APK_SRC"
+            "$APKSIGNER" verify --print-certs --verbose "$APK_SRC"
             cp "$APK_SRC" dist/apotek-app-release-signed.apk
           else
             cp "$APK_SRC" dist/apotek-app-pr-debugsigned.apk

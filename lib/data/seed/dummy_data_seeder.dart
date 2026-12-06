@@ -36,10 +36,14 @@ class DummyDataSeeder {
     Future<void> ensureObat({
       required Obat obat,
       required List<SatuanObat> satuanList,
+      String? legacySku,
       required Future<void> Function(SatuanObat dasar, List<SatuanObat> allSatuan)
           seedBatches,
     }) async {
-      if (existingSkus.contains(obat.kodeSku)) return;
+      if (existingSkus.contains(obat.kodeSku) ||
+          (legacySku != null && existingSkus.contains(legacySku))) {
+        return;
+      }
       await _obatRepository.saveObat(obat: obat, satuanList: satuanList);
       await seedBatches(satuanList.first, satuanList);
       insertedCount++;
@@ -53,9 +57,10 @@ class DummyDataSeeder {
     // 1. Obat Bebas: multi-batch mencakup ED lewat, Kritis <=30 hr, dan Aman.
     final pctId = _uuid.v4();
     await ensureObat(
+      legacySku: 'OBT-9001',
       obat: Obat(
         id: pctId,
-        kodeSku: 'OBT-9001',
+        kodeSku: 'DUM-0001',
         namaObat: 'Paracetamol 500 mg (Dummy)',
         zatAktif: 'Paracetamol',
         bentukSediaan: 'Tablet',
@@ -71,8 +76,9 @@ class DummyDataSeeder {
         statusReturPbf: StatusReturPbf.bebas,
         lokasiRak: 'Rak Bebas - A1',
         kategoriTerapi: 'Analgesik & Antipiretik',
+        nieBpom: 'DBL1234567801A1',
         indikasi: 'Meredakan demam dan nyeri ringan hingga sedang.',
-        catatan: 'Data contoh dummy Fase 0.',
+        catatan: 'Data contoh dummy.',
         createdAt: nowIso,
         updatedAt: nowIso,
       ),
@@ -147,9 +153,10 @@ class DummyDataSeeder {
     // 2. Bebas Terbatas + SP Prekursor + LASA + Waspada <=90 hr & Pra-Retur PBF.
     final preId = _uuid.v4();
     await ensureObat(
+      legacySku: 'OBT-9002',
       obat: Obat(
         id: preId,
-        kodeSku: 'OBT-9002',
+        kodeSku: 'DUM-0002',
         namaObat: 'Pseudoefedrin + Triprolidin (Dummy)',
         zatAktif: 'Pseudoefedrin HCl, Triprolidin HCl',
         bentukSediaan: 'Tablet',
@@ -222,9 +229,10 @@ class DummyDataSeeder {
     // 3. Obat Keras OWA dengan stok menipis.
     final owaId = _uuid.v4();
     await ensureObat(
+      legacySku: 'OBT-9003',
       obat: Obat(
         id: owaId,
-        kodeSku: 'OBT-9003',
+        kodeSku: 'DUM-0003',
         namaObat: 'Asam Mefenamat 500 mg (Dummy)',
         zatAktif: 'Asam Mefenamat',
         bentukSediaan: 'Kaplet',
@@ -285,9 +293,10 @@ class DummyDataSeeder {
     // 4. Obat Keras + SP OOT + LASA.
     final ootId = _uuid.v4();
     await ensureObat(
+      legacySku: 'OBT-9004',
       obat: Obat(
         id: ootId,
-        kodeSku: 'OBT-9004',
+        kodeSku: 'DUM-0004',
         namaObat: 'Tramadol 50 mg (Dummy)',
         zatAktif: 'Tramadol HCl',
         bentukSediaan: 'Kapsul',
@@ -338,9 +347,10 @@ class DummyDataSeeder {
     // 5. Psikotropika: lemari khusus NPP + wajib resep terkunci + ada stok karantina.
     final psiId = _uuid.v4();
     await ensureObat(
+      legacySku: 'OBT-9005',
       obat: Obat(
         id: psiId,
-        kodeSku: 'OBT-9005',
+        kodeSku: 'DUM-0005',
         namaObat: 'Diazepam 5 mg (Dummy)',
         zatAktif: 'Diazepam',
         bentukSediaan: 'Tablet',
@@ -400,9 +410,10 @@ class DummyDataSeeder {
     // 6. Rantai Dingin Kulkas 2-8 C + tidak bisa retur + stok menipis & kritis.
     final insId = _uuid.v4();
     await ensureObat(
+      legacySku: 'OBT-9006',
       obat: Obat(
         id: insId,
-        kodeSku: 'OBT-9006',
+        kodeSku: 'DUM-0006',
         namaObat: 'Insulin Glargine 100 IU/mL Pen (Dummy)',
         zatAktif: 'Insulin Glargine',
         bentukSediaan: 'Pen Injeksi',

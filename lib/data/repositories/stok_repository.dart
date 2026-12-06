@@ -233,6 +233,11 @@ class StokRepository {
           'Obat sedang diarsipkan dan tidak dapat dikeluarkan lewat FEFO. Aktifkan kembali terlebih dahulu.',
         );
       }
+      if (jenisMutasi == JenisMutasi.penjualanDispensing && !obat.statusDijual) {
+        throw const DomainValidationException(
+          'Obat berstatus Tidak Dijual dan tidak dapat dijual.',
+        );
+      }
       final hargaDasar = hargaSatuanDasarOverride ?? obat.hargaJualDasar;
       validateRupiah(hargaDasar, fieldName: 'Harga satuan dasar');
 
@@ -311,6 +316,7 @@ class StokRepository {
     required JenisMutasi jenisMutasi,
     required SatuanObat satuan,
     required int qtyInput,
+    bool dariKarantina = false,
     String? jenisRef,
     String? noDokumenRef,
     String? sumberAtauTujuan,
@@ -318,6 +324,14 @@ class StokRepository {
     String? catatan,
     DateTime? waktuMutasiOverride,
   }) async {
+    if (dariKarantina &&
+        jenisMutasi != JenisMutasi.returPbf &&
+        jenisMutasi != JenisMutasi.penarikanRecall) {
+      throw const DomainValidationException(
+        'Pemotongan dari stok karantina hanya berlaku untuk Retur ke PBF atau Penarikan / Recall.',
+      );
+    }
+
     final qtyDasar = konversiKeSatuanDasar(
       qtyInput: qtyInput,
       faktorKeDasar: satuan.faktorKeDasar,
@@ -386,20 +400,39 @@ class StokRepository {
       } else if (jenisMutasi.isKeluarAktifNonFefo) {
         if (batch.statusBatch == StatusBatch.dimusnahkan) {
           throw const BatchStatusException(
-            'Batch yang sudah dimusnahkan tidak memiliki stok aktif.',
+            'Batch yang sudah dimusnahkan tidak dapat diproses.',
           );
         }
-        if (saldoAktifBatch < qtyDasar) {
-          throw InsufficientStockException(
-            'Saldo aktif batch ${batch.nomorBatch} hanya $saldoAktifBatch ${obat.satuanDasar}.',
-          );
+        if (dariKarantina) {
+          if (saldoKarantinaBatch < qtyDasar) {
+            throw InsufficientStockException(
+              'Saldo karantina batch ${batch.nomorBatch} hanya $saldoKarantinaBatch ${obat.satuanDasar}.',
+            );
+          }
+          qtyMasuk = 0;
+          qtyKeluar = qtyDasar;
+          efekAktif = 0;
+          efekKarantina = -qtyDasar;
+          saldoAkhirBatch = saldoAktifBatch;
+          saldoAkhirObat = saldoAktifObat;
+          if (saldoAktifBatch == 0 &&
+              (saldoKarantinaBatch - qtyDasar) == 0 &&
+              batch.statusBatch == StatusBatch.karantina) {
+            newStatusBatch = StatusBatch.aktif.dbValue;
+          }
+        } else {
+          if (saldoAktifBatch < qtyDasar) {
+            throw InsufficientStockException(
+              'Saldo aktif batch ${batch.nomorBatch} hanya $saldoAktifBatch ${obat.satuanDasar}.',
+            );
+          }
+          qtyMasuk = 0;
+          qtyKeluar = qtyDasar;
+          efekAktif = -qtyDasar;
+          efekKarantina = 0;
+          saldoAkhirBatch = saldoAktifBatch - qtyDasar;
+          saldoAkhirObat = saldoAktifObat - qtyDasar;
         }
-        qtyMasuk = 0;
-        qtyKeluar = qtyDasar;
-        efekAktif = -qtyDasar;
-        efekKarantina = 0;
-        saldoAkhirBatch = saldoAktifBatch - qtyDasar;
-        saldoAkhirObat = saldoAktifObat - qtyDasar;
       } else if (jenisMutasi == JenisMutasi.returPelangganKarantina) {
         if (batch.statusBatch == StatusBatch.dimusnahkan) {
           throw const BatchStatusException(
@@ -408,14 +441,11 @@ class StokRepository {
         }
         qtyMasuk = qtyDasar;
         qtyKeluar = 0;
-        // Retur pelanggan dilarang masuk stok layak jual: hanya menambah saldo karantina.
+        // Retur pelanggan hanya menambah saldo karantina tanpa mengunci status_batch aktif untuk restock.
         efekAktif = 0;
         efekKarantina = qtyDasar;
         saldoAkhirBatch = saldoAktifBatch;
         saldoAkhirObat = saldoAktifObat;
-        if (saldoAktifBatch == 0) {
-          newStatusBatch = StatusBatch.karantina.dbValue;
-        }
       } else if (jenisMutasi == JenisMutasi.pemusnahan) {
         if (saldoKarantinaBatch < qtyDasar) {
           throw InsufficientStockException(

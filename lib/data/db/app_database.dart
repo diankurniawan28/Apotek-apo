@@ -10,7 +10,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 1;
+  static const int schemaVersion = 3;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -20,11 +20,33 @@ class AppDatabase {
     }
     final dbFolder = await getDatabasesPath();
     final dbPath = p.join(dbFolder, defaultDbFileName);
+    return openAtPath(dbPath);
+  }
+
+  static Future<AppDatabase> openAtPath(
+    String dbPath, {
+    DatabaseFactory? factory,
+    int version = schemaVersion,
+  }) async {
+    if (factory != null) {
+      final database = await factory.openDatabase(
+        dbPath,
+        options: OpenDatabaseOptions(
+          version: version,
+          singleInstance: false,
+          onConfigure: _onConfigure,
+          onCreate: _onCreate,
+          onUpgrade: _onUpgrade,
+        ),
+      );
+      return AppDatabase._(database);
+    }
     final database = await openDatabase(
       dbPath,
-      version: schemaVersion,
+      version: version,
       onConfigure: _onConfigure,
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
     );
     return AppDatabase._(database);
   }
@@ -41,6 +63,7 @@ class AppDatabase {
         singleInstance: false,
         onConfigure: _onConfigure,
         onCreate: _onCreate,
+        onUpgrade: _onUpgrade,
       ),
     );
     return AppDatabase._(database);
@@ -51,7 +74,54 @@ class AppDatabase {
   }
 
   static Future<void> _onCreate(Database db, int version) async {
-    for (final statement in kSchemaStatements) {
+    for (final statement in kSchemaV1Statements) {
+      await db.execute(statement);
+    }
+    if (version >= 2) {
+      await applyV2Schema(db);
+    }
+    if (version >= 3) {
+      await applyV3Schema(db);
+    }
+  }
+
+  static Future<void> _onUpgrade(
+    Database db,
+    int oldVersion,
+    int newVersion,
+  ) async {
+    if (oldVersion < 2 && newVersion >= 2) {
+      await applyV2Schema(db);
+    }
+    if (oldVersion < 3 && newVersion >= 3) {
+      await applyV3Schema(db);
+    }
+  }
+
+  static Future<void> applyV2Schema(
+    DatabaseExecutor db, {
+    DateTime? now,
+  }) async {
+    for (final statement in kSchemaV2Statements) {
+      await db.execute(statement);
+    }
+    final ts = (now ?? DateTime.now()).toIso8601String();
+    await db.rawInsert(
+      '''
+      INSERT OR IGNORE INTO pengaturan_apotek (
+        id, nama_apotek, footer_struk, lebar_kertas_mm,
+        tampilkan_batch_ed_struk, nama_kasir_default,
+        mode_pkp, pembulatan_tunai_kelipatan, updated_at
+      ) VALUES (
+        'default', 'Apotek Pribadi', ?, 58, 0, 'Owner', 0, 0, ?
+      )
+      ''',
+      <Object?>[kDefaultFooterStruk, ts],
+    );
+  }
+
+  static Future<void> applyV3Schema(DatabaseExecutor db) async {
+    for (final statement in kSchemaV3Statements) {
       await db.execute(statement);
     }
   }

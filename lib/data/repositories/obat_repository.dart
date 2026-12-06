@@ -1,12 +1,28 @@
 import 'package:sqflite/sqflite.dart';
 
 import '../../domain/enums/farmasi_enums.dart';
+import '../../domain/enums/kasir_enums.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/obat.dart';
 import '../../domain/utils/alert_evaluator.dart';
 import '../../domain/utils/obat_rules.dart';
+import '../../domain/utils/pharmacy_barcode_parser.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
+
+class ScannedBarcodeLookupResult {
+  const ScannedBarcodeLookupResult({
+    required this.parsed,
+    required this.obatSummary,
+    this.matchedSatuan,
+    this.matchedViaNieBpom = false,
+  });
+
+  final ParsedPharmacyBarcode parsed;
+  final ObatSummary obatSummary;
+  final SatuanObat? matchedSatuan;
+  final bool matchedViaNieBpom;
+}
 
 class ObatRepository {
   ObatRepository(
@@ -29,6 +45,8 @@ class ObatRepository {
       final match = RegExp(r'^OBT-(\d+)$').firstMatch(sku.trim());
       if (match != null) {
         final value = int.tryParse(match.group(1)!) ?? 0;
+        // Abaikan SKU dummy lawas >= 9000 agar nomor SKU obat baru tetap urut wajar.
+        if (value >= 9000) continue;
         if (value > maxNum) {
           maxNum = value;
         }
@@ -148,6 +166,11 @@ class ObatRepository {
       if (msg.contains('obat.kode_sku')) {
         throw const DomainValidationException(
           'Kode SKU sudah digunakan obat lain.',
+        );
+      }
+      if (msg.toUpperCase().contains('FOREIGN KEY')) {
+        throw const DomainValidationException(
+          'Satuan yang sudah dipakai dalam transaksi tidak dapat dihapus.',
         );
       }
       rethrow;
@@ -321,7 +344,12 @@ class ObatRepository {
               hasEdKritisAtauLewat = true;
             } else if (statusEd == StatusEdBatch.waspada) {
               hasEdWaspada = true;
-            } else if (statusEd == StatusEdBatch.praReturPbf) {
+            }
+            if (isBatchPraReturPbf(
+              sisaHari: sisaHari,
+              statusReturPbf: obat.statusReturPbf,
+              batasReturEdHari: obat.batasReturEdHari,
+            )) {
               hasPraReturPbf = true;
             }
           }
@@ -404,5 +432,107 @@ class ObatRepository {
       ),
       items: filtered,
     );
+  }
+
+  Future<ScannedBarcodeLookupResult?> findObatByScannedBarcode(
+    String rawScan, {
+    DateTime? hariIni,
+    bool includeArchived = false,
+  }) async {
+    final parsed = parsePharmacyBarcode(rawScan);
+    if (parsed.raw.isEmpty) return null;
+
+    for (final candidate in parsed.barcodeCandidates) {
+      final rows = await _db.rawQuery(
+        '''
+        SELECT s.*, o.is_aktif
+        FROM satuan_obat s
+        JOIN obat o ON o.id = s.obat_id
+        WHERE s.barcode = ?
+        LIMIT 1
+        ''',
+        <Object?>[candidate],
+      );
+      if (rows.isNotEmpty) {
+        final isAktif = (rows.first['is_aktif'] as int) == 1;
+        if (!includeArchived && !isAktif) continue;
+        final satuan = SatuanObat.fromDbMap(rows.first);
+        final summary = await getObatSummary(satuan.obatId, hariIni: hariIni);
+        if (summary != null) {
+          final matchedInList = summary.satuanList.firstWhere(
+            (s) => s.id == satuan.id,
+            orElse: () => satuan,
+          );
+          return ScannedBarcodeLookupResult(
+            parsed: parsed,
+            obatSummary: summary,
+            matchedSatuan: matchedInList,
+          );
+        }
+      }
+    }
+
+    if (parsed.nieBpom != null) {
+      final targetNie = parsed.nieBpom!;
+      final obatRows = await _db.query(
+        'obat',
+        columns: <String>['id', 'nie_bpom', 'is_aktif'],
+        where: 'nie_bpom IS NOT NULL',
+      );
+      for (final row in obatRows) {
+        final isAktif = (row['is_aktif'] as int) == 1;
+        if (!includeArchived && !isAktif) continue;
+        final dbNie = row['nie_bpom'] as String?;
+        if (dbNie != null && normalizeNieBpom(dbNie) == targetNie) {
+          final summary = await getObatSummary(
+            row['id'] as String,
+            hariIni: hariIni,
+          );
+          if (summary != null) {
+            final singleSatuan = summary.satuanList.length == 1
+                ? summary.satuanList.first
+                : null;
+            return ScannedBarcodeLookupResult(
+              parsed: parsed,
+              obatSummary: summary,
+              matchedSatuan: singleSatuan,
+              matchedViaNieBpom: true,
+            );
+          }
+        }
+      }
+    }
+
+    if (parsed.kind == BarcodeKind.plain1dOrSku) {
+      final skuRows = await _db.query(
+        'obat',
+        columns: <String>['id', 'is_aktif'],
+        where: 'LOWER(kode_sku) = ?',
+        whereArgs: <Object?>[parsed.raw.toLowerCase()],
+        limit: 1,
+      );
+      if (skuRows.isNotEmpty) {
+        final isAktif = (skuRows.first['is_aktif'] as int) == 1;
+        if (includeArchived || isAktif) {
+          final summary = await getObatSummary(
+            skuRows.first['id'] as String,
+            hariIni: hariIni,
+          );
+          if (summary != null) {
+            final defaultSatuan = summary.satuanList.firstWhere(
+              (s) => s.isSatuanJualDefault,
+              orElse: () => summary.satuanList.first,
+            );
+            return ScannedBarcodeLookupResult(
+              parsed: parsed,
+              obatSummary: summary,
+              matchedSatuan: defaultSatuan,
+            );
+          }
+        }
+      }
+    }
+
+    return null;
   }
 }

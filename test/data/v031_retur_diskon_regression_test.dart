@@ -56,6 +56,7 @@ void main() {
       golonganObat: GolonganObat.bebas,
       jenisSp: JenisSp.reguler,
       wajibResep: false,
+      lemariKhususNpp: false,
       satuanDasar: 'Tablet',
       hargaJualDasar: hargaJual,
       hargaBeliReferensi: hargaJual ~/ 2,

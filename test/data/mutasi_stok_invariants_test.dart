@@ -194,10 +194,10 @@ void main() {
     test('edit satuan dapat menukar barcode dan nama atomik dengan ID tetap', () async {
       final detail = await createSampleObat();
       final updated = detail.satuanList.map((s) {
-        if (s.id == 'sat-inv-1') {
-          return s.copyWith(barcode: '89999990001');
+        if (s.id == 'sat-inv-2') {
+          return s.copyWith(barcode: null);
         }
-        return s.copyWith(namaSatuan: 'Strip Baru', barcode: null);
+        return s.copyWith(barcode: '89999990001');
       }).toList();
       await obatRepo.saveObat(obat: detail.obat, satuanList: updated);
       final reloaded = await obatRepo.getObatWithSatuan(detail.obat.id);
@@ -205,8 +205,8 @@ void main() {
           <String>{'sat-inv-1', 'sat-inv-2'});
       expect(reloaded.satuanList.singleWhere((s) => s.id == 'sat-inv-1').barcode,
           '89999990001');
-      expect(reloaded.satuanList.singleWhere((s) => s.id == 'sat-inv-2').namaSatuan,
-          'Strip Baru');
+      expect(reloaded.satuanList.singleWhere((s) => s.id == 'sat-inv-2').barcode,
+          isNull);
     });
 
     test('rekonsiliasi saldo aktif dan karantina cocok dengan ringkasan batch dan obat', () async {

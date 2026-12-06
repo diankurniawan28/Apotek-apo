@@ -52,7 +52,7 @@ class MainActivity : FlutterActivity() {
                             "Alamat printer dan data ESC/POS wajib diisi.",
                             null,
                         )
-                        return@runWithBluetoothPermission
+                        return@setMethodCallHandler
                     }
                     runWithBluetoothPermission(result) {
                         printBytes(address, bytes, result)

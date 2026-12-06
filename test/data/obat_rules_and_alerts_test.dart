@@ -27,6 +27,106 @@ void main() {
   });
 
   group('Aturan Golongan/SP/NPP, Soft-Archive, dan Alert ED/Stok', () {
+    test('arsip menolak stok masuk/keluar FEFO dan kunci satuan dasar pascamutasi', () async {
+      const obat = Obat(
+        id: 'obat-archive-1',
+        kodeSku: 'OBT-0060',
+        namaObat: 'Obat Arsip Uji',
+        golonganObat: GolonganObat.bebas,
+        jenisSp: JenisSp.reguler,
+        wajibResep: false,
+        lemariKhususNpp: false,
+        satuanDasar: 'Tablet',
+        hargaJualDasar: 500,
+        createdAt: '2026-12-06T00:00:00Z',
+        updatedAt: '2026-12-06T00:00:00Z',
+      );
+      await obatRepo.saveObat(
+        obat: obat,
+        satuanList: const <SatuanObat>[
+          SatuanObat(
+            id: 'sat-archive-1',
+            obatId: 'obat-archive-1',
+            namaSatuan: 'Tablet',
+            faktorKeDasar: 1,
+            isSatuanDasar: true,
+            hargaJual: 500,
+          ),
+        ],
+      );
+      await stokRepo.catatStokMasuk(
+        obatId: obat.id,
+        jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'B-ARC',
+        tanggalEdInput: '12/2027',
+        satuan: const SatuanObat(
+          id: 'sat-archive-1',
+          obatId: 'obat-archive-1',
+          namaSatuan: 'Tablet',
+          faktorKeDasar: 1,
+          isSatuanDasar: true,
+          hargaJual: 500,
+        ),
+        qtyInput: 10,
+        hargaBeliSatuanInput: 300,
+      );
+
+      await expectLater(
+        obatRepo.saveObat(
+          obat: obat.copyWith(satuanDasar: 'Botol'),
+          satuanList: const <SatuanObat>[
+            SatuanObat(
+              id: 'sat-archive-1',
+              obatId: 'obat-archive-1',
+              namaSatuan: 'Tablet',
+              faktorKeDasar: 1,
+              isSatuanDasar: true,
+              hargaJual: 500,
+            ),
+          ],
+        ),
+        throwsA(isA<DomainValidationException>()),
+      );
+      expect(await obatRepo.hasStockMutations(obat.id), isTrue);
+
+      await obatRepo.arsipkanObat(obat.id);
+      await expectLater(
+        stokRepo.catatStokMasuk(
+          obatId: obat.id,
+          jenisMutasi: JenisMutasi.pembelianPbf,
+          nomorBatch: 'B-ARC-2',
+          tanggalEdInput: '12/2027',
+          satuan: const SatuanObat(
+            id: 'sat-archive-1',
+            obatId: 'obat-archive-1',
+            namaSatuan: 'Tablet',
+            faktorKeDasar: 1,
+            isSatuanDasar: true,
+            hargaJual: 500,
+          ),
+          qtyInput: 1,
+          hargaBeliSatuanInput: 300,
+        ),
+        throwsA(isA<DomainValidationException>()),
+      );
+      await expectLater(
+        stokRepo.catatKeluarFefo(
+          obatId: obat.id,
+          jenisMutasi: JenisMutasi.penjualanDispensing,
+          satuan: const SatuanObat(
+            id: 'sat-archive-1',
+            obatId: 'obat-archive-1',
+            namaSatuan: 'Tablet',
+            faktorKeDasar: 1,
+            isSatuanDasar: true,
+            hargaJual: 500,
+          ),
+          qtyInput: 1,
+        ),
+        throwsA(isA<DomainValidationException>()),
+      );
+    });
+
     test('Narkotika/Psikotropika mengunci wajib_resep, lemari_khusus_npp, dan jenis_sp di domain & SQLite', () async {
       const invalidNpp = Obat(
         id: 'npp-bad',

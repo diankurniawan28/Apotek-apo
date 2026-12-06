@@ -492,9 +492,18 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               const Text('Belum ada batch tercatat untuk obat ini.'),
+              if (!obat.isAktif) ...<Widget>[
+                const SizedBox(height: 10),
+                const InfoBannerBox(
+                  isWarning: true,
+                  icon: Icons.archive_outlined,
+                  text:
+                      'Obat sedang diarsipkan. Aktifkan kembali di tab Ringkasan untuk mencatat stok masuk.',
+                ),
+              ],
               const SizedBox(height: 12),
               ElevatedButton.icon(
-                onPressed: _openStokMasuk,
+                onPressed: obat.isAktif ? _openStokMasuk : null,
                 icon: const Icon(Icons.add),
                 label: const Text('Catat Stok Masuk Pertama'),
               ),

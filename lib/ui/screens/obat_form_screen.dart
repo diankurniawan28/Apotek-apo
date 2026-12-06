@@ -93,6 +93,7 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
   final List<_SatuanFormRow> _satuanRows = <_SatuanFormRow>[];
   bool _isSaving = false;
   bool _loadingSku = false;
+  bool _lockSatuanDasar = false;
   String? _formError;
 
   bool get _isEdit => widget.existing != null;
@@ -168,6 +169,21 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
         ),
       );
       _initSku();
+    }
+    if (_isEdit) {
+      _loadSatuanDasarLock();
+    }
+  }
+
+  Future<void> _loadSatuanDasarLock() async {
+    try {
+      final hasMutations =
+          await widget.obatRepository.hasStockMutations(widget.existing!.obat.id);
+      if (!mounted) return;
+      setState(() => _lockSatuanDasar = hasMutations);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _lockSatuanDasar = true);
     }
   }
 
@@ -494,8 +510,11 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
                     key: ValueKey<String>(_satuanDasar),
                     initialValue: _satuanDasar,
                     isExpanded: true,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'Satuan Dasar *',
+                      helperText: _lockSatuanDasar
+                          ? 'Terkunci: obat sudah memiliki mutasi stok.'
+                          : null,
                     ),
                     items: satuanDasarItems
                         .map(
@@ -505,9 +524,11 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
                           ),
                         )
                         .toList(),
-                    onChanged: (val) {
-                      if (val != null) _onSatuanDasarChanged(val);
-                    },
+                    onChanged: _lockSatuanDasar
+                        ? null
+                        : (val) {
+                            if (val != null) _onSatuanDasarChanged(val);
+                          },
                   ),
                 ),
               ],

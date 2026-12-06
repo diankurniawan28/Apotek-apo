@@ -139,6 +139,121 @@ void main() {
       expect(mutasiAfterFail.length, 1);
     });
 
+    test('obat arsip menolak stok masuk dan keluar FEFO, mutasi batch spesifik tetap tersedia', () async {
+      final detail = await createSampleObat();
+      final batch = await stokRepo.catatStokMasuk(
+        obatId: detail.obat.id,
+        jenisMutasi: JenisMutasi.pembelianPbf,
+        nomorBatch: 'B-ARCHIVE',
+        tanggalEdInput: '12/2027',
+        satuan: detail.satuanList.first,
+        qtyInput: 20,
+        hargaBeliSatuanInput: 600,
+      );
+      await obatRepo.arsipkanObat(detail.obat.id);
+
+      await expectLater(
+        stokRepo.catatStokMasuk(
+          obatId: detail.obat.id,
+          jenisMutasi: JenisMutasi.pembelianPbf,
+          nomorBatch: 'B-ARCHIVE-2',
+          tanggalEdInput: '12/2027',
+          satuan: detail.satuanList.first,
+          qtyInput: 2,
+          hargaBeliSatuanInput: 600,
+        ),
+        throwsA(isA<DomainValidationException>()),
+      );
+      await expectLater(
+        stokRepo.catatKeluarFefo(
+          obatId: detail.obat.id,
+          jenisMutasi: JenisMutasi.penjualanDispensing,
+          satuan: detail.satuanList.first,
+          qtyInput: 1,
+        ),
+        throwsA(isA<DomainValidationException>()),
+      );
+      await expectLater(
+        obatRepo.saveObat(
+          obat: detail.obat.copyWith(satuanDasar: 'Botol'),
+          satuanList: detail.satuanList,
+        ),
+        throwsA(isA<DomainValidationException>()),
+      );
+      final allowedQuarantine = await stokRepo.catatMutasiBatchSpesifik(
+        obatId: detail.obat.id,
+        batchId: batch.batch.id,
+        jenisMutasi: JenisMutasi.karantinaMasuk,
+        satuan: detail.satuanList.first,
+        qtyInput: 1,
+        catatan: 'Uji batch lama pada obat arsip',
+      );
+      expect(allowedQuarantine.efekStokAktif, -1);
+    });
+
+    test('edit satuan dapat menukar barcode dan nama atomik dengan ID tetap', () async {
+      final detail = await createSampleObat();
+      final updated = detail.satuanList.map((s) {
+        if (s.id == 'sat-inv-1') {
+          return s.copyWith(namaSatuan: 'Kapsul Box', barcode: '89999990001');
+        }
+        return s.copyWith(namaSatuan: 'Strip', barcode: null);
+      }).toList();
+      await obatRepo.saveObat(obat: detail.obat, satuanList: updated);
+      final reloaded = await obatRepo.getObatWithSatuan(detail.obat.id);
+      expect(reloaded!.satuanList.map((s) => s.id).toSet(),
+          <String>{'sat-inv-1', 'sat-inv-2'});
+      expect(reloaded.satuanList.singleWhere((s) => s.id == 'sat-inv-1').namaSatuan,
+          'Kapsul Box');
+    });
+
+    test('rekonsiliasi saldo aktif dan karantina cocok dengan ringkasan batch dan obat', () async {
+      final detail = await createSampleObat();
+      final unit = detail.satuanList.first;
+      final batch = await stokRepo.catatStokMasuk(
+        obatId: detail.obat.id,
+        jenisMutasi: JenisMutasi.pembelianPbf,
+        nomorBatch: 'B-RECON',
+        tanggalEdInput: '12/2027',
+        satuan: unit,
+        qtyInput: 9,
+        hargaBeliSatuanInput: 600,
+      );
+      await stokRepo.catatMutasiBatchSpesifik(
+        obatId: detail.obat.id,
+        batchId: batch.batch.id,
+        jenisMutasi: JenisMutasi.karantinaMasuk,
+        satuan: unit,
+        qtyInput: 4,
+        catatan: 'Rekonsiliasi uji',
+      );
+      await stokRepo.catatMutasiBatchSpesifik(
+        obatId: detail.obat.id,
+        batchId: batch.batch.id,
+        jenisMutasi: JenisMutasi.returPelangganKarantina,
+        satuan: unit,
+        qtyInput: 2,
+      );
+
+      final raw = await appDb.db.rawQuery('''
+        SELECT COALESCE(SUM(efek_stok_aktif), 0) AS aktif,
+               COALESCE(SUM(efek_stok_karantina), 0) AS karantina
+        FROM mutasi_stok WHERE batch_id = ?
+      ''', <Object?>[batch.batch.id]);
+      final summary = (await stokRepo.listBatchSummaries(detail.obat.id)).single;
+      expect(raw.single['aktif'], summary.saldoAktif);
+      expect(raw.single['karantina'], summary.saldoKarantina);
+      expect(summary.saldoAktif, 5);
+      expect(summary.saldoKarantina, 6);
+      final obatRaw = await appDb.db.rawQuery('''
+        SELECT COALESCE(SUM(efek_stok_aktif), 0) AS aktif
+        FROM mutasi_stok WHERE obat_id = ?
+      ''', <Object?>[detail.obat.id]);
+      final obatSummary = await obatRepo.getObatSummary(detail.obat.id);
+      expect(obatRaw.single['aktif'], 5);
+      expect(obatSummary!.totalStokLayakJual, 5);
+    });
+
     test('Check constraint SQLite menolak harga jual negatif dan barcode duplikat antar obat', () async {
       await createSampleObat();
 

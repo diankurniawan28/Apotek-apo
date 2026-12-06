@@ -33,6 +33,21 @@ void main() {
         () => parseRupiahInput('1500,5'),
         throwsA(isA<DomainValidationException>()),
       );
+      for (final malformed in <String>[
+        '1.500.50',
+        '1500.125',
+        '10.5000',
+        '1..000',
+        '.500',
+        '1500.',
+      ]) {
+        expect(
+          () => parseRupiahInput(malformed),
+          throwsA(isA<DomainValidationException>()),
+          reason: 'Format tidak valid harus ditolak: $malformed',
+        );
+      }
+      expect(parseRupiahInput('0.500'), 500);
     });
 
     test('konversiKeSatuanDasar menghitung faktor integer dengan ketat', () {

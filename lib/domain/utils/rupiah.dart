@@ -21,26 +21,29 @@ int parseRupiahInput(
     throw DomainValidationException('$fieldName tidak boleh bernilai negatif.');
   }
 
-  var cleaned = trimmed.replaceAll(RegExp(r'^rp\.?\s*', caseSensitive: false), '');
-  cleaned = cleaned.replaceAll(' ', '');
-
-  if (cleaned.contains(',')) {
+  var cleaned =
+      trimmed.replaceAll(RegExp(r'^rp\.?\s*', caseSensitive: false), '').trim();
+  if (cleaned.isEmpty) {
+    throw DomainValidationException('$fieldName wajib berisi angka Rupiah.');
+  }
+  if (cleaned.startsWith('-')) {
+    throw DomainValidationException('$fieldName tidak boleh bernilai negatif.');
+  }
+  if (cleaned.contains(',') || cleaned.contains(' ')) {
     throw DomainValidationException(
-      '$fieldName wajib bilangan bulat Rupiah tanpa desimal.',
+      '$fieldName wajib bilangan bulat Rupiah dengan pemisah ribuan yang valid (tanpa desimal).',
     );
   }
-  if (RegExp(r'^\d+\.\d{1,2}$').hasMatch(cleaned)) {
+
+  final isPlainDigits = RegExp(r'^\d+$').hasMatch(cleaned);
+  final isValidGrouped = RegExp(r'^\d{1,3}(\.\d{3})+$').hasMatch(cleaned);
+  if (!isPlainDigits && !isValidGrouped) {
     throw DomainValidationException(
-      '$fieldName wajib bilangan bulat Rupiah tanpa desimal.',
+      '$fieldName wajib bilangan bulat Rupiah dengan pemisah ribuan yang valid (tanpa desimal).',
     );
   }
 
   final normalizedDigits = cleaned.replaceAll('.', '');
-  if (!RegExp(r'^\d+$').hasMatch(normalizedDigits)) {
-    throw DomainValidationException(
-      '$fieldName hanya boleh berisi angka Rupiah bulat.',
-    );
-  }
 
   final parsed = int.tryParse(normalizedDigits);
   if (parsed == null || parsed < 0) {

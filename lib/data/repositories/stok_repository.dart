@@ -97,6 +97,11 @@ class StokRepository {
 
     return _db.transaction((txn) async {
       final obat = await _getObatOrThrow(txn, obatId);
+      if (!obat.isAktif) {
+        throw const DomainValidationException(
+          'Obat sedang diarsipkan dan tidak dapat menerima stok masuk. Aktifkan kembali terlebih dahulu.',
+        );
+      }
       final existingBatchRows = await txn.query(
         'batch_obat',
         where: 'obat_id = ? AND nomor_batch = ? AND tanggal_ed = ?',
@@ -223,6 +228,11 @@ class StokRepository {
 
     return _db.transaction((txn) async {
       final obat = await _getObatOrThrow(txn, obatId);
+      if (!obat.isAktif) {
+        throw const DomainValidationException(
+          'Obat sedang diarsipkan dan tidak dapat dikeluarkan lewat FEFO. Aktifkan kembali terlebih dahulu.',
+        );
+      }
       final hargaDasar = hargaSatuanDasarOverride ?? obat.hargaJualDasar;
       validateRupiah(hargaDasar, fieldName: 'Harga satuan dasar');
 

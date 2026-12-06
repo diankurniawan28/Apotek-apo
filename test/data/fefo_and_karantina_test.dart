@@ -190,6 +190,139 @@ void main() {
       );
     });
 
+    test('retur PBF dan recall pada batch ED, karantina/retur/pemusnahan wajib saldo & catatan, dan stok masuk batch non-aktif ditolak', () async {
+      final detail = await createObat();
+      final kapsul = detail.satuanList.single;
+
+      final expiredBatch = await stokRepo.catatStokMasuk(
+        obatId: detail.obat.id,
+        jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'B-ED-RETUR',
+        tanggalEdInput: '2026-11-30',
+        satuan: kapsul,
+        qtyInput: 8,
+        hargaBeliSatuanInput: 1000,
+      );
+      final todayBatch = await stokRepo.catatStokMasuk(
+        obatId: detail.obat.id,
+        jenisMutasi: JenisMutasi.pembelianPbf,
+        nomorBatch: 'B-ED-TODAY',
+        tanggalEdInput: '2026-12-06',
+        satuan: kapsul,
+        qtyInput: 4,
+        hargaBeliSatuanInput: 1000,
+      );
+
+      final retur = await stokRepo.catatMutasiBatchSpesifik(
+        obatId: detail.obat.id,
+        batchId: expiredBatch.batch.id,
+        jenisMutasi: JenisMutasi.returPbf,
+        satuan: kapsul,
+        qtyInput: 2,
+        noDokumenRef: 'RET-01',
+      );
+      expect(retur.efekStokAktif, -2);
+      final recall = await stokRepo.catatMutasiBatchSpesifik(
+        obatId: detail.obat.id,
+        batchId: todayBatch.batch.id,
+        jenisMutasi: JenisMutasi.penarikanRecall,
+        satuan: kapsul,
+        qtyInput: 1,
+        noDokumenRef: 'RCL-01',
+      );
+      expect(recall.efekStokAktif, -1);
+
+      await expectLater(
+        stokRepo.catatMutasiBatchSpesifik(
+          obatId: detail.obat.id,
+          batchId: expiredBatch.batch.id,
+          jenisMutasi: JenisMutasi.karantinaMasuk,
+          satuan: kapsul,
+          qtyInput: 99,
+          catatan: 'Melebihi saldo',
+        ),
+        throwsA(isA<InsufficientStockException>()),
+      );
+      await expectLater(
+        stokRepo.catatMutasiBatchSpesifik(
+          obatId: detail.obat.id,
+          batchId: expiredBatch.batch.id,
+          jenisMutasi: JenisMutasi.returPbf,
+          satuan: kapsul,
+          qtyInput: 99,
+          noDokumenRef: 'RET-02',
+        ),
+        throwsA(isA<InsufficientStockException>()),
+      );
+
+      await stokRepo.catatMutasiBatchSpesifik(
+        obatId: detail.obat.id,
+        batchId: expiredBatch.batch.id,
+        jenisMutasi: JenisMutasi.karantinaMasuk,
+        satuan: kapsul,
+        qtyInput: 6,
+        catatan: 'ED lewat',
+      );
+      await expectLater(
+        stokRepo.catatMutasiBatchSpesifik(
+          obatId: detail.obat.id,
+          batchId: expiredBatch.batch.id,
+          jenisMutasi: JenisMutasi.pemusnahan,
+          satuan: kapsul,
+          qtyInput: 2,
+          noDokumenRef: 'BAP-X',
+          catatan: '  ',
+        ),
+        throwsA(isA<DomainValidationException>()),
+      );
+      await expectLater(
+        stokRepo.catatMutasiBatchSpesifik(
+          obatId: detail.obat.id,
+          batchId: expiredBatch.batch.id,
+          jenisMutasi: JenisMutasi.pemusnahan,
+          satuan: kapsul,
+          qtyInput: 99,
+          noDokumenRef: 'BAP-Y',
+          catatan: 'Melebihi karantina',
+        ),
+        throwsA(isA<InsufficientStockException>()),
+      );
+
+      await expectLater(
+        stokRepo.catatStokMasuk(
+          obatId: detail.obat.id,
+          jenisMutasi: JenisMutasi.pembelianPbf,
+          nomorBatch: 'B-ED-RETUR',
+          tanggalEdInput: '2026-11-30',
+          satuan: kapsul,
+          qtyInput: 1,
+          hargaBeliSatuanInput: 1000,
+        ),
+        throwsA(isA<BatchStatusException>()),
+      );
+      await stokRepo.catatMutasiBatchSpesifik(
+        obatId: detail.obat.id,
+        batchId: expiredBatch.batch.id,
+        jenisMutasi: JenisMutasi.pemusnahan,
+        satuan: kapsul,
+        qtyInput: 6,
+        noDokumenRef: 'BAP-Z',
+        catatan: 'Pemusnahan penuh',
+      );
+      await expectLater(
+        stokRepo.catatStokMasuk(
+          obatId: detail.obat.id,
+          jenisMutasi: JenisMutasi.pembelianPbf,
+          nomorBatch: 'B-ED-RETUR',
+          tanggalEdInput: '2026-11-30',
+          satuan: kapsul,
+          qtyInput: 1,
+          hargaBeliSatuanInput: 1000,
+        ),
+        throwsA(isA<BatchStatusException>()),
+      );
+    });
+
     test('Alur karantina batch ED, retur pelanggan karantina tidak menambah stok layak jual, dan pemusnahan wajib BAP', () async {
       final detail = await createObat();
       final kapsul = detail.satuanList.single;

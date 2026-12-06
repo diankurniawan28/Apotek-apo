@@ -48,11 +48,25 @@ class ObatRepository {
       await _db.transaction((txn) async {
         final existing = await txn.query(
           'obat',
-          columns: <String>['id', 'created_at'],
+          columns: <String>['id', 'created_at', 'satuan_dasar'],
           where: 'id = ?',
           whereArgs: <Object?>[obat.id],
           limit: 1,
         );
+        if (existing.isNotEmpty) {
+          final hasMutations = await txn.rawQuery(
+            'SELECT 1 FROM mutasi_stok WHERE obat_id = ? LIMIT 1',
+            <Object?>[obat.id],
+          );
+          final previousBaseUnit = existing.first['satuan_dasar'] as String;
+          if (hasMutations.isNotEmpty &&
+              previousBaseUnit.trim().toLowerCase() !=
+                  obat.satuanDasar.trim().toLowerCase()) {
+            throw const DomainValidationException(
+              'Satuan dasar tidak dapat diubah setelah obat memiliki mutasi stok.',
+            );
+          }
+        }
 
         final dbMap = obat.toDbMap();
         if (existing.isEmpty) {
@@ -85,7 +99,23 @@ class ObatRepository {
           );
         }
 
-        // Hapus keunikan flag dasar sementara selama update agar reorder/rename satuan tidak bentrok index unik parsial.
+        final updatesById = <String, SatuanObat>{
+          for (final satuan in satuanList)
+            if (existingIds.contains(satuan.id)) satuan.id: satuan,
+        };
+        for (final satuan in updatesById.values) {
+          await txn.update(
+            'satuan_obat',
+            <String, Object?>{
+              'barcode': null,
+              'nama_satuan': '__pending_${satuan.id}',
+              'is_satuan_dasar': 0,
+            },
+            where: 'id = ? AND obat_id = ?',
+            whereArgs: <Object?>[satuan.id, obat.id],
+          );
+        }
+
         await txn.update(
           'satuan_obat',
           <String, Object?>{'is_satuan_dasar': 0},
@@ -122,6 +152,14 @@ class ObatRepository {
       }
       rethrow;
     }
+  }
+
+  Future<bool> hasStockMutations(String obatId) async {
+    final rows = await _db.rawQuery(
+      'SELECT 1 FROM mutasi_stok WHERE obat_id = ? LIMIT 1',
+      <Object?>[obatId],
+    );
+    return rows.isNotEmpty;
   }
 
   Future<void> arsipkanObat(String obatId) async {

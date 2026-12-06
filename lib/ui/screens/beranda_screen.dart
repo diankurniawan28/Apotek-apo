@@ -269,6 +269,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
           children: <Widget>[
             Expanded(
               child: _SummaryCard(
+                key: const ValueKey<String>('summary_card_total'),
                 title: 'Total Obat Aktif',
                 count: ringkasan.totalObatAktif,
                 accentColor: AppTheme.brandBlue,
@@ -279,6 +280,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: _SummaryCard(
+                key: const ValueKey<String>('summary_card_stok_menipis'),
                 title: 'Stok Menipis',
                 count: ringkasan.jumlahStokMenipis,
                 accentColor: const Color(0xFFB45309),
@@ -293,6 +295,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
           children: <Widget>[
             Expanded(
               child: _SummaryCard(
+                key: const ValueKey<String>('summary_card_ed_kritis'),
                 title: 'ED Kritis / Lewat',
                 count: ringkasan.jumlahEdKritisAtauLewat,
                 accentColor: AppTheme.dangerRed,
@@ -303,6 +306,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: _SummaryCard(
+                key: const ValueKey<String>('summary_card_waspada_ed'),
                 title: 'Waspada ED',
                 count: ringkasan.jumlahWaspadaEd,
                 accentColor: const Color(0xFFD97706),
@@ -696,6 +700,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
 
 class _SummaryCard extends StatelessWidget {
   const _SummaryCard({
+    super.key,
     required this.title,
     required this.count,
     required this.accentColor,

@@ -59,7 +59,8 @@ void main() {
       expect(paracetamol, findsOneWidget);
 
       // Kembali ke atas lalu filter menggunakan kartu ringkasan "Stok Menipis".
-      final stokMenipisCard = find.text('Stok Menipis');
+      final stokMenipisCard =
+          find.byKey(const ValueKey<String>('summary_card_stok_menipis'));
       await tester.scrollUntilVisible(
         stokMenipisCard,
         -250,
@@ -73,7 +74,7 @@ void main() {
       expect(find.text('Paracetamol 500 mg (Dummy)'), findsNothing);
 
       // Reset filter dengan mengetuk kartu "Total Obat Aktif" lalu buka Detail Obat.
-      await tester.tap(find.text('Total Obat Aktif'));
+      await tester.tap(find.byKey(const ValueKey<String>('summary_card_total')));
       await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(

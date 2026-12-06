@@ -104,7 +104,7 @@ class StokOpnameRepository {
           FROM batch_obat b
           JOIN obat o ON o.id = b.obat_id
           LEFT JOIN mutasi_stok m ON m.batch_id = b.id
-          WHERE b.status_batch != 'dimusnahkan'
+          WHERE b.status_batch NOT IN ('dimusnahkan', 'dimusnahkan_lot')
           GROUP BY b.id
           HAVING saldo_karantina > 0
           ORDER BY o.nama_obat ASC, b.tanggal_ed ASC, b.nomor_batch ASC
@@ -183,6 +183,7 @@ class StokOpnameRepository {
       await txn.insert('stok_opname', opname.toDbMap());
 
       final isCekKarantina = modeOpname == ModeOpname.cekKarantina;
+      final todayUtc = DateTime.utc(now.year, now.month, now.day);
       for (final row in batchRows) {
         final saldoAktif = (row['saldo_aktif'] as int?) ?? 0;
         final saldoKarantina = (row['saldo_karantina'] as int?) ?? 0;
@@ -190,6 +191,9 @@ class StokOpnameRepository {
         final hppBatch = (row['harga_beli_satuan_dasar'] as int?) ?? 0;
         final hppRef = (row['harga_beli_referensi'] as int?) ?? 0;
         final hpp = hppBatch > 0 ? hppBatch : hppRef;
+        final tanggalEd = row['tanggal_ed'] as String;
+        final isExpiredBatch =
+            !isCekKarantina && hitungSisaHariEd(tanggalEd, todayUtc) <= 0;
 
         final item = StokOpnameItem(
           id: _uuid.v4(),
@@ -205,11 +209,11 @@ class StokOpnameRepository {
           lokasiRakSnapshot: row['lokasi_rak'] as String?,
           satuanDasarSnapshot: row['satuan_dasar'] as String,
           nomorBatchSnapshot: row['nomor_batch'] as String,
-          tanggalEdSnapshot: row['tanggal_ed'] as String,
+          tanggalEdSnapshot: tanggalEd,
           hppSatuanDasar: hpp,
           stokSistemAwal: stokAwal,
-          qtyFisikLayak: isCekKarantina ? 0 : stokAwal,
-          qtyFisikRusakEd: isCekKarantina ? stokAwal : 0,
+          qtyFisikLayak: (isCekKarantina || isExpiredBatch) ? 0 : stokAwal,
+          qtyFisikRusakEd: (isCekKarantina || isExpiredBatch) ? stokAwal : 0,
         );
         await txn.insert('stok_opname_item', item.toDbMap());
       }
@@ -306,15 +310,15 @@ class StokOpnameRepository {
           }
         }
       }
-      if (item.isBatchTemuan && qtyFisikLayak > 0) {
+      if (!item.isCekKarantina && qtyFisikLayak > 0) {
         final sisaHariMulai = hitungSisaHariEd(
           item.tanggalEdSnapshot,
           parseIsoDateUtc(header.tanggalMulai),
         );
         final sisaHariNow = hitungSisaHariEd(item.tanggalEdSnapshot, todayUtc);
         if (sisaHariMulai <= 0 || sisaHariNow <= 0) {
-          throw const DomainValidationException(
-            'Batch temuan sudah kedaluwarsa: qty fisik layak wajib 0; catat pada qty rusak/ED agar otomatis masuk karantina.',
+          throw DomainValidationException(
+            'Batch "${item.namaObatSnapshot}" (${item.nomorBatchSnapshot}) sudah kedaluwarsa (${item.tanggalEdSnapshot}): qty fisik layak wajib 0; catat pada qty rusak/ED agar otomatis masuk karantina.',
           );
         }
       }
@@ -619,6 +623,24 @@ class StokOpnameRepository {
       var totalNilaiKeluar = 0;
 
       for (final item in detail.items) {
+        final obatRows = await txn.query(
+          'obat',
+          where: 'id = ?',
+          whereArgs: <Object?>[item.obatId],
+          limit: 1,
+        );
+        if (obatRows.isEmpty) {
+          throw DomainValidationException(
+            'Master obat untuk "${item.namaObatSnapshot}" tidak ditemukan.',
+          );
+        }
+        final liveObat = Obat.fromDbMap(obatRows.first);
+        final isLiveTerkendali = liveObat.golonganObat.isNpp ||
+            liveObat.jenisSp == JenisSp.narkotika ||
+            liveObat.jenisSp == JenisSp.psikotropika ||
+            liveObat.jenisSp == JenisSp.oot ||
+            liveObat.jenisSp == JenisSp.prekursor;
+
         if (item.isCekKarantina) {
           final saldoKarantinaNow =
               await _getSaldoKarantinaBatch(txn, item.batchId!);
@@ -633,11 +655,11 @@ class StokOpnameRepository {
               totalNilaiKeluar += nilaiSelisih.abs();
             }
           }
-          if (item.isTerkendali && selisihQty != 0) {
+          if ((isLiveTerkendali || item.isTerkendali) && selisihQty != 0) {
             if ((item.alasanSelisih ?? '').trim().isEmpty ||
                 (item.hasilInvestigasi ?? '').trim().isEmpty) {
               throw DomainValidationException(
-                'Selisih karantina pada item terkendali "${item.namaObatSnapshot}" (${item.nomorBatchSnapshot}) wajib mengisi alasan selisih dan hasil investigasi.',
+                'Selisih karantina pada item terkendali "${liveObat.namaObat}" (${item.nomorBatchSnapshot}) wajib mengisi alasan selisih dan hasil investigasi.',
               );
             }
             adaSelisihTerkendali = true;
@@ -646,6 +668,8 @@ class StokOpnameRepository {
           await txn.update(
             'stok_opname_item',
             <String, Object?>{
+              'golongan_obat_snapshot': liveObat.golonganObat.dbValue,
+              'jenis_sp_snapshot': liveObat.jenisSp.dbValue,
               'stok_sistem_final': saldoKarantinaNow,
               'selisih_qty': selisihQty,
               'nilai_selisih': nilaiSelisih,
@@ -654,6 +678,12 @@ class StokOpnameRepository {
             whereArgs: <Object?>[item.id],
           );
           continue;
+        }
+
+        if (!liveObat.isAktif) {
+          throw DomainValidationException(
+            'Obat "${liveObat.namaObat}" sedang diarsipkan dan tidak dapat difinalisasi pada Stok Opname stok aktif. Aktifkan kembali atau batalkan draft opname ini.',
+          );
         }
 
         // Mode non-karantina: validasi ED & status batch terkini untuk SEMUA baris (termasuk batchId != null).
@@ -740,12 +770,12 @@ class StokOpnameRepository {
           }
         }
 
-        if (item.isTerkendali &&
+        if ((isLiveTerkendali || item.isTerkendali) &&
             (selisihQty != 0 || item.qtyFisikRusakEd > 0)) {
           if ((item.alasanSelisih ?? '').trim().isEmpty ||
               (item.hasilInvestigasi ?? '').trim().isEmpty) {
             throw DomainValidationException(
-              'Item terkendali (NPP/OOT/Prekursor) "${item.namaObatSnapshot}" batch ${item.nomorBatchSnapshot} memiliki selisih atau rusak/ED dan wajib diisi Alasan Selisih serta Hasil Investigasi.',
+              'Item terkendali (NPP/OOT/Prekursor) "${liveObat.namaObat}" batch ${item.nomorBatchSnapshot} memiliki selisih atau rusak/ED dan wajib diisi Alasan Selisih serta Hasil Investigasi.',
             );
           }
           adaSelisihTerkendali = true;
@@ -859,22 +889,15 @@ class StokOpnameRepository {
                 'Rusak/ED ditemukan saat Stok Opname ${header.nomorBa}',
           );
           await txn.insert('mutasi_stok', mutasiKarantina.toDbMap());
-
-          // Jaga status_batch tetap 'aktif' bila masih ada qty_fisik_layak > 0.
-          if (item.qtyFisikLayak == 0) {
-            await txn.update(
-              'batch_obat',
-              <String, Object?>{'status_batch': StatusBatch.karantina.dbValue},
-              where: 'id = ?',
-              whereArgs: <Object?>[resolvedBatchId],
-            );
-          }
+          // R3 (P1-18): mutasi unit rusak/ED ke karantina tidak pernah mengubah status_batch tingkat lot.
         }
 
         // Update stok_opname_item SEBELUM mengunci header stok_opname menjadi 'final'.
         await txn.update(
           'stok_opname_item',
           <String, Object?>{
+            'golongan_obat_snapshot': liveObat.golonganObat.dbValue,
+            'jenis_sp_snapshot': liveObat.jenisSp.dbValue,
             'batch_id': resolvedBatchId,
             'stok_sistem_final': stokSistemFinal,
             'selisih_qty': selisihQty,

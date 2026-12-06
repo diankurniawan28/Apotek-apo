@@ -72,6 +72,20 @@ class StokRepository {
         'Jenis mutasi ini tidak valid untuk stok masuk.',
       );
     }
+    if (!jenisMutasi.isManualStokMasukAllowed) {
+      final arahan = switch (jenisMutasi) {
+        JenisMutasi.pembelianPbf =>
+          'Gunakan modul Pembelian PBF (Draft & Posting Faktur) agar faktur, SP, dan suhu CCP tercatat utuh.',
+        JenisMutasi.penyesuaianOpnameMasuk =>
+          'Gunakan modul Stok Opname untuk mencatat penyesuaian stok lebih.',
+        JenisMutasi.batalTransaksiMasuk =>
+          'Pembatalan nota hanya dapat dilakukan melalui modul Riwayat Transaksi.',
+        _ => 'Gunakan modul transaksi resmi yang sesuai.',
+      };
+      throw DomainValidationException(
+        'Mutasi "${jenisMutasi.label}" tidak boleh dicatat lewat stok masuk manual. $arahan',
+      );
+    }
 
     final batchNumber = nomorBatch.trim();
     if (batchNumber.isEmpty) {
@@ -79,7 +93,7 @@ class StokRepository {
     }
 
     final tanggalEdIso = parseTanggalEd(tanggalEdInput);
-    final qtyDasar = konversiKeSatuanDasar(
+    konversiKeSatuanDasar(
       qtyInput: qtyInput,
       faktorKeDasar: satuan.faktorKeDasar,
     );
@@ -87,9 +101,6 @@ class StokRepository {
       hargaBeliSatuanInput,
       fieldName: 'Harga beli',
     );
-    final hargaSatuanDasar = satuan.faktorKeDasar == 1
-        ? hargaBeliSatuanInput
-        : hargaBeliSatuanInput ~/ satuan.faktorKeDasar;
 
     final now = waktuMutasiOverride ?? _clock();
     final waktuStr = formatWaktuMutasi(now);
@@ -102,6 +113,15 @@ class StokRepository {
           'Obat sedang diarsipkan dan tidak dapat menerima stok masuk. Aktifkan kembali terlebih dahulu.',
         );
       }
+      final verifiedSatuan = await _verifySatuanAgainstDb(txn, obatId, satuan);
+      final qtyDasar = konversiKeSatuanDasar(
+        qtyInput: qtyInput,
+        faktorKeDasar: verifiedSatuan.faktorKeDasar,
+      );
+      final hargaSatuanDasar = verifiedSatuan.faktorKeDasar == 1
+          ? hargaBeliSatuanInput
+          : hargaBeliSatuanInput ~/ verifiedSatuan.faktorKeDasar;
+
       final existingBatchRows = await txn.query(
         'batch_obat',
         where: 'obat_id = ? AND nomor_batch = ? AND tanggal_ed = ?',
@@ -124,7 +144,7 @@ class StokRepository {
         await txn.insert('batch_obat', batch.toDbMap());
       } else {
         batch = BatchObat.fromDbMap(existingBatchRows.first);
-        if (batch.statusBatch != StatusBatch.aktif) {
+        if (batch.statusBatch.isBlockedForActiveUse) {
           throw BatchStatusException(
             'Batch ${batch.nomorBatch} berstatus ${batch.statusBatch.label} dan tidak bisa menerima stok masuk aktif.',
           );
@@ -149,9 +169,9 @@ class StokRepository {
         qtyKeluar: 0,
         efekStokAktif: qtyDasar,
         efekStokKarantina: 0,
-        satuanInput: satuan.namaSatuan,
+        satuanInput: verifiedSatuan.namaSatuan,
         qtyInput: qtyInput,
-        faktorKonversiInput: satuan.faktorKeDasar,
+        faktorKonversiInput: verifiedSatuan.faktorKeDasar,
         hargaSatuanDasar: hargaSatuanDasar,
         saldoAkhirBatch: saldoBatchSesudah,
         saldoAkhirObat: saldoObatSesudah,
@@ -217,8 +237,20 @@ class StokRepository {
         'Jenis mutasi ini tidak menggunakan alokasi keluar FEFO.',
       );
     }
+    if (!jenisMutasi.isManualFefoAllowed) {
+      final arahan = switch (jenisMutasi) {
+        JenisMutasi.penjualanDispensing =>
+          'Gunakan modul Kasir agar nota, kepatuhan farmasi, dan pembayaran tercatat utuh.',
+        JenisMutasi.penyesuaianOpnameKeluar =>
+          'Gunakan modul Stok Opname untuk mencatat penyesuaian stok kurang.',
+        _ => 'Gunakan modul transaksi resmi yang sesuai.',
+      };
+      throw DomainValidationException(
+        'Mutasi "${jenisMutasi.label}" tidak boleh dicatat lewat stok keluar FEFO manual. $arahan',
+      );
+    }
 
-    final qtyDasar = konversiKeSatuanDasar(
+    konversiKeSatuanDasar(
       qtyInput: qtyInput,
       faktorKeDasar: satuan.faktorKeDasar,
     );
@@ -233,11 +265,11 @@ class StokRepository {
           'Obat sedang diarsipkan dan tidak dapat dikeluarkan lewat FEFO. Aktifkan kembali terlebih dahulu.',
         );
       }
-      if (jenisMutasi == JenisMutasi.penjualanDispensing && !obat.statusDijual) {
-        throw const DomainValidationException(
-          'Obat berstatus Tidak Dijual dan tidak dapat dijual.',
-        );
-      }
+      final verifiedSatuan = await _verifySatuanAgainstDb(txn, obatId, satuan);
+      final qtyDasar = konversiKeSatuanDasar(
+        qtyInput: qtyInput,
+        faktorKeDasar: verifiedSatuan.faktorKeDasar,
+      );
       final hargaDasar = hargaSatuanDasarOverride ?? obat.hargaJualDasar;
       validateRupiah(hargaDasar, fieldName: 'Harga satuan dasar');
 
@@ -273,10 +305,12 @@ class StokRepository {
         }
 
         // Pastikan tiap baris mutasi hasil split FEFO menjaga identitas qty_keluar == qty_input * faktor_konversi_input.
-        final exactPack = take % satuan.faktorKeDasar == 0;
-        final rowSatuanInput = exactPack ? satuan.namaSatuan : obat.satuanDasar;
-        final rowQtyInput = exactPack ? take ~/ satuan.faktorKeDasar : take;
-        final rowFaktor = exactPack ? satuan.faktorKeDasar : 1;
+        final exactPack = take % verifiedSatuan.faktorKeDasar == 0;
+        final rowSatuanInput =
+            exactPack ? verifiedSatuan.namaSatuan : obat.satuanDasar;
+        final rowQtyInput =
+            exactPack ? take ~/ verifiedSatuan.faktorKeDasar : take;
+        final rowFaktor = exactPack ? verifiedSatuan.faktorKeDasar : 1;
 
         final mutasi = MutasiStok(
           id: _uuid.v4(),
@@ -324,6 +358,14 @@ class StokRepository {
     String? catatan,
     DateTime? waktuMutasiOverride,
   }) async {
+    if (!jenisMutasi.isManualBatchSpesifikAllowed) {
+      final arahan = jenisMutasi == JenisMutasi.returPelangganKarantina
+          ? 'Gunakan fitur Retur pada Riwayat Transaksi agar pengembalian uang dan rujukan nota tercatat utuh.'
+          : 'Gunakan modul transaksi resmi yang sesuai.';
+      throw DomainValidationException(
+        'Mutasi "${jenisMutasi.label}" tidak boleh dicatat lewat aksi batch manual. $arahan',
+      );
+    }
     if (dariKarantina &&
         jenisMutasi != JenisMutasi.returPbf &&
         jenisMutasi != JenisMutasi.penarikanRecall) {
@@ -332,7 +374,7 @@ class StokRepository {
       );
     }
 
-    final qtyDasar = konversiKeSatuanDasar(
+    konversiKeSatuanDasar(
       qtyInput: qtyInput,
       faktorKeDasar: satuan.faktorKeDasar,
     );
@@ -354,6 +396,11 @@ class StokRepository {
 
     return _db.transaction((txn) async {
       final obat = await _getObatOrThrow(txn, obatId);
+      final verifiedSatuan = await _verifySatuanAgainstDb(txn, obatId, satuan);
+      final qtyDasar = konversiKeSatuanDasar(
+        qtyInput: qtyInput,
+        faktorKeDasar: verifiedSatuan.faktorKeDasar,
+      );
       final batchRows = await txn.query(
         'batch_obat',
         where: 'id = ? AND obat_id = ?',
@@ -375,12 +422,11 @@ class StokRepository {
       late final int efekKarantina;
       late final int saldoAkhirBatch;
       late final int saldoAkhirObat;
-      String? newStatusBatch;
 
       if (jenisMutasi == JenisMutasi.karantinaMasuk) {
-        if (batch.statusBatch == StatusBatch.dimusnahkan) {
+        if (batch.statusBatch == StatusBatch.dimusnahkanLot) {
           throw const BatchStatusException(
-            'Batch yang sudah dimusnahkan tidak dapat dikarantina.',
+            'Batch berstatus Dimusnahkan (Lot) tidak dapat dikarantina.',
           );
         }
         if (saldoAktifBatch < qtyDasar) {
@@ -394,13 +440,10 @@ class StokRepository {
         efekKarantina = qtyDasar;
         saldoAkhirBatch = saldoAktifBatch - qtyDasar;
         saldoAkhirObat = saldoAktifObat - qtyDasar;
-        if (saldoAkhirBatch == 0 && (saldoKarantinaBatch + efekKarantina) > 0) {
-          newStatusBatch = StatusBatch.karantina.dbValue;
-        }
       } else if (jenisMutasi.isKeluarAktifNonFefo) {
-        if (batch.statusBatch == StatusBatch.dimusnahkan) {
+        if (batch.statusBatch == StatusBatch.dimusnahkanLot) {
           throw const BatchStatusException(
-            'Batch yang sudah dimusnahkan tidak dapat diproses.',
+            'Batch berstatus Dimusnahkan (Lot) tidak dapat diproses.',
           );
         }
         if (dariKarantina) {
@@ -415,11 +458,6 @@ class StokRepository {
           efekKarantina = -qtyDasar;
           saldoAkhirBatch = saldoAktifBatch;
           saldoAkhirObat = saldoAktifObat;
-          if (saldoAktifBatch == 0 &&
-              (saldoKarantinaBatch - qtyDasar) == 0 &&
-              batch.statusBatch == StatusBatch.karantina) {
-            newStatusBatch = StatusBatch.aktif.dbValue;
-          }
         } else {
           if (saldoAktifBatch < qtyDasar) {
             throw InsufficientStockException(
@@ -433,19 +471,6 @@ class StokRepository {
           saldoAkhirBatch = saldoAktifBatch - qtyDasar;
           saldoAkhirObat = saldoAktifObat - qtyDasar;
         }
-      } else if (jenisMutasi == JenisMutasi.returPelangganKarantina) {
-        if (batch.statusBatch == StatusBatch.dimusnahkan) {
-          throw const BatchStatusException(
-            'Batch yang sudah dimusnahkan tidak dapat menerima retur karantina.',
-          );
-        }
-        qtyMasuk = qtyDasar;
-        qtyKeluar = 0;
-        // Retur pelanggan hanya menambah saldo karantina tanpa mengunci status_batch aktif untuk restock.
-        efekAktif = 0;
-        efekKarantina = qtyDasar;
-        saldoAkhirBatch = saldoAktifBatch;
-        saldoAkhirObat = saldoAktifObat;
       } else if (jenisMutasi == JenisMutasi.pemusnahan) {
         if (saldoKarantinaBatch < qtyDasar) {
           throw InsufficientStockException(
@@ -458,9 +483,6 @@ class StokRepository {
         efekKarantina = -qtyDasar;
         saldoAkhirBatch = saldoAktifBatch;
         saldoAkhirObat = saldoAktifObat;
-        if (saldoAktifBatch == 0 && (saldoKarantinaBatch - qtyDasar) == 0) {
-          newStatusBatch = StatusBatch.dimusnahkan.dbValue;
-        }
       } else {
         throw const DomainValidationException(
           'Jenis mutasi tidak didukung untuk aksi batch spesifik.',
@@ -485,9 +507,9 @@ class StokRepository {
         qtyKeluar: qtyKeluar,
         efekStokAktif: efekAktif,
         efekStokKarantina: efekKarantina,
-        satuanInput: satuan.namaSatuan,
+        satuanInput: verifiedSatuan.namaSatuan,
         qtyInput: qtyInput,
-        faktorKonversiInput: satuan.faktorKeDasar,
+        faktorKonversiInput: verifiedSatuan.faktorKeDasar,
         hargaSatuanDasar: batch.hargaBeliSatuanDasar,
         saldoAkhirBatch: saldoAkhirBatch,
         saldoAkhirObat: saldoAkhirObat,
@@ -500,16 +522,64 @@ class StokRepository {
 
       await txn.insert('mutasi_stok', mutasi.toDbMap());
 
-      if (newStatusBatch != null && newStatusBatch != batch.statusBatch.dbValue) {
+      return mutasi;
+    });
+  }
+
+  /// Aksi eksplisit untuk mengubah status kualitas tingkat lot (mis. Recall BPOM,
+  /// Karantina Lot, atau menandai Dimusnahkan Lot setelah seluruh unit nol).
+  /// Mutasi unit parsial tidak pernah mengubah status lot secara otomatis.
+  Future<BatchStokSummary> ubahStatusLotBatch({
+    required String obatId,
+    required String batchId,
+    required StatusBatch statusBaru,
+    DateTime? hariIni,
+  }) async {
+    final now = hariIni ?? _clock();
+    return _db.transaction((txn) async {
+      final obat = await _getObatOrThrow(txn, obatId);
+      final batchRows = await txn.query(
+        'batch_obat',
+        where: 'id = ? AND obat_id = ?',
+        whereArgs: <Object?>[batchId, obatId],
+        limit: 1,
+      );
+      if (batchRows.isEmpty) {
+        throw const DomainValidationException('Batch obat tidak ditemukan.');
+      }
+      final batch = BatchObat.fromDbMap(batchRows.first);
+      final saldoAktif = await _getSaldoAktifBatch(txn, batchId);
+      final saldoKarantina = await _getSaldoKarantinaBatch(txn, batchId);
+
+      if (statusBaru == StatusBatch.dimusnahkanLot &&
+          (saldoAktif > 0 || saldoKarantina > 0)) {
+        throw BatchStatusException(
+          'Status lot tidak dapat diubah ke Dimusnahkan (Lot) karena masih ada saldo aktif ($saldoAktif) atau karantina ($saldoKarantina) ${obat.satuanDasar}.',
+        );
+      }
+
+      if (batch.statusBatch != statusBaru) {
         await txn.update(
           'batch_obat',
-          <String, Object?>{'status_batch': newStatusBatch},
+          <String, Object?>{'status_batch': statusBaru.dbValue},
           where: 'id = ?',
           whereArgs: <Object?>[batchId],
         );
       }
 
-      return mutasi;
+      final updatedBatch = batch.copyWith(statusBatch: statusBaru);
+      final sisaHari = hitungSisaHariEd(updatedBatch.tanggalEd, now);
+      return BatchStokSummary(
+        batch: updatedBatch,
+        saldoAktif: saldoAktif,
+        saldoKarantina: saldoKarantina,
+        sisaHari: sisaHari,
+        statusEd: evaluasiStatusEdDariSisaHari(
+          sisaHari: sisaHari,
+          statusReturPbf: obat.statusReturPbf,
+          batasReturEdHari: obat.batasReturEdHari,
+        ),
+      );
     });
   }
 
@@ -548,6 +618,31 @@ class StokRepository {
         ),
       );
     }).toList();
+  }
+
+  Future<SatuanObat> _verifySatuanAgainstDb(
+    DatabaseExecutor executor,
+    String obatId,
+    SatuanObat satuan,
+  ) async {
+    final rows = await executor.query(
+      'satuan_obat',
+      where: 'id = ? AND obat_id = ?',
+      whereArgs: <Object?>[satuan.id, obatId],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw const DomainValidationException(
+        'Satuan yang dipilih tidak ditemukan atau bukan milik obat ini.',
+      );
+    }
+    final dbSatuan = SatuanObat.fromDbMap(rows.first);
+    if (dbSatuan.faktorKeDasar != satuan.faktorKeDasar) {
+      throw DomainValidationException(
+        'Faktor konversi satuan "${dbSatuan.namaSatuan}" telah berubah (di basis data: ${dbSatuan.faktorKeDasar}, dikirim: ${satuan.faktorKeDasar}). Muat ulang data obat lalu coba lagi.',
+      );
+    }
+    return dbSatuan;
   }
 
   Future<Obat> _getObatOrThrow(DatabaseExecutor executor, String obatId) async {

@@ -185,6 +185,23 @@ class ObatRepository {
     return rows.isNotEmpty;
   }
 
+  Future<Set<String>> listReferencedSatuanIds(String obatId) async {
+    final rows = await _db.rawQuery(
+      '''
+      SELECT DISTINCT satuan_id FROM transaksi_item WHERE obat_id = ?
+      UNION
+      SELECT DISTINCT satuan_id FROM pembelian_item WHERE obat_id = ?
+      UNION
+      SELECT DISTINCT satuan_id FROM surat_pesanan_item WHERE obat_id = ?
+      ''',
+      <Object?>[obatId, obatId, obatId],
+    );
+    return rows
+        .map((r) => r['satuan_id'] as String?)
+        .whereType<String>()
+        .toSet();
+  }
+
   Future<void> arsipkanObat(String obatId) async {
     final nowIso = _clock().toIso8601String();
     final updated = await _db.update(
@@ -503,12 +520,16 @@ class ObatRepository {
       }
     }
 
-    if (parsed.kind == BarcodeKind.plain1dOrSku) {
+    if (parsed.kind == BarcodeKind.plain1dOrSku ||
+        parsed.kind == BarcodeKind.bpomQr) {
       final skuRows = await _db.query(
         'obat',
         columns: <String>['id', 'is_aktif'],
-        where: 'LOWER(kode_sku) = ?',
-        whereArgs: <Object?>[parsed.raw.toLowerCase()],
+        where: includeArchived
+            ? 'LOWER(TRIM(kode_sku)) = ?'
+            : 'LOWER(TRIM(kode_sku)) = ? AND is_aktif = 1',
+        whereArgs: <Object?>[parsed.raw.trim().toLowerCase()],
+        orderBy: 'is_aktif DESC, id ASC',
         limit: 1,
       );
       if (skuRows.isNotEmpty) {

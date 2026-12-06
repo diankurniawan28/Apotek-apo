@@ -219,6 +219,7 @@ void main() {
           noResep: 'R/01',
           tanggalResep: '2026-12-06',
           namaDokter: 'dr. Sari',
+          sipDokter: 'SIP-SARI-01',
           namaPasien: 'Budi',
           verifikasiResepAsli: true,
           itemJumlahSesuaiResep: true,

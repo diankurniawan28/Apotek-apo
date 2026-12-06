@@ -78,7 +78,7 @@ void main() {
       // Dua batch dengan ED sama (2027-01-31): FIFO tanggal_masuk lebih awal keluar dulu.
       await stokRepo.catatStokMasuk(
         obatId: detail.obat.id,
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-SAME-ED-2',
         tanggalEdInput: '01/2027',
         satuan: kapsul,
@@ -88,7 +88,7 @@ void main() {
       );
       await stokRepo.catatStokMasuk(
         obatId: detail.obat.id,
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-SAME-ED-1',
         tanggalEdInput: '01/2027',
         satuan: kapsul,
@@ -98,7 +98,7 @@ void main() {
       );
       await stokRepo.catatStokMasuk(
         obatId: detail.obat.id,
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-LATER',
         tanggalEdInput: '06/2027',
         satuan: kapsul,
@@ -125,7 +125,7 @@ void main() {
 
       final mutasiList = await stokRepo.catatKeluarFefo(
         obatId: detail.obat.id,
-        jenisMutasi: JenisMutasi.penjualanDispensing,
+        jenisMutasi: JenisMutasi.pemakaianRacikan,
         satuan: kapsul,
         qtyInput: 12,
       );
@@ -155,7 +155,7 @@ void main() {
       );
       await stokRepo.catatStokMasuk(
         obatId: detail.obat.id,
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-PACK',
         tanggalEdInput: '12/2027',
         satuan: kapsul,
@@ -165,7 +165,7 @@ void main() {
       );
       final packSplitMutasi = await stokRepo.catatKeluarFefo(
         obatId: detail.obat.id,
-        jenisMutasi: JenisMutasi.penjualanDispensing,
+        jenisMutasi: JenisMutasi.pemakaianRacikan,
         satuan: strip,
         qtyInput: 2,
       );
@@ -205,7 +205,7 @@ void main() {
       );
       final todayBatch = await stokRepo.catatStokMasuk(
         obatId: detail.obat.id,
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-ED-TODAY',
         tanggalEdInput: '2026-12-06',
         satuan: kapsul,
@@ -288,10 +288,16 @@ void main() {
         throwsA(isA<InsufficientStockException>()),
       );
 
+      // R3 (P1-18): mutasi unit karantinaMasuk tidak otomatis mengunci lot; ubah status lot eksplisit ke karantinaLot -> blokir stok masuk.
+      await stokRepo.ubahStatusLotBatch(
+        obatId: detail.obat.id,
+        batchId: expiredBatch.batch.id,
+        statusBaru: StatusBatch.karantinaLot,
+      );
       await expectLater(
         stokRepo.catatStokMasuk(
           obatId: detail.obat.id,
-          jenisMutasi: JenisMutasi.pembelianPbf,
+          jenisMutasi: JenisMutasi.saldoAwal,
           nomorBatch: 'B-ED-RETUR',
           tanggalEdInput: '2026-11-30',
           satuan: kapsul,
@@ -309,10 +315,15 @@ void main() {
         noDokumenRef: 'BAP-Z',
         catatan: 'Pemusnahan penuh',
       );
+      await stokRepo.ubahStatusLotBatch(
+        obatId: detail.obat.id,
+        batchId: expiredBatch.batch.id,
+        statusBaru: StatusBatch.dimusnahkanLot,
+      );
       await expectLater(
         stokRepo.catatStokMasuk(
           obatId: detail.obat.id,
-          jenisMutasi: JenisMutasi.pembelianPbf,
+          jenisMutasi: JenisMutasi.saldoAwal,
           nomorBatch: 'B-ED-RETUR',
           tanggalEdInput: '2026-11-30',
           satuan: kapsul,
@@ -323,7 +334,7 @@ void main() {
       );
     });
 
-    test('Alur karantina batch ED, retur pelanggan karantina tidak menambah stok layak jual, dan pemusnahan wajib BAP', () async {
+    test('Alur karantina batch ED, pemusnahan wajib BAP, dan penutupan lot eksplisit ke dimusnahkanLot', () async {
       final detail = await createObat();
       final kapsul = detail.satuanList.single;
 
@@ -348,20 +359,23 @@ void main() {
         catatan: 'Kedaluwarsa akhir Nov 2026',
       );
 
-      // Retur pelanggan hanya masuk karantina, tidak menambah stok aktif/layak jual.
-      await stokRepo.catatMutasiBatchSpesifik(
-        obatId: detail.obat.id,
-        batchId: expiredBatch.batch.id,
-        jenisMutasi: JenisMutasi.returPelangganKarantina,
-        satuan: kapsul,
-        qtyInput: 2,
-        catatan: 'Retur kemasan terbuka dari pasien',
+      // P1-15: returPelangganKarantina manual di StokRepository ditolak (wajib via Riwayat Transaksi).
+      await expectLater(
+        stokRepo.catatMutasiBatchSpesifik(
+          obatId: detail.obat.id,
+          batchId: expiredBatch.batch.id,
+          jenisMutasi: JenisMutasi.returPelangganKarantina,
+          satuan: kapsul,
+          qtyInput: 2,
+          catatan: 'Retur kemasan terbuka dari pasien',
+        ),
+        throwsA(isA<DomainValidationException>()),
       );
 
       final summaryBeforeDestroy = await obatRepo.getObatSummary(detail.obat.id);
       expect(summaryBeforeDestroy!.totalStokLayakJual, 0);
       expect(summaryBeforeDestroy.totalStokEdAktif, 0);
-      expect(summaryBeforeDestroy.totalStokKarantina, 10);
+      expect(summaryBeforeDestroy.totalStokKarantina, 8);
 
       // Pemusnahan tanpa No. BAP wajib ditolak.
       await expectLater(
@@ -370,28 +384,36 @@ void main() {
           batchId: expiredBatch.batch.id,
           jenisMutasi: JenisMutasi.pemusnahan,
           satuan: kapsul,
-          qtyInput: 10,
+          qtyInput: 8,
           noDokumenRef: '',
           catatan: 'Pemusnahan obat ED',
         ),
         throwsA(isA<DomainValidationException>()),
       );
 
-      // Pemusnahan dengan BAP valid mengurangi karantina menjadi 0 dan mengubah status batch ke dimusnahkan.
+      // Pemusnahan dengan BAP valid mengurangi karantina menjadi 0 (R3: status lot tetap aktif sampai diubah eksplisit).
       await stokRepo.catatMutasiBatchSpesifik(
         obatId: detail.obat.id,
         batchId: expiredBatch.batch.id,
         jenisMutasi: JenisMutasi.pemusnahan,
         satuan: kapsul,
-        qtyInput: 10,
+        qtyInput: 8,
         noDokumenRef: 'BAP-2026-12-01',
         catatan: 'Pemusnahan sesuai BAP SIPA',
       );
 
-      final batches = await stokRepo.listBatchSummaries(detail.obat.id);
-      expect(batches.single.batch.statusBatch, StatusBatch.dimusnahkan);
+      var batches = await stokRepo.listBatchSummaries(detail.obat.id);
+      expect(batches.single.batch.statusBatch, StatusBatch.aktif);
       expect(batches.single.saldoAktif, 0);
       expect(batches.single.saldoKarantina, 0);
+
+      await stokRepo.ubahStatusLotBatch(
+        obatId: detail.obat.id,
+        batchId: expiredBatch.batch.id,
+        statusBaru: StatusBatch.dimusnahkanLot,
+      );
+      batches = await stokRepo.listBatchSummaries(detail.obat.id);
+      expect(batches.single.batch.statusBatch, StatusBatch.dimusnahkanLot);
     });
   });
 }

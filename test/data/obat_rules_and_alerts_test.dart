@@ -93,7 +93,7 @@ void main() {
       await expectLater(
         stokRepo.catatStokMasuk(
           obatId: obat.id,
-          jenisMutasi: JenisMutasi.pembelianPbf,
+          jenisMutasi: JenisMutasi.saldoAwal,
           nomorBatch: 'B-ARC-2',
           tanggalEdInput: '12/2027',
           satuan: const SatuanObat(
@@ -112,7 +112,7 @@ void main() {
       await expectLater(
         stokRepo.catatKeluarFefo(
           obatId: obat.id,
-          jenisMutasi: JenisMutasi.penjualanDispensing,
+          jenisMutasi: JenisMutasi.pemakaianRacikan,
           satuan: const SatuanObat(
             id: 'sat-archive-1',
             obatId: 'obat-archive-1',
@@ -269,7 +269,7 @@ void main() {
       );
       await stokRepo.catatStokMasuk(
         obatId: 'alert-1',
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-AL-OK',
         tanggalEdInput: '12/2027',
         satuan: tablet,

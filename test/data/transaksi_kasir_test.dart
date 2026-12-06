@@ -120,7 +120,7 @@ void main() {
       );
       await stokRepo.catatStokMasuk(
         obatId: d.obat.id,
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-FEFO-1',
         tanggalEdInput: '02/2027',
         satuan: tablet,
@@ -129,7 +129,7 @@ void main() {
       );
       await stokRepo.catatStokMasuk(
         obatId: d.obat.id,
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-FEFO-2',
         tanggalEdInput: '08/2027',
         satuan: tablet,
@@ -401,6 +401,7 @@ void main() {
           noResep: 'R/001',
           tanggalResep: '2026-12-06',
           namaDokter: 'dr. Sinta',
+          sipDokter: 'SIP-SINTA-01',
           verifikasiResepAsli: true,
           itemJumlahSesuaiResep: true,
         ),
@@ -413,7 +414,7 @@ void main() {
       );
       expect(owaOverWithResep.infoFarmasi.itemJumlahSesuaiResep, isTrue);
 
-      // 3. OOT Bebas Terbatas: wajib nama pembeli + konfirmasi usia >= 18 & wajar.
+      // 3. OOT Bebas Terbatas: wajib nama pembeli + verifikasi identitas + konfirmasi usia >= 18 & wajar.
       await expectLater(
         trxRepo.simpanPenjualan(
           items: <CartItemRequest>[
@@ -438,6 +439,7 @@ void main() {
         ],
         infoFarmasi: const InfoFarmasiInput(
           namaPasien: 'Sari',
+          verifikasiIdentitas18: true,
           konfirmasiUsia18Wajar: true,
         ),
         metodeBayar: MetodeBayar.transfer,
@@ -447,7 +449,7 @@ void main() {
         KategoriKepatuhan.prekursorOotBt,
       );
 
-      // 3b. Prekursor Golongan Keras (meski isOwa=true) wajib tetap kerasResep (tidak boleh turun ke prekursorOotBt/owa).
+      // 3b. Prekursor Golongan Keras wajib kerasResep penuh (tidak boleh diberi status OWA & tidak boleh turun ke prekursorOotBt).
       final prekursorKeras = await createObat(
         id: 'o-pre-krs',
         sku: 'OBT-0014',
@@ -455,8 +457,6 @@ void main() {
         golongan: GolonganObat.keras,
         jenisSp: JenisSp.prekursor,
         wajibResep: true,
-        isOwa: true,
-        batasMaksOwa: 10,
       );
       await stokRepo.catatStokMasuk(
         obatId: prekursorKeras.obat.id,
@@ -478,6 +478,7 @@ void main() {
           ],
           infoFarmasi: const InfoFarmasiInput(
             namaPasien: 'Pasien Prekursor',
+            verifikasiIdentitas18: true,
             konfirmasiUsia18Wajar: true,
           ),
           metodeBayar: MetodeBayar.tunai,
@@ -494,8 +495,13 @@ void main() {
           ),
         ],
         infoFarmasi: const InfoFarmasiInput(
+          noResep: 'R/PRE-01',
+          tanggalResep: '2026-12-06',
+          namaDokter: 'dr. Sinta',
+          sipDokter: 'SIP-SINTA-01',
           namaPasien: 'Pasien Prekursor',
           verifikasiResepAsli: true,
+          itemJumlahSesuaiResep: true,
         ),
         metodeBayar: MetodeBayar.tunai,
         nominalDiterima: 5000,
@@ -524,9 +530,11 @@ void main() {
             noResep: 'NPP-01',
             tanggalResep: '2026-12-06',
             namaDokter: 'dr. Andi',
+            sipDokter: 'SIP-ANDI-01',
             namaPasien: 'Pasien A',
             alamatPasien: 'Jl. Merdeka 1',
             verifikasiResepAsli: true,
+            itemJumlahSesuaiResep: true,
             konfirmasiCekLasa: false, // LASA belum dicentang!
           ),
           metodeBayar: MetodeBayar.qris,
@@ -551,9 +559,11 @@ void main() {
           noResep: 'NPP-01',
           tanggalResep: '2026-12-06',
           namaDokter: 'dr. Andi',
+          sipDokter: 'SIP-ANDI-01',
           namaPasien: 'Pasien A',
           alamatPasien: 'Jl. Merdeka 1',
           verifikasiResepAsli: true,
+          itemJumlahSesuaiResep: true,
           konfirmasiCekLasa: true,
         ),
         metodeBayar: MetodeBayar.qris,
@@ -733,10 +743,10 @@ void main() {
       expect(rFull.transaksi.statusTransaksi, StatusTransaksi.returPenuh);
       expect((await obatRepo.getObatSummary(d.obat.id))!.totalStokKarantina, 10);
 
-      // Transaksi 3: Void ditolak jika batch asal non-aktif (karantina).
+      // Transaksi 3: Void ditolak jika batch asal non-aktif (status lot karantinaLot).
       await stokRepo.catatStokMasuk(
         obatId: d.obat.id,
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-VR-1',
         tanggalEdInput: '12/2027',
         satuan: tablet,
@@ -751,18 +761,15 @@ void main() {
         metodeBayar: MetodeBayar.tunai,
         nominalDiterima: 2000,
       );
-      await stokRepo.catatMutasiBatchSpesifik(
+      await stokRepo.ubahStatusLotBatch(
         obatId: d.obat.id,
         batchId: b1.batch.id,
-        jenisMutasi: JenisMutasi.karantinaMasuk,
-        satuan: tablet,
-        qtyInput: 3,
-        catatan: 'Masuk karantina seluruh sisa',
+        statusBaru: StatusBatch.karantinaLot,
       );
       await expectLater(
         trxRepo.batalkanTransaksi(
           transaksiId: trx3.transaksi.id,
-          alasanBatal: 'Batch sudah karantina',
+          alasanBatal: 'Batch sudah karantina lot',
           konfirmasiFisikBelumKeluar: true,
         ),
         throwsA(isA<BatchStatusException>()),

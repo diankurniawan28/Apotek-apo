@@ -1,0 +1,126 @@
+name: CI Fase 0 Apotek Pribadi
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+jobs:
+  analyze_and_test:
+    name: Analyze & Test (SQLite FFI)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install SQLite3 runtime library
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run Flutter analyzer
+        run: flutter analyze --fatal-infos --fatal-warnings
+
+      - name: Run Flutter unit, integration, and widget tests
+        run: flutter test --reporter expanded
+
+  build_android_apk:
+    name: Build Android APK
+    needs: analyze_and_test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Configure Android signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          IS_TAG_BUILD=false
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == v* ]]; then
+            IS_TAG_BUILD=true
+          fi
+
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_ALIAS" && -n "$ANDROID_KEY_PASSWORD" ]]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > android/app/upload-keystore.jks
+            cat <<EOF > android/key.properties
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyPassword=$ANDROID_KEY_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          storeFile=upload-keystore.jks
+          EOF
+            echo "SIGNING_STATUS=RELEASE_SIGNED" >> "$GITHUB_ENV"
+            echo "SIGNING_STATUS=RELEASE_SIGNED"
+          elif [[ "$IS_TAG_BUILD" == "true" ]]; then
+            echo "ERROR: Build tag rilis (${GITHUB_REF_NAME}) mewajibkan 4 GitHub Secrets keystore (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD)." >&2
+            exit 1
+          else
+            rm -f android/app/upload-keystore.jks android/key.properties
+            echo "SIGNING_STATUS=DEBUG_FALLBACK_NO_RELEASE_KEYSTORE" >> "$GITHUB_ENV"
+            echo "SIGNING_STATUS=DEBUG_FALLBACK_NO_RELEASE_KEYSTORE"
+          fi
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Verify APK, signing, and checksums
+        run: |
+          APK_SRC="build/app/outputs/flutter-apk/app-release.apk"
+          test -f "$APK_SRC"
+          unzip -l "$APK_SRC" | grep -q "libapp.so"
+          mkdir -p dist
+
+          if [[ "${SIGNING_STATUS}" == "RELEASE_SIGNED" ]]; then
+            SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+            APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | sort -V | tail -n 1)"
+            test -n "$APKSIGNER"
+            "$APKSIGNER" verify --verbose "$APK_SRC"
+            cp "$APK_SRC" dist/apotek-app-release-signed.apk
+          else
+            cp "$APK_SRC" dist/apotek-app-pr-debugsigned.apk
+          fi
+
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          echo "SIGNING_STATUS=${SIGNING_STATUS}"
+          cat dist/SHA256SUMS.txt
+
+      - name: Cleanup keystore material
+        if: always()
+        run: rm -f android/app/upload-keystore.jks android/key.properties
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apotek-app-apk
+          path: dist/

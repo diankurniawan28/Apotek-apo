@@ -1,0 +1,765 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../data/repositories/obat_repository.dart';
+import '../../data/repositories/stok_repository.dart';
+import '../../data/seed/dummy_data_seeder.dart';
+import '../../domain/enums/farmasi_enums.dart';
+import '../../domain/models/obat.dart';
+import '../../domain/utils/rupiah.dart';
+import '../../domain/utils/tanggal_ed_parser.dart';
+import '../theme/app_theme.dart';
+import '../widgets/farmasi_badges.dart';
+import 'obat_detail_screen.dart';
+import 'obat_form_screen.dart';
+
+class BerandaScreen extends StatefulWidget {
+  const BerandaScreen({
+    super.key,
+    required this.obatRepository,
+    required this.stokRepository,
+    this.clock,
+  });
+
+  final ObatRepository obatRepository;
+  final StokRepository stokRepository;
+  final DateTime Function()? clock;
+
+  @override
+  State<BerandaScreen> createState() => _BerandaScreenState();
+}
+
+class _BerandaScreenState extends State<BerandaScreen> {
+  final TextEditingController _searchController = TextEditingController();
+
+  bool _isLoading = true;
+  bool _isSeeding = false;
+  String? _errorMessage;
+  BerandaLoadResult? _data;
+
+  AlertFilter? _activeAlertFilter;
+  GolonganObat? _selectedGolongan;
+  JenisSp? _selectedJenisSp;
+  bool _includeArchived = false;
+
+  DateTime _now() => (widget.clock ?? DateTime.now)();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadData() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final result = await widget.obatRepository.listObatSummaries(
+        hariIni: _now(),
+        query: _searchController.text,
+        golongan: _selectedGolongan,
+        jenisSp: _selectedJenisSp,
+        includeArchived: _includeArchived,
+        alertFilter: _activeAlertFilter,
+      );
+      if (!mounted) return;
+      setState(() {
+        _data = result;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'Gagal memuat data obat: $e';
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _muatContohDummy() async {
+    if (_isSeeding) return;
+    setState(() => _isSeeding = true);
+    try {
+      final seeder = DummyDataSeeder(
+        obatRepository: widget.obatRepository,
+        stokRepository: widget.stokRepository,
+        clock: widget.clock,
+      );
+      final inserted = await seeder.seedSampleCatalog();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            inserted > 0
+                ? '$inserted contoh obat dummy berhasil dimuat.'
+                : 'Semua contoh obat dummy sudah ada.',
+          ),
+        ),
+      );
+      await _loadData();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memuat data dummy: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isSeeding = false);
+      }
+    }
+  }
+
+  Future<void> _openTambahObat() async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => ObatFormScreen(
+          obatRepository: widget.obatRepository,
+          clock: widget.clock,
+        ),
+      ),
+    );
+    if (saved == true) {
+      await _loadData();
+    }
+  }
+
+  Future<void> _openDetailObat(ObatSummary summary) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ObatDetailScreen(
+          obatId: summary.obat.id,
+          obatRepository: widget.obatRepository,
+          stokRepository: widget.stokRepository,
+          clock: widget.clock,
+        ),
+      ),
+    );
+    await _loadData();
+  }
+
+  void _toggleAlertFilter(AlertFilter? filter) {
+    setState(() {
+      _activeAlertFilter = _activeAlertFilter == filter ? null : filter;
+    });
+    _loadData();
+  }
+
+  void _clearAllFilters() {
+    setState(() {
+      _searchController.clear();
+      _activeAlertFilter = null;
+      _selectedGolongan = null;
+      _selectedJenisSp = null;
+      _includeArchived = false;
+    });
+    _loadData();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ringkasan = _data?.ringkasan;
+    final items = _data?.items ?? const <ObatSummary>[];
+    final hasAnyFilter = _searchController.text.trim().isNotEmpty ||
+        _activeAlertFilter != null ||
+        _selectedGolongan != null ||
+        _selectedJenisSp != null ||
+        _includeArchived;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Apotek Pribadi'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'Muat Contoh Data Dummy',
+            onPressed: _isSeeding ? null : _muatContohDummy,
+            icon: _isSeeding
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                    ),
+                  )
+                : const Icon(Icons.playlist_add_check_circle_outlined),
+          ),
+          IconButton(
+            tooltip: 'Muat Ulang',
+            onPressed: _loadData,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _openTambahObat,
+        icon: const Icon(Icons.add),
+        label: const Text('Tambah Obat'),
+      ),
+      body: _buildBody(ringkasan, items, hasAnyFilter),
+    );
+  }
+
+  Widget _buildBody(
+    BerandaRingkasan? ringkasan,
+    List<ObatSummary> items,
+    bool hasAnyFilter,
+  ) {
+    if (_isLoading && _data == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (_errorMessage != null && _data == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const Icon(
+                Icons.error_outline,
+                size: 44,
+                color: AppTheme.dangerRed,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _errorMessage!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: AppTheme.textPrimary),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: _loadData,
+                child: const Text('Coba Lagi'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _loadData,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+        children: <Widget>[
+          if (ringkasan != null) _buildRingkasanGrid(ringkasan),
+          const SizedBox(height: 14),
+          _buildSearchAndFilters(ringkasan, hasAnyFilter),
+          const SizedBox(height: 14),
+          if (items.isEmpty)
+            _buildEmptyState(hasAnyFilter)
+          else
+            ...items.map(_buildObatCard),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRingkasanGrid(BerandaRingkasan ringkasan) {
+    return Column(
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: _SummaryCard(
+                key: const ValueKey<String>('summary_card_total'),
+                title: 'Total Obat Aktif',
+                count: ringkasan.totalObatAktif,
+                accentColor: AppTheme.brandBlue,
+                selected: _activeAlertFilter == null,
+                onTap: () => _toggleAlertFilter(null),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _SummaryCard(
+                key: const ValueKey<String>('summary_card_stok_menipis'),
+                title: 'Stok Menipis',
+                count: ringkasan.jumlahStokMenipis,
+                accentColor: const Color(0xFFB45309),
+                selected: _activeAlertFilter == AlertFilter.stokMenipis,
+                onTap: () => _toggleAlertFilter(AlertFilter.stokMenipis),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: _SummaryCard(
+                key: const ValueKey<String>('summary_card_ed_kritis'),
+                title: 'ED Kritis / Lewat',
+                count: ringkasan.jumlahEdKritisAtauLewat,
+                accentColor: AppTheme.dangerRed,
+                selected: _activeAlertFilter == AlertFilter.edKritisAtauLewat,
+                onTap: () => _toggleAlertFilter(AlertFilter.edKritisAtauLewat),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _SummaryCard(
+                key: const ValueKey<String>('summary_card_waspada_ed'),
+                title: 'Waspada ED',
+                count: ringkasan.jumlahWaspadaEd,
+                accentColor: const Color(0xFFD97706),
+                selected: _activeAlertFilter == AlertFilter.waspadaEd,
+                onTap: () => _toggleAlertFilter(AlertFilter.waspadaEd),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSearchAndFilters(
+    BerandaRingkasan? ringkasan,
+    bool hasAnyFilter,
+  ) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            TextField(
+              controller: _searchController,
+              onChanged: (_) => _loadData(),
+              decoration: InputDecoration(
+                hintText: 'Cari nama obat, zat aktif, SKU, atau barcode',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _searchController.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Hapus pencarian',
+                        onPressed: () {
+                          _searchController.clear();
+                          _loadData();
+                        },
+                        icon: const Icon(Icons.close),
+                      ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: DropdownButtonFormField<GolonganObat?>(
+                    key: ValueKey<GolonganObat?>(_selectedGolongan),
+                    initialValue: _selectedGolongan,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Golongan',
+                      contentPadding:
+                          EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
+                    items: <DropdownMenuItem<GolonganObat?>>[
+                      const DropdownMenuItem<GolonganObat?>(
+                        value: null,
+                        child: Text('Semua Golongan'),
+                      ),
+                      ...GolonganObat.values.map(
+                        (g) => DropdownMenuItem<GolonganObat?>(
+                          value: g,
+                          child: Text(g.shortLabel),
+                        ),
+                      ),
+                    ],
+                    onChanged: (val) {
+                      setState(() => _selectedGolongan = val);
+                      _loadData();
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: DropdownButtonFormField<JenisSp?>(
+                    key: ValueKey<JenisSp?>(_selectedJenisSp),
+                    initialValue: _selectedJenisSp,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Jenis SP',
+                      contentPadding:
+                          EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
+                    items: <DropdownMenuItem<JenisSp?>>[
+                      const DropdownMenuItem<JenisSp?>(
+                        value: null,
+                        child: Text('Semua SP'),
+                      ),
+                      ...JenisSp.values.map(
+                        (sp) => DropdownMenuItem<JenisSp?>(
+                          value: sp,
+                          child: Text(sp.label),
+                        ),
+                      ),
+                    ],
+                    onChanged: (val) {
+                      setState(() => _selectedJenisSp = val);
+                      _loadData();
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: <Widget>[
+                FilterChip(
+                  label: Text(
+                    'Pra-Retur PBF (${ringkasan?.jumlahPraReturPbf ?? 0})',
+                  ),
+                  selected: _activeAlertFilter == AlertFilter.praReturPbf,
+                  onSelected: (_) => _toggleAlertFilter(AlertFilter.praReturPbf),
+                ),
+                FilterChip(
+                  label: const Text('Tampilkan Arsip'),
+                  selected: _includeArchived,
+                  onSelected: (val) {
+                    setState(() => _includeArchived = val);
+                    _loadData();
+                  },
+                ),
+                if (hasAnyFilter)
+                  ActionChip(
+                    avatar: const Icon(Icons.filter_alt_off, size: 16),
+                    label: const Text('Reset Filter'),
+                    onPressed: _clearAllFilters,
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyState(bool hasAnyFilter) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+        child: Column(
+          children: <Widget>[
+            Icon(
+              hasAnyFilter ? Icons.search_off : Icons.medication_outlined,
+              size: 46,
+              color: AppTheme.textSecondary,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              hasAnyFilter
+                  ? 'Tidak ada obat yang cocok dengan filter.'
+                  : 'Belum ada data obat di apotek.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              hasAnyFilter
+                  ? 'Coba ubah kata kunci pencarian atau reset filter aktif.'
+                  : 'Tambah obat baru atau muat contoh data dummy untuk langsung mencoba stok dan FEFO.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 13.5,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 16),
+            if (hasAnyFilter)
+              OutlinedButton(
+                onPressed: _clearAllFilters,
+                child: const Text('Reset Filter'),
+              )
+            else
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.center,
+                children: <Widget>[
+                  ElevatedButton.icon(
+                    onPressed: _openTambahObat,
+                    icon: const Icon(Icons.add),
+                    label: const Text('Tambah Obat'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _isSeeding ? null : _muatContohDummy,
+                    icon: const Icon(Icons.dataset_outlined),
+                    label: const Text('Muat Contoh Data Dummy'),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildObatCard(ObatSummary summary) {
+    final obat = summary.obat;
+    final today = _now();
+    final sisaHari = summary.edTerdekatIso != null
+        ? hitungSisaHariEd(summary.edTerdekatIso!, today)
+        : null;
+    final sediaanKekuatan = <String>[
+      if ((obat.bentukSediaan ?? '').isNotEmpty) obat.bentukSediaan!,
+      if ((obat.kekuatan ?? '').isNotEmpty) obat.kekuatan!,
+    ].join(' ');
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Card(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => _openDetailObat(summary),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            obat.namaObat,
+                            style: const TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            <String>[
+                              obat.kodeSku,
+                              if ((obat.zatAktif ?? '').isNotEmpty)
+                                obat.zatAktif!,
+                              if (sediaanKekuatan.isNotEmpty) sediaanKekuatan,
+                            ].join(' | '),
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: <Widget>[
+                        Text(
+                          formatRupiah(obat.hargaJualDasar),
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.textPrimary,
+                            fontFeatures: <FontFeature>[
+                              FontFeature.tabularFigures(),
+                            ],
+                          ),
+                        ),
+                        Text(
+                          '/${obat.satuanDasar}',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: <Widget>[
+                    GolonganBadge(golongan: obat.golonganObat),
+                    if (obat.jenisSp != JenisSp.reguler)
+                      StatusPill(
+                        text: 'SP ${obat.jenisSp.label}',
+                        color: const Color(0xFF1E40AF),
+                      ),
+                    if (obat.isOwa)
+                      const StatusPill(
+                        text: 'OWA',
+                        color: Color(0xFF0F766E),
+                      ),
+                    if (obat.isLasa)
+                      const StatusPill(
+                        text: 'LASA',
+                        color: Color(0xFFB45309),
+                      ),
+                    if (obat.lemariKhususNpp)
+                      const StatusPill(
+                        text: 'Lemari NPP',
+                        color: Color(0xFF6A1B9A),
+                      ),
+                    if (obat.kondisiSuhu != KondisiSuhu.suhuRuang)
+                      StatusPill(
+                        text: obat.kondisiSuhu.shortLabel,
+                        color: const Color(0xFF0369A1),
+                      ),
+                    if (!obat.isAktif)
+                      const StatusPill(
+                        text: 'Diarsipkan',
+                        color: Color(0xFF475569),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const Divider(height: 1, color: AppTheme.borderSubtle),
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          Text(
+                            'Layak jual: ${summary.totalStokLayakJual} ${obat.satuanDasar}',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: summary.isStokMenipis
+                                  ? AppTheme.dangerRed
+                                  : AppTheme.textPrimary,
+                              fontFeatures: const <FontFeature>[
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                          if (summary.isStokMenipis)
+                            const StatusPill(
+                              text: 'Stok Menipis',
+                              color: AppTheme.dangerRed,
+                            ),
+                          if (summary.totalStokEdAktif > 0)
+                            StatusPill(
+                              text: 'ED Aktif: ${summary.totalStokEdAktif}',
+                              color: AppTheme.criticalDarkRed,
+                              filled: true,
+                            ),
+                          if (summary.totalStokKarantina > 0)
+                            StatusPill(
+                              text: 'Karantina: ${summary.totalStokKarantina}',
+                              color: const Color(0xFF64748B),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (summary.edTerdekatIso != null &&
+                        summary.statusEdTerdekat != null)
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: <Widget>[
+                          Text(
+                            'ED ${formatTanggalId(summary.edTerdekatIso!)}',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          StatusEdBadge(
+                            status: summary.statusEdTerdekat!,
+                            sisaHari: sisaHari,
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SummaryCard extends StatelessWidget {
+  const _SummaryCard({
+    super.key,
+    required this.title,
+    required this.count,
+    required this.accentColor,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String title;
+  final int count;
+  final Color accentColor;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? accentColor.withValues(alpha: 0.1) : Colors.white,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected ? accentColor : AppTheme.borderSubtle,
+              width: selected ? 1.8 : 1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                '$count',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  color: accentColor,
+                  fontFeatures: const <FontFeature>[
+                    FontFeature.tabularFigures(),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

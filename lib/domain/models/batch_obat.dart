@@ -1,0 +1,72 @@
+import '../enums/farmasi_enums.dart';
+
+class BatchObat {
+  const BatchObat({
+    required this.id,
+    required this.obatId,
+    required this.nomorBatch,
+    required this.tanggalEd,
+    required this.tanggalMasuk,
+    this.hargaBeliSatuanDasar = 0,
+    this.statusBatch = StatusBatch.aktif,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String obatId;
+  final String nomorBatch;
+  final String tanggalEd;
+  final String tanggalMasuk;
+  final int hargaBeliSatuanDasar;
+  final StatusBatch statusBatch;
+  final String createdAt;
+
+  Map<String, Object?> toDbMap() {
+    return <String, Object?>{
+      'id': id,
+      'obat_id': obatId,
+      'nomor_batch': nomorBatch.trim(),
+      'tanggal_ed': tanggalEd,
+      'tanggal_masuk': tanggalMasuk,
+      'harga_beli_satuan_dasar': hargaBeliSatuanDasar,
+      'status_batch': statusBatch.dbValue,
+      'created_at': createdAt,
+    };
+  }
+
+  factory BatchObat.fromDbMap(Map<String, Object?> map) {
+    return BatchObat(
+      id: map['id'] as String,
+      obatId: map['obat_id'] as String,
+      nomorBatch: map['nomor_batch'] as String,
+      tanggalEd: map['tanggal_ed'] as String,
+      tanggalMasuk: map['tanggal_masuk'] as String,
+      hargaBeliSatuanDasar: map['harga_beli_satuan_dasar'] as int,
+      statusBatch: StatusBatch.fromDb(map['status_batch'] as String),
+      createdAt: map['created_at'] as String,
+    );
+  }
+}
+
+class BatchStokSummary {
+  const BatchStokSummary({
+    required this.batch,
+    required this.saldoAktif,
+    required this.saldoKarantina,
+    required this.sisaHari,
+    required this.statusEd,
+  });
+
+  final BatchObat batch;
+  final int saldoAktif;
+  final int saldoKarantina;
+  final int sisaHari;
+  final StatusEdBatch statusEd;
+
+  bool get bisaDijualFefo =>
+      batch.statusBatch == StatusBatch.aktif &&
+      saldoAktif > 0 &&
+      sisaHari > 0;
+
+  bool get isExpiredOrToday => sisaHari <= 0;
+}

@@ -1,0 +1,111 @@
+import '../enums/farmasi_enums.dart';
+
+class MutasiStok {
+  const MutasiStok({
+    required this.id,
+    required this.waktuMutasi,
+    required this.obatId,
+    required this.batchId,
+    required this.nomorBatchSnapshot,
+    required this.tanggalEdSnapshot,
+    required this.jenisMutasi,
+    required this.qtyMasuk,
+    required this.qtyKeluar,
+    required this.efekStokAktif,
+    required this.efekStokKarantina,
+    required this.satuanInput,
+    required this.qtyInput,
+    required this.faktorKonversiInput,
+    required this.hargaSatuanDasar,
+    required this.saldoAkhirBatch,
+    required this.saldoAkhirObat,
+    this.jenisRef,
+    this.noDokumenRef,
+    this.sumberAtauTujuan,
+    this.petugas = 'Owner',
+    this.catatan,
+  });
+
+  final String id;
+  final String waktuMutasi;
+  final String obatId;
+  final String batchId;
+  final String nomorBatchSnapshot;
+  final String tanggalEdSnapshot;
+  final JenisMutasi jenisMutasi;
+  final int qtyMasuk;
+  final int qtyKeluar;
+  final int efekStokAktif;
+  final int efekStokKarantina;
+  final String satuanInput;
+  final int qtyInput;
+  final int faktorKonversiInput;
+  final int hargaSatuanDasar;
+  final int saldoAkhirBatch;
+  final int saldoAkhirObat;
+  final String? jenisRef;
+  final String? noDokumenRef;
+  final String? sumberAtauTujuan;
+  final String petugas;
+  final String? catatan;
+
+  Map<String, Object?> toDbMap() {
+    return <String, Object?>{
+      'id': id,
+      'waktu_mutasi': waktuMutasi,
+      'obat_id': obatId,
+      'batch_id': batchId,
+      'nomor_batch_snapshot': nomorBatchSnapshot,
+      'tanggal_ed_snapshot': tanggalEdSnapshot,
+      'jenis_mutasi': jenisMutasi.dbValue,
+      'qty_masuk': qtyMasuk,
+      'qty_keluar': qtyKeluar,
+      'efek_stok_aktif': efekStokAktif,
+      'efek_stok_karantina': efekStokKarantina,
+      'satuan_input': satuanInput,
+      'qty_input': qtyInput,
+      'faktor_konversi_input': faktorKonversiInput,
+      'harga_satuan_dasar': hargaSatuanDasar,
+      'saldo_akhir_batch': saldoAkhirBatch,
+      'saldo_akhir_obat': saldoAkhirObat,
+      'jenis_ref': _trimOrNull(jenisRef),
+      'no_dokumen_ref': _trimOrNull(noDokumenRef),
+      'sumber_atau_tujuan': _trimOrNull(sumberAtauTujuan),
+      'petugas': petugas.trim().isEmpty ? 'Owner' : petugas.trim(),
+      'catatan': _trimOrNull(catatan),
+    };
+  }
+
+  factory MutasiStok.fromDbMap(Map<String, Object?> map) {
+    return MutasiStok(
+      id: map['id'] as String,
+      waktuMutasi: map['waktu_mutasi'] as String,
+      obatId: map['obat_id'] as String,
+      batchId: map['batch_id'] as String,
+      nomorBatchSnapshot: map['nomor_batch_snapshot'] as String,
+      tanggalEdSnapshot: map['tanggal_ed_snapshot'] as String,
+      jenisMutasi: JenisMutasi.fromDb(map['jenis_mutasi'] as String),
+      qtyMasuk: map['qty_masuk'] as int,
+      qtyKeluar: map['qty_keluar'] as int,
+      efekStokAktif: map['efek_stok_aktif'] as int,
+      efekStokKarantina: map['efek_stok_karantina'] as int,
+      satuanInput: map['satuan_input'] as String,
+      qtyInput: map['qty_input'] as int,
+      faktorKonversiInput: map['faktor_konversi_input'] as int,
+      hargaSatuanDasar: map['harga_satuan_dasar'] as int,
+      saldoAkhirBatch: map['saldo_akhir_batch'] as int,
+      saldoAkhirObat: map['saldo_akhir_obat'] as int,
+      jenisRef: map['jenis_ref'] as String?,
+      noDokumenRef: map['no_dokumen_ref'] as String?,
+      sumberAtauTujuan: map['sumber_atau_tujuan'] as String?,
+      petugas: map['petugas'] as String,
+      catatan: map['catatan'] as String?,
+    );
+  }
+}
+
+String? _trimOrNull(String? value) {
+  if (value == null) return null;
+  final trimmed = value.trim();
+  return trimmed.isEmpty ? null : trimmed;
+}

@@ -343,7 +343,6 @@ class PembelianItemInput {
     this.ppnMasukanItem = 0,
     this.konfirmasiEdDekat = false,
     this.catatan,
-    this.urutanBaris = 0,
   });
 
   final String? suratPesananItemId;

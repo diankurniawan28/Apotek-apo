@@ -36,7 +36,7 @@ class SyncRepository {
   Future<SyncState> getSyncState() async {
     final existing = await getSyncStateInExecutor(_db);
     if (existing != null) return existing;
-    await AppDatabase.applyV5Schema(_db, now: _clock(), uuid: _uuid);
+    await AppDatabase.applyV6Schema(_db, now: _clock(), uuid: _uuid);
     return (await getSyncStateInExecutor(_db))!;
   }
 
@@ -916,7 +916,7 @@ class SyncRepository {
           eventType: 'rekonsiliasi_sync_selesai',
           payload: <String, Object?>{
             'konflik': Map<String, Object?>.from(recRow),
-            if (mutMap != null) 'mutasi': mutMap,
+            'mutasi': ?mutMap,
           },
         );
       }
@@ -1292,7 +1292,7 @@ class SyncRepository {
         hlcOverride: eventHlc,
         payload: <String, Object?>{
           'konflik': Map<String, Object?>.from(updatedKonflikRow),
-          if (mutasiMap != null) 'mutasi': mutasiMap,
+          'mutasi': ?mutasiMap,
           'audit_log': auditEntry.toDbMap(),
         },
         now: now,
@@ -1784,8 +1784,7 @@ class SyncRepository {
       final toInsert = Map<String, Object?>.from(obatMap)
         ..['kode_sku'] = resolvedSku.value;
       await txn.insert('obat', toInsert);
-      if (resolvedSku.conflicted &&
-          resolvedSku.value != local['kode_sku']) {
+      if (resolvedSku.conflicted) {
         await _insertConflictTicket(
           txn,
           tipe: TipeKonflikSync.konflikKodeUnik,
@@ -1889,8 +1888,7 @@ class SyncRepository {
         whereArgs: <Object?>[obatId],
       );
 
-      if (resolvedSku.conflicted &&
-          resolvedSku.value != local['kode_sku']) {
+      if (resolvedSku.conflicted) {
         await _insertConflictTicket(
           txn,
           tipe: TipeKonflikSync.konflikKodeUnik,
@@ -2055,7 +2053,7 @@ class SyncRepository {
           'harga_jual': sMap['harga_jual'],
           'is_satuan_jual_default': sMap['is_satuan_jual_default'],
           'is_satuan_beli_default': sMap['is_satuan_beli_default'],
-          if (safeBarcode != null) 'barcode': safeBarcode,
+          'barcode': ?safeBarcode,
         };
         if ((existing.first['is_satuan_dasar'] as int) == 0 && !isDasar) {
           updates['faktor_ke_dasar'] = sMap['faktor_ke_dasar'];
@@ -2190,9 +2188,9 @@ class SyncRepository {
 
     if (existingRows.isEmpty) {
       var targetStatus = rawStatus;
-      if (rawStatus == StatusBatch.dimusnahkan.dbValue &&
+      if (rawStatus == StatusBatch.dimusnahkanLot.dbValue &&
           !await hasValidDestroy(aliasId)) {
-        targetStatus = StatusBatch.karantina.dbValue;
+        targetStatus = StatusBatch.karantinaLot.dbValue;
         await _insertConflictTicket(
           txn,
           tipe: TipeKonflikSync.konflikStatusBatch,
@@ -2258,12 +2256,12 @@ class SyncRepository {
 
     final localStatus = local['status_batch'] as String;
     var mergedStatus = localStatus;
-    if (localStatus != StatusBatch.dimusnahkan.dbValue) {
-      if (rawStatus == StatusBatch.dimusnahkan.dbValue) {
+    if (localStatus != StatusBatch.dimusnahkanLot.dbValue) {
+      if (rawStatus == StatusBatch.dimusnahkanLot.dbValue) {
         if (await hasValidDestroy(canonicalId)) {
-          mergedStatus = StatusBatch.dimusnahkan.dbValue;
+          mergedStatus = StatusBatch.dimusnahkanLot.dbValue;
         } else {
-          mergedStatus = StatusBatch.karantina.dbValue;
+          mergedStatus = StatusBatch.karantinaLot.dbValue;
           await _insertConflictTicket(
             txn,
             tipe: TipeKonflikSync.konflikStatusBatch,
@@ -2277,10 +2275,10 @@ class SyncRepository {
             nowIso: nowIso,
           );
         }
-      } else if (rawStatus == StatusBatch.karantina.dbValue ||
-          localStatus == StatusBatch.karantina.dbValue) {
+      } else if (rawStatus == StatusBatch.karantinaLot.dbValue ||
+          localStatus == StatusBatch.karantinaLot.dbValue) {
         // Karantina selalu menang atas aktif.
-        mergedStatus = StatusBatch.karantina.dbValue;
+        mergedStatus = StatusBatch.karantinaLot.dbValue;
       }
     }
 

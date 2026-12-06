@@ -978,12 +978,12 @@ class StokOpnameRepository {
           // R3: quarantining the lot is limited to zero eligible physical quantity.
           if (item.qtyFisikLayak == 0) {
             await txn.update('batch_obat',
-              <String, Object?>{'status_batch': StatusBatch.karantina.dbValue},
+              <String, Object?>{'status_batch': StatusBatch.karantinaLot.dbValue},
               where: 'id = ?', whereArgs: <Object?>[resolvedBatchId]);
             quarantinedBatchIds.add(resolvedBatchId);
             touchedBatches[resolvedBatchId] = <String, Object?>{
               ...?touchedBatches[resolvedBatchId],
-              'status_batch': StatusBatch.karantina.dbValue,
+              'status_batch': StatusBatch.karantinaLot.dbValue,
             };
           }
         }

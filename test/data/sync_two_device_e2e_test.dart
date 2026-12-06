@@ -13,7 +13,6 @@ import 'package:apotek_app/data/repositories/transaksi_repository.dart';
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
 import 'package:apotek_app/domain/enums/kasir_enums.dart';
 import 'package:apotek_app/domain/enums/opname_enums.dart';
-import 'package:apotek_app/domain/enums/pembelian_enums.dart';
 import 'package:apotek_app/domain/enums/sync_enums.dart';
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/models/obat.dart';
@@ -69,7 +68,9 @@ class _DeviceEnv {
 /// Server HTTP lokal (loopback 127.0.0.1) yang mengimplementasikan kontrak REST
 /// sync_server/server.py untuk pengujian end-to-end 2 perangkat dengan HttpSyncClient nyata.
 class _LocalSyncTestServer {
-  _LocalSyncTestServer({this.bootstrapSecret = 'secret-uji-fase3'});
+  _LocalSyncTestServer();
+
+  final String bootstrapSecret = 'secret-uji-fase3';
 
   final String bootstrapSecret;
   late HttpServer _server;
@@ -487,6 +488,7 @@ void main() {
           id: 'sup-e2e-1',
           kodeSupplier: 'SUP-A-0001',
           namaSupplier: 'PBF Utama Sync',
+          jenisPemasok: JenisPemasok.pbfResmi,
           createdAt: '2026-12-06T10:00:00Z',
           updatedAt: '2026-12-06T10:00:00Z',
         );
@@ -570,7 +572,7 @@ void main() {
             ),
           ],
         );
-        expect(returA.retur.nomorRetur, 'RTR-A-20261206-0001');
+        expect(returA.returList.single.retur.nomorRetur, 'RTR-A-20261206-0001');
 
         // Enqueue snapshot idempoten & sync ke B.
         await devA.syncRepo.enqueueInitialSnapshot();
@@ -741,7 +743,7 @@ void main() {
         await syncBothDirections();
 
         final conflictsA = await devA.syncRepo.listConflicts(
-          status: StatusKonflikSync.terbuka,
+          statusFilter: StatusKonflikSync.terbuka,
         );
         final regKonflik = conflictsA.firstWhere((c) => c.obatId == obatReg.id);
         final ootKonflik = conflictsA.firstWhere((c) => c.obatId == obatOot.id);
@@ -853,6 +855,7 @@ void main() {
           id: 'sup-nk-1',
           kodeSupplier: 'SUP-A-0020',
           namaSupplier: 'PBF NK Utama',
+          jenisPemasok: JenisPemasok.pbfResmi,
           createdAt: '2026-12-06T10:00:00Z',
           updatedAt: '2026-12-06T10:00:00Z',
         );
@@ -1140,7 +1143,7 @@ void main() {
 
         final batchAfterIllegal =
             (await devA.stokRepo.listBatchSummaries(baseObat.id)).single;
-        expect(batchAfterIllegal.batch.statusBatch, StatusBatch.karantina);
+        expect(batchAfterIllegal.batch.statusBatch, StatusBatch.karantinaLot);
 
         final statusConflicts = await devA.syncRepo.listConflicts();
         expect(
@@ -1183,6 +1186,7 @@ void main() {
           id: 'sup-npp-1',
           kodeSupplier: 'SUP-A-0040',
           namaSupplier: 'PBF Kimia Farma Uji',
+          jenisPemasok: JenisPemasok.pbfResmi,
           createdAt: '2026-12-06T10:00:00Z',
           updatedAt: '2026-12-06T10:00:00Z',
         );
@@ -1206,7 +1210,7 @@ void main() {
               CartItemRequest(obat: obatNpp, satuan: satNpp, qtyInput: 1),
             ],
             infoFarmasi: const InfoFarmasiInput(
-              nomorResep: 'RSP-001',
+              noResep: 'RSP-001',
               namaPasien: 'Pasien Dummy',
               namaDokter: 'dr. Dummy',
               verifikasiResepAsli: true,
@@ -1271,7 +1275,7 @@ void main() {
             CartItemRequest(obat: obatNpp, satuan: satNpp, qtyInput: 1),
           ],
           infoFarmasi: const InfoFarmasiInput(
-            nomorResep: 'RSP-002',
+            noResep: 'RSP-002',
             namaPasien: 'Pasien Dummy',
             namaDokter: 'dr. Dummy',
             verifikasiResepAsli: true,

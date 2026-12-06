@@ -278,7 +278,10 @@ void main() {
 
             // Total bayar 1999 dibagi rata bobot 1000 & 1000 -> remainder sama,
             // tie-breaker indeks baris terkecil memberi +1 Rp ke 'z-item-pertama' (1000) dan 'a-item-kedua' (999).
-            final alloc = hitungAlokasiNetoPerItem(detail);
+            final alloc = hitungAlokasiNetoPerItem(
+              transaksi: detail.transaksi,
+              items: detail.items.map((e) => e.item).toList(),
+            );
             expect(alloc['z-item-pertama'], 1000);
             expect(alloc['a-item-kedua'], 999);
           }
@@ -386,6 +389,7 @@ void main() {
           id: 'sup-rev-1',
           kodeSupplier: 'SUP-A-0001',
           namaSupplier: 'PBF Uji Reversal',
+          jenisPemasok: JenisPemasok.pbfResmi,
           createdAt: '2026-12-06T10:00:00Z',
           updatedAt: '2026-12-06T10:00:00Z',
         );
@@ -463,7 +467,7 @@ void main() {
           pembelianId: posted2.pembelian.id,
           alasanBatal: 'Salah input nomor faktur uji',
         );
-        expect(reversed.pembelian.statusFaktur, StatusFakturPembelian.dibatalkan);
+        expect(reversed.pembelian.statusFaktur, StatusFaktur.dibatalkan);
 
         final batchSummaries = await stokRepo.listBatchSummaries(obat.id);
         final b2 = batchSummaries.firstWhere((b) => b.batch.nomorBatch == 'B-REV-02');

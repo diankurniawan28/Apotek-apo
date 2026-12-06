@@ -12,6 +12,7 @@ import 'package:apotek_app/data/repositories/sync_repository.dart';
 import 'package:apotek_app/data/repositories/transaksi_repository.dart';
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
 import 'package:apotek_app/domain/enums/kasir_enums.dart';
+import 'package:apotek_app/domain/enums/pembelian_enums.dart';
 import 'package:apotek_app/domain/enums/opname_enums.dart';
 import 'package:apotek_app/domain/enums/sync_enums.dart';
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
@@ -68,9 +69,7 @@ class _DeviceEnv {
 /// Server HTTP lokal (loopback 127.0.0.1) yang mengimplementasikan kontrak REST
 /// sync_server/server.py untuk pengujian end-to-end 2 perangkat dengan HttpSyncClient nyata.
 class _LocalSyncTestServer {
-  _LocalSyncTestServer();
-
-  final String bootstrapSecret = 'secret-uji-fase3';
+  _LocalSyncTestServer({this.bootstrapSecret = 'secret-uji-fase3'});
 
   final String bootstrapSecret;
   late HttpServer _server;

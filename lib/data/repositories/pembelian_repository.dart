@@ -321,7 +321,7 @@ class PembelianRepository {
       }
       final sp = detail.suratPesanan;
       if (sp.statusSp != StatusSp.dikirim && sp.statusSp != StatusSp.parsial) {
-        throw DomainValidationException(
+        throw const DomainValidationException(
           'Hanya SP berstatus Dikirim atau Parsial yang dapat ditutup manual.',
         );
       }
@@ -1075,8 +1075,8 @@ class PembelianRepository {
         }
       }
 
-      if (linkedExistingSp && effectiveSpId != null) {
-        await _refreshStatusSp(txn, effectiveSpId, nowIso);
+      if (linkedExistingSp) {
+        await _refreshStatusSp(txn, header.suratPesananId!, nowIso);
       }
 
       await txn.update(

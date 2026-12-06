@@ -81,8 +81,11 @@ void main() {
     return (await obatRepo.getObatWithSatuan(id))!;
   }
 
-  Future<void> waitDialogCloseAndReload(WidgetTester tester) async {
-    for (var i = 0; i < 20; i++) {
+  Future<void> waitDialogCloseAndReload(
+    WidgetTester tester, {
+    required String expectedStatus,
+  }) async {
+    for (var i = 0; i < 30; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 25)),
       );
@@ -90,11 +93,21 @@ void main() {
       final hasDialog = find.byType(AlertDialog).evaluate().isNotEmpty;
       final isLoading =
           find.byType(CircularProgressIndicator).evaluate().isNotEmpty;
-      if (!hasDialog && !isLoading) {
+      final hasExpected = find.text(expectedStatus).evaluate().isNotEmpty;
+      if (!hasDialog && !isLoading && hasExpected) {
         break;
       }
     }
-    await tester.pumpAndSettle();
+    if (find.byType(CircularProgressIndicator).evaluate().isEmpty) {
+      await tester.pumpAndSettle();
+    }
+  }
+
+  List<String> collectScreenTexts(WidgetTester tester) {
+    return tester
+        .widgetList<Text>(find.byType(Text))
+        .map((w) => w.data ?? w.textSpan?.toPlainText() ?? '')
+        .toList();
   }
 
   group('Regresi UI Dialog Retur Pelanggan v0.3.1+4', () {
@@ -173,13 +186,21 @@ void main() {
         await tester.pumpAndSettle();
 
         await tester.tap(find.text('Simpan Retur'));
-        await waitDialogCloseAndReload(tester);
+        await waitDialogCloseAndReload(
+          tester,
+          expectedStatus: 'Retur Sebagian',
+        );
 
         expect(find.byType(AlertDialog), findsNothing);
         final updated = await trxRepo.getTransaksiDetail(trx.transaksi.id);
         expect(updated!.returList.single.retur.totalNilaiRetur, 6000);
         expect(updated.transaksi.statusTransaksi, StatusTransaksi.returSebagian);
-        expect(find.text('Retur Sebagian'), findsOneWidget);
+        expect(
+          find.text('Retur Sebagian'),
+          findsOneWidget,
+          reason:
+              'Teks layar pascaretur Test 1: ${collectScreenTexts(tester)}',
+        );
 
         final riwayatReturText = find.textContaining('Nilai retur: Rp 6.000');
         await tester.scrollUntilVisible(
@@ -300,13 +321,21 @@ void main() {
         await tester.pumpAndSettle();
 
         await tester.tap(find.text('Simpan Retur'));
-        await waitDialogCloseAndReload(tester);
+        await waitDialogCloseAndReload(
+          tester,
+          expectedStatus: 'Retur Penuh',
+        );
 
         expect(find.byType(AlertDialog), findsNothing);
         final updated = await trxRepo.getTransaksiDetail(trx.transaksi.id);
         expect(updated!.transaksi.statusTransaksi, StatusTransaksi.returPenuh);
         expect(updated.returList.first.retur.totalNilaiRetur, 0);
-        expect(find.text('Retur Penuh'), findsOneWidget);
+        expect(
+          find.text('Retur Penuh'),
+          findsOneWidget,
+          reason:
+              'Teks layar pascaretur Test 2: ${collectScreenTexts(tester)}',
+        );
       },
     );
   });

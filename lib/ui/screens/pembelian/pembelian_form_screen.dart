@@ -377,8 +377,19 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
 
     final result = await showDialog<_FakturLineDraft>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) {
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: () {
+          batchCtrl.dispose();
+          edCtrl.dispose();
+          qtyBeliCtrl.dispose();
+          qtyBonusCtrl.dispose();
+          hargaCtrl.dispose();
+          diskonCtrl.dispose();
+          ppnCtrl.dispose();
+          noteCtrl.dispose();
+        },
+        child: StatefulBuilder(
+          builder: (ctx, setDlgState) {
           int? edDays;
           try {
             if (edCtrl.text.trim().isNotEmpty) {
@@ -712,20 +723,12 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                 },
                 child: Text(editIndex != null ? 'Perbarui' : 'Tambahkan'),
               ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
     );
-
-    batchCtrl.dispose();
-    edCtrl.dispose();
-    qtyBeliCtrl.dispose();
-    qtyBonusCtrl.dispose();
-    hargaCtrl.dispose();
-    diskonCtrl.dispose();
-    ppnCtrl.dispose();
-    noteCtrl.dispose();
 
     if (result != null && mounted) {
       setState(() {

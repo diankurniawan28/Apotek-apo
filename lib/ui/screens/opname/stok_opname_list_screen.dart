@@ -78,8 +78,10 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
 
     final created = await showDialog<StokOpnameDetail>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => AlertDialog(
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: obatSearchCtrl.dispose,
+        child: StatefulBuilder(
+          builder: (ctx, setDlgState) => AlertDialog(
           title: const Text('Mulai Sesi Stok Opname'),
           content: SingleChildScrollView(
             child: Column(
@@ -250,11 +252,11 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
               },
               child: const Text('Mulai Sesi'),
             ),
-          ],
+            ],
+          ),
         ),
       ),
     );
-    obatSearchCtrl.dispose();
 
     if (created != null && mounted) {
       _mutated = true;

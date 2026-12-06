@@ -215,8 +215,13 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
 
     final added = await showDialog<_SpLineDraft>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) {
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: () {
+          qtyCtrl.dispose();
+          noteCtrl.dispose();
+        },
+        child: StatefulBuilder(
+          builder: (ctx, setDlgState) {
           final qtyParsed = int.tryParse(qtyCtrl.text.trim()) ?? 0;
           return AlertDialog(
             title: const Text('Tambah Item Surat Pesanan'),
@@ -348,13 +353,12 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
                 },
                 child: const Text('Tambahkan'),
               ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
     );
-    qtyCtrl.dispose();
-    noteCtrl.dispose();
 
     if (added != null && mounted) {
       setState(() {

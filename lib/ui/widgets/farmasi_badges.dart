@@ -167,3 +167,31 @@ class InfoBannerBox extends StatelessWidget {
     );
   }
 }
+
+/// Menunda pemanggilan [onDispose] hingga route dialog selesai animasi keluar
+/// dan widget benar-benar di-unmount, mencegah use-after-dispose pada
+/// TextEditingController milik dialog.
+class DialogLifecycleScope extends StatefulWidget {
+  const DialogLifecycleScope({
+    super.key,
+    required this.onDispose,
+    required this.child,
+  });
+
+  final VoidCallback onDispose;
+  final Widget child;
+
+  @override
+  State<DialogLifecycleScope> createState() => _DialogLifecycleScopeState();
+}
+
+class _DialogLifecycleScopeState extends State<DialogLifecycleScope> {
+  @override
+  void dispose() {
+    widget.onDispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}

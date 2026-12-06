@@ -204,8 +204,18 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
 
     final saved = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => AlertDialog(
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: () {
+          batchCtrl.dispose();
+          edCtrl.dispose();
+          layakCtrl.dispose();
+          rusakCtrl.dispose();
+          hppCtrl.dispose();
+          alasanCtrl.dispose();
+          investigasiCtrl.dispose();
+        },
+        child: StatefulBuilder(
+          builder: (ctx, setDlgState) => AlertDialog(
           title: const Text('Tambah Batch Temuan SO'),
           content: SingleChildScrollView(
             child: Column(
@@ -333,18 +343,11 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
               },
               child: const Text('Tambahkan'),
             ),
-          ],
+            ],
+          ),
         ),
       ),
     );
-
-    batchCtrl.dispose();
-    edCtrl.dispose();
-    layakCtrl.dispose();
-    rusakCtrl.dispose();
-    hppCtrl.dispose();
-    alasanCtrl.dispose();
-    investigasiCtrl.dispose();
 
     if (saved == true && mounted) {
       await _loadData();

@@ -135,53 +135,55 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
     if (d == null) return;
     final reasonCtrl = TextEditingController();
     String? dlgErr;
-    final confirmed = await showDialog<bool>(
+    final reason = await showDialog<String>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => AlertDialog(
-          title: Text(
-            isTutupManual ? 'Tutup Manual SP' : 'Batalkan Surat Pesanan',
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              if (dlgErr != null) ...<Widget>[
-                InfoBannerBox(isWarning: true, text: dlgErr!),
-                const SizedBox(height: 8),
-              ],
-              TextField(
-                controller: reasonCtrl,
-                maxLines: 2,
-                decoration: InputDecoration(
-                  labelText: isTutupManual
-                      ? 'Alasan Penutupan Manual *'
-                      : 'Alasan Pembatalan *',
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: reasonCtrl.dispose,
+        child: StatefulBuilder(
+          builder: (ctx, setDlgState) => AlertDialog(
+            title: Text(
+              isTutupManual ? 'Tutup Manual SP' : 'Batalkan Surat Pesanan',
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (dlgErr != null) ...<Widget>[
+                  InfoBannerBox(isWarning: true, text: dlgErr!),
+                  const SizedBox(height: 8),
+                ],
+                TextField(
+                  controller: reasonCtrl,
+                  maxLines: 2,
+                  decoration: InputDecoration(
+                    labelText: isTutupManual
+                        ? 'Alasan Penutupan Manual *'
+                        : 'Alasan Pembatalan *',
+                  ),
                 ),
+              ],
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Batal'),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  final trimmed = reasonCtrl.text.trim();
+                  if (trimmed.isEmpty) {
+                    setDlgState(() => dlgErr = 'Alasan wajib diisi.');
+                    return;
+                  }
+                  Navigator.of(ctx).pop(trimmed);
+                },
+                child: const Text('Konfirmasi'),
               ),
             ],
           ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Batal'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                if (reasonCtrl.text.trim().isEmpty) {
-                  setDlgState(() => dlgErr = 'Alasan wajib diisi.');
-                  return;
-                }
-                Navigator.of(ctx).pop(true);
-              },
-              child: const Text('Konfirmasi'),
-            ),
-          ],
         ),
       ),
     );
-    final reason = reasonCtrl.text.trim();
-    reasonCtrl.dispose();
-    if (confirmed != true || !mounted) return;
+    if (reason == null || !mounted) return;
     try {
       if (isTutupManual) {
         await widget.pembelianRepository.tutupManualSuratPesanan(

@@ -168,56 +168,58 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
     if (d == null) return;
     final reasonCtrl = TextEditingController();
     String? dlgErr;
-    final confirmed = await showDialog<bool>(
+    final reason = await showDialog<String>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => AlertDialog(
-          title: const Text('Batal / Reversal Faktur PBF'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              const InfoBannerBox(
-                isWarning: true,
-                text:
-                    'Reversal akan mencatat mutasi balik append-only dan memulihkan progres Surat Pesanan terkait.',
-              ),
-              if (dlgErr != null) ...<Widget>[
-                const SizedBox(height: 8),
-                InfoBannerBox(isWarning: true, text: dlgErr!),
-              ],
-              const SizedBox(height: 10),
-              TextField(
-                controller: reasonCtrl,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: 'Alasan Pembatalan *',
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: reasonCtrl.dispose,
+        child: StatefulBuilder(
+          builder: (ctx, setDlgState) => AlertDialog(
+            title: const Text('Batal / Reversal Faktur PBF'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const InfoBannerBox(
+                  isWarning: true,
+                  text:
+                      'Reversal akan mencatat mutasi balik append-only dan memulihkan progres Surat Pesanan terkait.',
                 ),
+                if (dlgErr != null) ...<Widget>[
+                  const SizedBox(height: 8),
+                  InfoBannerBox(isWarning: true, text: dlgErr!),
+                ],
+                const SizedBox(height: 10),
+                TextField(
+                  controller: reasonCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Alasan Pembatalan *',
+                  ),
+                ),
+              ],
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Tutup'),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: AppTheme.dangerRed),
+                onPressed: () {
+                  final trimmed = reasonCtrl.text.trim();
+                  if (trimmed.isEmpty) {
+                    setDlgState(() => dlgErr = 'Alasan pembatalan wajib diisi.');
+                    return;
+                  }
+                  Navigator.of(ctx).pop(trimmed);
+                },
+                child: const Text('Konfirmasi Reversal'),
               ),
             ],
           ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Tutup'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.dangerRed),
-              onPressed: () {
-                if (reasonCtrl.text.trim().isEmpty) {
-                  setDlgState(() => dlgErr = 'Alasan pembatalan wajib diisi.');
-                  return;
-                }
-                Navigator.of(ctx).pop(true);
-              },
-              child: const Text('Konfirmasi Reversal'),
-            ),
-          ],
         ),
       ),
     );
-    final reason = reasonCtrl.text.trim();
-    reasonCtrl.dispose();
-    if (confirmed != true || !mounted) return;
+    if (reason == null || !mounted) return;
 
     try {
       await widget.pembelianRepository.batalkanPembelian(

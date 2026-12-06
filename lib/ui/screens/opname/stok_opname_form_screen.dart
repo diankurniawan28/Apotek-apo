@@ -48,6 +48,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
 
   bool _loading = true;
   bool _saving = false;
+  bool _showAllInvestigationFields = false;
   String? _error;
   StokOpnameDetail? _detail;
 
@@ -160,6 +161,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
   }
 
   Future<void> _simpanDraft() async {
+    if (_saving) return;
     setState(() {
       _saving = true;
       _error = null;
@@ -168,7 +170,6 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
       await _flushAllDraftEdits();
       await _loadData();
       if (!mounted) return;
-      setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Draft Stok Opname tersimpan.')),
       );
@@ -176,12 +177,41 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
       _onFail(e.message);
     } catch (e) {
       _onFail('Gagal menyimpan draft: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+      }
+    }
+  }
+
+  Future<void> _hapusBatchTemuan(StokOpnameItem item) async {
+    final d = _detail;
+    if (_saving || d == null) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await _flushAllDraftEdits(excludeItemId: item.id);
+      await widget.stokOpnameRepository.hapusItemTemuan(
+        stokOpnameId: d.opname.id,
+        itemId: item.id,
+      );
+      await _loadData();
+    } on DomainValidationException catch (e) {
+      _onFail(e.message);
+    } catch (e) {
+      _onFail('Gagal menghapus batch temuan: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+      }
     }
   }
 
   Future<void> _openTambahBatchTemuan() async {
     final d = _detail;
-    if (d == null) return;
+    if (_saving || d == null) return;
     final obatsRes = await widget.obatRepository.listObatSummaries(
       hariIni: _now(),
     );
@@ -197,13 +227,16 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
     final edCtrl = TextEditingController();
     final layakCtrl = TextEditingController(text: '0');
     final rusakCtrl = TextEditingController(text: '0');
-    final hppCtrl = TextEditingController(text: '${selectedObat.hargaBeliReferensi}');
+    final hppCtrl =
+        TextEditingController(text: '${selectedObat.hargaBeliReferensi}');
     final alasanCtrl = TextEditingController();
     final investigasiCtrl = TextEditingController();
     String? dlgErr;
+    var isSubmitting = false;
 
     final saved = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => DialogLifecycleScope(
         onDispose: () {
           batchCtrl.dispose();
@@ -216,133 +249,171 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
         },
         child: StatefulBuilder(
           builder: (ctx, setDlgState) => AlertDialog(
-          title: const Text('Tambah Batch Temuan SO'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                if (dlgErr != null) ...<Widget>[
-                  InfoBannerBox(isWarning: true, text: dlgErr!),
-                  const SizedBox(height: 8),
-                ],
-                DropdownButtonFormField<String>(
-                  key: ValueKey<String>(selectedObat.id),
-                  initialValue: selectedObat.id,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Obat *'),
-                  items: obats
-                      .map(
-                        (o) => DropdownMenuItem<String>(
-                          value: o.id,
-                          child: Text(o.namaObat, overflow: TextOverflow.ellipsis),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (id) {
-                    if (id == null) return;
-                    setDlgState(() {
-                      selectedObat = obats.firstWhere((o) => o.id == id);
-                      hppCtrl.text = '${selectedObat.hargaBeliReferensi}';
-                    });
-                  },
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: batchCtrl,
-                  decoration: const InputDecoration(labelText: 'Nomor Batch *'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: edCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Tanggal ED (MM/YYYY / ISO) *',
-                    hintText: '12/2028',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: TextField(
-                        controller: layakCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(
-                          labelText: 'Qty Layak (${selectedObat.satuanDasar})',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: rusakCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Qty Rusak/ED',
-                        ),
-                      ),
-                    ),
+            title: const Text('Tambah Batch Temuan SO'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  if (dlgErr != null) ...<Widget>[
+                    InfoBannerBox(isWarning: true, text: dlgErr!),
+                    const SizedBox(height: 8),
                   ],
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: hppCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'HPP Satuan Dasar (Rp)',
+                  DropdownButtonFormField<String>(
+                    key: ValueKey<String>(selectedObat.id),
+                    initialValue: selectedObat.id,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Obat *'),
+                    items: obats
+                        .map(
+                          (o) => DropdownMenuItem<String>(
+                            value: o.id,
+                            child: Text(
+                              o.namaObat,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: isSubmitting
+                        ? null
+                        : (id) {
+                            if (id == null) return;
+                            setDlgState(() {
+                              selectedObat =
+                                  obats.firstWhere((o) => o.id == id);
+                              hppCtrl.text =
+                                  '${selectedObat.hargaBeliReferensi}';
+                            });
+                          },
                   ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: alasanCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Alasan Temuan Batch *',
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: batchCtrl,
+                    decoration: const InputDecoration(labelText: 'Nomor Batch *'),
                   ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: investigasiCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Hasil Investigasi',
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: edCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Tanggal ED (MM/YYYY / ISO) *',
+                      hintText: '12/2028',
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 8),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: TextField(
+                          controller: layakCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(
+                            labelText: 'Qty Layak (${selectedObat.satuanDasar})',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: rusakCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Qty Rusak/ED',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: hppCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'HPP Satuan Dasar (Rp)',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: alasanCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Alasan Temuan Batch *',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: investigasiCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Hasil Investigasi',
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Batal'),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                try {
-                  await _flushAllDraftEdits();
-                  final qLayak = int.tryParse(layakCtrl.text.trim()) ?? -1;
-                  final qRusak = int.tryParse(rusakCtrl.text.trim()) ?? -1;
-                  final hpp = parseRupiahInput(hppCtrl.text, fieldName: 'HPP');
-                  await widget.stokOpnameRepository.tambahBatchTemuan(
-                    stokOpnameId: d.opname.id,
-                    obatId: selectedObat.id,
-                    nomorBatch: batchCtrl.text,
-                    tanggalEdInput: edCtrl.text,
-                    qtyFisikLayak: qLayak,
-                    qtyFisikRusakEd: qRusak,
-                    hppSatuanDasar: hpp,
-                    alasanSelisih: alasanCtrl.text,
-                    hasilInvestigasi: investigasiCtrl.text,
-                  );
-                  if (ctx.mounted) Navigator.of(ctx).pop(true);
-                } on DomainValidationException catch (e) {
-                  setDlgState(() => dlgErr = e.message);
-                } on BatchStatusException catch (e) {
-                  setDlgState(() => dlgErr = e.message);
-                } catch (e) {
-                  setDlgState(() => dlgErr = 'Gagal menambah batch temuan: $e');
-                }
-              },
-              child: const Text('Tambahkan'),
-            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed:
+                    isSubmitting ? null : () => Navigator.of(ctx).pop(false),
+                child: const Text('Batal'),
+              ),
+              ElevatedButton(
+                onPressed: isSubmitting
+                    ? null
+                    : () async {
+                        setDlgState(() {
+                          isSubmitting = true;
+                          dlgErr = null;
+                        });
+                        try {
+                          await _flushAllDraftEdits();
+                          final rawLayak = layakCtrl.text.trim();
+                          final rawRusak = rusakCtrl.text.trim();
+                          final qLayak = rawLayak.isEmpty
+                              ? 0
+                              : (int.tryParse(rawLayak) ?? -1);
+                          final qRusak = rawRusak.isEmpty
+                              ? 0
+                              : (int.tryParse(rawRusak) ?? -1);
+                          final hpp = parseRupiahInput(
+                            hppCtrl.text,
+                            fieldName: 'HPP',
+                          );
+                          await widget.stokOpnameRepository.tambahBatchTemuan(
+                            stokOpnameId: d.opname.id,
+                            obatId: selectedObat.id,
+                            nomorBatch: batchCtrl.text,
+                            tanggalEdInput: edCtrl.text,
+                            qtyFisikLayak: qLayak,
+                            qtyFisikRusakEd: qRusak,
+                            hppSatuanDasar: hpp,
+                            alasanSelisih: alasanCtrl.text,
+                            hasilInvestigasi: investigasiCtrl.text,
+                          );
+                          if (ctx.mounted) Navigator.of(ctx).pop(true);
+                        } on DomainValidationException catch (e) {
+                          if (ctx.mounted) {
+                            setDlgState(() {
+                              dlgErr = e.message;
+                              isSubmitting = false;
+                            });
+                          }
+                        } on BatchStatusException catch (e) {
+                          if (ctx.mounted) {
+                            setDlgState(() {
+                              dlgErr = e.message;
+                              isSubmitting = false;
+                            });
+                          }
+                        } catch (e) {
+                          if (ctx.mounted) {
+                            setDlgState(() {
+                              dlgErr = 'Gagal menambah batch temuan: $e';
+                              isSubmitting = false;
+                            });
+                          }
+                        }
+                      },
+                child: Text(isSubmitting ? 'Menyimpan...' : 'Tambahkan'),
+              ),
             ],
           ),
         ),
@@ -356,7 +427,32 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
 
   Future<void> _finalisasi() async {
     final d = _detail;
-    if (d == null) return;
+    if (_saving || d == null) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Finalisasi Berita Acara Stok Opname?'),
+        content: Text(
+          'Berita Acara "${d.opname.nomorBa}" akan dikunci permanen dan seluruh penyesuaian selisih serta pemindahan rusak/ED ke karantina akan dicatat ke buku mutasi stok. Lanjutkan?',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.submitTeal,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Ya, Finalisasi'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _saving) return;
+
     setState(() {
       _saving = true;
       _error = null;
@@ -379,8 +475,14 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
         ),
       );
     } on DomainValidationException catch (e) {
+      if (mounted) {
+        setState(() => _showAllInvestigationFields = true);
+      }
       _onFail(e.message);
     } on InsufficientStockException catch (e) {
+      if (mounted) {
+        setState(() => _showAllInvestigationFields = true);
+      }
       _onFail(e.message);
     } on BatchStatusException catch (e) {
       _onFail(e.message);
@@ -391,10 +493,44 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
 
   Future<void> _batalkanDraft() async {
     final d = _detail;
-    if (d == null) return;
-    await widget.stokOpnameRepository.batalkanDraftOpname(d.opname.id);
-    if (!mounted) return;
-    Navigator.of(context).pop(true);
+    if (_saving || d == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Batalkan Draft Stok Opname?'),
+        content: Text(
+          'Draft "${d.opname.nomorBa}" akan dibatalkan dan tidak dapat diubah lagi. Lanjutkan?',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Tidak'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.dangerRed,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Ya, Batalkan Draft'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _saving) return;
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.stokOpnameRepository.batalkanDraftOpname(d.opname.id);
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on DomainValidationException catch (e) {
+      _onFail(e.message);
+    } catch (e) {
+      _onFail('Gagal membatalkan draft opname: $e');
+    }
   }
 
   void _onFail(String message) {
@@ -521,7 +657,9 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
                       final selisihPreview = totalFisik - item.stokSistemAwal;
                       final needsInvestigation = selisihPreview != 0 ||
                           (!item.isCekKarantina && rusakVal > 0) ||
-                          item.isBatchTemuan;
+                          item.isBatchTemuan ||
+                          item.isTerkendali ||
+                          _showAllInvestigationFields;
 
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 10),
@@ -563,28 +701,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
                                         tooltip: 'Hapus batch temuan',
                                         onPressed: _saving
                                             ? null
-                                            : () async {
-                                                setState(() => _error = null);
-                                                try {
-                                                  await _flushAllDraftEdits(
-                                                    excludeItemId: item.id,
-                                                  );
-                                                  await widget
-                                                      .stokOpnameRepository
-                                                      .hapusItemTemuan(
-                                                    stokOpnameId: d.opname.id,
-                                                    itemId: item.id,
-                                                  );
-                                                  await _loadData();
-                                                } on DomainValidationException
-                                                    catch (e) {
-                                                  _onFail(e.message);
-                                                } catch (e) {
-                                                  _onFail(
-                                                    'Gagal menghapus batch temuan: $e',
-                                                  );
-                                                }
-                                              },
+                                            : () => _hapusBatchTemuan(item),
                                         icon: const Icon(
                                           Icons.delete_outline,
                                           size: 20,

@@ -219,6 +219,7 @@ void main() {
           noResep: 'R/01',
           tanggalResep: '2026-12-06',
           namaDokter: 'dr. Sari',
+          sipDokter: 'SIP-SARI-01',
           namaPasien: 'Budi',
           verifikasiResepAsli: true,
           itemJumlahSesuaiResep: true,
@@ -230,6 +231,11 @@ void main() {
       expect(ok.infoFarmasi.itemJumlahSesuaiResep, isTrue);
 
       // Verifikasi banner peringatan tampil di Kasir & KasirCheckoutScreen.
+      tester.view.physicalSize = const Size(1080, 2220);
+      tester.view.devicePixelRatio = 2.625;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       await tester.pumpWidget(
         MaterialApp(
           home: KasirCheckoutScreen(
@@ -250,11 +256,20 @@ void main() {
         find.textContaining('Batas maksimal OWA belum diisi di Master Obat'),
         findsWidgets,
       );
-      expect(find.text('Nomor Resep *'), findsOneWidget);
-      expect(
-        find.text('Item dan jumlah diserahkan sesuai resep *'),
-        findsOneWidget,
+      final noResepField = find.text('Nomor / Kode Arsip Resep *');
+      await tester.scrollUntilVisible(
+        noResepField,
+        200,
+        scrollable: find.byType(Scrollable).first,
       );
+      expect(noResepField, findsOneWidget);
+      final skriningCheckbox = find.textContaining('kesesuaian obat');
+      await tester.scrollUntilVisible(
+        skriningCheckbox,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(skriningCheckbox, findsOneWidget);
 
       // KasirScreen juga menampilkan status/banner bila item legacy ditambahkan ke keranjang.
       await tester.pumpWidget(

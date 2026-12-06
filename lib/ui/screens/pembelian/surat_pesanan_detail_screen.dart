@@ -40,6 +40,7 @@ class SuratPesananDetailScreen extends StatefulWidget {
 
 class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
   bool _loading = true;
+  bool _submitting = false;
   bool _mutated = false;
   String? _error;
   SuratPesananDetail? _detail;
@@ -75,7 +76,8 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
 
   Future<void> _kirimSp() async {
     final d = _detail;
-    if (d == null) return;
+    if (d == null || _submitting) return;
+    setState(() => _submitting = true);
     try {
       await widget.pembelianRepository.kirimSuratPesanan(d.suratPesanan.id);
       _mutated = true;
@@ -85,6 +87,13 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.message)),
       );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal mengirim Surat Pesanan: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
@@ -132,7 +141,7 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
 
   Future<void> _openBatalkanOrTutupDialog({required bool isTutupManual}) async {
     final d = _detail;
-    if (d == null) return;
+    if (d == null || _submitting) return;
     final reasonCtrl = TextEditingController();
     String? dlgErr;
     final reason = await showDialog<String>(
@@ -184,6 +193,7 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
       ),
     );
     if (reason == null || !mounted) return;
+    setState(() => _submitting = true);
     try {
       if (isTutupManual) {
         await widget.pembelianRepository.tutupManualSuratPesanan(
@@ -203,6 +213,13 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.message)),
       );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memperbarui status SP: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
@@ -302,6 +319,10 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
                 Text('Tanggal SP: ${formatTanggalId(sp.tanggalSp)}'),
                 if ((sp.namaApoteker ?? '').isNotEmpty)
                   Text('Apoteker: ${sp.namaApoteker} (SIPA: ${sp.nomorSipa ?? '-'})'),
+                if ((sp.catatan ?? '').trim().isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 4),
+                  Text('Catatan: ${sp.catatan!.trim()}'),
+                ],
                 if ((sp.alasanBatal ?? '').isNotEmpty) ...<Widget>[
                   const SizedBox(height: 8),
                   InfoBannerBox(
@@ -319,7 +340,7 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
             children: <Widget>[
               Expanded(
                 child: OutlinedButton(
-                  onPressed: _openEditDraft,
+                  onPressed: _submitting ? null : _openEditDraft,
                   child: const Text('Edit Draft'),
                 ),
               ),
@@ -329,7 +350,7 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppTheme.submitTeal,
                   ),
-                  onPressed: _kirimSp,
+                  onPressed: _submitting ? null : _kirimSp,
                   child: const Text('Kirim SP'),
                 ),
               ),
@@ -341,7 +362,9 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
               foregroundColor: AppTheme.dangerRed,
               side: const BorderSide(color: AppTheme.dangerRed),
             ),
-            onPressed: () => _openBatalkanOrTutupDialog(isTutupManual: false),
+            onPressed: _submitting
+                ? null
+                : () => _openBatalkanOrTutupDialog(isTutupManual: false),
             child: const Text('Batalkan SP'),
           ),
           const SizedBox(height: 12),
@@ -351,7 +374,7 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.submitTeal,
             ),
-            onPressed: _openTerimaBarang,
+            onPressed: _submitting ? null : _openTerimaBarang,
             icon: const Icon(Icons.local_shipping_outlined),
             label: const Text('Terima Barang (Buat Faktur)'),
           ),
@@ -360,9 +383,11 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
             children: <Widget>[
               Expanded(
                 child: OutlinedButton(
-                  onPressed: () => _openBatalkanOrTutupDialog(
-                    isTutupManual: true,
-                  ),
+                  onPressed: _submitting
+                      ? null
+                      : () => _openBatalkanOrTutupDialog(
+                            isTutupManual: true,
+                          ),
                   child: const Text('Tutup Manual'),
                 ),
               ),
@@ -374,9 +399,11 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
                       foregroundColor: AppTheme.dangerRed,
                       side: const BorderSide(color: AppTheme.dangerRed),
                     ),
-                    onPressed: () => _openBatalkanOrTutupDialog(
-                      isTutupManual: false,
-                    ),
+                    onPressed: _submitting
+                        ? null
+                        : () => _openBatalkanOrTutupDialog(
+                              isTutupManual: false,
+                            ),
                     child: const Text('Batalkan SP'),
                   ),
                 ),

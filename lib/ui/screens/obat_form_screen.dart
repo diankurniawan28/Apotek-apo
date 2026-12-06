@@ -96,6 +96,8 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
   late bool _statusDijual;
 
   final List<_SatuanFormRow> _satuanRows = <_SatuanFormRow>[];
+  final List<_SatuanFormRow> _removedSatuanRows = <_SatuanFormRow>[];
+  Set<String> _lockedSatuanIds = <String>{};
   bool _isSaving = false;
   bool _loadingSku = false;
   bool _lockSatuanDasar = false;
@@ -182,10 +184,16 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
 
   Future<void> _loadSatuanDasarLock() async {
     try {
+      final obatId = widget.existing!.obat.id;
       final hasMutations =
-          await widget.obatRepository.hasStockMutations(widget.existing!.obat.id);
+          await widget.obatRepository.hasStockMutations(obatId);
+      final referencedIds =
+          await widget.obatRepository.listReferencedSatuanIds(obatId);
       if (!mounted) return;
-      setState(() => _lockSatuanDasar = hasMutations);
+      setState(() {
+        _lockSatuanDasar = hasMutations;
+        _lockedSatuanIds = referencedIds;
+      });
     } catch (_) {
       if (!mounted) return;
       setState(() => _lockSatuanDasar = true);
@@ -223,6 +231,9 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
     _indikasiController.dispose();
     _catatanController.dispose();
     for (final row in _satuanRows) {
+      row.dispose();
+    }
+    for (final row in _removedSatuanRows) {
       row.dispose();
     }
     super.dispose();
@@ -279,9 +290,20 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
 
   void _hapusSatuan(_SatuanFormRow row) {
     if (row.isSatuanDasar) return;
+    if (_lockedSatuanIds.contains(row.id)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Satuan ini sudah dipakai dalam transaksi/pembelian dan tidak dapat dihapus.',
+          ),
+        ),
+      );
+      return;
+    }
     setState(() {
       _satuanRows.remove(row);
-      row.dispose();
+      // Tunda dispose controller sampai layar di-dispose agar tidak terjadi use-after-dispose pada frame animasi.
+      _removedSatuanRows.add(row);
     });
   }
 
@@ -451,18 +473,21 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on DomainValidationException catch (e) {
+      if (!mounted) return;
       setState(() {
         _formError = e.message;
         _isSaving = false;
       });
       _scrollToTop();
     } on DuplicateBarcodeException catch (e) {
+      if (!mounted) return;
       setState(() {
         _formError = e.message;
         _isSaving = false;
       });
       _scrollToTop();
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _formError = 'Gagal menyimpan obat: $e';
         _isSaving = false;
@@ -626,7 +651,17 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
               onChanged: _golonganObat.isNpp
                   ? null
                   : (val) {
-                      if (val != null) setState(() => _jenisSp = val);
+                      if (val != null) {
+                        setState(() {
+                          _jenisSp = val;
+                          if (val != JenisSp.reguler && _isOwa) {
+                            _isOwa = false;
+                            if (_golonganObat == GolonganObat.keras) {
+                              _wajibResep = true;
+                            }
+                          }
+                        });
+                      }
                     },
             ),
             const SizedBox(height: 10),
@@ -642,9 +677,14 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
               isLeftSelected: _wajibResep,
               locked: _golonganObat.isNpp,
               helperText: _golonganObat == GolonganObat.keras
-                  ? 'Default Wajib untuk Obat Keras; ubah hanya jika termasuk OWA.'
+                  ? 'Wajib Resep dan OWA saling meniadakan; aktifkan OWA hanya untuk Obat Keras SP Reguler.'
                   : null,
-              onChanged: (val) => setState(() => _wajibResep = val),
+              onChanged: (val) => setState(() {
+                _wajibResep = val;
+                if (val && _isOwa) {
+                  _isOwa = false;
+                }
+              }),
             ),
             if (showKerasOotWarning) ...<Widget>[
               const SizedBox(height: 10),
@@ -655,7 +695,8 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
                     'Peringatan keras: Obat Keras dengan SP OOT tidak disarankan dijual tanpa resep dokter.',
               ),
             ],
-            if (_golonganObat == GolonganObat.keras) ...<Widget>[
+            if (_golonganObat == GolonganObat.keras &&
+                _jenisSp == JenisSp.reguler) ...<Widget>[
               const SizedBox(height: 12),
               SegmentedToggle(
                 label: 'Termasuk Obat Wajib Apotek (OWA)',
@@ -664,7 +705,11 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
                 isLeftSelected: _isOwa,
                 onChanged: (val) => setState(() {
                   _isOwa = val;
-                  if (val) _wajibResep = false;
+                  if (val) {
+                    _wajibResep = false;
+                  } else if (_golonganObat == GolonganObat.keras) {
+                    _wajibResep = true;
+                  }
                 }),
               ),
               if (_isOwa) ...<Widget>[
@@ -950,7 +995,9 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
   }
 
   Widget _buildSatuanCard(_SatuanFormRow row) {
+    final isLockedSatuan = _lockedSatuanIds.contains(row.id);
     return Padding(
+      key: ValueKey<String>(row.id),
       padding: const EdgeInsets.only(bottom: 10),
       child: Card(
         child: Padding(
@@ -972,13 +1019,27 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
                       ),
                     ),
                   ),
+                  if (isLockedSatuan)
+                    const Padding(
+                      padding: EdgeInsets.only(right: 6),
+                      child: StatusPill(
+                        text: 'Terkunci (Dipakai)',
+                        color: Color(0xFF475569),
+                      ),
+                    ),
                   if (!row.isSatuanDasar)
                     IconButton(
-                      tooltip: 'Hapus satuan',
-                      onPressed: () => _hapusSatuan(row),
-                      icon: const Icon(
-                        Icons.delete_outline,
-                        color: AppTheme.dangerRed,
+                      tooltip: isLockedSatuan
+                          ? 'Satuan sudah dipakai di transaksi/pembelian'
+                          : 'Hapus satuan',
+                      onPressed: isLockedSatuan ? null : () => _hapusSatuan(row),
+                      icon: Icon(
+                        isLockedSatuan
+                            ? Icons.lock_outline
+                            : Icons.delete_outline,
+                        color: isLockedSatuan
+                            ? AppTheme.textSecondary
+                            : AppTheme.dangerRed,
                       ),
                     ),
                 ],

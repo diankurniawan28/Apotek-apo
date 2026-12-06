@@ -357,6 +357,8 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
                 _RowVal('Kategori', info.kategoriKepatuhan.label),
                 if ((info.namaPasien ?? '').isNotEmpty)
                   _RowVal('Pasien / Pembeli', info.namaPasien!),
+                if ((info.pasienIdentitasRingkas ?? '').isNotEmpty)
+                  _RowVal('Identitas Pasien', info.pasienIdentitasRingkas!),
                 if ((info.alamatPasien ?? '').isNotEmpty)
                   _RowVal('Alamat', info.alamatPasien!),
                 if ((info.noResep ?? '').isNotEmpty)
@@ -365,6 +367,15 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
                   _RowVal('Tanggal Resep', info.tanggalResep!),
                 if ((info.namaDokter ?? '').isNotEmpty)
                   _RowVal('Dokter', info.namaDokter!),
+                if ((info.sipDokter ?? '').isNotEmpty)
+                  _RowVal('SIP Dokter', info.sipDokter!),
+                if ((info.dokterKontak ?? '').isNotEmpty)
+                  _RowVal('Kontak Dokter', info.dokterKontak!),
+                if ((info.verifikasiIdentitas18 ?? '').isNotEmpty)
+                  _RowVal(
+                    'Verifikasi Identitas >=18 th',
+                    info.verifikasiIdentitas18!,
+                  ),
                 if ((info.noIdentitasPembeli ?? '').isNotEmpty)
                   _RowVal('No. Identitas', info.noIdentitasPembeli!),
                 if ((info.catatanPenyerahan ?? '').isNotEmpty)

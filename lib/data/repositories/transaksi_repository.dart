@@ -128,7 +128,11 @@ class TransaksiRepository {
       }
 
       final evaluasi = evaluasiKepatuhanKeranjang(verifiedItems);
-      validateInfoFarmasi(evaluasi: evaluasi, input: infoFarmasi);
+      validateInfoFarmasi(
+        evaluasi: evaluasi,
+        input: infoFarmasi,
+        hariIni: now,
+      );
 
       final effectivePajak = pengaturan.modePkp ? pajakNominal : 0;
       final paymentSummary = hitungRingkasanPembayaran(
@@ -201,27 +205,41 @@ class TransaksiRepository {
       );
       await txn.insert('transaksi', transaksi.toDbMap());
 
+      final hasResepFields = evaluasi.requiresResep;
+      final effectiveVerifId18 =
+          (infoFarmasi.verifikasiIdentitas18 ?? '').trim().isNotEmpty
+              ? infoFarmasi.verifikasiIdentitas18
+              : (evaluasi.requiresPrekursorOotBtCheck
+                  ? infoFarmasi.noIdentitasPembeli
+                  : null);
       final infoRow = TransaksiInfoFarmasi(
         id: _uuid.v4(),
         transaksiId: transaksiId,
-        resepId: infoFarmasi.resepId,
+        resepId: hasResepFields ? infoFarmasi.resepId : null,
         kategoriKepatuhan: evaluasi.kategori,
-        noResep: infoFarmasi.noResep,
-        tanggalResep: infoFarmasi.tanggalResep,
-        namaDokter: infoFarmasi.namaDokter,
-        sipDokter: infoFarmasi.sipDokter,
+        noResep: hasResepFields ? infoFarmasi.noResep : null,
+        tanggalResep: hasResepFields ? infoFarmasi.tanggalResep : null,
+        namaDokter: hasResepFields ? infoFarmasi.namaDokter : null,
+        sipDokter: hasResepFields ? infoFarmasi.sipDokter : null,
+        dokterKontak: hasResepFields ? infoFarmasi.dokterKontak : null,
         namaPasien: infoFarmasi.namaPasien,
+        pasienIdentitasRingkas: infoFarmasi.pasienIdentitasRingkas,
         alamatPasien: infoFarmasi.alamatPasien,
         noHpPasien: infoFarmasi.noHpPasien,
         usiaPasien: infoFarmasi.usiaPasien,
         noIdentitasPembeli: infoFarmasi.noIdentitasPembeli,
-        verifikasiResepAsli: infoFarmasi.verifikasiResepAsli,
-        konfirmasiUsia18Wajar: infoFarmasi.konfirmasiUsia18Wajar,
-        konfirmasiEdukasiOwa: infoFarmasi.konfirmasiEdukasiOwa,
-        konfirmasiCekLasa: infoFarmasi.konfirmasiCekLasa,
+        verifikasiIdentitas18:
+            evaluasi.requiresPrekursorOotBtCheck ? effectiveVerifId18 : null,
+        verifikasiResepAsli: hasResepFields && infoFarmasi.verifikasiResepAsli,
+        konfirmasiUsia18Wajar: evaluasi.requiresPrekursorOotBtCheck &&
+            infoFarmasi.konfirmasiUsia18Wajar,
+        konfirmasiEdukasiOwa:
+            evaluasi.requiresOwaCheck && infoFarmasi.konfirmasiEdukasiOwa,
+        konfirmasiCekLasa: evaluasi.hasLasa && infoFarmasi.konfirmasiCekLasa,
         peringatanRantaiDinginTampil: evaluasi.hasColdChain,
         catatanPenyerahan: infoFarmasi.catatanPenyerahan,
-        itemJumlahSesuaiResep: infoFarmasi.itemJumlahSesuaiResep,
+        itemJumlahSesuaiResep:
+            hasResepFields && infoFarmasi.itemJumlahSesuaiResep,
         createdAt: nowIso,
       );
       await txn.insert('transaksi_info_farmasi', infoRow.toDbMap());
@@ -586,9 +604,9 @@ class TransaksiRepository {
             );
           }
           final batch = BatchObat.fromDbMap(batchRows.first);
-          if (batch.statusBatch == StatusBatch.dimusnahkan) {
+          if (!batch.statusBatch.allowsCustomerReturnToKarantina) {
             throw BatchStatusException(
-              'Batch ${batch.nomorBatch} sudah dimusnahkan dan tidak dapat menerima retur karantina.',
+              'Lot ${batch.nomorBatch} sudah dimusnahkan penuh dan tidak dapat menerima retur karantina.',
             );
           }
           batchById[batchId] = batch;
@@ -813,6 +831,13 @@ class TransaksiRepository {
       <Object?>[targetDate],
     );
 
+    final crossDayVoidRows = await _db.query(
+      'transaksi',
+      where:
+          "status_transaksi = 'dibatalkan' AND substr(COALESCE(dibatalkan_pada, ''), 1, 10) = ? AND substr(waktu_transaksi, 1, 10) != ?",
+      whereArgs: <Object?>[targetDate, targetDate],
+    );
+
     var selesaiCount = 0;
     var batalCount = 0;
     var totalKotor = 0;
@@ -821,16 +846,38 @@ class TransaksiRepository {
 
     for (final row in rows) {
       final trx = Transaksi.fromDbMap(row);
-      if (trx.statusTransaksi == StatusTransaksi.dibatalkan) {
+      final voidDateIso = (trx.dibatalkanPada ?? '').length >= 10
+          ? trx.dibatalkanPada!.substring(0, 10)
+          : null;
+      final isSameDayVoid = trx.statusTransaksi == StatusTransaksi.dibatalkan &&
+          (voidDateIso == null || voidDateIso == targetDate);
+      if (isSameDayVoid) {
         batalCount++;
         continue;
       }
+      // Transaksi yang di-void pada hari lain tetap dicatat pada omzet historis hari asal agar tutup kas lampau tidak berubah retroaktif.
       selesaiCount++;
       totalKotor += trx.totalBayar;
       if (trx.metodeBayar == MetodeBayar.tunai) {
         tunaiKotor += trx.totalBayar;
       } else {
         nonTunaiKotor += trx.totalBayar;
+      }
+    }
+
+    var voidLintasHariCount = 0;
+    var totalVoidLintasHari = 0;
+    var totalVoidTunaiLintasHari = 0;
+    var totalVoidNonTunaiLintasHari = 0;
+    for (final row in crossDayVoidRows) {
+      final trx = Transaksi.fromDbMap(row);
+      voidLintasHariCount++;
+      batalCount++;
+      totalVoidLintasHari += trx.totalBayar;
+      if (trx.metodeBayar == MetodeBayar.tunai) {
+        totalVoidTunaiLintasHari += trx.totalBayar;
+      } else {
+        totalVoidNonTunaiLintasHari += trx.totalBayar;
       }
     }
 
@@ -856,23 +903,29 @@ class TransaksiRepository {
       }
     }
 
-    final bersih = totalKotor - totalReturHariIni;
-    final tunaiBersih = tunaiKotor - totalRefundTunai;
-    final nonTunaiBersih = nonTunaiKotor - totalRefundNonTunai;
+    final bersih = totalKotor - totalReturHariIni - totalVoidLintasHari;
+    final tunaiBersih =
+        tunaiKotor - totalRefundTunai - totalVoidTunaiLintasHari;
+    final nonTunaiBersih =
+        nonTunaiKotor - totalRefundNonTunai - totalVoidNonTunaiLintasHari;
 
     return RingkasanHarian(
       jumlahTransaksiSelesai: selesaiCount,
       jumlahDibatalkan: batalCount,
+      jumlahVoidLintasHari: voidLintasHariCount,
       jumlahRetur: returCount,
       jumlahReturLintasHari: returLintasHariCount,
       totalOmzetKotor: totalKotor,
       totalReturHariIni: totalReturHariIni,
+      totalVoidLintasHari: totalVoidLintasHari,
       totalOmzetBersih: bersih,
       totalTunaiKotor: tunaiKotor,
       totalRefundTunai: totalRefundTunai,
+      totalVoidTunaiLintasHari: totalVoidTunaiLintasHari,
       totalTunai: tunaiBersih,
       totalNonTunaiKotor: nonTunaiKotor,
       totalRefundNonTunai: totalRefundNonTunai,
+      totalVoidNonTunaiLintasHari: totalVoidNonTunaiLintasHari,
       totalNonTunai: nonTunaiBersih,
     );
   }

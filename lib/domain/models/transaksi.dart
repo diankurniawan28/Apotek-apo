@@ -243,11 +243,14 @@ class TransaksiInfoFarmasi {
     this.tanggalResep,
     this.namaDokter,
     this.sipDokter,
+    this.dokterKontak,
     this.namaPasien,
+    this.pasienIdentitasRingkas,
     this.alamatPasien,
     this.noHpPasien,
     this.usiaPasien,
     this.noIdentitasPembeli,
+    this.verifikasiIdentitas18,
     this.verifikasiResepAsli = false,
     this.konfirmasiUsia18Wajar = false,
     this.konfirmasiEdukasiOwa = false,
@@ -266,11 +269,14 @@ class TransaksiInfoFarmasi {
   final String? tanggalResep;
   final String? namaDokter;
   final String? sipDokter;
+  final String? dokterKontak;
   final String? namaPasien;
+  final String? pasienIdentitasRingkas;
   final String? alamatPasien;
   final String? noHpPasien;
   final String? usiaPasien;
   final String? noIdentitasPembeli;
+  final String? verifikasiIdentitas18;
   final bool verifikasiResepAsli;
   final bool konfirmasiUsia18Wajar;
   final bool konfirmasiEdukasiOwa;
@@ -290,11 +296,14 @@ class TransaksiInfoFarmasi {
       'tanggal_resep': _trimOrNull(tanggalResep),
       'nama_dokter': _trimOrNull(namaDokter),
       'sip_dokter': _trimOrNull(sipDokter),
+      'dokter_kontak': _trimOrNull(dokterKontak),
       'nama_pasien': _trimOrNull(namaPasien),
+      'pasien_identitas_ringkas': _trimOrNull(pasienIdentitasRingkas),
       'alamat_pasien': _trimOrNull(alamatPasien),
       'no_hp_pasien': _trimOrNull(noHpPasien),
       'usia_pasien': _trimOrNull(usiaPasien),
       'no_identitas_pembeli': _trimOrNull(noIdentitasPembeli),
+      'verifikasi_identitas_18': _trimOrNull(verifikasiIdentitas18),
       'verifikasi_resep_asli': verifikasiResepAsli ? 1 : 0,
       'konfirmasi_usia_18_wajar': konfirmasiUsia18Wajar ? 1 : 0,
       'konfirmasi_edukasi_owa': konfirmasiEdukasiOwa ? 1 : 0,
@@ -318,11 +327,14 @@ class TransaksiInfoFarmasi {
       tanggalResep: map['tanggal_resep'] as String?,
       namaDokter: map['nama_dokter'] as String?,
       sipDokter: map['sip_dokter'] as String?,
+      dokterKontak: map['dokter_kontak'] as String?,
       namaPasien: map['nama_pasien'] as String?,
+      pasienIdentitasRingkas: map['pasien_identitas_ringkas'] as String?,
       alamatPasien: map['alamat_pasien'] as String?,
       noHpPasien: map['no_hp_pasien'] as String?,
       usiaPasien: map['usia_pasien'] as String?,
       noIdentitasPembeli: map['no_identitas_pembeli'] as String?,
+      verifikasiIdentitas18: map['verifikasi_identitas_18'] as String?,
       verifikasiResepAsli: (map['verifikasi_resep_asli'] as int) == 1,
       konfirmasiUsia18Wajar: (map['konfirmasi_usia_18_wajar'] as int) == 1,
       konfirmasiEdukasiOwa: (map['konfirmasi_edukasi_owa'] as int) == 1,
@@ -330,8 +342,8 @@ class TransaksiInfoFarmasi {
       peringatanRantaiDinginTampil:
           (map['peringatan_rantai_dingin_tampil'] as int) == 1,
       catatanPenyerahan: map['catatan_penyerahan'] as String?,
-        itemJumlahSesuaiResep: (map['item_jumlah_sesuai_resep'] as int) == 1,
-        createdAt: map['created_at'] as String,
+      itemJumlahSesuaiResep: (map['item_jumlah_sesuai_resep'] as int) == 1,
+      createdAt: map['created_at'] as String,
     );
   }
 }
@@ -452,7 +464,10 @@ class TransaksiItemDetail {
   int get totalQtyDiretur =>
       qtyDireturPerBatch.values.fold<int>(0, (sum, q) => sum + q);
 
-  int get sisaQtyDasarBisaDiretur => item.qtyDasar - totalQtyDiretur;
+  int get sisaQtyDasarBisaDiretur {
+    final left = item.qtyDasar - totalQtyDiretur;
+    return left < 0 ? 0 : left;
+  }
 
   int sisaUntukBatch(TransaksiItemBatch batch) {
     final alreadyReturned = qtyDireturPerBatch[batch.batchId] ?? 0;
@@ -519,31 +534,39 @@ class RingkasanHarian {
   const RingkasanHarian({
     required this.jumlahTransaksiSelesai,
     required this.jumlahDibatalkan,
+    this.jumlahVoidLintasHari = 0,
     required this.jumlahRetur,
     required this.jumlahReturLintasHari,
     required this.totalOmzetKotor,
     required this.totalReturHariIni,
+    this.totalVoidLintasHari = 0,
     required this.totalOmzetBersih,
     required this.totalTunaiKotor,
     required this.totalRefundTunai,
+    this.totalVoidTunaiLintasHari = 0,
     required this.totalTunai,
     required this.totalNonTunaiKotor,
     required this.totalRefundNonTunai,
+    this.totalVoidNonTunaiLintasHari = 0,
     required this.totalNonTunai,
   });
 
   final int jumlahTransaksiSelesai;
   final int jumlahDibatalkan;
+  final int jumlahVoidLintasHari;
   final int jumlahRetur;
   final int jumlahReturLintasHari;
   final int totalOmzetKotor;
   final int totalReturHariIni;
+  final int totalVoidLintasHari;
   final int totalOmzetBersih;
   final int totalTunaiKotor;
   final int totalRefundTunai;
+  final int totalVoidTunaiLintasHari;
   final int totalTunai;
   final int totalNonTunaiKotor;
   final int totalRefundNonTunai;
+  final int totalVoidNonTunaiLintasHari;
   final int totalNonTunai;
 }
 
@@ -568,11 +591,14 @@ class InfoFarmasiInput {
     this.tanggalResep,
     this.namaDokter,
     this.sipDokter,
+    this.dokterKontak,
     this.namaPasien,
+    this.pasienIdentitasRingkas,
     this.alamatPasien,
     this.noHpPasien,
     this.usiaPasien,
     this.noIdentitasPembeli,
+    this.verifikasiIdentitas18,
     this.verifikasiResepAsli = false,
     this.konfirmasiUsia18Wajar = false,
     this.konfirmasiEdukasiOwa = false,
@@ -586,11 +612,14 @@ class InfoFarmasiInput {
   final String? tanggalResep;
   final String? namaDokter;
   final String? sipDokter;
+  final String? dokterKontak;
   final String? namaPasien;
+  final String? pasienIdentitasRingkas;
   final String? alamatPasien;
   final String? noHpPasien;
   final String? usiaPasien;
   final String? noIdentitasPembeli;
+  final String? verifikasiIdentitas18;
   final bool verifikasiResepAsli;
   final bool konfirmasiUsia18Wajar;
   final bool konfirmasiEdukasiOwa;

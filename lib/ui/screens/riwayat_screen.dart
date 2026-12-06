@@ -48,13 +48,16 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
 
   StatusTransaksi? _statusFilter;
   DateTime? _selectedDate;
+  late String _autoTodayIso;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
   @override
   void initState() {
     super.initState();
-    _selectedDate = _now();
+    final now = _now();
+    _selectedDate = now;
+    _autoTodayIso = formatIsoDate(now);
     widget.refreshSignal?.addListener(_onExternalRefresh);
     _loadData();
   }
@@ -87,6 +90,14 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
 
   Future<void> _loadData() async {
     final seq = ++_loadSeq;
+    final now = _now();
+    final todayIso = formatIsoDate(now);
+    if (_selectedDate != null &&
+        formatIsoDate(_selectedDate!) == _autoTodayIso &&
+        todayIso != _autoTodayIso) {
+      _selectedDate = now;
+    }
+    _autoTodayIso = todayIso;
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -333,6 +344,17 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
                 color: AppTheme.textSecondary,
               ),
             ),
+            if (r.jumlahVoidLintasHari > 0) ...<Widget>[
+              const SizedBox(height: 4),
+              Text(
+                'Pembatalan (void) lintas hari hari ini: ${r.jumlahVoidLintasHari} nota (${formatRupiah(r.totalVoidLintasHari)}; Tunai ${formatRupiah(r.totalVoidTunaiLintasHari)}, Non-Tunai ${formatRupiah(r.totalVoidNonTunaiLintasHari)}) — di luar omzet bersih hari ini.',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.dangerRed,
+                ),
+              ),
+            ],
           ],
         ),
       ),

@@ -1,5 +1,12 @@
 name: CI Apotek Pribadi
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: ['**']
@@ -66,24 +73,40 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           IS_TAG_BUILD=false
           if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == v* ]]; then
             IS_TAG_BUILD=true
           fi
 
-          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_ALIAS" && -n "$ANDROID_KEY_PASSWORD" ]]; then
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > android/app/upload-keystore.jks
+          # Isolasi secret keystore produksi agar tidak pernah dipakai pada PR fork eksternal.
+          IS_TRUSTED_SIGNING_CONTEXT=false
+          if [[ "${GITHUB_EVENT_NAME}" != "pull_request" || "${PR_HEAD_REPO}" == "${GITHUB_REPOSITORY}" ]]; then
+            IS_TRUSTED_SIGNING_CONTEXT=true
+          fi
+
+          KS_B64="$(printf '%s' "${ANDROID_KEYSTORE_BASE64:-}" | tr -d '[:space:]')"
+          KS_PASS="$(printf '%s' "${ANDROID_KEYSTORE_PASSWORD:-}" | tr -d '\r\n')"
+          KEY_ALIAS="$(printf '%s' "${ANDROID_KEY_ALIAS:-}" | tr -d '\r\n')"
+          KEY_PASS="$(printf '%s' "${ANDROID_KEY_PASSWORD:-}" | tr -d '\r\n')"
+
+          if [[ "$IS_TRUSTED_SIGNING_CONTEXT" == "true" && -n "$KS_B64" && -n "$KS_PASS" && -n "$KEY_ALIAS" && -n "$KEY_PASS" ]]; then
+            printf '%s' "$KS_B64" | base64 --decode > android/app/upload-keystore.jks
+            test -s android/app/upload-keystore.jks
             cat <<EOF > android/key.properties
-          storePassword=$ANDROID_KEYSTORE_PASSWORD
-          keyPassword=$ANDROID_KEY_PASSWORD
-          keyAlias=$ANDROID_KEY_ALIAS
+          storePassword=$KS_PASS
+          keyPassword=$KEY_PASS
+          keyAlias=$KEY_ALIAS
           storeFile=upload-keystore.jks
           EOF
             echo "SIGNING_STATUS=RELEASE_SIGNED" >> "$GITHUB_ENV"
             echo "SIGNING_STATUS=RELEASE_SIGNED"
           elif [[ "$IS_TAG_BUILD" == "true" ]]; then
-            echo "ERROR: Build tag rilis (${GITHUB_REF_NAME}) mewajibkan 4 GitHub Secrets keystore (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD)." >&2
+            echo "ERROR: Build tag rilis (${GITHUB_REF_NAME}) mewajibkan 4 GitHub Secrets keystore lengkap (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD)." >&2
+            exit 1
+          elif [[ "$IS_TRUSTED_SIGNING_CONTEXT" == "true" && ( -n "$KS_B64" || -n "$KS_PASS" || -n "$KEY_ALIAS" || -n "$KEY_PASS" ) ]]; then
+            echo "ERROR: Sebagian GitHub Secrets keystore terisi tetapi tidak lengkap (wajib 4-dari-4 atau 0-dari-4)." >&2
             exit 1
           else
             rm -f android/app/upload-keystore.jks android/key.properties
@@ -105,7 +128,20 @@ jobs:
             SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
             APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | sort -V | tail -n 1)"
             test -n "$APKSIGNER"
-            "$APKSIGNER" verify --print-certs --verbose "$APK_SRC"
+            CERT_INFO="$("$APKSIGNER" verify --print-certs --verbose "$APK_SRC")"
+            echo "$CERT_INFO"
+            if echo "$CERT_INFO" | grep -qi "CN=Android Debug"; then
+              echo "ERROR: APK berstatus RELEASE_SIGNED ternyata ditandatangani sertifikat Android Debug!" >&2
+              exit 1
+            fi
+            for expected_dn in "CN=Apotek Pribadi" "OU=Release" "O=Dian" "C=ID"; do
+              if ! echo "$CERT_INFO" | grep -Fq "$expected_dn"; then
+                echo "ERROR: DN sertifikat rilis tidak memuat '${expected_dn}'." >&2
+                exit 1
+              fi
+            done
+            echo "Release certificate SHA-256:"
+            echo "$CERT_INFO" | grep -i "SHA-256 digest"
             cp "$APK_SRC" dist/apotek-app-release-signed.apk
           else
             cp "$APK_SRC" dist/apotek-app-pr-debugsigned.apk

@@ -663,8 +663,13 @@ void main() {
           ),
         ],
         infoFarmasi: const InfoFarmasiInput(
+          noResep: 'R/INS-01',
+          tanggalResep: '2026-12-06',
+          namaDokter: 'dr. Andi',
+          sipDokter: 'SIP-ANDI-01',
           namaPasien: 'Pasien Uji',
           verifikasiResepAsli: true,
+          itemJumlahSesuaiResep: true,
         ),
         metodeBayar: MetodeBayar.tunai,
         nominalDiterima: 2000,

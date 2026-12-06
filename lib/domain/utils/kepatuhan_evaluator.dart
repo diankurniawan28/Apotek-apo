@@ -4,6 +4,7 @@ import '../models/domain_exceptions.dart';
 import '../models/obat.dart';
 import '../models/transaksi.dart';
 import 'satuan_converter.dart';
+import 'tanggal_ed_parser.dart';
 
 class OwaExceedLimitInfo {
   const OwaExceedLimitInfo({
@@ -28,6 +29,10 @@ class EvaluasiKepatuhan {
     required this.coldChainObatNames,
     required this.owaMelebihiBatas,
     this.owaTanpaBatas = const <Obat>[],
+    this.hasPrekursorOotBt = false,
+    this.hasOwaDalamBatas = false,
+    this.hasKerasResep = false,
+    this.hasNppOotKeras = false,
   });
 
   final KategoriKepatuhan kategori;
@@ -39,9 +44,28 @@ class EvaluasiKepatuhan {
   final List<String> coldChainObatNames;
   final List<OwaExceedLimitInfo> owaMelebihiBatas;
   final List<Obat> owaTanpaBatas;
+  final bool hasPrekursorOotBt;
+  final bool hasOwaDalamBatas;
+  final bool hasKerasResep;
+  final bool hasNppOotKeras;
 
   bool get requiresFullOwaResep =>
       owaMelebihiBatas.isNotEmpty || owaTanpaBatas.isNotEmpty;
+
+  bool get requiresResep =>
+      hasNppOotKeras ||
+      hasKerasResep ||
+      kategori == KategoriKepatuhan.nppOotKeras ||
+      kategori == KategoriKepatuhan.kerasResep;
+
+  bool get requiresPrekursorOotBtCheck =>
+      hasPrekursorOotBt || kategori == KategoriKepatuhan.prekursorOotBt;
+
+  bool get requiresOwaCheck =>
+      hasOwaDalamBatas || kategori == KategoriKepatuhan.owa;
+
+  bool get requiresNppOotKerasCheck =>
+      hasNppOotKeras || kategori == KategoriKepatuhan.nppOotKeras;
 }
 
 EvaluasiKepatuhan evaluasiKepatuhanKeranjang(List<CartItemRequest> items) {
@@ -64,6 +88,10 @@ EvaluasiKepatuhan evaluasiKepatuhanKeranjang(List<CartItemRequest> items) {
   final owaExceeded = <OwaExceedLimitInfo>[];
   final owaNoLimit = <Obat>[];
   var hasNppOrOot = false;
+  var hasPrekursorOotBt = false;
+  var hasOwaDalamBatas = false;
+  var hasKerasResep = false;
+  var hasNppOotKeras = false;
 
   void upgradeTo(KategoriKepatuhan candidate) {
     if (candidate.severity > highest.severity) {
@@ -95,6 +123,18 @@ EvaluasiKepatuhan evaluasiKepatuhanKeranjang(List<CartItemRequest> items) {
       owaExceededOut: owaExceeded,
       owaTanpaBatasOut: owaNoLimit,
     );
+    switch (kategoriObat) {
+      case KategoriKepatuhan.nppOotKeras:
+        hasNppOotKeras = true;
+      case KategoriKepatuhan.kerasResep:
+        hasKerasResep = true;
+      case KategoriKepatuhan.prekursorOotBt:
+        hasPrekursorOotBt = true;
+      case KategoriKepatuhan.owa:
+        hasOwaDalamBatas = true;
+      case KategoriKepatuhan.reguler:
+        break;
+    }
     upgradeTo(kategoriObat);
   }
 
@@ -108,6 +148,10 @@ EvaluasiKepatuhan evaluasiKepatuhanKeranjang(List<CartItemRequest> items) {
     coldChainObatNames: coldChainNames,
     owaMelebihiBatas: owaExceeded,
     owaTanpaBatas: owaNoLimit,
+    hasPrekursorOotBt: hasPrekursorOotBt,
+    hasOwaDalamBatas: hasOwaDalamBatas,
+    hasKerasResep: hasKerasResep,
+    hasNppOotKeras: hasNppOotKeras,
   );
 }
 
@@ -133,7 +177,9 @@ KategoriKepatuhan _evaluasiObatTunggal({
       obat.golonganObat == GolonganObat.keras) {
     return KategoriKepatuhan.kerasResep;
   }
-  if (obat.isOwa && obat.batasMaksOwa != null && totalQtyDasar > obat.batasMaksOwa!) {
+  if (obat.isOwa &&
+      obat.batasMaksOwa != null &&
+      totalQtyDasar > obat.batasMaksOwa!) {
     owaExceededOut.add(
       OwaExceedLimitInfo(
         obat: obat,
@@ -164,105 +210,115 @@ KategoriKepatuhan _evaluasiObatTunggal({
   return KategoriKepatuhan.reguler;
 }
 
+void validateTanggalResep(String raw, {DateTime? hariIni}) {
+  final trimmed = raw.trim();
+  if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(trimmed)) {
+    throw const DomainValidationException(
+      'Format tanggal resep harus YYYY-MM-DD yang valid.',
+    );
+  }
+  final parsedIso = parseTanggalEd(trimmed);
+  final resepDate = parseIsoDateUtc(parsedIso);
+  final now = hariIni ?? DateTime.now();
+  final todayUtc = DateTime.utc(now.year, now.month, now.day);
+  if (resepDate.isAfter(todayUtc)) {
+    throw const DomainValidationException(
+      'Tanggal resep tidak boleh melebihi tanggal hari ini.',
+    );
+  }
+}
+
 void validateInfoFarmasi({
   required EvaluasiKepatuhan evaluasi,
   required InfoFarmasiInput input,
+  DateTime? hariIni,
 }) {
   String clean(String? v) => (v ?? '').trim();
 
-  switch (evaluasi.kategori) {
-    case KategoriKepatuhan.nppOotKeras:
-      if (clean(input.noResep).isEmpty) {
-        throw const DomainValidationException(
-          'Nomor resep wajib diisi untuk obat NPP / OOT Keras.',
-        );
-      }
-      if (clean(input.tanggalResep).isEmpty) {
-        throw const DomainValidationException(
-          'Tanggal resep wajib diisi untuk obat NPP / OOT Keras.',
-        );
-      }
-      if (clean(input.namaDokter).isEmpty) {
-        throw const DomainValidationException(
-          'Nama dokter wajib diisi untuk obat NPP / OOT Keras.',
-        );
-      }
-      if (clean(input.namaPasien).isEmpty) {
-        throw const DomainValidationException(
-          'Nama pasien wajib diisi untuk obat NPP / OOT Keras.',
-        );
-      }
-      if (clean(input.alamatPasien).isEmpty) {
-        throw const DomainValidationException(
-          'Alamat pasien wajib diisi untuk obat NPP / OOT Keras.',
-        );
-      }
-      if (evaluasi.requiresFullOwaResep && !input.itemJumlahSesuaiResep) {
-        throw const DomainValidationException(
-          'Konfirmasi bahwa item dan jumlah sesuai resep wajib untuk OWA tanpa batas / melebihi batas.',
-        );
-      }
-      if (!input.verifikasiResepAsli) {
-        throw const DomainValidationException(
-          'Centang verifikasi "Resep asli diterima & diverifikasi Apoteker" wajib dikonfirmasi.',
-        );
-      }
-    case KategoriKepatuhan.kerasResep:
-      final requiresFullOwaResep = evaluasi.requiresFullOwaResep;
-      if (requiresFullOwaResep && clean(input.noResep).isEmpty) {
-        throw const DomainValidationException(
-          'Nomor resep wajib diisi untuk OWA yang melebihi batas atau belum memiliki batas maksimal OWA.',
-        );
-      }
-      if (requiresFullOwaResep && clean(input.tanggalResep).isEmpty) {
-        throw const DomainValidationException(
-          'Tanggal resep wajib diisi untuk OWA yang melebihi batas atau belum memiliki batas maksimal OWA.',
-        );
-      }
-      if (requiresFullOwaResep && clean(input.namaDokter).isEmpty) {
-        throw const DomainValidationException(
-          'Nama dokter wajib diisi untuk OWA yang melebihi batas atau belum memiliki batas maksimal OWA.',
-        );
-      }
-      if (clean(input.namaPasien).isEmpty) {
-        throw const DomainValidationException(
-          'Nama pasien wajib diisi untuk obat keras / resep dokter.',
-        );
-      }
-      if (requiresFullOwaResep && !input.itemJumlahSesuaiResep) {
-        throw const DomainValidationException(
-          'Konfirmasi bahwa item dan jumlah sesuai resep wajib untuk OWA yang melebihi batas atau belum memiliki batas maksimal OWA.',
-        );
-      }
-      if (!input.verifikasiResepAsli) {
-        throw const DomainValidationException(
-          'Penjualan Obat Keras (atau OWA melebihi/tanpa batas) mewajibkan verifikasi resep asli oleh Apoteker.',
-        );
-      }
-    case KategoriKepatuhan.prekursorOotBt:
-      if (clean(input.namaPasien).isEmpty) {
-        throw const DomainValidationException(
-          'Nama pembeli / pasien wajib diisi untuk Prekursor / OOT Bebas Terbatas.',
-        );
-      }
-      if (!input.konfirmasiUsia18Wajar) {
-        throw const DomainValidationException(
-          'Centang konfirmasi usia >= 18 tahun & jumlah wajar wajib disetujui.',
-        );
-      }
-    case KategoriKepatuhan.owa:
-      if (clean(input.namaPasien).isEmpty) {
-        throw const DomainValidationException(
-          'Nama pasien wajib diisi untuk penyerahan Obat Wajib Apotek (OWA).',
-        );
-      }
-      if (!input.konfirmasiEdukasiOwa) {
-        throw const DomainValidationException(
-          'Centang konfirmasi edukasi/konseling OWA wajib disetujui.',
-        );
-      }
-    case KategoriKepatuhan.reguler:
-      break;
+  final needNppOotKeras = evaluasi.requiresNppOotKerasCheck;
+  final needResep = evaluasi.requiresResep;
+  final needPrekursorBt = evaluasi.requiresPrekursorOotBtCheck;
+  final needOwa = evaluasi.requiresOwaCheck;
+
+  if (needResep) {
+    final labelKategori = needNppOotKeras
+        ? 'obat NPP / OOT Keras'
+        : 'Obat Keras / Resep Dokter';
+    if (clean(input.noResep).isEmpty) {
+      throw DomainValidationException(
+        'Nomor resep / kode arsip resep wajib diisi untuk $labelKategori.',
+      );
+    }
+    if (clean(input.tanggalResep).isEmpty) {
+      throw DomainValidationException(
+        'Tanggal resep wajib diisi untuk $labelKategori.',
+      );
+    }
+    validateTanggalResep(clean(input.tanggalResep), hariIni: hariIni);
+    if (clean(input.namaDokter).isEmpty) {
+      throw DomainValidationException(
+        'Nama dokter wajib diisi untuk $labelKategori.',
+      );
+    }
+    if (clean(input.sipDokter).isEmpty) {
+      throw DomainValidationException(
+        'Nomor SIP dokter wajib diisi untuk $labelKategori (PerBPOM 5/2026).',
+      );
+    }
+    if (clean(input.namaPasien).isEmpty) {
+      throw DomainValidationException(
+        'Nama pasien wajib diisi untuk $labelKategori.',
+      );
+    }
+    if (needNppOotKeras && clean(input.alamatPasien).isEmpty) {
+      throw const DomainValidationException(
+        'Alamat pasien wajib diisi untuk obat NPP / OOT Keras.',
+      );
+    }
+    if (!input.itemJumlahSesuaiResep) {
+      throw DomainValidationException(
+        'Centang skrining kesesuaian obat, kekuatan, dosis, dan jumlah resep wajib dikonfirmasi untuk $labelKategori.',
+      );
+    }
+    if (!input.verifikasiResepAsli) {
+      throw DomainValidationException(
+        'Centang verifikasi "Resep asli diterima & diverifikasi Apoteker" wajib dikonfirmasi untuk $labelKategori.',
+      );
+    }
+  }
+
+  if (needPrekursorBt) {
+    if (clean(input.namaPasien).isEmpty) {
+      throw const DomainValidationException(
+        'Nama pembeli / pasien wajib diisi untuk Prekursor / OOT Bebas Terbatas.',
+      );
+    }
+    final buktiIdentitas = clean(input.verifikasiIdentitas18).isNotEmpty
+        ? clean(input.verifikasiIdentitas18)
+        : clean(input.noIdentitasPembeli);
+    if (buktiIdentitas.isEmpty) {
+      throw const DomainValidationException(
+        'Verifikasi bukti identitas pembeli usia >= 18 tahun (KTP/SIM) wajib diisi untuk Prekursor / OOT Bebas Terbatas (PerBPOM 5/2026 butir 4.48).',
+      );
+    }
+    if (!input.konfirmasiUsia18Wajar) {
+      throw const DomainValidationException(
+        'Centang konfirmasi usia >= 18 tahun & jumlah wajar wajib disetujui untuk Prekursor / OOT Bebas Terbatas.',
+      );
+    }
+  }
+
+  if (needOwa) {
+    if (clean(input.namaPasien).isEmpty) {
+      throw const DomainValidationException(
+        'Nama pasien wajib diisi untuk penyerahan Obat Wajib Apotek (OWA).',
+      );
+    }
+    if (!input.konfirmasiEdukasiOwa) {
+      throw const DomainValidationException(
+        'Centang konfirmasi edukasi/konseling OWA wajib disetujui.',
+      );
+    }
   }
 
   if (evaluasi.hasLasa && !input.konfirmasiCekLasa) {

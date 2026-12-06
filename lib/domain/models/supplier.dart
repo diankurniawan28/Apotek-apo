@@ -1,5 +1,7 @@
 import '../enums/pembelian_enums.dart';
 
+const Object _unsetSupplierField = Object();
+
 class Supplier {
   const Supplier({
     required this.id,
@@ -44,16 +46,16 @@ class Supplier {
     String? kodeSupplier,
     String? namaSupplier,
     JenisPemasok? jenisPemasok,
-    String? noIzinPbf,
-    String? noSertifikatCdob,
-    String? tglBerlakuCdob,
-    String? noIzinKhususNarkotika,
-    String? alamat,
-    String? telepon,
-    String? namaSales,
-    String? npwp,
+    Object? noIzinPbf = _unsetSupplierField,
+    Object? noSertifikatCdob = _unsetSupplierField,
+    Object? tglBerlakuCdob = _unsetSupplierField,
+    Object? noIzinKhususNarkotika = _unsetSupplierField,
+    Object? alamat = _unsetSupplierField,
+    Object? telepon = _unsetSupplierField,
+    Object? namaSales = _unsetSupplierField,
+    Object? npwp = _unsetSupplierField,
     int? terminHariDefault,
-    String? catatan,
+    Object? catatan = _unsetSupplierField,
     bool? isAktif,
     String? createdAt,
     String? updatedAt,
@@ -63,17 +65,35 @@ class Supplier {
       kodeSupplier: kodeSupplier ?? this.kodeSupplier,
       namaSupplier: namaSupplier ?? this.namaSupplier,
       jenisPemasok: jenisPemasok ?? this.jenisPemasok,
-      noIzinPbf: noIzinPbf ?? this.noIzinPbf,
-      noSertifikatCdob: noSertifikatCdob ?? this.noSertifikatCdob,
-      tglBerlakuCdob: tglBerlakuCdob ?? this.tglBerlakuCdob,
-      noIzinKhususNarkotika:
-          noIzinKhususNarkotika ?? this.noIzinKhususNarkotika,
-      alamat: alamat ?? this.alamat,
-      telepon: telepon ?? this.telepon,
-      namaSales: namaSales ?? this.namaSales,
-      npwp: npwp ?? this.npwp,
+      noIzinPbf: identical(noIzinPbf, _unsetSupplierField)
+          ? this.noIzinPbf
+          : noIzinPbf as String?,
+      noSertifikatCdob: identical(noSertifikatCdob, _unsetSupplierField)
+          ? this.noSertifikatCdob
+          : noSertifikatCdob as String?,
+      tglBerlakuCdob: identical(tglBerlakuCdob, _unsetSupplierField)
+          ? this.tglBerlakuCdob
+          : tglBerlakuCdob as String?,
+      noIzinKhususNarkotika: identical(
+        noIzinKhususNarkotika,
+        _unsetSupplierField,
+      )
+          ? this.noIzinKhususNarkotika
+          : noIzinKhususNarkotika as String?,
+      alamat: identical(alamat, _unsetSupplierField)
+          ? this.alamat
+          : alamat as String?,
+      telepon: identical(telepon, _unsetSupplierField)
+          ? this.telepon
+          : telepon as String?,
+      namaSales: identical(namaSales, _unsetSupplierField)
+          ? this.namaSales
+          : namaSales as String?,
+      npwp: identical(npwp, _unsetSupplierField) ? this.npwp : npwp as String?,
       terminHariDefault: terminHariDefault ?? this.terminHariDefault,
-      catatan: catatan ?? this.catatan,
+      catatan: identical(catatan, _unsetSupplierField)
+          ? this.catatan
+          : catatan as String?,
       isAktif: isAktif ?? this.isAktif,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,

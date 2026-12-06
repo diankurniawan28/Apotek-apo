@@ -204,7 +204,8 @@ void main() {
 
       expect(edBatch.saldoAktif, 0);
       expect(edBatch.saldoKarantina, 5);
-      expect(edBatch.batch.statusBatch, StatusBatch.karantina);
+      // R3 (P1-18): mutasi unit karantina hasil SO tidak pernah mengubah status_batch tingkat lot.
+      expect(edBatch.batch.statusBatch, StatusBatch.aktif);
 
       expect(okBatch.saldoAktif, 7);
       expect(okBatch.saldoKarantina, 0);
@@ -231,7 +232,7 @@ void main() {
 
       final bNpp = await stokRepo.catatStokMasuk(
         obatId: npp.obat.id,
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-NPP-SO',
         tanggalEdInput: '12/2028',
         satuan: npp.satuanList.first,
@@ -248,7 +249,7 @@ void main() {
       );
       await stokRepo.catatStokMasuk(
         obatId: oot.obat.id,
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-OOT-SO',
         tanggalEdInput: '12/2028',
         satuan: oot.satuanList.first,
@@ -359,10 +360,10 @@ void main() {
       );
       final sat = obat.satuanList.first;
 
-      // Reproduksi A: batch B-KAR berstatus karantina (saldo_aktif=0, saldo_karantina=10).
+      // Reproduksi A: batch B-KAR berstatus karantinaLot eksplisit (saldo_aktif=0, saldo_karantina=10).
       final bKar = await stokRepo.catatStokMasuk(
         obatId: obat.obat.id,
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-KAR',
         tanggalEdInput: '12/2028',
         satuan: sat,
@@ -377,9 +378,14 @@ void main() {
         qtyInput: 10,
         catatan: 'Karantina penuh untuk uji regresi',
       );
+      await stokRepo.ubahStatusLotBatch(
+        obatId: obat.obat.id,
+        batchId: bKar.batch.id,
+        statusBaru: StatusBatch.karantinaLot,
+      );
       final karSummary = (await stokRepo.listBatchSummaries(obat.obat.id))
           .firstWhere((b) => b.batch.id == bKar.batch.id);
-      expect(karSummary.batch.statusBatch, StatusBatch.karantina);
+      expect(karSummary.batch.statusBatch, StatusBatch.karantinaLot);
       expect(karSummary.saldoAktif, 0);
       expect(karSummary.saldoKarantina, 10);
 
@@ -401,10 +407,10 @@ void main() {
       expect(karAfterA.saldoAktif, 0);
       expect(karAfterA.saldoKarantina, 10);
 
-      // Reproduksi B: batch B-MUS aktif saat mulai draft SO (batchId != null), lalu dimusnahkan sebelum finalisasi.
+      // Reproduksi B: batch B-MUS aktif saat mulai draft SO (batchId != null), lalu dimusnahkan & ditutup lot-nya sebelum finalisasi.
       final bMus = await stokRepo.catatStokMasuk(
         obatId: obat.obat.id,
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-MUS',
         tanggalEdInput: '12/2028',
         satuan: sat,
@@ -417,7 +423,7 @@ void main() {
         isTrue,
       );
 
-      // Karantina penuh lalu musnahkan B-MUS sebelum finalisasi.
+      // Karantina penuh, musnahkan B-MUS, lalu tandai status lot dimusnahkanLot sebelum finalisasi.
       await stokRepo.catatMutasiBatchSpesifik(
         obatId: obat.obat.id,
         batchId: bMus.batch.id,
@@ -434,6 +440,11 @@ void main() {
         qtyInput: 10,
         noDokumenRef: 'BA-MUS-01',
         catatan: 'Dimusnahkan sebelum finalisasi SO',
+      );
+      await stokRepo.ubahStatusLotBatch(
+        obatId: obat.obat.id,
+        batchId: bMus.batch.id,
+        statusBaru: StatusBatch.dimusnahkanLot,
       );
 
       final mutasiCountBefore = (await appDb.db.rawQuery(
@@ -465,7 +476,7 @@ void main() {
       );
       await stokRepo.catatStokMasuk(
         obatId: obat.obat.id,
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-ED-MID',
         tanggalEdInput: '2026-12-10',
         satuan: sat,
@@ -502,7 +513,7 @@ void main() {
           .firstWhere((b) => b.batch.nomorBatch == 'B-ED-MID');
       expect(edAfter.saldoAktif, 0);
       expect(edAfter.saldoKarantina, 6);
-      expect(edAfter.batch.statusBatch, StatusBatch.karantina);
+      expect(edAfter.batch.statusBatch, StatusBatch.aktif);
     });
   });
 }

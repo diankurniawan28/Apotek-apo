@@ -27,11 +27,16 @@ class Pembelian {
     this.nomorSipaVerifikasi,
     this.adaItemCcp = false,
     this.suhuTerimaCSepuluh,
+    this.suhuTerimaKulkasCSepuluh,
+    this.suhuTerimaBekuCSepuluh,
     this.kondisiCoolboxIcepack,
     this.statusVvm,
+    this.kondisiVvmKontainer,
     this.verifikasiFisikSesuai = false,
     this.catatan,
     this.dipostingPada,
+    this.tanggalLunas,
+    this.catatanPelunasan,
     this.dibatalkanPada,
     this.alasanBatal,
     this.dibatalkanOleh,
@@ -61,11 +66,16 @@ class Pembelian {
   final String? nomorSipaVerifikasi;
   final bool adaItemCcp;
   final int? suhuTerimaCSepuluh;
+  final int? suhuTerimaKulkasCSepuluh;
+  final int? suhuTerimaBekuCSepuluh;
   final KondisiCoolbox? kondisiCoolboxIcepack;
   final StatusVvm? statusVvm;
+  final String? kondisiVvmKontainer;
   final bool verifikasiFisikSesuai;
   final String? catatan;
   final String? dipostingPada;
+  final String? tanggalLunas;
+  final String? catatanPelunasan;
   final String? dibatalkanPada;
   final String? alasanBatal;
   final String? dibatalkanOleh;
@@ -97,11 +107,16 @@ class Pembelian {
       'nomor_sipa_verifikasi': _trimOrNull(nomorSipaVerifikasi),
       'ada_item_ccp': adaItemCcp ? 1 : 0,
       'suhu_terima_c_sepuluh': suhuTerimaCSepuluh,
+      'suhu_terima_kulkas_c_sepuluh': suhuTerimaKulkasCSepuluh,
+      'suhu_terima_beku_c_sepuluh': suhuTerimaBekuCSepuluh,
       'kondisi_coolbox_icepack': kondisiCoolboxIcepack?.dbValue,
       'status_vvm': statusVvm?.dbValue,
+      'kondisi_vvm_kontainer': _trimOrNull(kondisiVvmKontainer),
       'verifikasi_fisik_sesuai': verifikasiFisikSesuai ? 1 : 0,
       'catatan': _trimOrNull(catatan),
       'diposting_pada': _trimOrNull(dipostingPada),
+      'tanggal_lunas': _trimOrNull(tanggalLunas),
+      'catatan_pelunasan': _trimOrNull(catatanPelunasan),
       'dibatalkan_pada': _trimOrNull(dibatalkanPada),
       'alasan_batal': _trimOrNull(alasanBatal),
       'dibatalkan_oleh': _trimOrNull(dibatalkanOleh),
@@ -140,12 +155,17 @@ class Pembelian {
       nomorSipaVerifikasi: map['nomor_sipa_verifikasi'] as String?,
       adaItemCcp: (map['ada_item_ccp'] as int) == 1,
       suhuTerimaCSepuluh: map['suhu_terima_c_sepuluh'] as int?,
+      suhuTerimaKulkasCSepuluh: map['suhu_terima_kulkas_c_sepuluh'] as int?,
+      suhuTerimaBekuCSepuluh: map['suhu_terima_beku_c_sepuluh'] as int?,
       kondisiCoolboxIcepack:
           rawCoolbox == null ? null : KondisiCoolbox.fromDb(rawCoolbox),
       statusVvm: rawVvm == null ? null : StatusVvm.fromDb(rawVvm),
+      kondisiVvmKontainer: map['kondisi_vvm_kontainer'] as String?,
       verifikasiFisikSesuai: (map['verifikasi_fisik_sesuai'] as int) == 1,
       catatan: map['catatan'] as String?,
       dipostingPada: map['diposting_pada'] as String?,
+      tanggalLunas: map['tanggal_lunas'] as String?,
+      catatanPelunasan: map['catatan_pelunasan'] as String?,
       dibatalkanPada: map['dibatalkan_pada'] as String?,
       alasanBatal: map['alasan_batal'] as String?,
       dibatalkanOleh: map['dibatalkan_oleh'] as String?,

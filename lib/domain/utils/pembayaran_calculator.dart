@@ -42,6 +42,10 @@ int hitungPembulatanTunai({
   if (sisa * 2 >= kelipatan) {
     return kelipatan - sisa;
   }
+  // Jangan pernah membulatkan tagihan positif (> 0) menjadi Rp 0 (gratis).
+  if (totalSebelumBulat - sisa <= 0) {
+    return 0;
+  }
   return -sisa;
 }
 
@@ -105,7 +109,12 @@ RingkasanPembayaran hitungRingkasanPembayaran({
         'Nominal pembayaran non-tunai kurang dari total bayar.',
       );
     }
-    diterimaFinal = totalBayar;
+    if (received > totalBayar) {
+      throw const DomainValidationException(
+        'Nominal pembayaran non-tunai tidak boleh melebihi total bayar.',
+      );
+    }
+    diterimaFinal = received;
     kembalianFinal = 0;
   }
 

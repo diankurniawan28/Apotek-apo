@@ -1,10 +1,14 @@
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
+import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
+import 'package:apotek_app/data/repositories/transaksi_repository.dart';
 import 'package:apotek_app/data/seed/dummy_data_seeder.dart';
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
+import 'package:apotek_app/domain/enums/kasir_enums.dart';
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/models/obat.dart';
+import 'package:apotek_app/domain/models/transaksi.dart';
 import 'package:apotek_app/domain/utils/alert_evaluator.dart';
 import 'package:apotek_app/ui/screens/beranda_screen.dart';
 import 'package:apotek_app/ui/screens/obat_detail_screen.dart';
@@ -129,6 +133,11 @@ void main() {
     });
 
     testWidgets('Bug 2: ganti satuan di StokMasukScreen otomatis update Harga Beli', (tester) async {
+      tester.view.physicalSize = const Size(1080, 2220);
+      tester.view.devicePixelRatio = 2.625;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       final detail = await seedObat(id: 'b2', sku: 'OBT-0002');
       await tester.pumpWidget(
         MaterialApp(
@@ -142,14 +151,32 @@ void main() {
       await tester.pumpAndSettle();
 
       // Default beli adalah Strip (faktor 10 * 600 = 6000).
-      expect(find.text('6000'), findsOneWidget);
+      final harga6000 = find.text('6000');
+      await tester.scrollUntilVisible(
+        harga6000,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(harga6000, findsOneWidget);
 
-      await tester.tap(find.textContaining('Strip (10 Tablet)'));
+      final stripDropdown = find.textContaining('Strip (10 Tablet)');
+      await tester.scrollUntilVisible(
+        stripDropdown,
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(stripDropdown);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Tablet (1 Tablet)').last);
       await tester.pumpAndSettle();
 
-      expect(find.text('600'), findsOneWidget);
+      final harga600 = find.text('600');
+      await tester.scrollUntilVisible(
+        harga600,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(harga600, findsOneWidget);
     });
 
     test('Bug 3: returPbf/recall dari karantina & returPelangganKarantina tidak blokir restock', () async {
@@ -165,22 +192,37 @@ void main() {
         hargaBeliSatuanInput: 600,
       );
 
-      // Jual/keluarkan habis 5 unit aktif.
-      await stokRepo.catatKeluarFefo(
-        obatId: detail.obat.id,
-        jenisMutasi: JenisMutasi.penjualanDispensing,
-        satuan: tablet,
-        qtyInput: 5,
+      // Jual habis 5 unit aktif lewat Kasir (TransaksiRepository), lalu retur pelanggan via nota.
+      final pengaturanRepo = PengaturanRepository(appDb, clock: () => today);
+      final trxRepo = TransaksiRepository(
+        appDb,
+        pengaturanRepository: pengaturanRepo,
+        clock: () => today,
+      );
+      final trx = await trxRepo.simpanPenjualan(
+        items: <CartItemRequest>[
+          CartItemRequest(
+            obat: detail.obat,
+            satuan: tablet,
+            qtyInput: 5,
+          ),
+        ],
+        infoFarmasi: const InfoFarmasiInput(),
+        metodeBayar: MetodeBayar.tunai,
+        nominalDiterima: 5000,
       );
 
       // Retur pelanggan ke karantina saat saldo aktif 0 TIDAK boleh mengubah status_batch ke karantina.
-      await stokRepo.catatMutasiBatchSpesifik(
-        obatId: detail.obat.id,
-        batchId: batch.batch.id,
-        jenisMutasi: JenisMutasi.returPelangganKarantina,
-        satuan: tablet,
-        qtyInput: 2,
-        catatan: 'Retur pasien',
+      await trxRepo.catatReturPenjualan(
+        transaksiId: trx.transaksi.id,
+        items: <ReturItemRequest>[
+          ReturItemRequest(
+            transaksiItemId: trx.items.single.item.id,
+            batchId: batch.batch.id,
+            qtyDasar: 2,
+          ),
+        ],
+        alasanRetur: 'Retur pasien',
       );
       final afterReturCust =
           (await stokRepo.listBatchSummaries(detail.obat.id)).single;
@@ -190,7 +232,7 @@ void main() {
       // Restock batch+ED sama wajib diterima.
       await stokRepo.catatStokMasuk(
         obatId: detail.obat.id,
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-KAR-RET',
         tanggalEdInput: '12/2027',
         satuan: tablet,

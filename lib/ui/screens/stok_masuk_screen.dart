@@ -37,7 +37,7 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
   final _sumberController = TextEditingController();
   final _catatanController = TextEditingController();
 
-  JenisMutasi _jenisMutasi = JenisMutasi.pembelianPbf;
+  JenisMutasi _jenisMutasi = JenisMutasi.saldoAwal;
   late SatuanObat _selectedSatuan;
   bool _isSaving = false;
   String? _errorMessage;
@@ -133,16 +133,19 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on DomainValidationException catch (e) {
+      if (!mounted) return;
       setState(() {
         _errorMessage = e.message;
         _isSaving = false;
       });
     } on BatchStatusException catch (e) {
+      if (!mounted) return;
       setState(() {
         _errorMessage = e.message;
         _isSaving = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _errorMessage = 'Gagal mencatat stok masuk: $e';
         _isSaving = false;
@@ -154,7 +157,7 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
   Widget build(BuildContext context) {
     final qtyDasar = _previewQtyDasar();
     final jenisMasukOptions = JenisMutasi.values
-        .where((j) => j.isStokMasukAktif)
+        .where((j) => j.isManualStokMasukAllowed)
         .toList();
 
     return Scaffold(
@@ -177,6 +180,12 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
                 fontWeight: FontWeight.w700,
                 color: AppTheme.textPrimary,
               ),
+            ),
+            const SizedBox(height: 12),
+            const InfoBannerBox(
+              icon: Icons.info_outline,
+              text:
+                  'Jalur stok masuk manual hanya untuk Saldo Awal. Penerimaan PBF wajib lewat modul Pembelian PBF dan penyesuaian lewat Stok Opname.',
             ),
             const SizedBox(height: 12),
             if (_errorMessage != null)

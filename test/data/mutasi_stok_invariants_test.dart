@@ -114,7 +114,7 @@ void main() {
 
       final b1 = await stokRepo.catatStokMasuk(
         obatId: detail.obat.id,
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-01',
         tanggalEdInput: '06/2027',
         satuan: strip,
@@ -126,7 +126,7 @@ void main() {
       await expectLater(
         stokRepo.catatKeluarFefo(
           obatId: detail.obat.id,
-          jenisMutasi: JenisMutasi.penjualanDispensing,
+          jenisMutasi: JenisMutasi.pemakaianRacikan,
           satuan: kapsul,
           qtyInput: 25,
         ),
@@ -143,7 +143,7 @@ void main() {
       final detail = await createSampleObat();
       final batch = await stokRepo.catatStokMasuk(
         obatId: detail.obat.id,
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-ARCHIVE',
         tanggalEdInput: '12/2027',
         satuan: detail.satuanList.first,
@@ -155,7 +155,7 @@ void main() {
       await expectLater(
         stokRepo.catatStokMasuk(
           obatId: detail.obat.id,
-          jenisMutasi: JenisMutasi.pembelianPbf,
+          jenisMutasi: JenisMutasi.saldoAwal,
           nomorBatch: 'B-ARCHIVE-2',
           tanggalEdInput: '12/2027',
           satuan: detail.satuanList.first,
@@ -167,7 +167,7 @@ void main() {
       await expectLater(
         stokRepo.catatKeluarFefo(
           obatId: detail.obat.id,
-          jenisMutasi: JenisMutasi.penjualanDispensing,
+          jenisMutasi: JenisMutasi.pemakaianRacikan,
           satuan: detail.satuanList.first,
           qtyInput: 1,
         ),
@@ -214,7 +214,7 @@ void main() {
       final unit = detail.satuanList.first;
       final batch = await stokRepo.catatStokMasuk(
         obatId: detail.obat.id,
-        jenisMutasi: JenisMutasi.pembelianPbf,
+        jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-RECON',
         tanggalEdInput: '12/2027',
         satuan: unit,
@@ -232,9 +232,11 @@ void main() {
       await stokRepo.catatMutasiBatchSpesifik(
         obatId: detail.obat.id,
         batchId: batch.batch.id,
-        jenisMutasi: JenisMutasi.returPelangganKarantina,
+        jenisMutasi: JenisMutasi.returPbf,
         satuan: unit,
-        qtyInput: 2,
+        qtyInput: 1,
+        dariKarantina: true,
+        noDokumenRef: 'RET-RECON-01',
       );
 
       final raw = await appDb.db.rawQuery('''
@@ -246,7 +248,7 @@ void main() {
       expect(raw.single['aktif'], summary.saldoAktif);
       expect(raw.single['karantina'], summary.saldoKarantina);
       expect(summary.saldoAktif, 5);
-      expect(summary.saldoKarantina, 6);
+      expect(summary.saldoKarantina, 3);
       final obatRaw = await appDb.db.rawQuery('''
         SELECT COALESCE(SUM(efek_stok_aktif), 0) AS aktif
         FROM mutasi_stok WHERE obat_id = ?

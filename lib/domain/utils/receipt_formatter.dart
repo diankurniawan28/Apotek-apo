@@ -8,9 +8,18 @@ String sanitizeReceiptAscii(String input) {
   return input
       .replaceAll('\r\n', '\n')
       .replaceAll('\r', '\n')
+      .replaceAll(RegExp(r'[\u00B5\u03BC][gG]\b'), 'mcg')
+      .replaceAll('\u00B5', 'mcg')
+      .replaceAll('\u03BC', 'mcg')
+      .replaceAll('\u00BD', '1/2')
+      .replaceAll('\u00BC', '1/4')
+      .replaceAll('\u00BE', '3/4')
+      .replaceAll('\u00B1', '+/-')
+      .replaceAll('\u00D7', 'x')
+      .replaceAllMapped(RegExp(r'\s*\u00B0\s*([CF])'), (m) => ' ${m.group(1)}')
+      .replaceAll('\u00B0', ' deg')
       .replaceAll('\u2014', '-')
       .replaceAll('\u2013', '-')
-      .replaceAll('\u00B0', ' ')
       .replaceAll(RegExp(r'[^\x0A\x20-\x7E]'), '');
 }
 
@@ -77,20 +86,47 @@ List<String> formatReceiptLines({
 
   List<String> wrapLine(String text) => wrapReceiptLine(text, width);
 
+  List<String> wrapIndented(String text, String indent) {
+    final safeIndent = indent.length < width ? indent : '';
+    final innerWidth = width - safeIndent.length;
+    final wrapped = wrapReceiptLine(text, innerWidth);
+    if (wrapped.isEmpty) return const <String>[];
+    return wrapped.map((line) => '$safeIndent$line').toList();
+  }
+
   List<String> centerWrapped(String text) =>
       wrapLine(text).map(centerLine).toList();
 
-  String lr(String left, String right) {
-    final l = sanitizeReceiptAscii(left).trim();
+  List<String> lr(String left, String right) {
+    final sanitizedLeft = sanitizeReceiptAscii(left);
+    final leadingMatch = RegExp(r'^(\s*)').firstMatch(sanitizedLeft);
+    final indent = leadingMatch?.group(1) ?? '';
+    final trimmedLeft = sanitizedLeft.trim();
+    final l = '$indent$trimmedLeft';
     final r = sanitizeReceiptAscii(right).trim();
+
     if (l.length + r.length + 1 <= width) {
-      return '$l${' ' * (width - l.length - r.length)}$r';
+      return <String>['$l${' ' * (width - l.length - r.length)}$r'];
     }
-    final maxLeft = width - r.length - 1;
-    if (maxLeft <= 0) {
-      return '${l.substring(0, width > l.length ? l.length : width)}\n${r.padLeft(width)}';
+
+    final wrappedLeft = wrapIndented(trimmedLeft, indent);
+    if (wrappedLeft.isEmpty) {
+      return <String>[r.length >= width ? r : r.padLeft(width)];
     }
-    return '${l.substring(0, maxLeft)} $r';
+
+    final lastLeft = wrappedLeft.last;
+    if (lastLeft.length + r.length + 1 <= width) {
+      final paddedLast =
+          '$lastLeft${' ' * (width - lastLeft.length - r.length)}$r';
+      return <String>[
+        ...wrappedLeft.sublist(0, wrappedLeft.length - 1),
+        paddedLast,
+      ];
+    }
+    return <String>[
+      ...wrappedLeft,
+      r.length >= width ? r : r.padLeft(width),
+    ];
   }
 
   // Header profil apotek
@@ -130,9 +166,9 @@ List<String> formatReceiptLines({
   }
 
   // Metadata transaksi & info farmasi ringkas
-  lines.add(lr('Nota', trx.nomorNota));
-  lines.add(lr('Waktu', trx.waktuTransaksi));
-  lines.add(lr('Kasir', trx.namaKasir));
+  lines.addAll(lr('Nota', trx.nomorNota));
+  lines.addAll(lr('Waktu', trx.waktuTransaksi));
+  lines.addAll(lr('Kasir', trx.namaKasir));
   if ((info.namaPasien ?? '').trim().isNotEmpty) {
     lines.addAll(wrapLine('Pasien: ${info.namaPasien!.trim()}'));
   }
@@ -162,16 +198,16 @@ List<String> formatReceiptLines({
     final qtyPrice =
         '${item.qtyInput} ${item.satuanNamaSnapshot} x ${formatRupiah(item.hargaSatuan, withPrefix: false)}';
     final gross = item.qtyInput * item.hargaSatuan;
-    lines.add(lr('  $qtyPrice', formatRupiah(gross, withPrefix: false)));
+    lines.addAll(lr('  $qtyPrice', formatRupiah(gross, withPrefix: false)));
 
     if (item.diskonItem > 0) {
-      lines.add(
+      lines.addAll(
         lr(
           '  Diskon item',
           '-${formatRupiah(item.diskonItem, withPrefix: false)}',
         ),
       );
-      lines.add(
+      lines.addAll(
         lr(
           '  Netto item',
           formatRupiah(item.subtotalItem, withPrefix: false),
@@ -183,8 +219,9 @@ List<String> formatReceiptLines({
       for (final b in itemDetail.batches) {
         final edShort = formatTanggalId(b.tanggalEdSnapshot);
         lines.addAll(
-          wrapLine(
-            '  Batch ${b.nomorBatchSnapshot} ED $edShort (${b.qtyDasar})',
+          wrapIndented(
+            'Batch ${b.nomorBatchSnapshot} ED $edShort (${b.qtyDasar})',
+            '  ',
           ),
         );
       }
@@ -193,28 +230,48 @@ List<String> formatReceiptLines({
   lines.add(sep());
 
   // Ringkasan pembayaran
-  lines.add(lr('Subtotal', formatRupiah(trx.subtotal)));
+  lines.addAll(lr('Subtotal', formatRupiah(trx.subtotal)));
   if (trx.diskonNota > 0) {
-    lines.add(lr('Diskon Nota', '-${formatRupiah(trx.diskonNota)}'));
+    lines.addAll(lr('Diskon Nota', '-${formatRupiah(trx.diskonNota)}'));
   }
-  if (pengaturan.modePkp && trx.pajakNominal > 0) {
-    lines.add(lr('PPN', formatRupiah(trx.pajakNominal)));
+  if (trx.pajakNominal > 0) {
+    lines.addAll(lr('PPN', formatRupiah(trx.pajakNominal)));
   }
   if (trx.pembulatanNominal != 0) {
     final sign = trx.pembulatanNominal > 0 ? '+' : '-';
-    lines.add(
+    lines.addAll(
       lr(
         'Pembulatan',
         '$sign${formatRupiah(trx.pembulatanNominal.abs())}',
       ),
     );
   }
-  lines.add(lr('TOTAL BAYAR', formatRupiah(trx.totalBayar)));
-  lines.add(lr('Bayar (${trx.metodeBayar.label})', formatRupiah(trx.nominalDiterima)));
+  lines.addAll(lr('TOTAL BAYAR', formatRupiah(trx.totalBayar)));
+  lines.addAll(
+    lr('Bayar (${trx.metodeBayar.label})', formatRupiah(trx.nominalDiterima)),
+  );
   if (trx.metodeBayar == MetodeBayar.tunai) {
-    lines.add(lr('Kembalian', formatRupiah(trx.kembalian)));
+    lines.addAll(lr('Kembalian', formatRupiah(trx.kembalian)));
   } else if ((trx.referensiPembayaran ?? '').trim().isNotEmpty) {
     lines.addAll(wrapLine('Ref: ${trx.referensiPembayaran!.trim()}'));
+  }
+
+  if (detail.returList.isNotEmpty ||
+      trx.statusTransaksi == StatusTransaksi.returSebagian ||
+      trx.statusTransaksi == StatusTransaksi.returPenuh) {
+    final totalRetur = detail.returList.fold<int>(
+      0,
+      (sum, r) => sum + r.retur.totalNilaiRetur,
+    );
+    final nettoSetelahRetur =
+        trx.totalBayar > totalRetur ? trx.totalBayar - totalRetur : 0;
+    lines.add(sep());
+    lines.addAll(
+      lr('Total Retur / Refund', '-${formatRupiah(totalRetur)}'),
+    );
+    lines.addAll(
+      lr('Netto Setelah Retur', formatRupiah(nettoSetelahRetur)),
+    );
   }
   lines.add(sep());
 

@@ -46,7 +46,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
   String? _printerStatusMessage;
   bool _printerStatusWarning = false;
 
-  late PengaturanApotek _current;
+  PengaturanApotek? _current;
   List<PairedBluetoothPrinter> _pairedPrinters =
       const <PairedBluetoothPrinter>[];
 
@@ -103,7 +103,8 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
   }
 
   PengaturanApotek _buildModelFromForm() {
-    return _current.copyWith(
+    final current = _current!;
+    return current.copyWith(
       namaApotek: _namaApotekCtrl.text.trim(),
       alamatApotek: _alamatCtrl.text,
       clearAlamatApotek: _alamatCtrl.text.trim().isEmpty,
@@ -122,6 +123,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
   }
 
   Future<void> _simpanPengaturan() async {
+    if (_current == null) return;
     if (!_formKey.currentState!.validate()) return;
     setState(() {
       _isSaving = true;
@@ -197,7 +199,11 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
       );
       if (!mounted) return;
       setState(() {
-        _current = updated;
+        _current = (_current ?? updated).copyWith(
+          printerMacAddress: updated.printerMacAddress,
+          printerNama: updated.printerNama,
+          updatedAt: updated.updatedAt,
+        );
         _printerStatusWarning = false;
         _printerStatusMessage =
             'Printer default diatur ke ${device.name} (${device.address}).';
@@ -213,18 +219,31 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
   }
 
   Future<void> _hapusPrinter() async {
-    final updated = await widget.pengaturanRepository.clearPrinter();
-    if (!mounted) return;
-    setState(() {
-      _current = updated;
-      _printerStatusWarning = false;
-      _printerStatusMessage = 'Printer default dihapus.';
-    });
-    widget.onSaved?.call();
+    try {
+      final updated = await widget.pengaturanRepository.clearPrinter();
+      if (!mounted) return;
+      setState(() {
+        _current = (_current ?? updated).copyWith(
+          clearPrinter: true,
+          updatedAt: updated.updatedAt,
+        );
+        _printerStatusWarning = false;
+        _printerStatusMessage = 'Printer default dihapus.';
+      });
+      widget.onSaved?.call();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _printerStatusWarning = true;
+        _printerStatusMessage = 'Gagal menghapus printer default: $e';
+      });
+    }
   }
 
   Future<void> _tesCetak() async {
-    final mac = _current.printerMacAddress;
+    final current = _current;
+    if (current == null) return;
+    final mac = current.printerMacAddress;
     if (mac == null || mac.trim().isEmpty) {
       setState(() {
         _printerStatusWarning = true;
@@ -247,7 +266,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
         _testingPrint = false;
         _printerStatusWarning = false;
         _printerStatusMessage =
-            'Tes cetak berhasil dikirim ke ${_current.printerNama ?? mac}.';
+            'Tes cetak berhasil dikirim ke ${_current?.printerNama ?? mac}.';
       });
     } on PrinterException catch (e) {
       if (!mounted) return;
@@ -270,7 +289,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Pengaturan Apotek & Struk')),
-      bottomNavigationBar: _isLoading
+      bottomNavigationBar: (_isLoading || _current == null)
           ? null
           : StickySaveBar(
               label: 'Simpan Pengaturan',
@@ -285,14 +304,15 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
     if (_isLoading) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_errorMessage != null && _namaApotekCtrl.text.isEmpty) {
+    final current = _current;
+    if (current == null) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Text(_errorMessage!),
+              Text(_errorMessage ?? 'Pengaturan belum dapat dimuat.'),
               const SizedBox(height: 12),
               ElevatedButton(
                 onPressed: _loadPengaturan,
@@ -418,16 +438,16 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                     children: <Widget>[
                       ChoiceChip(
                         label: const Text('58 mm (32 kolom)'),
-                        selected: _current.lebarKertasMm == 58,
+                        selected: current.lebarKertasMm == 58,
                         onSelected: (_) => setState(
-                          () => _current = _current.copyWith(lebarKertasMm: 58),
+                          () => _current = current.copyWith(lebarKertasMm: 58),
                         ),
                       ),
                       ChoiceChip(
                         label: const Text('80 mm (48 kolom)'),
-                        selected: _current.lebarKertasMm == 80,
+                        selected: current.lebarKertasMm == 80,
                         onSelected: (_) => setState(
-                          () => _current = _current.copyWith(lebarKertasMm: 80),
+                          () => _current = current.copyWith(lebarKertasMm: 80),
                         ),
                       ),
                     ],
@@ -435,10 +455,10 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                   const SizedBox(height: 8),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    value: _current.tampilkanBatchEdStruk,
+                    value: current.tampilkanBatchEdStruk,
                     onChanged: (v) => setState(
                       () => _current =
-                          _current.copyWith(tampilkanBatchEdStruk: v),
+                          current.copyWith(tampilkanBatchEdStruk: v),
                     ),
                     title: const Text('Tampilkan Batch & ED di Struk'),
                     subtitle: const Text(
@@ -447,8 +467,8 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                   ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<int>(
-                    key: ValueKey<int>(_current.pembulatanTunaiKelipatan),
-                    initialValue: _current.pembulatanTunaiKelipatan,
+                    key: ValueKey<int>(current.pembulatanTunaiKelipatan),
+                    initialValue: current.pembulatanTunaiKelipatan,
                     isExpanded: true,
                     decoration: const InputDecoration(
                       labelText: 'Pembulatan Tunai',
@@ -471,7 +491,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                       if (v != null) {
                         setState(
                           () => _current =
-                              _current.copyWith(pembulatanTunaiKelipatan: v),
+                              current.copyWith(pembulatanTunaiKelipatan: v),
                         );
                       }
                     },
@@ -508,12 +528,12 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  if (_current.printerMacAddress != null) ...<Widget>[
+                  if (current.printerMacAddress != null) ...<Widget>[
                     Row(
                       children: <Widget>[
                         Expanded(
                           child: Text(
-                            'Printer aktif: ${_current.printerNama ?? 'Printer'}\nMAC: ${_current.printerMacAddress}',
+                            'Printer aktif: ${current.printerNama ?? 'Printer'}\nMAC: ${current.printerMacAddress}',
                             style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
                         ),
@@ -573,7 +593,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                       style: TextStyle(fontWeight: FontWeight.w600),
                     ),
                     ..._pairedPrinters.map((d) {
-                      final selected = _current.printerMacAddress == d.address;
+                      final selected = current.printerMacAddress == d.address;
                       return ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: Icon(

@@ -154,14 +154,15 @@ HasilKalkulasiRetur hitungNilaiReturPenjualan({
       : 0;
   var sisaCapTransaksi = sisaCapTransaksiSebelum;
 
-  // Susun antrean mengikuti urutan deterministik detail (item, batch) agar UI & repo identik.
-  final queued = <({
-    TransaksiItemDetail itemDetail,
-    TransaksiItemBatch batchAlloc,
-    int qtyDasar,
-  })>[];
+  // Susun antrean per item mengikuti urutan deterministik detail (item, batch) agar UI & repo identik.
+  final queuedByItem = <String,
+      List<({
+        TransaksiItemDetail itemDetail,
+        TransaksiItemBatch batchAlloc,
+        int qtyDasar,
+      })>>{};
+  final orderedItemIds = <String>[];
   final seenKeys = <(String, String)>{};
-  final reqQtyPerItem = <String, int>{};
 
   for (final itemDetail in detail.items) {
     final itemId = itemDetail.item.id;
@@ -170,31 +171,33 @@ HasilKalkulasiRetur hitungNilaiReturPenjualan({
       if (!seenKeys.add(key)) continue;
       final reqQty = aggregatedQty[key] ?? 0;
       if (reqQty <= 0) continue;
-      queued.add((
+      if (!queuedByItem.containsKey(itemId)) {
+        orderedItemIds.add(itemId);
+        queuedByItem[itemId] = <({
+          TransaksiItemDetail itemDetail,
+          TransaksiItemBatch batchAlloc,
+          int qtyDasar,
+        })>[];
+      }
+      queuedByItem[itemId]!.add((
         itemDetail: itemDetail,
         batchAlloc: batchAlloc,
         qtyDasar: reqQty,
       ));
-      reqQtyPerItem[itemId] = (reqQtyPerItem[itemId] ?? 0) + reqQty;
     }
   }
 
-  final allocatedQtyThisCall = <String, int>{};
-  final allocatedValThisCall = <String, int>{};
   final baris = <BarisKalkulasiRetur>[];
   var totalNilaiRetur = 0;
-  var semuaBarisTanpaSisaCap = queued.isNotEmpty;
+  var semuaBarisTanpaSisaCap = orderedItemIds.isNotEmpty;
 
-  for (final entry in queued) {
-    final itemDetail = entry.itemDetail;
-    final batchAlloc = entry.batchAlloc;
-    final reqQty = entry.qtyDasar;
+  for (final itemId in orderedItemIds) {
+    final entries = queuedByItem[itemId]!;
+    final itemDetail = entries.first.itemDetail;
     final item = itemDetail.item;
-    final itemId = item.id;
 
     final alokasiItem = alokasiPerItem[itemId] ?? 0;
-    final sudahDireturItem = (existingReturnedByItem[itemId] ?? 0) +
-        (allocatedValThisCall[itemId] ?? 0);
+    final sudahDireturItem = existingReturnedByItem[itemId] ?? 0;
     final sisaCapItem =
         alokasiItem > sudahDireturItem ? alokasiItem - sudahDireturItem : 0;
 
@@ -202,42 +205,70 @@ HasilKalkulasiRetur hitungNilaiReturPenjualan({
       semuaBarisTanpaSisaCap = false;
     }
 
-    final prevAllocatedQty = allocatedQtyThisCall[itemId] ?? 0;
-    final totalReqItem = reqQtyPerItem[itemId] ?? 0;
-    final isLastPortionOfItem =
-        (itemDetail.totalQtyDiretur + totalReqItem == item.qtyDasar) &&
-            (prevAllocatedQty + reqQty == totalReqItem);
+    final totalReqItem = entries.fold<int>(0, (sum, e) => sum + e.qtyDasar);
+    final isFullCompletionOfItem =
+        itemDetail.totalQtyDiretur + totalReqItem == item.qtyDasar;
 
-    final int rawVal;
-    if (item.qtyDasar <= 0) {
-      rawVal = 0;
-    } else if (isLastPortionOfItem) {
-      rawVal = sisaCapItem;
+    final int rawItemVal;
+    if (item.qtyDasar <= 0 || totalReqItem <= 0) {
+      rawItemVal = 0;
+    } else if (isFullCompletionOfItem) {
+      rawItemVal = sisaCapItem;
     } else {
-      rawVal = ((BigInt.from(reqQty) * BigInt.from(alokasiItem)) ~/
+      rawItemVal = ((BigInt.from(totalReqItem) * BigInt.from(alokasiItem)) ~/
               BigInt.from(item.qtyDasar))
           .toInt();
     }
 
     final cappedItem =
-        rawVal < 0 ? 0 : (rawVal > sisaCapItem ? sisaCapItem : rawVal);
-    final nilaiBaris =
+        rawItemVal < 0 ? 0 : (rawItemVal > sisaCapItem ? sisaCapItem : rawItemVal);
+    final effectiveItemTarget =
         cappedItem > sisaCapTransaksi ? sisaCapTransaksi : cappedItem;
 
-    allocatedQtyThisCall[itemId] = prevAllocatedQty + reqQty;
-    allocatedValThisCall[itemId] =
-        (allocatedValThisCall[itemId] ?? 0) + nilaiBaris;
-    sisaCapTransaksi -= nilaiBaris;
-    totalNilaiRetur += nilaiBaris;
+    // Distribusi target item ke tiap baris batch menggunakan BigInt largest-remainder (anti-hilang Rupiah multi-batch).
+    final batchValues = List<int>.filled(entries.length, 0);
+    if (effectiveItemTarget > 0 && totalReqItem > 0) {
+      final bigTarget = BigInt.from(effectiveItemTarget);
+      final bigQtyTotal = BigInt.from(totalReqItem);
+      final kandidat = <_AlokasiKandidat>[];
+      var sumBase = 0;
+      for (var i = 0; i < entries.length; i++) {
+        final q = entries[i].qtyDasar;
+        final numI = bigTarget * BigInt.from(q);
+        final baseVal = (numI ~/ bigQtyTotal).toInt();
+        batchValues[i] = baseVal;
+        sumBase += baseVal;
+        kandidat.add(
+          _AlokasiKandidat(index: i, weight: q, rem: numI % bigQtyTotal),
+        );
+      }
+      var leftover = effectiveItemTarget - sumBase;
+      kandidat.sort((a, b) {
+        final cmpRem = b.rem.compareTo(a.rem);
+        if (cmpRem != 0) return cmpRem;
+        final cmpWeight = b.weight.compareTo(a.weight);
+        if (cmpWeight != 0) return cmpWeight;
+        return a.index.compareTo(b.index);
+      });
+      for (var k = 0; k < leftover && k < kandidat.length; k++) {
+        batchValues[kandidat[k].index] += 1;
+      }
+    }
 
-    baris.add(
-      BarisKalkulasiRetur(
-        itemDetail: itemDetail,
-        batchAlloc: batchAlloc,
-        qtyDasar: reqQty,
-        nilaiReturItem: nilaiBaris,
-      ),
-    );
+    sisaCapTransaksi -= effectiveItemTarget;
+    totalNilaiRetur += effectiveItemTarget;
+
+    for (var i = 0; i < entries.length; i++) {
+      final entry = entries[i];
+      baris.add(
+        BarisKalkulasiRetur(
+          itemDetail: entry.itemDetail,
+          batchAlloc: entry.batchAlloc,
+          qtyDasar: entry.qtyDasar,
+          nilaiReturItem: batchValues[i],
+        ),
+      );
+    }
   }
 
   return HasilKalkulasiRetur(

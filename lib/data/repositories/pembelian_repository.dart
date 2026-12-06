@@ -120,6 +120,7 @@ class PembelianRepository {
         }
 
         final itemModels = <SuratPesananItem>[];
+        final seenObatIds = <String>{};
         for (final req in items) {
           if (req.qtyPesanInput <= 0) {
             throw const DomainValidationException(
@@ -127,6 +128,11 @@ class PembelianRepository {
             );
           }
           final obat = await _getObatOrThrow(txn, req.obat.id);
+          if (!seenObatIds.add(obat.id)) {
+            throw DomainValidationException(
+              'Obat "${obat.namaObat}" tercantum lebih dari sekali pada Surat Pesanan yang sama. Gabungkan jumlah pesanan pada satu baris.',
+            );
+          }
           if (!obat.isAktif) {
             throw DomainValidationException(
               'Obat "${obat.namaObat}" sedang diarsipkan.',
@@ -231,8 +237,24 @@ class PembelianRepository {
         );
       }
 
+      if (!detail.supplier.isAktif) {
+        throw DomainValidationException(
+          'Supplier "${detail.supplier.namaSupplier}" sedang diarsipkan dan tidak dapat menerima pengiriman SP.',
+        );
+      }
+
       for (final item in detail.items) {
         final obat = await _getObatOrThrow(txn, item.obatId);
+        if (!obat.isAktif) {
+          throw DomainValidationException(
+            'Obat "${obat.namaObat}" sedang diarsipkan sehingga SP tidak dapat dikirim.',
+          );
+        }
+        if (obat.jenisSp != sp.jenisSp) {
+          throw DomainValidationException(
+            'Klasifikasi SP untuk "${obat.namaObat}" telah berubah menjadi ${obat.jenisSp.label}, tidak cocok lagi dengan SP ${sp.jenisSp.label}.',
+          );
+        }
         validateSupplierUntukObat(supplier: detail.supplier, obat: obat);
       }
 
@@ -427,8 +449,11 @@ class PembelianRepository {
     String? namaApotekerVerifikasi,
     String? nomorSipaVerifikasi,
     int? suhuTerimaCSepuluh,
+    int? suhuTerimaKulkasCSepuluh,
+    int? suhuTerimaBekuCSepuluh,
     KondisiCoolbox? kondisiCoolboxIcepack,
     StatusVvm? statusVvm,
+    String? kondisiVvmKontainer,
     bool verifikasiFisikSesuai = false,
     String? catatan,
     required List<PembelianItemInput> items,
@@ -620,7 +645,18 @@ class PembelianRepository {
           }
           resolvedSpItemIds = List<String?>.filled(items.length, null);
         }
-        final adaItemCcp = resolvedObats.any(isItemCcp);
+        final ccpObats = resolvedObats.where(isItemCcp).toList();
+        final adaItemCcp = ccpObats.isNotEmpty;
+        final hasDinginKulkas =
+            ccpObats.any((o) => o.kondisiSuhu == KondisiSuhu.dinginKulkas);
+        final hasBeku = ccpObats.any((o) => o.kondisiSuhu == KondisiSuhu.beku);
+        final effectiveSuhuKulkas = suhuTerimaKulkasCSepuluh ??
+            (hasDinginKulkas && !hasBeku ? suhuTerimaCSepuluh : null);
+        final effectiveSuhuBeku = suhuTerimaBekuCSepuluh ??
+            (hasBeku && !hasDinginKulkas ? suhuTerimaCSepuluh : null);
+        final effectiveLegacySuhu =
+            suhuTerimaCSepuluh ?? effectiveSuhuKulkas ?? effectiveSuhuBeku;
+        final cleanKondisiVvmKontainer = (kondisiVvmKontainer ?? '').trim();
 
         final header = Pembelian(
           id: pembelianId,
@@ -645,9 +681,14 @@ class PembelianRepository {
           namaApotekerVerifikasi: namaApotekerVerifikasi,
           nomorSipaVerifikasi: nomorSipaVerifikasi,
           adaItemCcp: adaItemCcp,
-          suhuTerimaCSepuluh: suhuTerimaCSepuluh,
+          suhuTerimaCSepuluh: effectiveLegacySuhu,
+          suhuTerimaKulkasCSepuluh: effectiveSuhuKulkas,
+          suhuTerimaBekuCSepuluh: effectiveSuhuBeku,
           kondisiCoolboxIcepack: kondisiCoolboxIcepack,
           statusVvm: statusVvm,
+          kondisiVvmKontainer: cleanKondisiVvmKontainer.isEmpty
+              ? null
+              : cleanKondisiVvmKontainer,
           verifikasiFisikSesuai: verifikasiFisikSesuai,
           catatan: catatan,
           createdAt: createdAt,
@@ -788,6 +829,7 @@ class PembelianRepository {
       }
 
       final tglTerimaDate = parseIsoDateUtc(header.tanggalTerima);
+      final todayUtc = DateTime.utc(now.year, now.month, now.day);
       final obats = <Obat>[];
       for (final item in items) {
         final obat = await _getObatOrThrow(txn, item.obatId);
@@ -798,13 +840,17 @@ class PembelianRepository {
         }
         validateSupplierUntukObat(supplier: supplier, obat: obat);
 
-        // Validasi ED per baris terhadap tanggal terima faktur.
-        final sisaHariEd = hitungSisaHariEd(item.tanggalEd, tglTerimaDate);
-        if (sisaHariEd <= 0) {
+        // Validasi ED per baris terhadap tanggal terima faktur DAN tanggal hari ini.
+        final sisaHariEdTerima = hitungSisaHariEd(item.tanggalEd, tglTerimaDate);
+        final sisaHariEdHariIni = hitungSisaHariEd(item.tanggalEd, todayUtc);
+        if (sisaHariEdTerima <= 0 || sisaHariEdHariIni <= 0) {
           throw DomainValidationException(
-            'Item "${obat.namaObat}" batch ${item.nomorBatch} sudah kedaluwarsa pada tanggal terima (${item.tanggalEd} <= ${header.tanggalTerima}) dan ditolak masuk stok.',
+            'Item "${obat.namaObat}" batch ${item.nomorBatch} sudah kedaluwarsa (${item.tanggalEd}) pada tanggal terima/hari ini dan ditolak masuk stok.',
           );
         }
+        final sisaHariEd = sisaHariEdHariIni < sisaHariEdTerima
+            ? sisaHariEdHariIni
+            : sisaHariEdTerima;
         if (sisaHariEd <= 180 && !item.konfirmasiEdDekat) {
           throw DomainValidationException(
             'Item "${obat.namaObat}" batch ${item.nomorBatch} memiliki ED dekat ($sisaHariEd hari <= 180 hari). Centang konfirmasi penerimaan ED dekat terlebih dahulu.',
@@ -813,7 +859,7 @@ class PembelianRepository {
         obats.add(obat);
       }
 
-      // Validasi Cold Chain (PerBPOM 5/2026 & CDOB) — Opsi A hard-block sebelum mutasi.
+      // Validasi Cold Chain (PerBPOM 5/2026 & CDOB) per zona suhu — hard-block sebelum mutasi aktif.
       final ccpObats = obats.where(isItemCcp).toList();
       final hasDinginKulkas =
           ccpObats.any((o) => o.kondisiSuhu == KondisiSuhu.dinginKulkas);
@@ -821,26 +867,41 @@ class PembelianRepository {
       final adaItemCcp = ccpObats.isNotEmpty;
       if (adaItemCcp) {
         final ccpNames = ccpObats.map((o) => o.namaObat).toSet().join(', ');
-        if (header.suhuTerimaCSepuluh == null ||
-            header.kondisiCoolboxIcepack == null) {
+        final suhuKulkas = header.suhuTerimaKulkasCSepuluh ??
+            (hasDinginKulkas && !hasBeku ? header.suhuTerimaCSepuluh : null);
+        final suhuBeku = header.suhuTerimaBekuCSepuluh ??
+            (hasBeku && !hasDinginKulkas ? header.suhuTerimaCSepuluh : null);
+
+        final missingCcp = <String>[];
+        if (hasDinginKulkas && suhuKulkas == null) {
+          missingCcp.add('suhu zona Kulkas (2–8 °C)');
+        }
+        if (hasBeku && suhuBeku == null) {
+          missingCcp.add('suhu zona Beku (-25 s.d. -15 °C)');
+        }
+        if (header.kondisiCoolboxIcepack == null) {
+          missingCcp.add('kondisi coolbox/ice pack');
+        }
+        if (missingCcp.isNotEmpty) {
           throw DomainValidationException(
-            'Faktur mengandung item Cold Chain ($ccpNames): wajib mengisi suhu terima (°C) dan kondisi coolbox/ice pack.',
+            'Faktur mengandung item Cold Chain ($ccpNames): wajib mengisi ${missingCcp.join(', ')}.',
           );
         }
+
         final alasanDeviasi = <String>[];
         if (header.statusVvm != null && header.statusVvm!.isRejected) {
           alasanDeviasi.add(
             'status VVM ${header.statusVvm!.label} (paparan panas melewati batas)',
           );
         }
-        final suhuAbnormal = isSuhuCcpDiLuarRentang(
-          suhuSepuluh: header.suhuTerimaCSepuluh!,
-          hasDinginKulkas: hasDinginKulkas,
-          hasBeku: hasBeku,
-        );
-        if (suhuAbnormal) {
+        if (hasDinginKulkas && isSuhuKulkasDiLuarRentang(suhuKulkas!)) {
           alasanDeviasi.add(
-            'suhu terima ${formatSuhuPersepuluh(header.suhuTerimaCSepuluh)} di luar rentang normal',
+            'suhu terima zona Kulkas ${formatSuhuPersepuluh(suhuKulkas)} di luar rentang 2,0–8,0 °C',
+          );
+        }
+        if (hasBeku && isSuhuBekuDiLuarRentang(suhuBeku!)) {
+          alasanDeviasi.add(
+            'suhu terima zona Beku ${formatSuhuPersepuluh(suhuBeku)} di luar rentang -25,0 s.d. -15,0 °C',
           );
         }
         if (header.kondisiCoolboxIcepack == KondisiCoolbox.bermasalah) {
@@ -848,7 +909,7 @@ class PembelianRepository {
         }
         if (alasanDeviasi.isNotEmpty) {
           throw DomainValidationException(
-            'Deviasi Cold Chain pada item $ccpNames (${alasanDeviasi.join('; ')}): posting ke stok ditolak. Tolak dan kembalikan barang ke kurir PBF sesuai CDOB & PerBPOM 5/2026.',
+            'Deviasi Cold Chain pada item $ccpNames (${alasanDeviasi.join('; ')}): posting ke stok aktif ditolak. Tolak dan kembalikan barang ke kurir PBF atau alihkan ke karantina deviasi terpisah sesuai CDOB & PerBPOM 5/2026.',
           );
         }
       }
@@ -1235,11 +1296,17 @@ class PembelianRepository {
         if (spRows.isNotEmpty) {
           final sp = SuratPesanan.fromDbMap(spRows.first);
           if (sp.isAutoDariFaktur) {
+            final suffixTag = '-BATAL-${sp.id.substring(0, 8)}';
+            final releasedNomorSp = sp.nomorSp.endsWith(suffixTag)
+                ? sp.nomorSp
+                : '${sp.nomorSp}$suffixTag';
             await txn.update(
               'surat_pesanan',
               <String, Object?>{
+                'nomor_sp': releasedNomorSp,
                 'status_sp': StatusSp.dibatalkan.dbValue,
-                'alasan_batal': 'Faktur ${header.nomorFaktur} dibatalkan: $cleanAlasan',
+                'alasan_batal':
+                    'Faktur ${header.nomorFaktur} dibatalkan (nomor SP asal ${sp.nomorSp}): $cleanAlasan',
                 'updated_at': nowIso,
               },
               where: 'id = ?',
@@ -1258,6 +1325,62 @@ class PembelianRepository {
           'dibatalkan_pada': nowIso,
           'alasan_batal': cleanAlasan,
           'dibatalkan_oleh': cleanUser,
+          'updated_at': nowIso,
+        },
+        where: 'id = ?',
+        whereArgs: <Object?>[header.id],
+      );
+    });
+
+    return (await getPembelianDetail(pembelianId))!;
+  }
+
+  Future<PembelianDetail> lunasiPembelian({
+    required String pembelianId,
+    String? tanggalLunasInput,
+    String? catatanPelunasan,
+  }) async {
+    final now = _clock();
+    final nowIso = now.toIso8601String();
+    final tanggalLunasIso = (tanggalLunasInput ?? '').trim().isEmpty
+        ? formatIsoDate(now)
+        : parseTanggalEd(tanggalLunasInput!);
+    final cleanCatatan = (catatanPelunasan ?? '').trim();
+
+    await _db.transaction((txn) async {
+      final detail = await _getPembelianDetailInExecutor(txn, pembelianId);
+      if (detail == null) {
+        throw const DomainValidationException('Faktur pembelian tidak ditemukan.');
+      }
+      final header = detail.pembelian;
+      if (header.statusFaktur != StatusFaktur.diposting) {
+        throw DomainValidationException(
+          'Hanya faktur berstatus Diposting yang dapat dilunasi (status saat ini: ${header.statusFaktur.label}).',
+        );
+      }
+      if (header.metodePembayaran != MetodePembayaranPembelian.tempo) {
+        throw const DomainValidationException(
+          'Pelunasan hanya berlaku untuk faktur dengan metode pembayaran Tempo.',
+        );
+      }
+      if (header.statusPembayaran != StatusPembayaranPembelian.belumLunas) {
+        throw const DomainValidationException(
+          'Faktur tempo ini sudah berstatus Lunas.',
+        );
+      }
+      if (parseIsoDateUtc(tanggalLunasIso)
+          .isBefore(parseIsoDateUtc(header.tanggalFaktur))) {
+        throw const DomainValidationException(
+          'Tanggal pelunasan tidak boleh sebelum tanggal faktur.',
+        );
+      }
+
+      await txn.update(
+        'pembelian',
+        <String, Object?>{
+          'status_pembayaran': StatusPembayaranPembelian.lunas.dbValue,
+          'tanggal_lunas': tanggalLunasIso,
+          'catatan_pelunasan': cleanCatatan.isEmpty ? null : cleanCatatan,
           'updated_at': nowIso,
         },
         where: 'id = ?',

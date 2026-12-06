@@ -14,6 +14,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.IOException
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -50,7 +51,7 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "printBytes" -> {
-                    val address = call.argument<String>("address")?.trim().orEmpty()
+                    val address = call.argument<String>("address")?.trim()?.uppercase(Locale.ROOT).orEmpty()
                     val bytes = call.argument<ByteArray>("bytes")
                     if (address.isEmpty() || bytes == null || bytes.isEmpty()) {
                         result.error(
@@ -225,13 +226,16 @@ class MainActivity : FlutterActivity() {
                     TimeUnit.MILLISECONDS,
                 )
                 activeSocket.connect()
-                timeoutTask.cancel(false)
                 if (timedOut.get()) {
                     return@execute
                 }
                 val out = activeSocket.outputStream
                 out.write(bytes)
                 out.flush()
+                timeoutTask.cancel(false)
+                if (timedOut.get()) {
+                    return@execute
+                }
                 // Beri jeda singkat agar buffer SPP printer thermal selesai terkirim sebelum socket ditutup.
                 Thread.sleep(200)
                 sendSuccess()
@@ -255,7 +259,7 @@ class MainActivity : FlutterActivity() {
                 if (timedOut.get()) {
                     sendError(
                         "PRINT_TIMEOUT",
-                        "Koneksi ke printer Bluetooth melebihi batas waktu (10 detik). Pastikan printer menyala dan berada dalam jangkauan.",
+                        "Koneksi atau pengiriman data ke printer Bluetooth melebihi batas waktu (10 detik). Pastikan printer menyala dan berada dalam jangkauan.",
                     )
                 } else {
                     sendError(
@@ -263,6 +267,11 @@ class MainActivity : FlutterActivity() {
                         "Gagal terhubung atau mengirim data ke printer ($address): ${e.message}",
                     )
                 }
+            } catch (e: Exception) {
+                sendError(
+                    "PRINT_UNEXPECTED_ERROR",
+                    "Terjadi kesalahan tak terduga saat mencetak ke printer ($address): ${e.message ?: e::class.java.simpleName}",
+                )
             } finally {
                 timeoutTask?.cancel(false)
                 try {

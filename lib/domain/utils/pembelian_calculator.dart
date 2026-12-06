@@ -61,7 +61,9 @@ class HppFakturCalculation {
 
 int hitungPpnMasukan11Persen(int dpp) {
   validateRupiah(dpp, fieldName: 'Dasar pengenaan PPN');
-  return ((dpp * 11) + 50) ~/ 100;
+  return ((BigInt.from(dpp) * BigInt.from(11) + BigInt.from(50)) ~/
+          BigInt.from(100))
+      .toInt();
 }
 
 HppFakturCalculation hitungFakturDanHpp({
@@ -125,15 +127,17 @@ HppFakturCalculation hitungFakturDanHpp({
     );
   }
 
-  // Alokasi diskon faktur proporsional menggunakan metode Largest Remainder agar jumlah biaya bersih == total_faktur persis tanpa float.
+  // Alokasi diskon faktur proporsional menggunakan BigInt + Largest Remainder agar anti-overflow int64 & jumlah biaya bersih == total_faktur persis tanpa float.
   final shares = List<int>.filled(items.length, 0);
   if (diskonFaktur > 0 && sumTotalBiayaItem > 0) {
-    final remainders = <({int index, int remainder})>[];
+    final bigDiskon = BigInt.from(diskonFaktur);
+    final bigSum = BigInt.from(sumTotalBiayaItem);
+    final remainders = <({int index, BigInt remainder})>[];
     var allocated = 0;
     for (var i = 0; i < items.length; i++) {
-      final numerator = diskonFaktur * totalBiayas[i];
-      final baseShare = numerator ~/ sumTotalBiayaItem;
-      final rem = numerator % sumTotalBiayaItem;
+      final numerator = bigDiskon * BigInt.from(totalBiayas[i]);
+      final baseShare = (numerator ~/ bigSum).toInt();
+      final rem = numerator % bigSum;
       shares[i] = baseShare;
       allocated += baseShare;
       remainders.add((index: i, remainder: rem));
@@ -157,7 +161,9 @@ HppFakturCalculation hitungFakturDanHpp({
   for (var i = 0; i < items.length; i++) {
     final biayaBersih = totalBiayas[i] - shares[i];
     final qtyDasar = qtyDasars[i];
-    final hpp = (biayaBersih + (qtyDasar ~/ 2)) ~/ qtyDasar;
+    final hpp = ((BigInt.from(biayaBersih) + BigInt.from(qtyDasar ~/ 2)) ~/
+            BigInt.from(qtyDasar))
+        .toInt();
     totalFaktur += biayaBersih;
     results.add(
       HppItemResult(

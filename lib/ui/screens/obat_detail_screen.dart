@@ -39,6 +39,7 @@ class ObatDetailScreen extends StatefulWidget {
 
 class _ObatDetailScreenState extends State<ObatDetailScreen> {
   bool _isLoading = true;
+  bool _archiving = false;
   String? _errorMessage;
   ObatWithSatuan? _obatWithSatuan;
   ObatSummary? _summary;
@@ -153,7 +154,7 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
 
   Future<void> _toggleArsip() async {
     final obat = _obatWithSatuan?.obat;
-    if (obat == null) return;
+    if (_archiving || obat == null) return;
     if (obat.isAktif) {
       final confirm = await showDialog<bool>(
         context: context,
@@ -174,12 +175,28 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
           ],
         ),
       );
-      if (confirm != true) return;
-      await widget.obatRepository.arsipkanObat(obat.id);
-    } else {
-      await widget.obatRepository.aktifkanKembaliObat(obat.id);
+      if (confirm != true || !mounted) return;
     }
-    await _loadAll();
+
+    setState(() => _archiving = true);
+    try {
+      if (obat.isAktif) {
+        await widget.obatRepository.arsipkanObat(obat.id);
+      } else {
+        await widget.obatRepository.aktifkanKembaliObat(obat.id);
+      }
+      if (!mounted) return;
+      await _loadAll();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memperbarui status obat: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _archiving = false);
+      }
+    }
   }
 
   Future<void> _openAksiBatch(
@@ -192,6 +209,7 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
 
     final result = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => _BatchActionDialog(
         obat: detail.obat,
         satuanDasar: satuanDasar,
@@ -403,7 +421,7 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: _toggleArsip,
+                onPressed: _archiving ? null : _toggleArsip,
                 icon: Icon(
                   obat.isAktif ? Icons.archive_outlined : Icons.unarchive_outlined,
                 ),
@@ -603,27 +621,19 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
                               _openAksiBatch(item, JenisMutasi.karantinaMasuk),
                           child: const Text('Karantina'),
                         ),
-                      if (batch.statusBatch != StatusBatch.dimusnahkan &&
+                      if (batch.statusBatch != StatusBatch.dimusnahkanLot &&
                           (item.saldoAktif > 0 || item.saldoKarantina > 0))
                         OutlinedButton(
                           onPressed: () =>
                               _openAksiBatch(item, JenisMutasi.returPbf),
                           child: const Text('Retur PBF'),
                         ),
-                      if (batch.statusBatch != StatusBatch.dimusnahkan &&
+                      if (batch.statusBatch != StatusBatch.dimusnahkanLot &&
                           (item.saldoAktif > 0 || item.saldoKarantina > 0))
                         OutlinedButton(
                           onPressed: () =>
                               _openAksiBatch(item, JenisMutasi.penarikanRecall),
                           child: const Text('Recall'),
-                        ),
-                      if (batch.statusBatch != StatusBatch.dimusnahkan)
-                        OutlinedButton(
-                          onPressed: () => _openAksiBatch(
-                            item,
-                            JenisMutasi.returPelangganKarantina,
-                          ),
-                          child: const Text('Retur Pelanggan'),
                         ),
                       if (item.saldoKarantina > 0)
                         ElevatedButton(
@@ -865,7 +875,9 @@ class _BatchActionDialogState extends State<_BatchActionDialog> {
     final hasBothSources = _supportsKarantinaSource &&
         widget.batchSummary.saldoAktif > 0 &&
         widget.batchSummary.saldoKarantina > 0;
-    return AlertDialog(
+    return PopScope(
+      canPop: !_submitting,
+      child: AlertDialog(
       title: Text(widget.initialJenis.label),
       content: SingleChildScrollView(
         child: Column(
@@ -947,6 +959,7 @@ class _BatchActionDialogState extends State<_BatchActionDialog> {
           child: const Text('Simpan'),
         ),
       ],
+    ),
     );
   }
 }

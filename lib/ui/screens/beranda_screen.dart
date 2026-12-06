@@ -221,6 +221,9 @@ class _BerandaScreenState extends State<BerandaScreen> {
     if (!mounted) return;
     if (lookup != null) {
       setState(() {
+        _activeAlertFilter = null;
+        _selectedGolongan = null;
+        _selectedJenisSp = null;
         _searchController.text = lookup.obatSummary.obat.kodeSku;
         if (!lookup.obatSummary.obat.isAktif) {
           _includeArchived = true;

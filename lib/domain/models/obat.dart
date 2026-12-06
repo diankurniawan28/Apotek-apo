@@ -1,5 +1,7 @@
 import '../enums/farmasi_enums.dart';
 
+const Object _unsetObatField = Object();
+
 class Obat {
   const Obat({
     required this.id,
@@ -69,14 +71,14 @@ class Obat {
     String? id,
     String? kodeSku,
     String? namaObat,
-    String? zatAktif,
-    String? bentukSediaan,
-    String? kekuatan,
+    Object? zatAktif = _unsetObatField,
+    Object? bentukSediaan = _unsetObatField,
+    Object? kekuatan = _unsetObatField,
     GolonganObat? golonganObat,
     JenisSp? jenisSp,
     bool? wajibResep,
     bool? isOwa,
-    int? batasMaksOwa,
+    Object? batasMaksOwa = _unsetObatField,
     bool clearBatasMaksOwa = false,
     bool? isLasa,
     bool? lemariKhususNpp,
@@ -86,14 +88,14 @@ class Obat {
     int? hargaBeliReferensi,
     int? stokMinimal,
     StatusReturPbf? statusReturPbf,
-    int? batasReturEdHari,
+    Object? batasReturEdHari = _unsetObatField,
     bool clearBatasReturEdHari = false,
-    String? lokasiRak,
-    String? kategoriTerapi,
-    String? nieBpom,
-    String? pabrikPrinsipal,
-    String? indikasi,
-    String? catatan,
+    Object? lokasiRak = _unsetObatField,
+    Object? kategoriTerapi = _unsetObatField,
+    Object? nieBpom = _unsetObatField,
+    Object? pabrikPrinsipal = _unsetObatField,
+    Object? indikasi = _unsetObatField,
+    Object? catatan = _unsetObatField,
     bool? statusDijual,
     bool? isAktif,
     String? createdAt,
@@ -103,15 +105,24 @@ class Obat {
       id: id ?? this.id,
       kodeSku: kodeSku ?? this.kodeSku,
       namaObat: namaObat ?? this.namaObat,
-      zatAktif: zatAktif ?? this.zatAktif,
-      bentukSediaan: bentukSediaan ?? this.bentukSediaan,
-      kekuatan: kekuatan ?? this.kekuatan,
+      zatAktif: identical(zatAktif, _unsetObatField)
+          ? this.zatAktif
+          : zatAktif as String?,
+      bentukSediaan: identical(bentukSediaan, _unsetObatField)
+          ? this.bentukSediaan
+          : bentukSediaan as String?,
+      kekuatan: identical(kekuatan, _unsetObatField)
+          ? this.kekuatan
+          : kekuatan as String?,
       golonganObat: golonganObat ?? this.golonganObat,
       jenisSp: jenisSp ?? this.jenisSp,
       wajibResep: wajibResep ?? this.wajibResep,
       isOwa: isOwa ?? this.isOwa,
-      batasMaksOwa:
-          clearBatasMaksOwa ? null : (batasMaksOwa ?? this.batasMaksOwa),
+      batasMaksOwa: clearBatasMaksOwa
+          ? null
+          : (identical(batasMaksOwa, _unsetObatField)
+              ? this.batasMaksOwa
+              : batasMaksOwa as int?),
       isLasa: isLasa ?? this.isLasa,
       lemariKhususNpp: lemariKhususNpp ?? this.lemariKhususNpp,
       kondisiSuhu: kondisiSuhu ?? this.kondisiSuhu,
@@ -122,13 +133,27 @@ class Obat {
       statusReturPbf: statusReturPbf ?? this.statusReturPbf,
       batasReturEdHari: clearBatasReturEdHari
           ? null
-          : (batasReturEdHari ?? this.batasReturEdHari),
-      lokasiRak: lokasiRak ?? this.lokasiRak,
-      kategoriTerapi: kategoriTerapi ?? this.kategoriTerapi,
-      nieBpom: nieBpom ?? this.nieBpom,
-      pabrikPrinsipal: pabrikPrinsipal ?? this.pabrikPrinsipal,
-      indikasi: indikasi ?? this.indikasi,
-      catatan: catatan ?? this.catatan,
+          : (identical(batasReturEdHari, _unsetObatField)
+              ? this.batasReturEdHari
+              : batasReturEdHari as int?),
+      lokasiRak: identical(lokasiRak, _unsetObatField)
+          ? this.lokasiRak
+          : lokasiRak as String?,
+      kategoriTerapi: identical(kategoriTerapi, _unsetObatField)
+          ? this.kategoriTerapi
+          : kategoriTerapi as String?,
+      nieBpom: identical(nieBpom, _unsetObatField)
+          ? this.nieBpom
+          : nieBpom as String?,
+      pabrikPrinsipal: identical(pabrikPrinsipal, _unsetObatField)
+          ? this.pabrikPrinsipal
+          : pabrikPrinsipal as String?,
+      indikasi: identical(indikasi, _unsetObatField)
+          ? this.indikasi
+          : indikasi as String?,
+      catatan: identical(catatan, _unsetObatField)
+          ? this.catatan
+          : catatan as String?,
       statusDijual: statusDijual ?? this.statusDijual,
       isAktif: isAktif ?? this.isAktif,
       createdAt: createdAt ?? this.createdAt,

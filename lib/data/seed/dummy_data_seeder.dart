@@ -125,26 +125,26 @@ class DummyDataSeeder {
         );
         await _stokRepository.catatStokMasuk(
           obatId: pctId,
-          jenisMutasi: JenisMutasi.pembelianPbf,
+          jenisMutasi: JenisMutasi.saldoAwal,
           nomorBatch: 'DUM-PCT-KRT',
           tanggalEdInput: edOffset(18),
           satuan: dasar,
           qtyInput: 40,
           hargaBeliSatuanInput: 300,
           noDokumenRef: 'FAK-DUM-001',
-          sumberAtauTujuan: 'PBF Contoh Nusantara',
+          sumberAtauTujuan: 'Stok Awal Dummy (PBF Contoh Nusantara)',
           waktuMutasiOverride: now.subtract(const Duration(days: 30)),
         );
         await _stokRepository.catatStokMasuk(
           obatId: pctId,
-          jenisMutasi: JenisMutasi.pembelianPbf,
+          jenisMutasi: JenisMutasi.saldoAwal,
           nomorBatch: 'DUM-PCT-AMAN',
           tanggalEdInput: edOffset(360),
           satuan: all[2],
           qtyInput: 2,
           hargaBeliSatuanInput: 28000,
           noDokumenRef: 'FAK-DUM-002',
-          sumberAtauTujuan: 'PBF Contoh Nusantara',
+          sumberAtauTujuan: 'Stok Awal Dummy (PBF Contoh Nusantara)',
           waktuMutasiOverride: now.subtract(const Duration(days: 5)),
         );
       },
@@ -201,26 +201,26 @@ class DummyDataSeeder {
       seedBatches: (dasar, all) async {
         await _stokRepository.catatStokMasuk(
           obatId: preId,
-          jenisMutasi: JenisMutasi.pembelianPbf,
+          jenisMutasi: JenisMutasi.saldoAwal,
           nomorBatch: 'DUM-PRE-WSP',
           tanggalEdInput: edOffset(65),
           satuan: all[1],
           qtyInput: 4,
           hargaBeliSatuanInput: 18000,
           noDokumenRef: 'SP-PRE-DUM-01',
-          sumberAtauTujuan: 'PBF Contoh Sentosa',
+          sumberAtauTujuan: 'Stok Awal Dummy (PBF Contoh Sentosa)',
           waktuMutasiOverride: now.subtract(const Duration(days: 20)),
         );
         await _stokRepository.catatStokMasuk(
           obatId: preId,
-          jenisMutasi: JenisMutasi.pembelianPbf,
+          jenisMutasi: JenisMutasi.saldoAwal,
           nomorBatch: 'DUM-PRE-RET',
           tanggalEdInput: edOffset(110),
           satuan: all[1],
           qtyInput: 5,
           hargaBeliSatuanInput: 18000,
           noDokumenRef: 'SP-PRE-DUM-02',
-          sumberAtauTujuan: 'PBF Contoh Sentosa',
+          sumberAtauTujuan: 'Stok Awal Dummy (PBF Contoh Sentosa)',
           waktuMutasiOverride: now.subtract(const Duration(days: 3)),
         );
       },
@@ -331,14 +331,14 @@ class DummyDataSeeder {
       seedBatches: (dasar, _) async {
         await _stokRepository.catatStokMasuk(
           obatId: ootId,
-          jenisMutasi: JenisMutasi.pembelianPbf,
+          jenisMutasi: JenisMutasi.saldoAwal,
           nomorBatch: 'DUM-TRM-01',
           tanggalEdInput: edOffset(75),
           satuan: dasar,
           qtyInput: 50,
           hargaBeliSatuanInput: 2300,
           noDokumenRef: 'SP-OOT-DUM-01',
-          sumberAtauTujuan: 'PBF Contoh Utama',
+          sumberAtauTujuan: 'Stok Awal Dummy (PBF Contoh Utama)',
           waktuMutasiOverride: now.subtract(const Duration(days: 10)),
         );
       },
@@ -384,14 +384,14 @@ class DummyDataSeeder {
       seedBatches: (dasar, _) async {
         final batch = await _stokRepository.catatStokMasuk(
           obatId: psiId,
-          jenisMutasi: JenisMutasi.pembelianPbf,
+          jenisMutasi: JenisMutasi.saldoAwal,
           nomorBatch: 'DUM-DZP-01',
           tanggalEdInput: edOffset(400),
           satuan: dasar,
           qtyInput: 30,
           hargaBeliSatuanInput: 1100,
           noDokumenRef: 'SP-PSI-DUM-01',
-          sumberAtauTujuan: 'PBF Contoh Negara',
+          sumberAtauTujuan: 'Stok Awal Dummy (PBF Contoh Negara)',
           waktuMutasiOverride: now.subtract(const Duration(days: 12)),
         );
         await _stokRepository.catatMutasiBatchSpesifik(
@@ -451,14 +451,14 @@ class DummyDataSeeder {
       seedBatches: (dasar, _) async {
         await _stokRepository.catatStokMasuk(
           obatId: insId,
-          jenisMutasi: JenisMutasi.pembelianPbf,
+          jenisMutasi: JenisMutasi.saldoAwal,
           nomorBatch: 'DUM-INS-01',
           tanggalEdInput: edOffset(25),
           satuan: dasar,
           qtyInput: 4,
           hargaBeliSatuanInput: 155000,
           noDokumenRef: 'FAK-DUM-CCP-01',
-          sumberAtauTujuan: 'PBF Contoh Cold Chain',
+          sumberAtauTujuan: 'Stok Awal Dummy (PBF Contoh Cold Chain)',
           waktuMutasiOverride: now.subtract(const Duration(days: 7)),
         );
       },

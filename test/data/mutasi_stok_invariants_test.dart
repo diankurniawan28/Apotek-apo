@@ -195,7 +195,7 @@ void main() {
       final detail = await createSampleObat();
       final updated = detail.satuanList.map((s) {
         if (s.id == 'sat-inv-2') {
-          return s.copyWith(barcode: null);
+          return s.copyWith(clearBarcode: true);
         }
         return s.copyWith(barcode: '89999990002');
       }).toList();

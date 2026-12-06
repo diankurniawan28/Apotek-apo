@@ -463,11 +463,6 @@ class StokRepository {
 
     return _db.transaction((txn) async {
       final obat = await _getObatOrThrow(txn, obatId);
-      await assertCompanionAllowedForControlledObat(
-        txn,
-        obat: obat,
-        actionLabel: 'Mutasi stok batch spesifik',
-      );
       final verifiedSatuan = await _verifySatuanAgainstDb(txn, obatId, satuan);
       final qtyDasar = konversiKeSatuanDasar(
         qtyInput: qtyInput,
@@ -599,6 +594,29 @@ class StokRepository {
 
       await txn.insert('mutasi_stok', mutasi.toDbMap(includeV5: hasV5));
 
+      if (hasV5) {
+        final latestBatchRows = await txn.query(
+          'batch_obat',
+          where: 'id = ?',
+          whereArgs: <Object?>[batchId],
+          limit: 1,
+        );
+        await enqueueOutboxEvent(
+          txn,
+          aggregateType: 'mutasi_stok',
+          aggregateId: mutasi.id,
+          eventType: 'stok_mutasi_spesifik_recorded',
+          hlcOverride: hlcAlloc?.hlc,
+          payload: <String, Object?>{
+            'obat_id': obatId,
+            'batch': Map<String, Object?>.from(latestBatchRows.first),
+            'mutasi': mutasi.toDbMap(includeV5: true),
+          },
+          now: now,
+          uuid: _uuid,
+        );
+      }
+
       return mutasi;
     });
   }
@@ -642,6 +660,30 @@ class StokRepository {
           where: 'id = ?',
           whereArgs: <Object?>[batchId],
         );
+        final hasV5 = await hasV5SyncSchema(txn);
+        if (hasV5) {
+          final hlcAlloc = await allocateNextHlc(txn, now: now);
+          final latestBatchRows = await txn.query(
+            'batch_obat',
+            where: 'id = ?',
+            whereArgs: <Object?>[batchId],
+            limit: 1,
+          );
+          await enqueueOutboxEvent(
+            txn,
+            aggregateType: 'batch_obat',
+            aggregateId: batchId,
+            eventType: 'batch_status_changed',
+            hlcOverride: hlcAlloc?.hlc,
+            payload: <String, Object?>{
+              'obat_id': obatId,
+              'batch': Map<String, Object?>.from(latestBatchRows.first),
+              'requested_status_batch': statusBaru.dbValue,
+            },
+            now: now,
+            uuid: _uuid,
+          );
+        }
       }
 
       final updatedBatch = batch.copyWith(statusBatch: statusBaru);

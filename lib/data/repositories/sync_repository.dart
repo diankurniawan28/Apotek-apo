@@ -1589,6 +1589,19 @@ class SyncRepository {
           );
           touchedBatchIds.add(canonicalBatchId);
         }
+      case 'batch_status_changed':
+        final batchMap = _asMap(p['batch']);
+        if (batchMap != null) {
+          final canonicalBatchId = await _upsertRemoteBatch(
+            txn,
+            batchMap: batchMap,
+            validPemusnahanMap: const <String, bool>{},
+            requestedStatusOverride: p['requested_status_batch'] as String?,
+            sourceDeviceId: event.sourceDeviceId,
+            nowIso: nowIso,
+          );
+          touchedBatchIds.add(canonicalBatchId);
+        }
       case 'batch_snapshot_synced':
         final batchMap = _asMap(p['batch']);
         final mutList = _asMapList(p['mutasi_list']);

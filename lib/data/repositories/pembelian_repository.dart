@@ -1931,8 +1931,9 @@ class PembelianRepository {
     required DateTime date,
   }) async {
     final deviceCode = await getActiveDeviceCode(executor);
+    final activePrefix = '$prefix-$deviceCode';
     final yyyymmdd = formatIsoDate(date).replaceAll('-', '');
-    final docPrefix = '$prefix-$deviceCode-$yyyymmdd-';
+    final docPrefix = '$activePrefix-$yyyymmdd-';
     final rows = await executor.rawQuery(
       'SELECT $column AS doc_no FROM $table WHERE $column LIKE ?',
       <Object?>['$docPrefix%'],

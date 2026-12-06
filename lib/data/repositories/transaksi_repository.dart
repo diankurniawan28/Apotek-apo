@@ -12,6 +12,7 @@ import '../../domain/utils/alert_evaluator.dart';
 import '../../domain/utils/fefo_allocator.dart';
 import '../../domain/utils/kepatuhan_evaluator.dart';
 import '../../domain/utils/pembayaran_calculator.dart';
+import '../../domain/utils/retur_calculator.dart';
 import '../../domain/utils/rupiah.dart';
 import '../../domain/utils/satuan_converter.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
@@ -542,34 +543,7 @@ class TransaksiRepository {
       final itemDetailById = <String, TransaksiItemDetail>{
         for (final d in detail.items) d.item.id: d,
       };
-      final existingReturnedValueByItem = <String, int>{};
-      for (final ret in detail.returList) {
-        for (final ri in ret.items) {
-          existingReturnedValueByItem[ri.transaksiItemId] =
-              (existingReturnedValueByItem[ri.transaksiItemId] ?? 0) +
-                  ri.nilaiReturItem;
-        }
-      }
-
-      final reqQtyPerItem = <String, int>{};
-      for (final entry in aggregatedQty.entries) {
-        final itemId = entry.key.$1;
-        reqQtyPerItem[itemId] = (reqQtyPerItem[itemId] ?? 0) + entry.value;
-      }
-
-      final nomorRetur = await _generateNextDocNumber(
-        txn,
-        table: 'retur_penjualan',
-        column: 'nomor_retur',
-        prefix: 'RTR',
-        date: now,
-      );
-      final returId = _uuid.v4();
-
-      // Hitung nilai retur per baris & total nilai retur lebih dulu sebelum menyisipkan header.
-      final pendingRows = <_PendingReturLine>[];
-      final allocatedValueForItem = <String, int>{};
-      final allocatedQtyForItem = <String, int>{};
+      final batchById = <String, BatchObat>{};
 
       for (final entry in aggregatedQty.entries) {
         final itemId = entry.key.$1;
@@ -582,10 +556,11 @@ class TransaksiRepository {
             'Item transaksi untuk retur tidak ditemukan pada nota ini.',
           );
         }
-        final batchAlloc = itemDetail.batches.cast<TransaksiItemBatch?>().firstWhere(
-              (b) => b!.batchId == batchId,
-              orElse: () => null,
-            );
+        final batchAlloc =
+            itemDetail.batches.cast<TransaksiItemBatch?>().firstWhere(
+                  (b) => b!.batchId == batchId,
+                  orElse: () => null,
+                );
         if (batchAlloc == null) {
           throw const DomainValidationException(
             'Batch yang dipilih tidak berasal dari item transaksi ini.',
@@ -598,56 +573,53 @@ class TransaksiRepository {
           );
         }
 
-        final batchRows = await txn.query(
-          'batch_obat',
-          where: 'id = ?',
-          whereArgs: <Object?>[batchId],
-          limit: 1,
-        );
-        if (batchRows.isEmpty) {
-          throw const DomainValidationException('Batch obat tidak ditemukan.');
-        }
-        final batch = BatchObat.fromDbMap(batchRows.first);
-        if (batch.statusBatch == StatusBatch.dimusnahkan) {
-          throw BatchStatusException(
-            'Batch ${batch.nomorBatch} sudah dimusnahkan dan tidak dapat menerima retur karantina.',
+        if (!batchById.containsKey(batchId)) {
+          final batchRows = await txn.query(
+            'batch_obat',
+            where: 'id = ?',
+            whereArgs: <Object?>[batchId],
+            limit: 1,
           );
+          if (batchRows.isEmpty) {
+            throw const DomainValidationException(
+              'Batch obat tidak ditemukan.',
+            );
+          }
+          final batch = BatchObat.fromDbMap(batchRows.first);
+          if (batch.statusBatch == StatusBatch.dimusnahkan) {
+            throw BatchStatusException(
+              'Batch ${batch.nomorBatch} sudah dimusnahkan dan tidak dapat menerima retur karantina.',
+            );
+          }
+          batchById[batchId] = batch;
         }
-
-        final item = itemDetail.item;
-        final prevReturnedQty = itemDetail.totalQtyDiretur;
-        final prevAllocatedQty = allocatedQtyForItem[itemId] ?? 0;
-        final isLastPortionOfItem =
-            (prevReturnedQty + (reqQtyPerItem[itemId] ?? 0) == item.qtyDasar) &&
-                (prevAllocatedQty + reqQty == (reqQtyPerItem[itemId] ?? 0));
-
-        final prevVal = (existingReturnedValueByItem[itemId] ?? 0) +
-            (allocatedValueForItem[itemId] ?? 0);
-        final int nilaiItem;
-        if (isLastPortionOfItem) {
-          final rem = item.subtotalItem - prevVal;
-          nilaiItem = rem < 0 ? 0 : rem;
-        } else {
-          nilaiItem = (reqQty * item.subtotalItem) ~/ item.qtyDasar;
-        }
-        allocatedQtyForItem[itemId] = prevAllocatedQty + reqQty;
-        allocatedValueForItem[itemId] =
-            (allocatedValueForItem[itemId] ?? 0) + nilaiItem;
-
-        pendingRows.add(
-          _PendingReturLine(
-            itemDetail: itemDetail,
-            batch: batch,
-            qtyDasar: reqQty,
-            nilaiReturItem: nilaiItem,
-          ),
-        );
       }
 
-      final totalNilaiRetur = pendingRows.fold<int>(
-        0,
-        (sum, row) => sum + row.nilaiReturItem,
+      // Hitung alokasi neto + cap dua lapis sebelum menyisipkan header dan mutasi retur.
+      final kalkulasi = hitungNilaiReturPenjualan(
+        detail: detail,
+        aggregatedQty: aggregatedQty,
       );
+      final pendingRows = kalkulasi.baris
+          .map(
+            (row) => _PendingReturLine(
+              itemDetail: row.itemDetail,
+              batch: batchById[row.batchAlloc.batchId]!,
+              qtyDasar: row.qtyDasar,
+              nilaiReturItem: row.nilaiReturItem,
+            ),
+          )
+          .toList();
+      final totalNilaiRetur = kalkulasi.totalNilaiRetur;
+
+      final nomorRetur = await _generateNextDocNumber(
+        txn,
+        table: 'retur_penjualan',
+        column: 'nomor_retur',
+        prefix: 'RTR',
+        date: now,
+      );
+      final returId = _uuid.v4();
 
       final effectiveMetodeRefund =
           metodeRefund ?? detail.transaksi.metodeBayar;
@@ -935,7 +907,7 @@ class TransaksiRepository {
       'transaksi_item',
       where: 'transaksi_id = ?',
       whereArgs: <Object?>[transaksiId],
-      orderBy: 'rowid ASC',
+      orderBy: 'rowid ASC, id ASC',
     );
     final items = itemRows.map(TransaksiItem.fromDbMap).toList();
 
@@ -955,7 +927,7 @@ class TransaksiRepository {
         'retur_penjualan_item',
         where: 'retur_penjualan_id = ?',
         whereArgs: <Object?>[header.id],
-        orderBy: 'rowid ASC',
+        orderBy: 'rowid ASC, id ASC',
       );
       final riList = riRows.map(ReturPenjualanItem.fromDbMap).toList();
       for (final ri in riList) {
@@ -974,7 +946,7 @@ class TransaksiRepository {
         'transaksi_item_batch',
         where: 'transaksi_item_id = ?',
         whereArgs: <Object?>[item.id],
-        orderBy: 'rowid ASC',
+        orderBy: 'rowid ASC, id ASC',
       );
       final batches = batchRows.map(TransaksiItemBatch.fromDbMap).toList();
       itemDetails.add(

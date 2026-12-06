@@ -8,6 +8,7 @@ import '../../domain/models/pengaturan_apotek.dart';
 import '../../domain/models/transaksi.dart';
 import '../../domain/utils/esc_pos_encoder.dart';
 import '../../domain/utils/receipt_formatter.dart';
+import '../../domain/utils/retur_calculator.dart';
 import '../../domain/utils/rupiah.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../../services/thermal_printer_service.dart';
@@ -698,6 +699,41 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
     super.dispose();
   }
 
+  ({HasilKalkulasiRetur hasil, int totalQtyDipilih, bool hasInvalidInput})
+      _previewKalkulasi() {
+    final aggregatedQty = <(String, String), int>{};
+    var totalQtyDipilih = 0;
+    var hasInvalidInput = false;
+
+    for (final t in _targets) {
+      final raw = _qtyControllers[t.key]!.text.trim();
+      final parsed = raw.isEmpty ? 0 : int.tryParse(raw);
+      if (parsed == null || parsed < 0) {
+        hasInvalidInput = true;
+        continue;
+      }
+      if (parsed > t.maxQty) {
+        hasInvalidInput = true;
+      }
+      final qty = parsed > t.maxQty ? t.maxQty : parsed;
+      if (qty > 0) {
+        final key = (t.itemDetail.item.id, t.batch.batchId);
+        aggregatedQty[key] = (aggregatedQty[key] ?? 0) + qty;
+        totalQtyDipilih += qty;
+      }
+    }
+
+    final hasil = hitungNilaiReturPenjualan(
+      detail: widget.detail,
+      aggregatedQty: aggregatedQty,
+    );
+    return (
+      hasil: hasil,
+      totalQtyDipilih: totalQtyDipilih,
+      hasInvalidInput: hasInvalidInput,
+    );
+  }
+
   Future<void> _submit() async {
     setState(() {
       _error = null;
@@ -762,6 +798,22 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final trx = widget.detail.transaksi;
+    final preview = _previewKalkulasi();
+    final String? penyesuaianInfo;
+    if (trx.diskonNota > 0 && trx.pembulatanNominal != 0) {
+      penyesuaianInfo =
+          'Estimasi refund sudah memperhitungkan diskon nota dan pembulatan tunai secara proporsional.';
+    } else if (trx.diskonNota > 0) {
+      penyesuaianInfo =
+          'Estimasi refund sudah memperhitungkan diskon nota secara proporsional.';
+    } else if (trx.pembulatanNominal != 0) {
+      penyesuaianInfo =
+          'Estimasi refund sudah memperhitungkan pembulatan tunai secara proporsional.';
+    } else {
+      penyesuaianInfo = null;
+    }
+
     return AlertDialog(
       title: const Text('Retur Pelanggan (Karantina)'),
       content: SingleChildScrollView(
@@ -823,6 +875,7 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
                       child: TextField(
                         controller: _qtyControllers[t.key],
                         keyboardType: TextInputType.number,
+                        onChanged: (_) => setState(() {}),
                         decoration: const InputDecoration(
                           labelText: 'Qty',
                           contentPadding: EdgeInsets.symmetric(
@@ -836,6 +889,82 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
                 ),
               );
             }),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppTheme.fieldFill,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppTheme.borderSubtle),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      const Expanded(
+                        child: Text(
+                          'Estimasi Nilai Refund',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        formatRupiah(preview.hasil.totalNilaiRetur),
+                        key: const Key('retur_estimasi_refund_value'),
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.brandBlue,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Sisa batas refund nota: ${formatRupiah(preview.hasil.sisaCapTransaksiSebelum)}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  if (penyesuaianInfo != null) ...<Widget>[
+                    const SizedBox(height: 4),
+                    Text(
+                      penyesuaianInfo,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ],
+                  if (preview.hasInvalidInput) ...<Widget>[
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Periksa isian Qty (bilangan bulat dan tidak melebihi sisa).',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.dangerRed,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (preview.totalQtyDipilih > 0 &&
+                preview.hasil.batasRefundTercapai) ...<Widget>[
+              const SizedBox(height: 8),
+              const InfoBannerBox(
+                isWarning: true,
+                icon: Icons.info_outline,
+                text:
+                    'Nilai refund Rp 0 karena batas pembayaran bersih nota sudah tercapai. Stok retur tetap dicatat ke karantina.',
+              ),
+            ],
+            const SizedBox(height: 10),
             TextField(
               controller: _alasanController,
               maxLines: 2,

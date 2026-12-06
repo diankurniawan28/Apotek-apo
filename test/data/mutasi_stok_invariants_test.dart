@@ -197,7 +197,7 @@ void main() {
         if (s.id == 'sat-inv-1') {
           return s.copyWith(namaSatuan: 'Kapsul Box', barcode: '89999990001');
         }
-        return s.copyWith(namaSatuan: 'Strip', barcode: null);
+        return s.copyWith(namaSatuan: 'Strip Baru', barcode: null);
       }).toList();
       await obatRepo.saveObat(obat: detail.obat, satuanList: updated);
       final reloaded = await obatRepo.getObatWithSatuan(detail.obat.id);

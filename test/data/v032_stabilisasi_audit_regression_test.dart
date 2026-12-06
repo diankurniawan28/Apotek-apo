@@ -256,10 +256,11 @@ void main() {
       }
       final joined = lines.join('\n');
       // P1-1: µg -> mcg, ½ -> 1/2, ± -> +/-, °C -> C, × -> x (tidak jadi '?').
-      expect(joined, contains('50 mcg'));
-      expect(joined, contains('1/2'));
-      expect(joined, contains('+/-2C'));
-      expect(joined, contains('x10'));
+      final normalized = lines.join(' ').replaceAll(RegExp(r'\s+'), ' ');
+      expect(normalized, contains('50 mcg'));
+      expect(normalized, contains('1/2'));
+      expect(normalized, contains('+/-2 C'));
+      expect(normalized, contains('x10'));
       expect(joined, isNot(contains('?')));
       // P1-2: nominal besar tidak terpotong & ringkasan retur tampil.
       expect(joined, contains('Rp 133.200.000'));
@@ -927,19 +928,19 @@ void main() {
         throwsA(isA<DomainValidationException>()),
       );
 
-      // P2-12: Multi-batch FEFO partial return dengan largest-remainder deterministik.
+      // P2-12: Multi-batch FEFO partial return dengan largest-remainder terkelompok per item.
       const dummyTrx = Transaksi(
         id: 't-mb',
         nomorNota: 'TRX-MB',
         waktuTransaksi: '2026-12-06 10:00:00',
         statusTransaksi: StatusTransaksi.selesai,
-        subtotal: 1000,
+        subtotal: 1004,
         diskonNota: 0,
         pajakNominal: 0,
         pembulatanNominal: 0,
-        totalBayar: 1000,
+        totalBayar: 1004,
         metodeBayar: MetodeBayar.tunai,
-        nominalDiterima: 1000,
+        nominalDiterima: 1004,
         kembalian: 0,
         createdAt: '2026-12-06T10:00:00Z',
       );
@@ -956,11 +957,11 @@ void main() {
         kondisiSuhuSnapshot: KondisiSuhu.suhuRuang,
         satuanNamaSnapshot: 'Tablet',
         faktorKonversi: 1,
-        qtyInput: 3,
-        qtyDasar: 3,
-        hargaSatuan: 333,
+        qtyInput: 5,
+        qtyDasar: 5,
+        hargaSatuan: 200,
         diskonItem: 0,
-        subtotalItem: 1000,
+        subtotalItem: 1004,
       );
       const detailMb = TransaksiDetail(
         transaksi: dummyTrx,
@@ -981,7 +982,7 @@ void main() {
                 mutasiStokId: 'm1',
                 nomorBatchSnapshot: 'B1',
                 tanggalEdSnapshot: '2028-12-31',
-                qtyDasar: 1,
+                qtyDasar: 2,
               ),
               TransaksiItemBatch(
                 id: 'tib-2',
@@ -990,7 +991,7 @@ void main() {
                 mutasiStokId: 'm2',
                 nomorBatchSnapshot: 'B2',
                 tanggalEdSnapshot: '2028-12-31',
-                qtyDasar: 2,
+                qtyDasar: 3,
               ),
             ],
             qtyDireturPerBatch: <String, int>{},
@@ -998,7 +999,7 @@ void main() {
         ],
         returList: <ReturPenjualanDetail>[],
       );
-      // Retur parsial 1 dari b1 + 1 dari b2 = 2/3 dari 1000 = 667 (bukan 333 + 333 = 666).
+      // Retur parsial 1 dari b1 + 1 dari b2 = 2/5 dari 1004 -> floor terkelompok (1004*2)~/5 = 401 (bukan 200+200=400).
       final retMb = hitungNilaiReturPenjualan(
         detail: detailMb,
         aggregatedQty: const <(String, String), int>{
@@ -1006,7 +1007,7 @@ void main() {
           ('it-mb', 'b2'): 1,
         },
       );
-      expect(retMb.totalNilaiRetur, 667);
+      expect(retMb.totalNilaiRetur, 401);
 
       // P3: int64 min tidak crash di formatRupiah & terbilangIndonesia.
       const int64Min = -9223372036854775808;

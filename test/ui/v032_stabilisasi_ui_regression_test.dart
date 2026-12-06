@@ -446,6 +446,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: PengaturanScreen(
+            key: const ValueKey<String>('pengaturan_ok'),
             pengaturanRepository: pengaturanRepo,
             thermalPrinterService: FakeThermalPrinterService(),
             clock: () => fixedToday,

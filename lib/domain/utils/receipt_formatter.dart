@@ -16,7 +16,7 @@ String sanitizeReceiptAscii(String input) {
       .replaceAll('\u00BE', '3/4')
       .replaceAll('\u00B1', '+/-')
       .replaceAll('\u00D7', 'x')
-      .replaceAll(RegExp(r'\s*\u00B0\s*([CF])'), ' \$1')
+      .replaceAllMapped(RegExp(r'\s*\u00B0\s*([CF])'), (m) => ' ${m.group(1)}')
       .replaceAll('\u00B0', ' deg')
       .replaceAll('\u2014', '-')
       .replaceAll('\u2013', '-')

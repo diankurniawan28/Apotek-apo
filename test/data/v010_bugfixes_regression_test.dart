@@ -133,6 +133,11 @@ void main() {
     });
 
     testWidgets('Bug 2: ganti satuan di StokMasukScreen otomatis update Harga Beli', (tester) async {
+      tester.view.physicalSize = const Size(1080, 2220);
+      tester.view.devicePixelRatio = 2.625;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       final detail = await seedObat(id: 'b2', sku: 'OBT-0002');
       await tester.pumpWidget(
         MaterialApp(
@@ -146,14 +151,32 @@ void main() {
       await tester.pumpAndSettle();
 
       // Default beli adalah Strip (faktor 10 * 600 = 6000).
-      expect(find.text('6000'), findsOneWidget);
+      final harga6000 = find.text('6000');
+      await tester.scrollUntilVisible(
+        harga6000,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(harga6000, findsOneWidget);
 
-      await tester.tap(find.textContaining('Strip (10 Tablet)'));
+      final stripDropdown = find.textContaining('Strip (10 Tablet)');
+      await tester.scrollUntilVisible(
+        stripDropdown,
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(stripDropdown);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Tablet (1 Tablet)').last);
       await tester.pumpAndSettle();
 
-      expect(find.text('600'), findsOneWidget);
+      final harga600 = find.text('600');
+      await tester.scrollUntilVisible(
+        harga600,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(harga600, findsOneWidget);
     });
 
     test('Bug 3: returPbf/recall dari karantina & returPelangganKarantina tidak blokir restock', () async {

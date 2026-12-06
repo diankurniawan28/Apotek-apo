@@ -69,9 +69,9 @@ class _DeviceEnv {
 /// Server HTTP lokal (loopback 127.0.0.1) yang mengimplementasikan kontrak REST
 /// sync_server/server.py untuk pengujian end-to-end 2 perangkat dengan HttpSyncClient nyata.
 class _LocalSyncTestServer {
-  _LocalSyncTestServer({this.bootstrapSecret = 'secret-uji-fase3'});
+  _LocalSyncTestServer();
 
-  final String bootstrapSecret;
+  final String bootstrapSecret = 'secret-uji-fase3';
   late HttpServer _server;
 
   final Map<String, Map<String, Object?>> _devicesById =

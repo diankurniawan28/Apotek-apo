@@ -54,7 +54,7 @@ int parseRupiahInput(
 
 String formatRupiah(int amount, {bool withPrefix = true}) {
   final isNegative = amount < 0;
-  final digits = amount.abs().toString();
+  final digits = BigInt.from(amount).abs().toString();
   final buffer = StringBuffer();
   for (var i = 0; i < digits.length; i++) {
     final posFromRight = digits.length - i;

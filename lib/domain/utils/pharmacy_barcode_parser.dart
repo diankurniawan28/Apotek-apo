@@ -41,7 +41,8 @@ ParsedPharmacyBarcode parsePharmacyBarcode(String rawInput) {
   var body = trimmed;
   final hasSymbologyPrefix = body.startsWith(']d2') ||
       body.startsWith(']C1') ||
-      body.startsWith(']Q3');
+      body.startsWith(']Q3') ||
+      body.startsWith(']e0');
   if (hasSymbologyPrefix) {
     body = body.substring(3);
   }
@@ -96,6 +97,10 @@ ParsedPharmacyBarcode _buildFromAiMap(
     kind = BarcodeKind.gs1DataMatrixOr128;
   } else if (nie != null) {
     kind = BarcodeKind.bpomQr;
+    // Pertahankan raw sebagai fallback lookup barcode/SKU internal jika bukan NIE BPOM.
+    if (!candidates.contains(raw)) {
+      candidates.add(raw);
+    }
   } else {
     kind = BarcodeKind.plain1dOrSku;
     if (candidates.isEmpty) {
@@ -115,21 +120,114 @@ ParsedPharmacyBarcode _buildFromAiMap(
   );
 }
 
+const Map<String, int> _kFixedGs1Lengths = <String, int>{
+  '00': 18,
+  '01': 14,
+  '02': 14,
+  '11': 6,
+  '12': 6,
+  '13': 6,
+  '15': 6,
+  '16': 6,
+  '17': 6,
+  '20': 2,
+  '410': 13,
+  '411': 13,
+  '412': 13,
+  '413': 13,
+  '414': 13,
+  '415': 13,
+  '416': 13,
+  '417': 13,
+  '7003': 10,
+};
+
+const Set<String> _kKnownVariableGs1Ais = <String>{
+  '10',
+  '21',
+  '22',
+  '30',
+  '37',
+  '240',
+  '241',
+  '242',
+  '243',
+  '250',
+  '251',
+  '400',
+  '401',
+  '402',
+  '420',
+  '421',
+  '710',
+  '711',
+  '712',
+  '713',
+  '714',
+  '715',
+  '7001',
+  '7002',
+  '7004',
+  '7005',
+  '7006',
+  '7007',
+  '7008',
+  '7009',
+  '8001',
+  '8002',
+  '8003',
+  '8004',
+  '8005',
+  '8006',
+  '8007',
+  '8008',
+  '8018',
+  '8020',
+  '8200',
+  '90',
+  '91',
+  '92',
+  '93',
+  '94',
+  '95',
+  '96',
+  '97',
+  '98',
+  '99',
+};
+
+bool _isKnownGs1Ai(String ai) {
+  if (_kFixedGs1Lengths.containsKey(ai) || _kKnownVariableGs1Ais.contains(ai)) {
+    return true;
+  }
+  if (ai.length == 4 && RegExp(r'^3[1-6]\d{2}$').hasMatch(ai)) {
+    return true;
+  }
+  return false;
+}
+
 Map<String, String>? _parseParenthesizedGs1(String input) {
-  final matches = RegExp(r'\((\d{2,4})\)([^()]*)').allMatches(input).toList();
-  if (matches.isEmpty) return null;
-  if (matches.first.start != 0) return null;
+  final allTokens = RegExp(r'\((\d{2,4})\)').allMatches(input).toList();
+  final aiTokens =
+      allTokens.where((m) => _isKnownGs1Ai(m.group(1)!)).toList();
+  if (aiTokens.isEmpty) return null;
+  if (aiTokens.first.start != 0) return null;
+
   final map = <String, String>{};
-  for (final match in matches) {
-    final ai = match.group(1)!;
-    final val = match.group(2)!.replaceAll('\x1D', '').trim();
+  for (var i = 0; i < aiTokens.length; i++) {
+    final token = aiTokens[i];
+    final ai = token.group(1)!;
+    final valStart = token.end;
+    final valEnd =
+        (i + 1 < aiTokens.length) ? aiTokens[i + 1].start : input.length;
+    final val = input.substring(valStart, valEnd).replaceAll('\x1D', '').trim();
     map[ai] = val;
   }
   return map;
 }
 
 bool _looksLikeRawGs1(String body) {
-  if (RegExp(r'^01\d{14}(17\d{6}|10|21|90|11\d{6}|13\d{6}|15\d{6})')
+  if (RegExp(r'^01\d{14}(17\d{6}|10|21|90|11\d{6}|13\d{6}|15\d{6}|71[0-5]|240|7003)')
       .hasMatch(body)) {
     return true;
   }
@@ -139,37 +237,49 @@ bool _looksLikeRawGs1(String body) {
   return false;
 }
 
-Map<String, String>? _parseRawGs1(String body) {
-  const fixedLengths = <String, int>{
-    '00': 18,
-    '01': 14,
-    '02': 14,
-    '11': 6,
-    '12': 6,
-    '13': 6,
-    '15': 6,
-    '16': 6,
-    '17': 6,
-    '20': 2,
-  };
-  const knownVariableAis = <String>{
-    '10',
-    '21',
-    '22',
-    '30',
-    '37',
-    '90',
-    '91',
-    '92',
-    '93',
-    '94',
-    '95',
-    '96',
-    '97',
-    '98',
-    '99',
-  };
+({String ai, int? fixedLen})? _matchNextRawAi(String body, int index) {
+  // Cek AI 2-digit fixed/variable lebih dulu, lalu 3-digit, lalu 4-digit (prefiks GS1 bersifat prefix-free).
+  for (final len in const <int>[2, 3, 4]) {
+    if (index + len > body.length) continue;
+    final candidate = body.substring(index, index + len);
+    if (_kFixedGs1Lengths.containsKey(candidate)) {
+      return (ai: candidate, fixedLen: _kFixedGs1Lengths[candidate]);
+    }
+    if (len == 4 && RegExp(r'^3[1-6]\d{2}$').hasMatch(candidate)) {
+      return (ai: candidate, fixedLen: 6);
+    }
+    if (_kKnownVariableGs1Ais.contains(candidate)) {
+      return (ai: candidate, fixedLen: null);
+    }
+  }
+  return null;
+}
 
+/// Jika scanner HID tidak mengirim FNC1 (\x1D) setelah AI (10) batch, cari batas AI tanggal
+/// valid berikutnya (17/11/13/15 + YYMMDD valid) dalam panjang batch GS1 (1..20 karakter).
+int? _findEmbeddedDateAiAfterBatch(String body, int startIndex) {
+  final maxSearch =
+      (startIndex + 20 < body.length) ? startIndex + 20 : body.length;
+  for (var pos = startIndex + 1; pos <= maxSearch; pos++) {
+    if (pos + 8 > body.length) break;
+    final nextAi = body.substring(pos, pos + 2);
+    if (nextAi != '17' && nextAi != '11' && nextAi != '13' && nextAi != '15') {
+      continue;
+    }
+    final datePart = body.substring(pos + 2, pos + 8);
+    if (_parseGs1Date(datePart) == null) continue;
+    final afterDate = pos + 8;
+    // Terima bila tepat di akhir string atau diikuti FNC1 / AI GS1 dikenal.
+    if (afterDate == body.length ||
+        body[afterDate] == '\x1D' ||
+        _matchNextRawAi(body, afterDate) != null) {
+      return pos;
+    }
+  }
+  return null;
+}
+
+Map<String, String>? _parseRawGs1(String body) {
   final map = <String, String>{};
   var index = 0;
 
@@ -178,32 +288,50 @@ Map<String, String>? _parseRawGs1(String body) {
       index++;
     }
     if (index >= body.length) break;
-    if (index + 2 > body.length) return null;
 
-    final ai = body.substring(index, index + 2);
-    final fixedLen = fixedLengths[ai];
+    final matched = _matchNextRawAi(body, index);
+    if (matched == null) {
+      // Jangan buang field valid (mis. 01/17/10/90) jika ada AI tambahan tak dikenal di belakang.
+      final hasCoreField = map.containsKey('01') ||
+          map.containsKey('17') ||
+          map.containsKey('10') ||
+          map.containsKey('90');
+      return hasCoreField ? map : null;
+    }
+
+    final ai = matched.ai;
+    final fixedLen = matched.fixedLen;
+    index += ai.length;
+
     if (fixedLen != null) {
-      index += 2;
-      if (index + fixedLen > body.length) return null;
+      if (index + fixedLen > body.length) {
+        final hasCoreField = map.containsKey('01') || map.containsKey('90');
+        return hasCoreField ? map : null;
+      }
       map[ai] = body.substring(index, index + fixedLen);
       index += fixedLen;
       continue;
     }
 
-    if (knownVariableAis.contains(ai)) {
-      index += 2;
-      final gsIndex = body.indexOf('\x1D', index);
-      if (gsIndex == -1) {
-        map[ai] = body.substring(index);
-        index = body.length;
-      } else {
-        map[ai] = body.substring(index, gsIndex);
-        index = gsIndex + 1;
-      }
+    final gsIndex = body.indexOf('\x1D', index);
+    if (gsIndex != -1) {
+      map[ai] = body.substring(index, gsIndex);
+      index = gsIndex + 1;
       continue;
     }
 
-    return null;
+    // Tanpa FNC1 (\x1D): untuk AI (10) batch, deteksi AI tanggal valid berikutnya agar ED tidak tertelan.
+    if (ai == '10' && !map.containsKey('17')) {
+      final splitPos = _findEmbeddedDateAiAfterBatch(body, index);
+      if (splitPos != null) {
+        map[ai] = body.substring(index, splitPos);
+        index = splitPos;
+        continue;
+      }
+    }
+
+    map[ai] = body.substring(index);
+    index = body.length;
   }
 
   return map;

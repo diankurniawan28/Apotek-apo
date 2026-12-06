@@ -60,10 +60,27 @@ void validateObatDanSatuan({
     }
   }
 
-  if (obat.isOwa && (obat.batasMaksOwa == null || obat.batasMaksOwa! <= 0)) {
-    throw const DomainValidationException(
-      'Batas maksimal OWA wajib diisi (> 0) untuk obat OWA.',
-    );
+  if (obat.isOwa) {
+    if (obat.golonganObat != GolonganObat.keras) {
+      throw const DomainValidationException(
+        'Status OWA hanya diperbolehkan untuk golongan Obat Keras.',
+      );
+    }
+    if (obat.jenisSp != JenisSp.reguler) {
+      throw const DomainValidationException(
+        'Obat dengan jenis SP Prekursor, OOT, Psikotropika, atau Narkotika tidak dapat ditandai sebagai OWA.',
+      );
+    }
+    if (obat.wajibResep) {
+      throw const DomainValidationException(
+        'Status Wajib Resep dan OWA bersifat saling meniadakan (mutual-exclusive). Nonaktifkan Wajib Resep untuk menandai OWA.',
+      );
+    }
+    if (obat.batasMaksOwa == null || obat.batasMaksOwa! <= 0) {
+      throw const DomainValidationException(
+        'Batas maksimal OWA wajib diisi (> 0) untuk obat OWA.',
+      );
+    }
   }
 
   if (obat.statusReturPbf == StatusReturPbf.batasHari) {

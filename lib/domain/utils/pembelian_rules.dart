@@ -95,16 +95,25 @@ int parseSuhuPersepuluh(String raw) {
   if (cleaned.isEmpty) {
     throw const DomainValidationException('Suhu terima Cold Chain wajib diisi.');
   }
-  final match = RegExp(r'^([+-]?)(\d+)(?:\.(\d))?$').firstMatch(cleaned);
+  final match = RegExp(r'^([+-]?)(\d{1,3})(?:\.(\d))?$').firstMatch(cleaned);
   if (match == null) {
     throw const DomainValidationException(
-      'Format suhu tidak valid. Masukkan angka dengan maksimal 1 angka desimal (contoh: 4,5 atau -18,0).',
+      'Format suhu tidak valid. Masukkan angka wajar dengan maksimal 1 angka desimal (contoh: 4,5 atau -18,0).',
     );
   }
   final sign = match.group(1) == '-' ? -1 : 1;
-  final whole = int.parse(match.group(2)!);
-  final tenth = match.group(3) != null ? int.parse(match.group(3)!) : 0;
-  return sign * (whole * 10 + tenth);
+  final whole = int.tryParse(match.group(2)!);
+  final tenth = match.group(3) != null ? int.tryParse(match.group(3)!) : 0;
+  if (whole == null || tenth == null) {
+    throw const DomainValidationException('Format suhu tidak valid.');
+  }
+  final value = sign * (whole * 10 + tenth);
+  if (value < -1000 || value > 1000) {
+    throw const DomainValidationException(
+      'Suhu terima di luar batas wajar (-100,0 °C s.d. 100,0 °C).',
+    );
+  }
+  return value;
 }
 
 String formatSuhuPersepuluh(int? suhuSepuluh) {
@@ -116,16 +125,44 @@ String formatSuhuPersepuluh(int? suhuSepuluh) {
   return '$sign$whole,$tenth °C';
 }
 
+bool isSuhuKulkasDiLuarRentang(int suhuSepuluh) {
+  return suhuSepuluh < 20 || suhuSepuluh > 80;
+}
+
+bool isSuhuBekuDiLuarRentang(int suhuSepuluh) {
+  return suhuSepuluh < -250 || suhuSepuluh > -150;
+}
+
 bool isSuhuCcpDiLuarRentang({
   required int suhuSepuluh,
   required bool hasDinginKulkas,
   required bool hasBeku,
 }) {
-  if (hasDinginKulkas && (suhuSepuluh < 20 || suhuSepuluh > 80)) {
+  if (hasDinginKulkas && isSuhuKulkasDiLuarRentang(suhuSepuluh)) {
     return true;
   }
-  if (hasBeku && (suhuSepuluh < -250 || suhuSepuluh > -150)) {
+  if (hasBeku && isSuhuBekuDiLuarRentang(suhuSepuluh)) {
     return true;
+  }
+  return false;
+}
+
+bool isSuhuCcpZonaDiLuarRentang({
+  int? suhuKulkasSepuluh,
+  int? suhuBekuSepuluh,
+  required bool hasDinginKulkas,
+  required bool hasBeku,
+}) {
+  if (hasDinginKulkas) {
+    if (suhuKulkasSepuluh == null ||
+        isSuhuKulkasDiLuarRentang(suhuKulkasSepuluh)) {
+      return true;
+    }
+  }
+  if (hasBeku) {
+    if (suhuBekuSepuluh == null || isSuhuBekuDiLuarRentang(suhuBekuSepuluh)) {
+      return true;
+    }
   }
   return false;
 }

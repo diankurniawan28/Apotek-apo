@@ -808,10 +808,193 @@ const List<String> kSchemaV4Statements = <String>[
   ''',
 ];
 
+const List<String> kSchemaV5BatchRebuildStatements = <String>[
+  '''
+  CREATE TABLE batch_obat_v5 (
+    id TEXT PRIMARY KEY,
+    obat_id TEXT NOT NULL REFERENCES obat(id),
+    nomor_batch TEXT NOT NULL CHECK (length(trim(nomor_batch)) > 0),
+    tanggal_ed TEXT NOT NULL CHECK (length(tanggal_ed) = 10),
+    tanggal_masuk TEXT NOT NULL,
+    harga_beli_satuan_dasar INTEGER NOT NULL DEFAULT 0 CHECK (harga_beli_satuan_dasar >= 0),
+    status_batch TEXT NOT NULL DEFAULT 'aktif' CHECK (status_batch IN (
+      'aktif', 'karantina_lot', 'recall', 'dimusnahkan_lot'
+    )),
+    created_at TEXT NOT NULL,
+    UNIQUE (obat_id, nomor_batch, tanggal_ed)
+  )
+  ''',
+  '''
+  INSERT INTO batch_obat_v5 (
+    id, obat_id, nomor_batch, tanggal_ed, tanggal_masuk,
+    harga_beli_satuan_dasar, status_batch, created_at
+  )
+  SELECT
+    id,
+    obat_id,
+    nomor_batch,
+    tanggal_ed,
+    tanggal_masuk,
+    harga_beli_satuan_dasar,
+    CASE status_batch
+      WHEN 'karantina' THEN 'karantina_lot'
+      WHEN 'dimusnahkan' THEN 'dimusnahkan_lot'
+      ELSE status_batch
+    END,
+    created_at
+  FROM batch_obat
+  ''',
+  'DROP TABLE batch_obat',
+  'ALTER TABLE batch_obat_v5 RENAME TO batch_obat',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_batch_obat_fefo
+  ON batch_obat(obat_id, status_batch, tanggal_ed, tanggal_masuk, nomor_batch, id)
+  ''',
+];
+
+const Map<String, String> kSchemaV5AlterTransaksiInfoColumns = <String, String>{
+  'dokter_kontak': 'ALTER TABLE transaksi_info_farmasi ADD COLUMN dokter_kontak TEXT',
+  'pasien_identitas_ringkas':
+      'ALTER TABLE transaksi_info_farmasi ADD COLUMN pasien_identitas_ringkas TEXT',
+  'verifikasi_identitas_18':
+      'ALTER TABLE transaksi_info_farmasi ADD COLUMN verifikasi_identitas_18 TEXT',
+};
+
+const Map<String, String> kSchemaV5AlterPembelianColumns = <String, String>{
+  'suhu_terima_kulkas_c_sepuluh':
+      'ALTER TABLE pembelian ADD COLUMN suhu_terima_kulkas_c_sepuluh INTEGER',
+  'suhu_terima_beku_c_sepuluh':
+      'ALTER TABLE pembelian ADD COLUMN suhu_terima_beku_c_sepuluh INTEGER',
+  'kondisi_vvm_kontainer':
+      'ALTER TABLE pembelian ADD COLUMN kondisi_vvm_kontainer TEXT',
+  'tanggal_lunas': 'ALTER TABLE pembelian ADD COLUMN tanggal_lunas TEXT',
+  'catatan_pelunasan':
+      'ALTER TABLE pembelian ADD COLUMN catatan_pelunasan TEXT',
+};
+
+const List<String> kSchemaV5TriggerStatements = <String>[
+  'DROP TRIGGER IF EXISTS trg_transaksi_info_farmasi_no_update',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_transaksi_info_farmasi_no_update
+  BEFORE UPDATE ON transaksi_info_farmasi
+  BEGIN
+    SELECT RAISE(ABORT, 'transaksi_info_farmasi bersifat permanen: UPDATE dilarang.');
+  END
+  ''',
+  'DROP TRIGGER IF EXISTS trg_transaksi_immutable_fields',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_transaksi_immutable_fields
+  BEFORE UPDATE ON transaksi
+  WHEN OLD.status_transaksi IN ('dibatalkan', 'retur_penuh')
+    OR (
+      OLD.status_transaksi = 'retur_sebagian'
+      AND NEW.status_transaksi NOT IN ('retur_sebagian', 'retur_penuh')
+    )
+    OR (
+      NEW.status_transaksi = 'dibatalkan'
+      AND (
+        OLD.status_transaksi != 'selesai'
+        OR NEW.dibatalkan_pada IS NULL
+        OR length(trim(COALESCE(NEW.alasan_batal, ''))) = 0
+      )
+    )
+    OR (
+      NEW.status_transaksi != 'dibatalkan'
+      AND (
+        OLD.dibatalkan_pada IS NOT NEW.dibatalkan_pada
+        OR OLD.alasan_batal IS NOT NEW.alasan_batal
+        OR OLD.dibatalkan_oleh IS NOT NEW.dibatalkan_oleh
+      )
+    )
+    OR OLD.id IS NOT NEW.id
+    OR OLD.nomor_nota IS NOT NEW.nomor_nota
+    OR OLD.waktu_transaksi IS NOT NEW.waktu_transaksi
+    OR OLD.subtotal IS NOT NEW.subtotal
+    OR OLD.diskon_nota IS NOT NEW.diskon_nota
+    OR OLD.pajak_nominal IS NOT NEW.pajak_nominal
+    OR OLD.pembulatan_nominal IS NOT NEW.pembulatan_nominal
+    OR OLD.total_bayar IS NOT NEW.total_bayar
+    OR OLD.metode_bayar IS NOT NEW.metode_bayar
+    OR OLD.nominal_diterima IS NOT NEW.nominal_diterima
+    OR OLD.kembalian IS NOT NEW.kembalian
+    OR OLD.referensi_pembayaran IS NOT NEW.referensi_pembayaran
+    OR OLD.nama_kasir IS NOT NEW.nama_kasir
+    OR OLD.catatan IS NOT NEW.catatan
+    OR OLD.created_at IS NOT NEW.created_at
+  BEGIN
+    SELECT RAISE(ABORT, 'kolom finansial dan identitas transaksi tidak boleh diubah: hanya transisi status sah yang diizinkan.');
+  END
+  ''',
+  'DROP TRIGGER IF EXISTS trg_pembelian_immutable_posted',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_pembelian_immutable_posted
+  BEFORE UPDATE ON pembelian
+  WHEN OLD.status_faktur = 'dibatalkan'
+    OR (
+      OLD.status_faktur = 'diposting'
+      AND (
+        OLD.id IS NOT NEW.id
+        OR OLD.nomor_penerimaan IS NOT NEW.nomor_penerimaan
+        OR OLD.nomor_faktur IS NOT NEW.nomor_faktur
+        OR OLD.supplier_id IS NOT NEW.supplier_id
+        OR OLD.surat_pesanan_id IS NOT NEW.surat_pesanan_id
+        OR OLD.nomor_sp_referensi IS NOT NEW.nomor_sp_referensi
+        OR OLD.tanggal_faktur IS NOT NEW.tanggal_faktur
+        OR OLD.tanggal_terima IS NOT NEW.tanggal_terima
+        OR OLD.metode_pembayaran IS NOT NEW.metode_pembayaran
+        OR OLD.tanggal_jatuh_tempo IS NOT NEW.tanggal_jatuh_tempo
+        OR OLD.subtotal_bruto IS NOT NEW.subtotal_bruto
+        OR OLD.total_diskon_item IS NOT NEW.total_diskon_item
+        OR OLD.diskon_faktur IS NOT NEW.diskon_faktur
+        OR OLD.total_ppn_masukan IS NOT NEW.total_ppn_masukan
+        OR OLD.total_faktur IS NOT NEW.total_faktur
+        OR OLD.petugas_penerima IS NOT NEW.petugas_penerima
+        OR OLD.nama_apoteker_verifikasi IS NOT NEW.nama_apoteker_verifikasi
+        OR OLD.nomor_sipa_verifikasi IS NOT NEW.nomor_sipa_verifikasi
+        OR OLD.ada_item_ccp IS NOT NEW.ada_item_ccp
+        OR OLD.suhu_terima_c_sepuluh IS NOT NEW.suhu_terima_c_sepuluh
+        OR OLD.suhu_terima_kulkas_c_sepuluh IS NOT NEW.suhu_terima_kulkas_c_sepuluh
+        OR OLD.suhu_terima_beku_c_sepuluh IS NOT NEW.suhu_terima_beku_c_sepuluh
+        OR OLD.kondisi_coolbox_icepack IS NOT NEW.kondisi_coolbox_icepack
+        OR OLD.status_vvm IS NOT NEW.status_vvm
+        OR OLD.kondisi_vvm_kontainer IS NOT NEW.kondisi_vvm_kontainer
+        OR OLD.verifikasi_fisik_sesuai IS NOT NEW.verifikasi_fisik_sesuai
+        OR OLD.catatan IS NOT NEW.catatan
+        OR OLD.diposting_pada IS NOT NEW.diposting_pada
+        OR OLD.created_at IS NOT NEW.created_at
+        OR NOT (
+          (
+            NEW.status_faktur = 'dibatalkan'
+            AND NEW.dibatalkan_pada IS NOT NULL
+            AND length(trim(COALESCE(NEW.alasan_batal, ''))) > 0
+            AND OLD.status_pembayaran IS NEW.status_pembayaran
+            AND OLD.tanggal_lunas IS NEW.tanggal_lunas
+            AND OLD.catatan_pelunasan IS NEW.catatan_pelunasan
+          )
+          OR (
+            NEW.status_faktur = 'diposting'
+            AND OLD.status_pembayaran = 'belum_lunas'
+            AND NEW.status_pembayaran = 'lunas'
+            AND NEW.tanggal_lunas IS NOT NULL
+            AND length(trim(NEW.tanggal_lunas)) > 0
+            AND OLD.dibatalkan_pada IS NEW.dibatalkan_pada
+            AND OLD.alasan_batal IS NEW.alasan_batal
+            AND OLD.dibatalkan_oleh IS NEW.dibatalkan_oleh
+          )
+        )
+      )
+    )
+  BEGIN
+    SELECT RAISE(ABORT, 'faktur pembelian yang sudah diposting atau dibatalkan bersifat immutable kecuali reversal sah atau pelunasan faktur tempo.');
+  END
+  ''',
+];
+
 const List<String> kSchemaStatements = <String>[
   ...kSchemaV1Statements,
   ...kSchemaV2Statements,
   ...kSchemaV3Statements,
   kSchemaV4AlterReturMetodeRefund,
   ...kSchemaV4Statements,
+  ...kSchemaV5TriggerStatements,
 ];

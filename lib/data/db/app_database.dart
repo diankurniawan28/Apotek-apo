@@ -10,7 +10,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 4;
+  static const int schemaVersion = 5;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -37,6 +37,7 @@ class AppDatabase {
           onConfigure: _onConfigure,
           onCreate: _onCreate,
           onUpgrade: _onUpgrade,
+          onOpen: _onOpen,
         ),
       );
       return AppDatabase._(database);
@@ -47,6 +48,7 @@ class AppDatabase {
       onConfigure: _onConfigure,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
+      onOpen: _onOpen,
     );
     return AppDatabase._(database);
   }
@@ -64,12 +66,18 @@ class AppDatabase {
         onConfigure: _onConfigure,
         onCreate: _onCreate,
         onUpgrade: _onUpgrade,
+        onOpen: _onOpen,
       ),
     );
     return AppDatabase._(database);
   }
 
+  // Foreign keys diaktifkan di onOpen (setelah migrasi tabel v5 selesai) agar rebuild tabel batch_obat aman.
   static Future<void> _onConfigure(Database db) async {
+    await db.execute('PRAGMA foreign_keys = OFF');
+  }
+
+  static Future<void> _onOpen(Database db) async {
     await db.execute('PRAGMA foreign_keys = ON');
   }
 
@@ -86,6 +94,9 @@ class AppDatabase {
     if (version >= 4) {
       await applyV4Schema(db);
     }
+    if (version >= 5) {
+      await applyV5Schema(db);
+    }
   }
 
   static Future<void> _onUpgrade(
@@ -101,6 +112,9 @@ class AppDatabase {
     }
     if (oldVersion < 4 && newVersion >= 4) {
       await applyV4Schema(db);
+    }
+    if (oldVersion < 5 && newVersion >= 5) {
+      await applyV5Schema(db);
     }
   }
 
@@ -155,6 +169,50 @@ class AppDatabase {
     await db.execute(
       'UPDATE pengaturan_apotek SET mode_pkp = 0 WHERE mode_pkp != 0',
     );
+  }
+
+  static Future<void> applyV5Schema(DatabaseExecutor db) async {
+    final batchSchemaRows = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'batch_obat'",
+    );
+    final batchSql = batchSchemaRows.isNotEmpty
+        ? (batchSchemaRows.first['sql'] as String? ?? '')
+        : '';
+    if (batchSql.isNotEmpty && !batchSql.contains("'karantina_lot'")) {
+      for (final statement in kSchemaV5BatchRebuildStatements) {
+        await db.execute(statement);
+      }
+    }
+
+    final infoCols = await db.rawQuery(
+      'PRAGMA table_info(transaksi_info_farmasi)',
+    );
+    final existingInfoCols = infoCols.map((r) => r['name'] as String).toSet();
+    for (final entry in kSchemaV5AlterTransaksiInfoColumns.entries) {
+      if (!existingInfoCols.contains(entry.key)) {
+        await db.execute(entry.value);
+      }
+    }
+
+    final pembelianCols = await db.rawQuery('PRAGMA table_info(pembelian)');
+    final existingPembelianCols =
+        pembelianCols.map((r) => r['name'] as String).toSet();
+    for (final entry in kSchemaV5AlterPembelianColumns.entries) {
+      if (!existingPembelianCols.contains(entry.key)) {
+        await db.execute(entry.value);
+      }
+    }
+
+    for (final statement in kSchemaV5TriggerStatements) {
+      await db.execute(statement);
+    }
+
+    final fkIssues = await db.rawQuery('PRAGMA foreign_key_check');
+    if (fkIssues.isNotEmpty) {
+      throw StateError(
+        'Pelanggaran foreign key terdeteksi pasca migrasi v5: ${fkIssues.first}',
+      );
+    }
   }
 
   Future<void> close() => db.close();

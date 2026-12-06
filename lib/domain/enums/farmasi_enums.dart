@@ -65,7 +65,11 @@ enum KondisiSuhu {
   suhuRuang('suhu_ruang', 'Suhu Ruang (< 25/30 C)', 'Suhu Ruang'),
   sejuk('sejuk', 'Sejuk (8-15 C)', 'Sejuk 8-15 C'),
   dinginKulkas('dingin_kulkas', 'Dingin Kulkas (2-8 C)', 'Kulkas 2-8 C'),
-  beku('beku', 'Beku (< -15 C)', 'Beku');
+  beku(
+    'beku',
+    'Beku (-25 s.d. -15 °C, sesuai label produk)',
+    'Beku -25..-15 C',
+  );
 
   const KondisiSuhu(this.dbValue, this.label, this.shortLabel);
 
@@ -101,19 +105,34 @@ enum StatusReturPbf {
 
 enum StatusBatch {
   aktif('aktif', 'Aktif'),
-  karantina('karantina', 'Karantina'),
-  dimusnahkan('dimusnahkan', 'Dimusnahkan');
+  karantinaLot('karantina_lot', 'Karantina Lot'),
+  recall('recall', 'Recall / Ditarik'),
+  dimusnahkanLot('dimusnahkan_lot', 'Dimusnahkan (Lot)');
 
   const StatusBatch(this.dbValue, this.label);
 
   final String dbValue;
   final String label;
 
+  bool get isBlockedForActiveUse => this != StatusBatch.aktif;
+
+  bool get allowsCustomerReturnToKarantina => this != StatusBatch.dimusnahkanLot;
+
   static StatusBatch fromDb(String value) {
-    return values.firstWhere(
-      (item) => item.dbValue == value,
-      orElse: () => throw ArgumentError('StatusBatch tidak dikenal: $value'),
-    );
+    switch (value) {
+      case 'aktif':
+        return StatusBatch.aktif;
+      case 'karantina_lot':
+      case 'karantina':
+        return StatusBatch.karantinaLot;
+      case 'recall':
+        return StatusBatch.recall;
+      case 'dimusnahkan_lot':
+      case 'dimusnahkan':
+        return StatusBatch.dimusnahkanLot;
+      default:
+        throw ArgumentError('StatusBatch tidak dikenal: $value');
+    }
   }
 }
 
@@ -149,15 +168,26 @@ enum JenisMutasi {
       this == penyesuaianOpnameMasuk ||
       this == batalTransaksiMasuk;
 
+  bool get isManualStokMasukAllowed => this == saldoAwal;
+
   bool get isFefoDispensing =>
       this == penjualanDispensing ||
       this == pemakaianRacikan ||
       this == pemakaianInternal;
 
+  bool get isManualFefoAllowed =>
+      this == pemakaianRacikan || this == pemakaianInternal;
+
   bool get isKeluarAktifNonFefo =>
       this == returPbf ||
       this == penyesuaianOpnameKeluar ||
       this == penarikanRecall;
+
+  bool get isManualBatchSpesifikAllowed =>
+      this == karantinaMasuk ||
+      this == returPbf ||
+      this == penarikanRecall ||
+      this == pemusnahan;
 
   static JenisMutasi fromDb(String value) {
     return values.firstWhere(

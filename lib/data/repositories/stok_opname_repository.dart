@@ -260,7 +260,9 @@ class StokOpnameRepository {
         'Jumlah fisik layak dan rusak/ED tidak boleh negatif.',
       );
     }
-    final nowIso = _clock().toIso8601String();
+    final now = _clock();
+    final nowIso = now.toIso8601String();
+    final todayUtc = DateTime.utc(now.year, now.month, now.day);
 
     await _db.transaction((txn) async {
       final header = await _getOpnameHeaderOrThrow(txn, stokOpnameId);
@@ -288,12 +290,29 @@ class StokOpnameRepository {
           'Pada mode Cek Fisik Karantina, qty fisik layak jual wajib 0.',
         );
       }
-      if (item.isBatchTemuan) {
-        final sisaHariEd = hitungSisaHariEd(
+      if (!item.isCekKarantina && item.batchId != null) {
+        final batchRows = await txn.query(
+          'batch_obat',
+          where: 'id = ?',
+          whereArgs: <Object?>[item.batchId!],
+          limit: 1,
+        );
+        if (batchRows.isNotEmpty) {
+          final b = BatchObat.fromDbMap(batchRows.first);
+          if (b.statusBatch != StatusBatch.aktif) {
+            throw BatchStatusException(
+              'Batch ${b.nomorBatch} berstatus ${b.statusBatch.label} dan tidak dapat disesuaikan pada mode Stok Opname aktif.',
+            );
+          }
+        }
+      }
+      if (item.isBatchTemuan && qtyFisikLayak > 0) {
+        final sisaHariMulai = hitungSisaHariEd(
           item.tanggalEdSnapshot,
           parseIsoDateUtc(header.tanggalMulai),
         );
-        if (sisaHariEd <= 0 && qtyFisikLayak > 0) {
+        final sisaHariNow = hitungSisaHariEd(item.tanggalEdSnapshot, todayUtc);
+        if (sisaHariMulai <= 0 || sisaHariNow <= 0) {
           throw const DomainValidationException(
             'Batch temuan sudah kedaluwarsa: qty fisik layak wajib 0; catat pada qty rusak/ED agar otomatis masuk karantina.',
           );
@@ -362,7 +381,9 @@ class StokOpnameRepository {
       );
     }
     final edIso = parseTanggalEd(tanggalEdInput);
-    final nowIso = _clock().toIso8601String();
+    final now = _clock();
+    final nowIso = now.toIso8601String();
+    final todayUtc = DateTime.utc(now.year, now.month, now.day);
 
     await _db.transaction((txn) async {
       final header = await _getOpnameHeaderOrThrow(txn, stokOpnameId);
@@ -377,13 +398,14 @@ class StokOpnameRepository {
         );
       }
 
-      final sisaHariEd = hitungSisaHariEd(
+      final sisaHariMulai = hitungSisaHariEd(
         edIso,
         parseIsoDateUtc(header.tanggalMulai),
       );
-      if (sisaHariEd <= 0 && qtyFisikLayak > 0) {
+      final sisaHariNow = hitungSisaHariEd(edIso, todayUtc);
+      if ((sisaHariMulai <= 0 || sisaHariNow <= 0) && qtyFisikLayak > 0) {
         throw DomainValidationException(
-          'Batch temuan sudah kedaluwarsa ($edIso <= ${header.tanggalMulai}): qty fisik layak jual ditolak. Masukkan sebagai qty rusak/ED agar langsung masuk karantina.',
+          'Batch temuan sudah kedaluwarsa ($edIso): qty fisik layak jual ditolak. Masukkan sebagai qty rusak/ED agar langsung masuk karantina.',
         );
       }
 
@@ -428,9 +450,9 @@ class StokOpnameRepository {
       var resolvedHpp = hppSatuanDasar ?? obat.hargaBeliReferensi;
       if (existingBatchRows.isNotEmpty) {
         final b = BatchObat.fromDbMap(existingBatchRows.first);
-        if (b.statusBatch == StatusBatch.dimusnahkan) {
+        if (b.statusBatch != StatusBatch.aktif) {
           throw BatchStatusException(
-            'Batch ${b.nomorBatch} berstatus Dimusnahkan dan tidak bisa dijadikan batch temuan.',
+            'Batch ${b.nomorBatch} berstatus ${b.statusBatch.label} dan tidak dapat dijadikan batch temuan pada Stok Opname stok aktif.',
           );
         }
         existingBatchId = b.id;
@@ -564,6 +586,7 @@ class StokOpnameRepository {
   }) async {
     final now = _clock();
     final nowIso = now.toIso8601String();
+    final todayUtc = DateTime.utc(now.year, now.month, now.day);
     final waktuStr = formatWaktuMutasi(now);
 
     await _db.transaction((txn) async {
@@ -633,20 +656,40 @@ class StokOpnameRepository {
           continue;
         }
 
-        // Mode non-karantina: resolusi batch temuan bila belum punya batch_id.
+        // Mode non-karantina: validasi ED & status batch terkini untuk SEMUA baris (termasuk batchId != null).
+        final sisaHariFinal = hitungSisaHariEd(item.tanggalEdSnapshot, todayUtc);
+        final sisaHariMulai = hitungSisaHariEd(
+          item.tanggalEdSnapshot,
+          parseIsoDateUtc(header.tanggalMulai),
+        );
+        if ((sisaHariFinal <= 0 || sisaHariMulai <= 0) &&
+            item.qtyFisikLayak > 0) {
+          throw DomainValidationException(
+            'Batch "${item.namaObatSnapshot}" (${item.nomorBatchSnapshot}) sudah kedaluwarsa (${item.tanggalEdSnapshot}) dan tidak boleh memiliki qty fisik layak > 0. Ubah ke qty rusak/ED agar masuk karantina.',
+          );
+        }
+
         String resolvedBatchId;
         if (item.batchId != null) {
-          resolvedBatchId = item.batchId!;
-        } else {
-          final sisaHari = hitungSisaHariEd(
-            item.tanggalEdSnapshot,
-            parseIsoDateUtc(header.tanggalMulai),
+          final existingBatchRows = await txn.query(
+            'batch_obat',
+            where: 'id = ?',
+            whereArgs: <Object?>[item.batchId!],
+            limit: 1,
           );
-          if (sisaHari <= 0 && item.qtyFisikLayak > 0) {
+          if (existingBatchRows.isEmpty) {
             throw DomainValidationException(
-              'Batch temuan "${item.namaObatSnapshot}" (${item.nomorBatchSnapshot}) sudah kedaluwarsa dan tidak boleh memiliki qty fisik layak > 0.',
+              'Batch "${item.namaObatSnapshot}" (${item.nomorBatchSnapshot}) tidak ditemukan di database.',
             );
           }
+          final b = BatchObat.fromDbMap(existingBatchRows.first);
+          if (b.statusBatch != StatusBatch.aktif) {
+            throw BatchStatusException(
+              'Batch ${b.nomorBatch} berstatus ${b.statusBatch.label} dan tidak dapat disesuaikan melalui Stok Opname stok aktif.',
+            );
+          }
+          resolvedBatchId = b.id;
+        } else {
           final existingBatchRows = await txn.query(
             'batch_obat',
             where: 'obat_id = ? AND nomor_batch = ? AND tanggal_ed = ?',
@@ -672,15 +715,9 @@ class StokOpnameRepository {
             await txn.insert('batch_obat', newBatch.toDbMap());
           } else {
             final b = BatchObat.fromDbMap(existingBatchRows.first);
-            if (b.statusBatch == StatusBatch.dimusnahkan) {
+            if (b.statusBatch != StatusBatch.aktif) {
               throw BatchStatusException(
-                'Batch ${b.nomorBatch} berstatus Dimusnahkan.',
-              );
-            }
-            if (b.statusBatch == StatusBatch.karantina &&
-                item.qtyFisikLayak > 0) {
-              throw BatchStatusException(
-                'Batch ${b.nomorBatch} berstatus Karantina dan tidak dapat menerima stok layak jual.',
+                'Batch ${b.nomorBatch} berstatus ${b.statusBatch.label} dan tidak dapat disesuaikan melalui Stok Opname stok aktif.',
               );
             }
             resolvedBatchId = b.id;

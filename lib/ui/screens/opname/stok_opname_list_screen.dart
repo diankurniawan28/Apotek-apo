@@ -73,6 +73,7 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
 
     String? selectedRak = rakList.isNotEmpty ? rakList.first : null;
     final selectedObatIds = <String>{};
+    final obatSearchCtrl = TextEditingController();
     String? dlgErr;
 
     final created = await showDialog<StokOpnameDetail>(
@@ -143,28 +144,72 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
                 ],
                 if (selectedMode == ModeOpname.parsialPilih) ...<Widget>[
                   const SizedBox(height: 10),
-                  const Text(
-                    'Pilih Obat:',
-                    style: TextStyle(fontWeight: FontWeight.w600),
+                  Text(
+                    'Pilih Obat (${selectedObatIds.length} dipilih):',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
-                  ...obatRes.items.take(25).map((s) {
-                    final checked = selectedObatIds.contains(s.obat.id);
-                    return CheckboxListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      value: checked,
-                      onChanged: (v) {
-                        setDlgState(() {
-                          if (v == true) {
-                            selectedObatIds.add(s.obat.id);
-                          } else {
-                            selectedObatIds.remove(s.obat.id);
-                          }
-                        });
-                      },
-                      title: Text(s.obat.namaObat),
-                    );
-                  }),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: obatSearchCtrl,
+                    onChanged: (_) => setDlgState(() {}),
+                    decoration: const InputDecoration(
+                      hintText: 'Cari nama / SKU / zat aktif...',
+                      prefixIcon: Icon(Icons.search),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Builder(
+                    builder: (_) {
+                      final q = obatSearchCtrl.text.trim().toLowerCase();
+                      final filtered = obatRes.items.where((s) {
+                        if (q.isEmpty) return true;
+                        return s.obat.namaObat.toLowerCase().contains(q) ||
+                            s.obat.kodeSku.toLowerCase().contains(q) ||
+                            (s.obat.zatAktif ?? '').toLowerCase().contains(q);
+                      }).toList();
+                      if (filtered.isEmpty) {
+                        return const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 8),
+                          child: Text(
+                            'Obat tidak ditemukan.',
+                            style: TextStyle(color: AppTheme.textSecondary),
+                          ),
+                        );
+                      }
+                      return ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 240),
+                        child: SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: filtered.map((s) {
+                              final checked =
+                                  selectedObatIds.contains(s.obat.id);
+                              return CheckboxListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                value: checked,
+                                onChanged: (v) {
+                                  setDlgState(() {
+                                    if (v == true) {
+                                      selectedObatIds.add(s.obat.id);
+                                    } else {
+                                      selectedObatIds.remove(s.obat.id);
+                                    }
+                                  });
+                                },
+                                title: Text(s.obat.namaObat),
+                                subtitle: Text(
+                                  s.obat.kodeSku,
+                                  style: const TextStyle(fontSize: 11.5),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                 ],
                 if (selectedMode != ModeOpname.cekKarantina) ...<Widget>[
                   const SizedBox(height: 8),
@@ -209,6 +254,7 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
         ),
       ),
     );
+    obatSearchCtrl.dispose();
 
     if (created != null && mounted) {
       _mutated = true;

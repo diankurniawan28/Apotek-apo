@@ -348,5 +348,161 @@ void main() {
         7,
       );
     });
+
+    test('Regresi QA #1: batch karantina ditolak di tambahBatchTemuan, batch dimusnahkan di tengah draft ditolak saat finalisasi, & cek ED terhadap tanggal finalisasi', () async {
+      final obat = await createObat(
+        id: 'o-so-reg1',
+        sku: 'OBT-0091',
+        nama: 'Amoxicillin Regresi SO',
+        golongan: GolonganObat.keras,
+        jenisSp: JenisSp.reguler,
+      );
+      final sat = obat.satuanList.first;
+
+      // Reproduksi A: batch B-KAR berstatus karantina (saldo_aktif=0, saldo_karantina=10).
+      final bKar = await stokRepo.catatStokMasuk(
+        obatId: obat.obat.id,
+        jenisMutasi: JenisMutasi.pembelianPbf,
+        nomorBatch: 'B-KAR',
+        tanggalEdInput: '12/2028',
+        satuan: sat,
+        qtyInput: 10,
+        hargaBeliSatuanInput: 800,
+      );
+      await stokRepo.catatMutasiBatchSpesifik(
+        obatId: obat.obat.id,
+        batchId: bKar.batch.id,
+        jenisMutasi: JenisMutasi.karantinaMasuk,
+        satuan: sat,
+        qtyInput: 10,
+        catatan: 'Karantina penuh untuk uji regresi',
+      );
+      final karSummary = (await stokRepo.listBatchSummaries(obat.obat.id))
+          .firstWhere((b) => b.batch.id == bKar.batch.id);
+      expect(karSummary.batch.statusBatch, StatusBatch.karantina);
+      expect(karSummary.saldoAktif, 0);
+      expect(karSummary.saldoKarantina, 10);
+
+      final draftA = await soRepo.mulaiSesiOpname(modeOpname: ModeOpname.penuh);
+      await expectLater(
+        soRepo.tambahBatchTemuan(
+          stokOpnameId: draftA.opname.id,
+          obatId: obat.obat.id,
+          nomorBatch: 'B-KAR',
+          tanggalEdInput: '12/2028',
+          qtyFisikLayak: 5,
+          qtyFisikRusakEd: 0,
+          alasanSelisih: 'Coba hidupkan batch karantina',
+        ),
+        throwsA(isA<BatchStatusException>()),
+      );
+      final karAfterA = (await stokRepo.listBatchSummaries(obat.obat.id))
+          .firstWhere((b) => b.batch.id == bKar.batch.id);
+      expect(karAfterA.saldoAktif, 0);
+      expect(karAfterA.saldoKarantina, 10);
+
+      // Reproduksi B: batch B-MUS aktif saat mulai draft SO (batchId != null), lalu dimusnahkan sebelum finalisasi.
+      final bMus = await stokRepo.catatStokMasuk(
+        obatId: obat.obat.id,
+        jenisMutasi: JenisMutasi.pembelianPbf,
+        nomorBatch: 'B-MUS',
+        tanggalEdInput: '12/2028',
+        satuan: sat,
+        qtyInput: 10,
+        hargaBeliSatuanInput: 800,
+      );
+      final draftB = await soRepo.mulaiSesiOpname(modeOpname: ModeOpname.penuh);
+      expect(
+        draftB.items.any((i) => i.batchId == bMus.batch.id),
+        isTrue,
+      );
+
+      // Karantina penuh lalu musnahkan B-MUS sebelum finalisasi.
+      await stokRepo.catatMutasiBatchSpesifik(
+        obatId: obat.obat.id,
+        batchId: bMus.batch.id,
+        jenisMutasi: JenisMutasi.karantinaMasuk,
+        satuan: sat,
+        qtyInput: 10,
+        catatan: 'Pindah ke karantina',
+      );
+      await stokRepo.catatMutasiBatchSpesifik(
+        obatId: obat.obat.id,
+        batchId: bMus.batch.id,
+        jenisMutasi: JenisMutasi.pemusnahan,
+        satuan: sat,
+        qtyInput: 10,
+        noDokumenRef: 'BA-MUS-01',
+        catatan: 'Dimusnahkan sebelum finalisasi SO',
+      );
+
+      final mutasiCountBefore = (await appDb.db.rawQuery(
+        'SELECT COUNT(*) AS c FROM mutasi_stok WHERE batch_id = ?',
+        <Object?>[bMus.batch.id],
+      ))
+          .first['c'] as int;
+
+      await expectLater(
+        soRepo.finalisasiStokOpname(stokOpnameId: draftB.opname.id),
+        throwsA(isA<BatchStatusException>()),
+      );
+
+      final mutasiCountAfter = (await appDb.db.rawQuery(
+        'SELECT COUNT(*) AS c FROM mutasi_stok WHERE batch_id = ?',
+        <Object?>[bMus.batch.id],
+      ))
+          .first['c'] as int;
+      expect(mutasiCountAfter, mutasiCountBefore);
+      final draftBReload = (await soRepo.getStokOpnameDetail(draftB.opname.id))!;
+      expect(draftBReload.opname.statusOpname, StatusOpname.draft);
+
+      // Reproduksi C: batch melewati ED pada tanggal finalisasi (clock maju ke tanggal ED).
+      var currentClock = DateTime(2026, 12, 6, 10, 0);
+      final dynamicSoRepo = StokOpnameRepository(
+        appDb,
+        pengaturanRepository: pengaturanRepo,
+        clock: () => currentClock,
+      );
+      await stokRepo.catatStokMasuk(
+        obatId: obat.obat.id,
+        jenisMutasi: JenisMutasi.pembelianPbf,
+        nomorBatch: 'B-ED-MID',
+        tanggalEdInput: '2026-12-10',
+        satuan: sat,
+        qtyInput: 6,
+        hargaBeliSatuanInput: 800,
+      );
+      final draftC = await dynamicSoRepo.mulaiSesiOpname(
+        modeOpname: ModeOpname.penuh,
+      );
+      final itemEd = draftC.items.firstWhere(
+        (i) => i.nomorBatchSnapshot == 'B-ED-MID',
+      );
+
+      // Maju waktu ke tanggal ED (2026-12-10): qtyFisikLayak > 0 wajib ditolak saat finalisasi.
+      currentClock = DateTime(2026, 12, 10, 9, 0);
+      await expectLater(
+        dynamicSoRepo.finalisasiStokOpname(stokOpnameId: draftC.opname.id),
+        throwsA(isA<DomainValidationException>()),
+      );
+
+      // Pindahkan seluruh qty ke rusak/ED -> finalisasi diterima dan masuk karantina dengan saldoAktif == 0.
+      await dynamicSoRepo.updateItemHitung(
+        stokOpnameId: draftC.opname.id,
+        itemId: itemEd.id,
+        qtyFisikLayak: 0,
+        qtyFisikRusakEd: 6,
+        alasanSelisih: 'Sudah melewati ED saat finalisasi SO',
+      );
+      await dynamicSoRepo.finalisasiStokOpname(stokOpnameId: draftC.opname.id);
+      final edAfter = (await stokRepo.listBatchSummaries(
+        obat.obat.id,
+        hariIni: currentClock,
+      ))
+          .firstWhere((b) => b.batch.nomorBatch == 'B-ED-MID');
+      expect(edAfter.saldoAktif, 0);
+      expect(edAfter.saldoKarantina, 6);
+      expect(edAfter.batch.statusBatch, StatusBatch.karantina);
+    });
   });
 }

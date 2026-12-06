@@ -62,7 +62,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
   KondisiCoolbox _kondisiCoolbox = KondisiCoolbox.baik;
   StatusVvm? _statusVvm;
   bool _verifikasiFisikSesuai = false;
-  bool _konfirmasiSuhuBermasalah = false;
+  String? _draftId;
 
   Supplier? _selectedSupplier;
   SuratPesananDetail? _selectedSpDetail;
@@ -81,6 +81,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
   void initState() {
     super.initState();
     final e = widget.existing?.pembelian;
+    _draftId = e?.id;
     final todayIso = formatIsoDate(_now());
     _nomorFakturCtrl.text = e?.nomorFaktur ?? '';
     _nomorSpRefCtrl.text =
@@ -297,11 +298,18 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
     }
 
     final existingLine = editIndex != null ? _lines[editIndex] : null;
+    final spObatIds = _selectedSpDetail?.items.map((i) => i.obatId).toSet();
     final allowedObats = _obatSummaries
         .where((s) {
-          if (_selectedSpDetail != null &&
-              s.obat.jenisSp != _selectedSpDetail!.suratPesanan.jenisSp) {
-            return false;
+          if (_selectedSpDetail != null) {
+            final sp = _selectedSpDetail!.suratPesanan;
+            if (s.obat.jenisSp != sp.jenisSp) {
+              return false;
+            }
+            if (sp.jenisSp != JenisSp.reguler &&
+                !(spObatIds?.contains(s.obat.id) ?? false)) {
+              return false;
+            }
           }
           return true;
         })
@@ -634,10 +642,57 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                         'Diskon item melebihi bruto item.',
                       );
                     }
+                    SuratPesananItem? resolvedSpItem = fromSpItem;
+                    if (resolvedSpItem == null && _selectedSpDetail != null) {
+                      final targetSpiId = existingLine?.suratPesananItemId;
+                      resolvedSpItem = _selectedSpDetail!.items
+                          .cast<SuratPesananItem?>()
+                          .firstWhere(
+                            (spi) =>
+                                (targetSpiId != null &&
+                                    spi!.id == targetSpiId) ||
+                                (targetSpiId == null &&
+                                    spi!.obatId == selectedObat.id),
+                            orElse: () => null,
+                          );
+                    }
+                    if (_selectedSpDetail != null &&
+                        _selectedSpDetail!.suratPesanan.jenisSp !=
+                            JenisSp.reguler) {
+                      if (resolvedSpItem == null) {
+                        throw DomainValidationException(
+                          'Obat "${selectedObat.namaObat}" tidak tercantum pada Surat Pesanan Terkendali ${_selectedSpDetail!.suratPesanan.nomorSp}.',
+                        );
+                      }
+                      var alreadyInDraftDasar = 0;
+                      for (var i = 0; i < _lines.length; i++) {
+                        if (i == editIndex) continue;
+                        final line = _lines[i];
+                        final matchesSpi =
+                            line.suratPesananItemId == resolvedSpItem.id ||
+                                (line.suratPesananItemId == null &&
+                                    line.obat.id == resolvedSpItem.obatId);
+                        if (matchesSpi) {
+                          alreadyInDraftDasar +=
+                              (line.qtyBeliInput + line.qtyBonusInput) *
+                                  line.satuan.faktorKeDasar;
+                        }
+                      }
+                      final newLineDasar =
+                          (qB + qBonus) * selectedSatuan.faktorKeDasar;
+                      final totalSetelah = resolvedSpItem.qtyDiterimaDasar +
+                          alreadyInDraftDasar +
+                          newLineDasar;
+                      if (totalSetelah > resolvedSpItem.qtyPesanDasar) {
+                        throw DomainValidationException(
+                          'Total penerimaan "${selectedObat.namaObat}" ($totalSetelah ${selectedObat.satuanDasar}) melebihi kuota SP ${_selectedSpDetail!.suratPesanan.nomorSp} (${resolvedSpItem.qtyPesanDasar} ${selectedObat.satuanDasar}).',
+                        );
+                      }
+                    }
                     Navigator.of(ctx).pop(
                       _FakturLineDraft(
                         suratPesananItemId:
-                            fromSpItem?.id ?? existingLine?.suratPesananItemId,
+                            resolvedSpItem?.id ?? existingLine?.suratPesananItemId,
                         obat: selectedObat,
                         satuan: selectedSatuan,
                         nomorBatch: batchCtrl.text.trim(),
@@ -706,7 +761,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
       }
 
       final saved = await widget.pembelianRepository.saveDraftPembelian(
-        id: widget.existing?.pembelian.id,
+        id: _draftId,
         nomorFaktur: _nomorFakturCtrl.text,
         supplierId: _selectedSupplier!.id,
         suratPesananId: _selectedSpDetail?.suratPesanan.id,
@@ -744,12 +799,10 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
             )
             .toList(),
       );
+      _draftId = saved.pembelian.id;
 
       if (postNow) {
-        await widget.pembelianRepository.postingPembelian(
-          saved.pembelian.id,
-          konfirmasiSuhuBermasalah: _konfirmasiSuhuBermasalah,
-        );
+        await widget.pembelianRepository.postingPembelian(saved.pembelian.id);
       }
       if (!mounted) return;
       Navigator.of(context).pop(true);
@@ -791,9 +844,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
       backgroundColor: Colors.white,
       appBar: AppBar(
         title: Text(
-          widget.existing != null
-              ? 'Ubah Draft Faktur PBF'
-              : 'Terima Faktur PBF',
+          _draftId != null ? 'Ubah Draft Faktur PBF' : 'Terima Faktur PBF',
         ),
       ),
       bottomNavigationBar: _loading
@@ -1259,7 +1310,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                               child: InfoBannerBox(
                                 isWarning: true,
                                 text:
-                                    'VVM C/D: produk terpapar panas berlebih dan ditolak sistem!',
+                                    'VVM C/D: paparan panas melewati batas — posting ke stok ditolak. Tolak dan kembalikan barang ke kurir PBF.',
                               ),
                             ),
                           Builder(
@@ -1275,18 +1326,15 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                                   );
                                 }
                               } catch (_) {}
-                              final showConfirm = suhuAbnormal ||
+                              final isDeviasi = suhuAbnormal ||
                                   _kondisiCoolbox == KondisiCoolbox.bermasalah;
-                              if (!showConfirm) return const SizedBox.shrink();
-                              return CheckboxListTile(
-                                contentPadding: EdgeInsets.zero,
-                                value: _konfirmasiSuhuBermasalah,
-                                onChanged: (v) => setState(
-                                  () => _konfirmasiSuhuBermasalah = v ?? false,
-                                ),
-                                title: const Text(
-                                  'Konfirmasi stabilitas suhu sudah diverifikasi ke prinsipal / tetap terima *',
-                                  style: TextStyle(fontSize: 13),
+                              if (!isDeviasi) return const SizedBox.shrink();
+                              return const Padding(
+                                padding: EdgeInsets.only(top: 8),
+                                child: InfoBannerBox(
+                                  isWarning: true,
+                                  text:
+                                      'Deviasi Cold Chain (suhu luar rentang normal atau coolbox/ice pack bermasalah): posting ke stok ditolak. Tolak dan kembalikan barang ke kurir PBF.',
                                 ),
                               );
                             },

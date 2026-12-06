@@ -53,6 +53,7 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
   bool _loading = true;
   bool _saving = false;
   String? _error;
+  String? _draftId;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
@@ -60,6 +61,7 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
   void initState() {
     super.initState();
     final e = widget.existing;
+    _draftId = e?.suratPesanan.id;
     _jenisSp = e?.suratPesanan.jenisSp ?? JenisSp.reguler;
     _nomorSpCtrl.text = e?.suratPesanan.nomorSp ?? '';
     _tanggalSpCtrl.text = e?.suratPesanan.tanggalSp ?? formatIsoDate(_now());
@@ -150,7 +152,7 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
         _lines.removeRange(1, _lines.length);
       }
     });
-    if (widget.existing == null) {
+    if (_draftId == null) {
       final generated = await widget.pembelianRepository.generateNextNomorSp(
         next,
         tanggal: _now(),
@@ -373,7 +375,7 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
     });
     try {
       final saved = await widget.pembelianRepository.saveDraftSuratPesanan(
-        id: widget.existing?.suratPesanan.id,
+        id: _draftId,
         nomorSp: _nomorSpCtrl.text,
         jenisSp: _jenisSp,
         supplierId: _selectedSupplier!.id,
@@ -392,6 +394,7 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
             )
             .toList(),
       );
+      _draftId = saved.suratPesanan.id;
       if (kirimLangsung) {
         await widget.pembelianRepository.kirimSuratPesanan(
           saved.suratPesanan.id,
@@ -418,7 +421,7 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isEdit = widget.existing != null;
+    final isEdit = _draftId != null;
     final wajibApj = _jenisSp != JenisSp.reguler;
 
     return Scaffold(

@@ -151,6 +151,10 @@ class AppDatabase {
     for (final statement in kSchemaV4Statements) {
       await db.execute(statement);
     }
+    // Paksa reset legacy mode_pkp = 1 ke Non-PKP UMKM (mode_pkp = 0) saat migrasi v4.
+    await db.execute(
+      'UPDATE pengaturan_apotek SET mode_pkp = 0 WHERE mode_pkp != 0',
+    );
   }
 
   Future<void> close() => db.close();

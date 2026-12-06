@@ -128,7 +128,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
     }
   }
 
-  Future<void> _flushAllDraftEdits() async {
+  Future<void> _flushAllDraftEdits({String? excludeItemId}) async {
     final d = _detail;
     if (d == null) return;
     await widget.stokOpnameRepository.updateHeaderDraft(
@@ -138,6 +138,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
       catatanBeritaAcara: _catatanBaCtrl.text,
     );
     for (final item in d.items) {
+      if (excludeItemId != null && item.id == excludeItemId) continue;
       final layakRaw = (_layakCtrls[item.id]?.text ?? '0').trim();
       final rusakRaw = (_rusakCtrls[item.id]?.text ?? '0').trim();
       final layak = layakRaw.isEmpty ? 0 : (int.tryParse(layakRaw) ?? -1);
@@ -557,14 +558,30 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
                                       const SizedBox(width: 4),
                                       IconButton(
                                         tooltip: 'Hapus batch temuan',
-                                        onPressed: () async {
-                                          await widget.stokOpnameRepository
-                                              .hapusItemTemuan(
-                                            stokOpnameId: d.opname.id,
-                                            itemId: item.id,
-                                          );
-                                          await _loadData();
-                                        },
+                                        onPressed: _saving
+                                            ? null
+                                            : () async {
+                                                setState(() => _error = null);
+                                                try {
+                                                  await _flushAllDraftEdits(
+                                                    excludeItemId: item.id,
+                                                  );
+                                                  await widget
+                                                      .stokOpnameRepository
+                                                      .hapusItemTemuan(
+                                                    stokOpnameId: d.opname.id,
+                                                    itemId: item.id,
+                                                  );
+                                                  await _loadData();
+                                                } on DomainValidationException
+                                                    catch (e) {
+                                                  _onFail(e.message);
+                                                } catch (e) {
+                                                  _onFail(
+                                                    'Gagal menghapus batch temuan: $e',
+                                                  );
+                                                }
+                                              },
                                         icon: const Icon(
                                           Icons.delete_outline,
                                           size: 20,

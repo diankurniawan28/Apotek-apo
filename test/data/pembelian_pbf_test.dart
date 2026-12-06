@@ -681,5 +681,503 @@ void main() {
       );
       expect((await stokRepo.listMutasiStok(insulin.obat.id)).isNotEmpty, isTrue);
     });
+
+    test('Regresi QA #2: SP Terkendali hard-block obat di luar SP dan over-receipt (tunggal, bonus, lintas parsial, & saat posting)', () async {
+      final pbfNar = await supplierRepo.saveSupplier(
+        const Supplier(
+          id: 'sup-nar-reg2',
+          kodeSupplier: 'SUP-0092',
+          namaSupplier: 'PBF Khusus Narkotika Regresi',
+          jenisPemasok: JenisPemasok.pbfNarkotika,
+          noIzinPbf: 'PBF-NAR-92',
+          noIzinKhususNarkotika: 'KHUSUS-NAR-92',
+          createdAt: '2026-12-06T00:00:00Z',
+          updatedAt: '2026-12-06T00:00:00Z',
+        ),
+      );
+      final kodein = await createObat(
+        id: 'o-kodein-reg2',
+        sku: 'OBT-0092',
+        nama: 'Kodein 10 mg',
+        golongan: GolonganObat.narkotika,
+        jenisSp: JenisSp.narkotika,
+      );
+      final morfin = await createObat(
+        id: 'o-morfin-reg2',
+        sku: 'OBT-0093',
+        nama: 'Morfin 10 mg',
+        golongan: GolonganObat.narkotika,
+        jenisSp: JenisSp.narkotika,
+      );
+
+      // Kirim SP Narkotika untuk Kodein 10 mg sebanyak 10 tablet.
+      final spDraft = await pembelianRepo.saveDraftSuratPesanan(
+        nomorSp: 'SP-NAR-20261206-0092',
+        jenisSp: JenisSp.narkotika,
+        supplierId: pbfNar.id,
+        tanggalSpInput: '2026-12-06',
+        namaApoteker: 'apt. Dian',
+        nomorSipa: 'SIPA-092',
+        items: <SuratPesananItemInput>[
+          SuratPesananItemInput(
+            obat: kodein.obat,
+            satuan: kodein.satuanList.first,
+            qtyPesanInput: 10,
+          ),
+        ],
+      );
+      final spSent = await pembelianRepo.kirimSuratPesanan(
+        spDraft.suratPesanan.id,
+      );
+
+      // 1. Obat di luar SP (Morfin, suratPesananItemId=null) wajib ditolak.
+      await expectLater(
+        pembelianRepo.saveDraftPembelian(
+          nomorFaktur: 'FAK-NAR-WRONG-ITEM',
+          supplierId: pbfNar.id,
+          suratPesananId: spSent.suratPesanan.id,
+          tanggalFakturInput: '2026-12-06',
+          tanggalTerimaInput: '2026-12-06',
+          namaApotekerVerifikasi: 'apt. Dian',
+          nomorSipaVerifikasi: 'SIPA-092',
+          verifikasiFisikSesuai: true,
+          items: <PembelianItemInput>[
+            PembelianItemInput(
+              obat: morfin.obat,
+              satuan: morfin.satuanList.first,
+              nomorBatch: 'B-MOR-1',
+              tanggalEdInput: '12/2028',
+              qtyBeliInput: 5,
+              hargaBeliSatuan: 5000,
+            ),
+          ],
+        ),
+        throwsA(isA<DomainValidationException>()),
+      );
+
+      // 2. Over-receipt langsung (50 > 10 tablet) wajib ditolak.
+      await expectLater(
+        pembelianRepo.saveDraftPembelian(
+          nomorFaktur: 'FAK-NAR-OVER-50',
+          supplierId: pbfNar.id,
+          suratPesananId: spSent.suratPesanan.id,
+          tanggalFakturInput: '2026-12-06',
+          tanggalTerimaInput: '2026-12-06',
+          namaApotekerVerifikasi: 'apt. Dian',
+          nomorSipaVerifikasi: 'SIPA-092',
+          verifikasiFisikSesuai: true,
+          items: <PembelianItemInput>[
+            PembelianItemInput(
+              obat: kodein.obat,
+              satuan: kodein.satuanList.first,
+              nomorBatch: 'B-KOD-50',
+              tanggalEdInput: '12/2028',
+              qtyBeliInput: 50,
+              hargaBeliSatuan: 3000,
+            ),
+          ],
+        ),
+        throwsA(isA<DomainValidationException>()),
+      );
+
+      // 3. Over-receipt lewat bonus (8 beli + 3 bonus = 11 > 10) wajib ditolak.
+      await expectLater(
+        pembelianRepo.saveDraftPembelian(
+          nomorFaktur: 'FAK-NAR-OVER-BONUS',
+          supplierId: pbfNar.id,
+          suratPesananId: spSent.suratPesanan.id,
+          tanggalFakturInput: '2026-12-06',
+          tanggalTerimaInput: '2026-12-06',
+          namaApotekerVerifikasi: 'apt. Dian',
+          nomorSipaVerifikasi: 'SIPA-092',
+          verifikasiFisikSesuai: true,
+          items: <PembelianItemInput>[
+            PembelianItemInput(
+              obat: kodein.obat,
+              satuan: kodein.satuanList.first,
+              nomorBatch: 'B-KOD-BON',
+              tanggalEdInput: '12/2028',
+              qtyBeliInput: 8,
+              qtyBonusInput: 3,
+              hargaBeliSatuan: 3000,
+            ),
+          ],
+        ),
+        throwsA(isA<DomainValidationException>()),
+      );
+
+      // 4. Dua draft dibuat bersamaan sebelum posting: draft1 (6 tab) + draft2 (6 tab); saat draft1 diposting, draft2 WAJIB ditolak di postingPembelian (total 12 > 10).
+      final draft1 = await pembelianRepo.saveDraftPembelian(
+        nomorFaktur: 'FAK-NAR-PART-1',
+        supplierId: pbfNar.id,
+        suratPesananId: spSent.suratPesanan.id,
+        tanggalFakturInput: '2026-12-06',
+        tanggalTerimaInput: '2026-12-06',
+        namaApotekerVerifikasi: 'apt. Dian',
+        nomorSipaVerifikasi: 'SIPA-092',
+        verifikasiFisikSesuai: true,
+        items: <PembelianItemInput>[
+          PembelianItemInput(
+            obat: kodein.obat,
+            satuan: kodein.satuanList.first,
+            nomorBatch: 'B-KOD-P1',
+            tanggalEdInput: '12/2028',
+            qtyBeliInput: 6,
+            hargaBeliSatuan: 3000,
+          ),
+        ],
+      );
+      final draft2Race = await pembelianRepo.saveDraftPembelian(
+        nomorFaktur: 'FAK-NAR-PART-RACE',
+        supplierId: pbfNar.id,
+        suratPesananId: spSent.suratPesanan.id,
+        tanggalFakturInput: '2026-12-06',
+        tanggalTerimaInput: '2026-12-06',
+        namaApotekerVerifikasi: 'apt. Dian',
+        nomorSipaVerifikasi: 'SIPA-092',
+        verifikasiFisikSesuai: true,
+        items: <PembelianItemInput>[
+          PembelianItemInput(
+            obat: kodein.obat,
+            satuan: kodein.satuanList.first,
+            nomorBatch: 'B-KOD-P2R',
+            tanggalEdInput: '12/2028',
+            qtyBeliInput: 6,
+            hargaBeliSatuan: 3000,
+          ),
+        ],
+      );
+
+      await pembelianRepo.postingPembelian(draft1.pembelian.id);
+      await expectLater(
+        pembelianRepo.postingPembelian(draft2Race.pembelian.id),
+        throwsA(isA<DomainValidationException>()),
+      );
+      expect(
+        (await obatRepo.getObatSummary(kodein.obat.id))!.totalStokLayakJual,
+        6,
+      );
+      expect(
+        (await obatRepo.getObatSummary(morfin.obat.id))!.totalStokLayakJual,
+        0,
+      );
+
+      // 5. Terima sisa pas 4 tablet (2 batch: 2 + 2) -> diterima dan SP selesai.
+      final draftSisa = await pembelianRepo.saveDraftPembelian(
+        nomorFaktur: 'FAK-NAR-PART-2',
+        supplierId: pbfNar.id,
+        suratPesananId: spSent.suratPesanan.id,
+        tanggalFakturInput: '2026-12-06',
+        tanggalTerimaInput: '2026-12-06',
+        namaApotekerVerifikasi: 'apt. Dian',
+        nomorSipaVerifikasi: 'SIPA-092',
+        verifikasiFisikSesuai: true,
+        items: <PembelianItemInput>[
+          PembelianItemInput(
+            obat: kodein.obat,
+            satuan: kodein.satuanList.first,
+            nomorBatch: 'B-KOD-P2A',
+            tanggalEdInput: '12/2028',
+            qtyBeliInput: 2,
+            hargaBeliSatuan: 3000,
+          ),
+          PembelianItemInput(
+            obat: kodein.obat,
+            satuan: kodein.satuanList.first,
+            nomorBatch: 'B-KOD-P2B',
+            tanggalEdInput: '12/2028',
+            qtyBeliInput: 2,
+            hargaBeliSatuan: 3000,
+          ),
+        ],
+      );
+      await pembelianRepo.postingPembelian(draftSisa.pembelian.id);
+      final spFinal =
+          (await pembelianRepo.getSuratPesananDetail(spSent.suratPesanan.id))!;
+      expect(spFinal.suratPesanan.statusSp, StatusSp.selesai);
+      expect(spFinal.items.single.qtyDiterimaDasar, 10);
+      expect(
+        (await obatRepo.getObatSummary(kodein.obat.id))!.totalStokLayakJual,
+        10,
+      );
+    });
+
+    test('Regresi QA #3 (Opsi A Hard-Block CCP): batas suhu beku/kulkas, coolbox bermasalah, VVM C/D, & faktur campuran tanpa mutasi parsial', () async {
+      final pbf = await supplierRepo.saveSupplier(
+        const Supplier(
+          id: 'sup-ccp-reg3',
+          kodeSupplier: 'SUP-0093',
+          namaSupplier: 'PBF Cold Chain Regresi',
+          jenisPemasok: JenisPemasok.pbfResmi,
+          noIzinPbf: 'PBF-CCP-93',
+          createdAt: '2026-12-06T00:00:00Z',
+          updatedAt: '2026-12-06T00:00:00Z',
+        ),
+      );
+      final vaksinBeku = await createObat(
+        id: 'o-beku-reg3',
+        sku: 'OBT-0094',
+        nama: 'Vaksin Beku Uji',
+        golongan: GolonganObat.keras,
+        jenisSp: JenisSp.reguler,
+        kondisiSuhu: KondisiSuhu.beku,
+      );
+      final insulinKulkas = await createObat(
+        id: 'o-kulkas-reg3',
+        sku: 'OBT-0095',
+        nama: 'Insulin Kulkas Uji',
+        golongan: GolonganObat.keras,
+        jenisSp: JenisSp.reguler,
+        kondisiSuhu: KondisiSuhu.dinginKulkas,
+      );
+      final paracetamolRuang = await createObat(
+        id: 'o-ruang-reg3',
+        sku: 'OBT-0096',
+        nama: 'Paracetamol Suhu Ruang',
+        golongan: GolonganObat.bebas,
+        jenisSp: JenisSp.reguler,
+        kondisiSuhu: KondisiSuhu.suhuRuang,
+      );
+
+      Future<int> countTable(String table) async {
+        final rows = await appDb.db.rawQuery('SELECT COUNT(*) AS c FROM $table');
+        return (rows.first['c'] as int?) ?? 0;
+      }
+
+      Future<void> expectRejectedWithoutMutation({
+        required String nomorFaktur,
+        required List<PembelianItemInput> items,
+        required int suhuSepuluh,
+        required KondisiCoolbox coolbox,
+        StatusVvm? vvm,
+        required String expectedItemName,
+        required String expectedReasonSubstring,
+      }) async {
+        final draft = await pembelianRepo.saveDraftPembelian(
+          nomorFaktur: nomorFaktur,
+          supplierId: pbf.id,
+          tanggalFakturInput: '2026-12-06',
+          tanggalTerimaInput: '2026-12-06',
+          suhuTerimaCSepuluh: suhuSepuluh,
+          kondisiCoolboxIcepack: coolbox,
+          statusVvm: vvm,
+          verifikasiFisikSesuai: true,
+          items: items,
+        );
+        final mutBefore = await countTable('mutasi_stok');
+        final batchBefore = await countTable('batch_obat');
+
+        await expectLater(
+          pembelianRepo.postingPembelian(draft.pembelian.id),
+          throwsA(
+            isA<DomainValidationException>()
+                .having((e) => e.message, 'message', contains(expectedItemName))
+                .having(
+                  (e) => e.message.toLowerCase(),
+                  'message',
+                  contains(expectedReasonSubstring.toLowerCase()),
+                )
+                .having(
+                  (e) => e.message.toLowerCase(),
+                  'message',
+                  contains('tolak dan kembalikan barang ke kurir pbf'),
+                ),
+          ),
+        );
+
+        expect(await countTable('mutasi_stok'), mutBefore);
+        expect(await countTable('batch_obat'), batchBefore);
+        final reloaded =
+            (await pembelianRepo.getPembelianDetail(draft.pembelian.id))!;
+        expect(reloaded.pembelian.statusFaktur, StatusFaktur.draft);
+      }
+
+      // 1. Suhu beku -14,9 C -> tolak; -15,0 C dan -18,0 C -> boleh posting.
+      await expectRejectedWithoutMutation(
+        nomorFaktur: 'FAK-BEKU-REJECT',
+        items: <PembelianItemInput>[
+          PembelianItemInput(
+            obat: vaksinBeku.obat,
+            satuan: vaksinBeku.satuanList.first,
+            nomorBatch: 'B-BK-ERR',
+            tanggalEdInput: '12/2028',
+            qtyBeliInput: 2,
+            hargaBeliSatuan: 10000,
+          ),
+        ],
+        suhuSepuluh: -149,
+        coolbox: KondisiCoolbox.baik,
+        expectedItemName: 'Vaksin Beku Uji',
+        expectedReasonSubstring: 'suhu',
+      );
+      for (final okSuhu in <int>[-150, -180]) {
+        final d = await pembelianRepo.saveDraftPembelian(
+          nomorFaktur: 'FAK-BEKU-OK-$okSuhu',
+          supplierId: pbf.id,
+          tanggalFakturInput: '2026-12-06',
+          tanggalTerimaInput: '2026-12-06',
+          suhuTerimaCSepuluh: okSuhu,
+          kondisiCoolboxIcepack: KondisiCoolbox.baik,
+          verifikasiFisikSesuai: true,
+          items: <PembelianItemInput>[
+            PembelianItemInput(
+              obat: vaksinBeku.obat,
+              satuan: vaksinBeku.satuanList.first,
+              nomorBatch: 'B-BK-$okSuhu',
+              tanggalEdInput: '12/2028',
+              qtyBeliInput: 2,
+              hargaBeliSatuan: 10000,
+            ),
+          ],
+        );
+        final posted = await pembelianRepo.postingPembelian(d.pembelian.id);
+        expect(posted.pembelian.statusFaktur, StatusFaktur.diposting);
+      }
+
+      // 2. Dingin kulkas 8,1 C -> tolak; 7,9 C -> boleh posting.
+      await expectRejectedWithoutMutation(
+        nomorFaktur: 'FAK-KULKAS-81',
+        items: <PembelianItemInput>[
+          PembelianItemInput(
+            obat: insulinKulkas.obat,
+            satuan: insulinKulkas.satuanList.first,
+            nomorBatch: 'B-KL-81',
+            tanggalEdInput: '12/2028',
+            qtyBeliInput: 3,
+            hargaBeliSatuan: 12000,
+          ),
+        ],
+        suhuSepuluh: 81,
+        coolbox: KondisiCoolbox.baik,
+        expectedItemName: 'Insulin Kulkas Uji',
+        expectedReasonSubstring: 'suhu',
+      );
+      final dKulkasOk = await pembelianRepo.saveDraftPembelian(
+        nomorFaktur: 'FAK-KULKAS-79',
+        supplierId: pbf.id,
+        tanggalFakturInput: '2026-12-06',
+        tanggalTerimaInput: '2026-12-06',
+        suhuTerimaCSepuluh: 79,
+        kondisiCoolboxIcepack: KondisiCoolbox.baik,
+        verifikasiFisikSesuai: true,
+        items: <PembelianItemInput>[
+          PembelianItemInput(
+            obat: insulinKulkas.obat,
+            satuan: insulinKulkas.satuanList.first,
+            nomorBatch: 'B-KL-79',
+            tanggalEdInput: '12/2028',
+            qtyBeliInput: 3,
+            hargaBeliSatuan: 12000,
+          ),
+        ],
+      );
+      expect(
+        (await pembelianRepo.postingPembelian(dKulkasOk.pembelian.id))
+            .pembelian
+            .statusFaktur,
+        StatusFaktur.diposting,
+      );
+
+      // 3. Coolbox bermasalah walau suhu normal (5,0 C) -> tolak.
+      await expectRejectedWithoutMutation(
+        nomorFaktur: 'FAK-COOLBOX-ERR',
+        items: <PembelianItemInput>[
+          PembelianItemInput(
+            obat: insulinKulkas.obat,
+            satuan: insulinKulkas.satuanList.first,
+            nomorBatch: 'B-CB-ERR',
+            tanggalEdInput: '12/2028',
+            qtyBeliInput: 2,
+            hargaBeliSatuan: 12000,
+          ),
+        ],
+        suhuSepuluh: 50,
+        coolbox: KondisiCoolbox.bermasalah,
+        expectedItemName: 'Insulin Kulkas Uji',
+        expectedReasonSubstring: 'coolbox',
+      );
+
+      // 4. VVM C dan D -> tolak; VVM A dan B -> boleh posting.
+      for (final badVvm in <StatusVvm>[StatusVvm.c, StatusVvm.d]) {
+        await expectRejectedWithoutMutation(
+          nomorFaktur: 'FAK-VVM-${badVvm.dbValue}',
+          items: <PembelianItemInput>[
+            PembelianItemInput(
+              obat: insulinKulkas.obat,
+              satuan: insulinKulkas.satuanList.first,
+              nomorBatch: 'B-VVM-${badVvm.dbValue}',
+              tanggalEdInput: '12/2028',
+              qtyBeliInput: 2,
+              hargaBeliSatuan: 12000,
+            ),
+          ],
+          suhuSepuluh: 50,
+          coolbox: KondisiCoolbox.baik,
+          vvm: badVvm,
+          expectedItemName: 'Insulin Kulkas Uji',
+          expectedReasonSubstring: 'vvm',
+        );
+      }
+      for (final okVvm in <StatusVvm>[StatusVvm.a, StatusVvm.b]) {
+        final dVvm = await pembelianRepo.saveDraftPembelian(
+          nomorFaktur: 'FAK-VVM-OK-${okVvm.dbValue}',
+          supplierId: pbf.id,
+          tanggalFakturInput: '2026-12-06',
+          tanggalTerimaInput: '2026-12-06',
+          suhuTerimaCSepuluh: 50,
+          kondisiCoolboxIcepack: KondisiCoolbox.baik,
+          statusVvm: okVvm,
+          verifikasiFisikSesuai: true,
+          items: <PembelianItemInput>[
+            PembelianItemInput(
+              obat: insulinKulkas.obat,
+              satuan: insulinKulkas.satuanList.first,
+              nomorBatch: 'B-VVM-OK-${okVvm.dbValue}',
+              tanggalEdInput: '12/2028',
+              qtyBeliInput: 1,
+              hargaBeliSatuan: 12000,
+            ),
+          ],
+        );
+        expect(
+          (await pembelianRepo.postingPembelian(dVvm.pembelian.id))
+              .pembelian
+              .statusFaktur,
+          StatusFaktur.diposting,
+        );
+      }
+
+      // 5. Faktur campuran CCP + non-CCP dengan CCP menyimpang -> seluruh posting ditolak (non-CCP juga tidak lolos).
+      await expectRejectedWithoutMutation(
+        nomorFaktur: 'FAK-MIX-CCP-FAIL',
+        items: <PembelianItemInput>[
+          PembelianItemInput(
+            obat: paracetamolRuang.obat,
+            satuan: paracetamolRuang.satuanList.first,
+            nomorBatch: 'B-PCT-MIX',
+            tanggalEdInput: '12/2028',
+            qtyBeliInput: 20,
+            hargaBeliSatuan: 500,
+          ),
+          PembelianItemInput(
+            obat: insulinKulkas.obat,
+            satuan: insulinKulkas.satuanList.first,
+            nomorBatch: 'B-INS-MIX',
+            tanggalEdInput: '12/2028',
+            qtyBeliInput: 4,
+            hargaBeliSatuan: 12000,
+          ),
+        ],
+        suhuSepuluh: 150,
+        coolbox: KondisiCoolbox.baik,
+        expectedItemName: 'Insulin Kulkas Uji',
+        expectedReasonSubstring: 'suhu',
+      );
+      expect(
+        (await obatRepo.getObatSummary(paracetamolRuang.obat.id))!
+            .totalStokLayakJual,
+        0,
+      );
+    });
   });
 }

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/pembelian_repository.dart';
+import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
 import 'package:apotek_app/data/repositories/stok_opname_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
 import 'package:apotek_app/data/repositories/supplier_repository.dart';
@@ -231,6 +232,18 @@ void main() {
             )
           ''', <Object?>[trx.transaksi.id]);
         }
+        if (startVersion >= 2) {
+          // Simulasi data legacy mode_pkp = 1 sebelum upgrade ke v4.
+          await oldDb.db.execute(
+            "UPDATE pengaturan_apotek SET mode_pkp = 1 WHERE id = 'default'",
+          );
+          final beforeMig = await oldDb.db.query(
+            'pengaturan_apotek',
+            where: 'id = ?',
+            whereArgs: const <Object?>['default'],
+          );
+          expect(beforeMig.first['mode_pkp'], 1);
+        }
         await oldDb.close();
 
         // Buka ulang pada versi terkini (v4).
@@ -240,9 +253,47 @@ void main() {
         );
         await verifyV4TablesAndIdempotency(migratedDb);
 
+        // Regresi QA #5: legacy mode_pkp = 1 wajib ter-reset ke 0 saat migrasi v4 dan dibaca false tanpa savePengaturan().
+        final pengaturanRows = await migratedDb.db.query(
+          'pengaturan_apotek',
+          where: 'id = ?',
+          whereArgs: const <Object?>['default'],
+        );
+        expect(pengaturanRows.first['mode_pkp'], 0);
+        final pengaturanRepo = PengaturanRepository(migratedDb);
+        final pengaturanAfterMig = await pengaturanRepo.getPengaturan();
+        expect(pengaturanAfterMig.modePkp, isFalse);
+
+        // Pastikan TransaksiRepository juga tidak membebankan pajak pasca migrasi v4.
+        final legacyDetail =
+            (await ObatRepository(migratedDb).getObatWithSatuan('o-legacy'))!;
+        final trxNoTax = await TransaksiRepository(
+          migratedDb,
+          pengaturanRepository: pengaturanRepo,
+        ).simpanPenjualan(
+          items: <CartItemRequest>[
+            CartItemRequest(
+              obat: legacyDetail.obat,
+              satuan: legacyDetail.satuanList.first,
+              qtyInput: 1,
+            ),
+          ],
+          infoFarmasi: const InfoFarmasiInput(),
+          metodeBayar: MetodeBayar.tunai,
+          pajakNominal: 55,
+          nominalDiterima: 1000,
+        );
+        expect(trxNoTax.transaksi.pajakNominal, 0);
+
+        // Defense-in-depth: walau kolom DB dipaksa 1, getPengaturan tetap mengembalikan modePkp == false.
+        await migratedDb.db.execute(
+          "UPDATE pengaturan_apotek SET mode_pkp = 1 WHERE id = 'default'",
+        );
+        expect((await pengaturanRepo.getPengaturan()).modePkp, isFalse);
+
         final obatSummary = await ObatRepository(migratedDb).getObatSummary('o-legacy');
         expect(obatSummary, isNotNull);
-        expect(obatSummary!.totalStokLayakJual, startVersion == 1 ? 30 : 25);
+        expect(obatSummary!.totalStokLayakJual, startVersion == 1 ? 29 : 24);
 
         if (startVersion >= 2) {
           final returRows = await migratedDb.db.query(

@@ -123,9 +123,44 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
   Future<void> _hapusDraft() async {
     final d = _detail;
     if (d == null) return;
-    await widget.pembelianRepository.hapusDraftPembelian(d.pembelian.id);
-    if (!mounted) return;
-    Navigator.of(context).pop(true);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Hapus Draft Faktur?'),
+        content: Text(
+          'Draft faktur "${d.pembelian.nomorFaktur}" (${d.pembelian.nomorPenerimaan}) akan dihapus permanen.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.dangerRed,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Hapus Draft'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await widget.pembelianRepository.hapusDraftPembelian(d.pembelian.id);
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on DomainValidationException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal menghapus draft faktur: $e')),
+      );
+    }
   }
 
   Future<void> _openBatalReversalDialog() async {

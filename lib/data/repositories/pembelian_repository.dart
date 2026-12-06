@@ -497,20 +497,18 @@ class PembelianRepository {
           );
         }
 
-        SuratPesanan? linkedSp;
+        SuratPesananDetail? linkedSpDetail;
         if (suratPesananId != null && suratPesananId.trim().isNotEmpty) {
-          final spRows = await txn.query(
-            'surat_pesanan',
-            where: 'id = ?',
-            whereArgs: <Object?>[suratPesananId.trim()],
-            limit: 1,
+          linkedSpDetail = await _getSuratPesananDetailInExecutor(
+            txn,
+            suratPesananId.trim(),
           );
-          if (spRows.isEmpty) {
+          if (linkedSpDetail == null) {
             throw const DomainValidationException(
               'Surat Pesanan tertaut tidak ditemukan.',
             );
           }
-          linkedSp = SuratPesanan.fromDbMap(spRows.first);
+          final linkedSp = linkedSpDetail.suratPesanan;
           if (linkedSp.supplierId != supplier.id) {
             throw const DomainValidationException(
               'Surat Pesanan tertaut bukan milik supplier yang dipilih.',
@@ -565,30 +563,13 @@ class PembelianRepository {
             );
           }
           validateSupplierUntukObat(supplier: supplier, obat: obat);
-          if (linkedSp != null && obat.jenisSp != linkedSp.jenisSp) {
+          if (linkedSpDetail != null &&
+              obat.jenisSp != linkedSpDetail.suratPesanan.jenisSp) {
             throw DomainValidationException(
-              'Item "${obat.namaObat}" (${obat.jenisSp.label}) tidak cocok dengan jenis SP ${linkedSp.jenisSp.label}.',
+              'Item "${obat.namaObat}" (${obat.jenisSp.label}) tidak cocok dengan jenis SP ${linkedSpDetail.suratPesanan.jenisSp.label}.',
             );
           }
           final satuan = await _getSatuanOrThrow(txn, req.satuan.id, obat.id);
-          if (req.suratPesananItemId != null &&
-              req.suratPesananItemId!.trim().isNotEmpty) {
-            final spiRows = await txn.query(
-              'surat_pesanan_item',
-              where: 'id = ? AND surat_pesanan_id = ? AND obat_id = ?',
-              whereArgs: <Object?>[
-                req.suratPesananItemId!.trim(),
-                linkedSp?.id,
-                obat.id,
-              ],
-              limit: 1,
-            );
-            if (spiRows.isEmpty) {
-              throw const DomainValidationException(
-                'Referensi baris item Surat Pesanan tidak valid.',
-              );
-            }
-          }
 
           resolvedObats.add(obat);
           resolvedSatuans.add(satuan);
@@ -609,6 +590,36 @@ class PembelianRepository {
           items: hppInputs,
           diskonFaktur: diskonFaktur,
         );
+        late final List<String?> resolvedSpItemIds;
+        if (linkedSpDetail != null) {
+          resolvedSpItemIds = _resolveAndValidateLinkedSpItems(
+            spDetail: linkedSpDetail,
+            lines: <({
+              String? requestedSpItemId,
+              String obatId,
+              String namaObat,
+              int qtyTotalDasar,
+            })>[
+              for (var i = 0; i < items.length; i++)
+                (
+                  requestedSpItemId: items[i].suratPesananItemId,
+                  obatId: resolvedObats[i].id,
+                  namaObat: resolvedObats[i].namaObat,
+                  qtyTotalDasar: calc.items[i].qtyTotalDasar,
+                ),
+            ],
+          );
+        } else {
+          for (final req in items) {
+            if (req.suratPesananItemId != null &&
+                req.suratPesananItemId!.trim().isNotEmpty) {
+              throw const DomainValidationException(
+                'Referensi baris item Surat Pesanan tidak valid.',
+              );
+            }
+          }
+          resolvedSpItemIds = List<String?>.filled(items.length, null);
+        }
         final adaItemCcp = resolvedObats.any(isItemCcp);
 
         final header = Pembelian(
@@ -616,8 +627,9 @@ class PembelianRepository {
           nomorPenerimaan: resolvedNomorPenerimaan,
           nomorFaktur: cleanNomorFaktur,
           supplierId: supplier.id,
-          suratPesananId: linkedSp?.id,
-          nomorSpReferensi: linkedSp?.nomorSp ?? nomorSpReferensi,
+          suratPesananId: linkedSpDetail?.suratPesanan.id,
+          nomorSpReferensi:
+              linkedSpDetail?.suratPesanan.nomorSp ?? nomorSpReferensi,
           tanggalFaktur: tglFakturIso,
           tanggalTerima: tglTerimaIso,
           metodePembayaran: metodePembayaran,
@@ -664,7 +676,7 @@ class PembelianRepository {
           final itemModel = PembelianItem(
             id: _uuid.v4(),
             pembelianId: pembelianId,
-            suratPesananItemId: req.suratPesananItemId,
+            suratPesananItemId: resolvedSpItemIds[i],
             obatId: obat.id,
             satuanId: satuan.id,
             namaObatSnapshot: obat.namaObat,
@@ -738,10 +750,7 @@ class PembelianRepository {
     });
   }
 
-  Future<PembelianDetail> postingPembelian(
-    String pembelianId, {
-    bool konfirmasiSuhuBermasalah = false,
-  }) async {
+  Future<PembelianDetail> postingPembelian(String pembelianId) async {
     final now = _clock();
     final nowIso = now.toIso8601String();
     final waktuMutasiStr = formatWaktuMutasi(now);
@@ -804,6 +813,46 @@ class PembelianRepository {
         obats.add(obat);
       }
 
+      // Validasi Cold Chain (PerBPOM 5/2026 & CDOB) — Opsi A hard-block sebelum mutasi.
+      final ccpObats = obats.where(isItemCcp).toList();
+      final hasDinginKulkas =
+          ccpObats.any((o) => o.kondisiSuhu == KondisiSuhu.dinginKulkas);
+      final hasBeku = ccpObats.any((o) => o.kondisiSuhu == KondisiSuhu.beku);
+      final adaItemCcp = ccpObats.isNotEmpty;
+      if (adaItemCcp) {
+        final ccpNames = ccpObats.map((o) => o.namaObat).toSet().join(', ');
+        if (header.suhuTerimaCSepuluh == null ||
+            header.kondisiCoolboxIcepack == null) {
+          throw DomainValidationException(
+            'Faktur mengandung item Cold Chain ($ccpNames): wajib mengisi suhu terima (°C) dan kondisi coolbox/ice pack.',
+          );
+        }
+        final alasanDeviasi = <String>[];
+        if (header.statusVvm != null && header.statusVvm!.isRejected) {
+          alasanDeviasi.add(
+            'status VVM ${header.statusVvm!.label} (paparan panas melewati batas)',
+          );
+        }
+        final suhuAbnormal = isSuhuCcpDiLuarRentang(
+          suhuSepuluh: header.suhuTerimaCSepuluh!,
+          hasDinginKulkas: hasDinginKulkas,
+          hasBeku: hasBeku,
+        );
+        if (suhuAbnormal) {
+          alasanDeviasi.add(
+            'suhu terima ${formatSuhuPersepuluh(header.suhuTerimaCSepuluh)} di luar rentang normal',
+          );
+        }
+        if (header.kondisiCoolboxIcepack == KondisiCoolbox.bermasalah) {
+          alasanDeviasi.add('kondisi coolbox/ice pack bermasalah');
+        }
+        if (alasanDeviasi.isNotEmpty) {
+          throw DomainValidationException(
+            'Deviasi Cold Chain pada item $ccpNames (${alasanDeviasi.join('; ')}): posting ke stok ditolak. Tolak dan kembalikan barang ke kurir PBF sesuai CDOB & PerBPOM 5/2026.',
+          );
+        }
+      }
+
       // Validasi NPP (APJ + SIPA wajib saat penerimaan).
       final hasNpp = obats.any(isItemNpp);
       if (hasNpp &&
@@ -812,38 +861,6 @@ class PembelianRepository {
         throw const DomainValidationException(
           'Penerimaan item Narkotika / Psikotropika wajib mencantumkan Nama Apoteker dan Nomor SIPA verifikator.',
         );
-      }
-
-      // Validasi Cold Chain (PerBPOM 5/2026 & CDOB).
-      final hasDinginKulkas =
-          obats.any((o) => o.kondisiSuhu == KondisiSuhu.dinginKulkas);
-      final hasBeku = obats.any((o) => o.kondisiSuhu == KondisiSuhu.beku);
-      final adaItemCcp = hasDinginKulkas || hasBeku;
-      if (adaItemCcp) {
-        if (header.suhuTerimaCSepuluh == null ||
-            header.kondisiCoolboxIcepack == null) {
-          throw const DomainValidationException(
-            'Faktur mengandung item Cold Chain: wajib mengisi suhu terima (°C) dan kondisi coolbox/ice pack.',
-          );
-        }
-        if (header.statusVvm != null && header.statusVvm!.isRejected) {
-          throw const DomainValidationException(
-            'VVM C/D menandakan paparan panas melewati batas — produk tidak layak diterima.',
-          );
-        }
-        final suhuAbnormal = isSuhuCcpDiLuarRentang(
-          suhuSepuluh: header.suhuTerimaCSepuluh!,
-          hasDinginKulkas: hasDinginKulkas,
-          hasBeku: hasBeku,
-        );
-        final coolboxBermasalah =
-            header.kondisiCoolboxIcepack == KondisiCoolbox.bermasalah;
-        if ((suhuAbnormal || coolboxBermasalah) &&
-            !konfirmasiSuhuBermasalah) {
-          throw DomainValidationException(
-            'Peringatan Cold Chain: suhu terima (${formatSuhuPersepuluh(header.suhuTerimaCSepuluh)}) atau kondisi coolbox bermasalah. Konfirmasi penanganan khusus atau tolak barang ke kurir PBF.',
-          );
-        }
       }
 
       // Validasi Surat Pesanan (wajib SP resmi utk NPP/OOT/Prekursor; auto-arsip jalur cepat utk Reguler tanpa SP).
@@ -888,17 +905,25 @@ class PembelianRepository {
         }
         effectiveNomorSpRef = spDetail.suratPesanan.nomorSp;
 
-        // Jika baris faktur belum menunjuk surat_pesanan_item_id spesifik, pasangkan berdasar obat_id pada SP.
-        for (final item in items) {
-          if (effectiveSpItemIdByItemId[item.id] == null) {
-            final matchSpItem = spDetail.items.cast<SuratPesananItem?>().firstWhere(
-                  (spi) => spi!.obatId == item.obatId,
-                  orElse: () => null,
-                );
-            if (matchSpItem != null) {
-              effectiveSpItemIdByItemId[item.id] = matchSpItem.id;
-            }
-          }
+        final resolvedSpItemIds = _resolveAndValidateLinkedSpItems(
+          spDetail: spDetail,
+          lines: <({
+            String? requestedSpItemId,
+            String obatId,
+            String namaObat,
+            int qtyTotalDasar,
+          })>[
+            for (final item in items)
+              (
+                requestedSpItemId: item.suratPesananItemId,
+                obatId: item.obatId,
+                namaObat: item.namaObatSnapshot,
+                qtyTotalDasar: item.qtyTotalDasar,
+              ),
+          ],
+        );
+        for (var i = 0; i < items.length; i++) {
+          effectiveSpItemIdByItemId[items[i].id] = resolvedSpItemIds[i];
         }
       } else {
         // Jalur cepat SP Reguler auto-arsip (is_auto_dari_faktur = 1, status_sp = 'selesai').
@@ -1591,6 +1616,73 @@ class PembelianRepository {
     }
     final next = maxSeq + 1;
     return '$docPrefix${next.toString().padLeft(4, '0')}';
+  }
+
+  List<String?> _resolveAndValidateLinkedSpItems({
+    required SuratPesananDetail spDetail,
+    required List<
+        ({
+          String? requestedSpItemId,
+          String obatId,
+          String namaObat,
+          int qtyTotalDasar,
+        })>
+        lines,
+  }) {
+    final sp = spDetail.suratPesanan;
+    final isSpTerkendali = sp.jenisSp != JenisSp.reguler;
+    final spItemById = <String, SuratPesananItem>{
+      for (final spi in spDetail.items) spi.id: spi,
+    };
+    final resolvedIds = <String?>[];
+    final qtyBaruBySpiId = <String, int>{};
+
+    for (final line in lines) {
+      String? spiId;
+      final reqId = line.requestedSpItemId?.trim();
+      if (reqId != null && reqId.isNotEmpty) {
+        final targetSpi = spItemById[reqId];
+        if (targetSpi == null || targetSpi.obatId != line.obatId) {
+          throw DomainValidationException(
+            'Referensi baris item Surat Pesanan tidak valid untuk "${line.namaObat}".',
+          );
+        }
+        spiId = reqId;
+      } else {
+        final match = spDetail.items.cast<SuratPesananItem?>().firstWhere(
+              (spi) => spi!.obatId == line.obatId,
+              orElse: () => null,
+            );
+        if (match != null) {
+          spiId = match.id;
+        }
+      }
+
+      if (isSpTerkendali && spiId == null) {
+        throw DomainValidationException(
+          'Obat "${line.namaObat}" tidak tercantum pada Surat Pesanan Terkendali ${sp.nomorSp}.',
+        );
+      }
+      resolvedIds.add(spiId);
+      if (isSpTerkendali && spiId != null) {
+        qtyBaruBySpiId[spiId] =
+            (qtyBaruBySpiId[spiId] ?? 0) + line.qtyTotalDasar;
+      }
+    }
+
+    if (isSpTerkendali) {
+      for (final entry in qtyBaruBySpiId.entries) {
+        final spi = spItemById[entry.key]!;
+        final totalSetelah = spi.qtyDiterimaDasar + entry.value;
+        if (totalSetelah > spi.qtyPesanDasar) {
+          throw DomainValidationException(
+            'Total penerimaan "${spi.namaObatSnapshot}" ($totalSetelah ${spi.satuanDasarSnapshot}) melebihi jumlah pada Surat Pesanan ${sp.nomorSp} (${spi.qtyPesanDasar} ${spi.satuanDasarSnapshot}).',
+          );
+        }
+      }
+    }
+
+    return resolvedIds;
   }
 
   String _prefixForJenisSp(JenisSp jenisSp) {

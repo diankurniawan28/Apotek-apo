@@ -256,6 +256,9 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
     final labelTanggal = _selectedDate != null
         ? formatTanggalId(formatIsoDate(_selectedDate!))
         : 'Hari Ini (${formatTanggalId(formatIsoDate(_now()))})';
+    final returSubtext = r.jumlahReturLintasHari > 0
+        ? '${r.jumlahRetur} retur (${r.jumlahReturLintasHari} lintas hari)'
+        : '${r.jumlahRetur} retur';
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -263,7 +266,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Text(
-              'Ringkasan Harian - $labelTanggal',
+              'Ringkasan Tutup Kas - $labelTanggal',
               style: const TextStyle(
                 fontSize: 14.5,
                 fontWeight: FontWeight.w700,
@@ -275,9 +278,33 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
               children: <Widget>[
                 Expanded(
                   child: _MiniStat(
-                    label: 'Omzet Bersih',
+                    label: 'Omzet Kotor',
+                    value: formatRupiah(r.totalOmzetKotor),
+                    color: AppTheme.brandBlue,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _MiniStat(
+                    label: '(-) Retur/Refund Hari Ini',
+                    value: '-${formatRupiah(r.totalReturHariIni)}',
+                    color: r.totalReturHariIni > 0
+                        ? const Color(0xFFB45309)
+                        : AppTheme.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: _MiniStat(
+                    label: '(=) Omzet Bersih',
                     value: formatRupiah(r.totalOmzetBersih),
-                    color: AppTheme.submitTeal,
+                    color: r.totalOmzetBersih < 0
+                        ? AppTheme.dangerRed
+                        : AppTheme.submitTeal,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -292,9 +319,17 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Tunai: ${formatRupiah(r.totalTunai)} | Non-Tunai: ${formatRupiah(r.totalNonTunai)} | Nota Retur: ${r.jumlahRetur}',
+              'Tunai Bersih: ${formatRupiah(r.totalTunai)}${r.totalRefundTunai > 0 ? ' (refund -${formatRupiah(r.totalRefundTunai)})' : ''} | Non-Tunai Bersih: ${formatRupiah(r.totalNonTunai)}${r.totalRefundNonTunai > 0 ? ' (refund -${formatRupiah(r.totalRefundNonTunai)})' : ''}',
               style: const TextStyle(
                 fontSize: 12.5,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'Aktivitas retur hari ini: $returSubtext',
+              style: const TextStyle(
+                fontSize: 12,
                 color: AppTheme.textSecondary,
               ),
             ),

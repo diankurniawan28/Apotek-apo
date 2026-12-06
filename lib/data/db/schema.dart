@@ -427,8 +427,391 @@ const List<String> kSchemaV3Statements = <String>[
   ''',
 ];
 
+const String kSchemaV4AlterReturMetodeRefund = '''
+  ALTER TABLE retur_penjualan
+  ADD COLUMN metode_refund TEXT
+  CHECK (metode_refund IS NULL OR metode_refund IN ('tunai', 'transfer', 'qris'))
+''';
+
+const List<String> kSchemaV4Statements = <String>[
+  '''
+  CREATE INDEX IF NOT EXISTS idx_retur_penjualan_waktu
+  ON retur_penjualan(waktu_retur DESC)
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS supplier (
+    id TEXT PRIMARY KEY,
+    kode_supplier TEXT NOT NULL UNIQUE,
+    nama_supplier TEXT NOT NULL CHECK (length(trim(nama_supplier)) > 0),
+    jenis_pemasok TEXT NOT NULL CHECK (jenis_pemasok IN (
+      'pbf_resmi', 'pbf_narkotika', 'distributor_alkes', 'non_pbf_lainnya'
+    )),
+    no_izin_pbf TEXT,
+    no_sertifikat_cdob TEXT,
+    tgl_berlaku_cdob TEXT,
+    no_izin_khusus_narkotika TEXT,
+    alamat TEXT,
+    telepon TEXT,
+    nama_sales TEXT,
+    npwp TEXT,
+    termin_hari_default INTEGER NOT NULL DEFAULT 0 CHECK (termin_hari_default >= 0),
+    catatan TEXT,
+    is_aktif INTEGER NOT NULL DEFAULT 1 CHECK (is_aktif IN (0, 1)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_supplier_aktif_nama
+  ON supplier(is_aktif, nama_supplier)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_supplier_no_delete
+  BEFORE DELETE ON supplier
+  BEGIN
+    SELECT RAISE(ABORT, 'supplier tidak boleh di-hard-delete: gunakan soft-archive is_aktif=0.');
+  END
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS surat_pesanan (
+    id TEXT PRIMARY KEY,
+    nomor_sp TEXT NOT NULL UNIQUE,
+    jenis_sp TEXT NOT NULL CHECK (jenis_sp IN (
+      'reguler', 'prekursor', 'oot', 'psikotropika', 'narkotika'
+    )),
+    supplier_id TEXT NOT NULL REFERENCES supplier(id),
+    tanggal_sp TEXT NOT NULL,
+    status_sp TEXT NOT NULL DEFAULT 'draft' CHECK (status_sp IN (
+      'draft', 'dikirim', 'parsial', 'selesai', 'dibatalkan'
+    )),
+    nama_apoteker TEXT,
+    nomor_sipa TEXT,
+    is_auto_dari_faktur INTEGER NOT NULL DEFAULT 0 CHECK (is_auto_dari_faktur IN (0, 1)),
+    catatan TEXT,
+    alasan_batal TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_surat_pesanan_supplier_status
+  ON surat_pesanan(supplier_id, status_sp, tanggal_sp DESC)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_surat_pesanan_no_delete
+  BEFORE DELETE ON surat_pesanan
+  BEGIN
+    SELECT RAISE(ABORT, 'surat_pesanan bersifat arsip permanen: gunakan status dibatalkan.');
+  END
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS surat_pesanan_item (
+    id TEXT PRIMARY KEY,
+    surat_pesanan_id TEXT NOT NULL REFERENCES surat_pesanan(id),
+    obat_id TEXT NOT NULL REFERENCES obat(id),
+    satuan_id TEXT NOT NULL REFERENCES satuan_obat(id),
+    nama_obat_snapshot TEXT NOT NULL,
+    bentuk_sediaan_snapshot TEXT,
+    kekuatan_snapshot TEXT,
+    zat_aktif_snapshot TEXT,
+    satuan_nama_snapshot TEXT NOT NULL,
+    faktor_konversi INTEGER NOT NULL CHECK (faktor_konversi >= 1),
+    qty_pesan_input INTEGER NOT NULL CHECK (qty_pesan_input > 0),
+    qty_pesan_dasar INTEGER NOT NULL CHECK (qty_pesan_dasar = qty_pesan_input * faktor_konversi),
+    qty_diterima_dasar INTEGER NOT NULL DEFAULT 0 CHECK (qty_diterima_dasar >= 0),
+    catatan TEXT
+  )
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_surat_pesanan_item_sp
+  ON surat_pesanan_item(surat_pesanan_id)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_surat_pesanan_item_no_delete_non_draft
+  BEFORE DELETE ON surat_pesanan_item
+  WHEN (SELECT status_sp FROM surat_pesanan WHERE id = OLD.surat_pesanan_id) != 'draft'
+  BEGIN
+    SELECT RAISE(ABORT, 'surat_pesanan_item non-draft tidak boleh dihapus.');
+  END
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS pembelian (
+    id TEXT PRIMARY KEY,
+    nomor_penerimaan TEXT NOT NULL UNIQUE,
+    nomor_faktur TEXT NOT NULL CHECK (length(trim(nomor_faktur)) > 0),
+    supplier_id TEXT NOT NULL REFERENCES supplier(id),
+    surat_pesanan_id TEXT REFERENCES surat_pesanan(id),
+    nomor_sp_referensi TEXT,
+    tanggal_faktur TEXT NOT NULL,
+    tanggal_terima TEXT NOT NULL,
+    metode_pembayaran TEXT NOT NULL DEFAULT 'tunai' CHECK (metode_pembayaran IN ('tunai', 'tempo')),
+    tanggal_jatuh_tempo TEXT,
+    status_pembayaran TEXT NOT NULL DEFAULT 'lunas' CHECK (status_pembayaran IN ('lunas', 'belum_lunas')),
+    status_faktur TEXT NOT NULL DEFAULT 'draft' CHECK (status_faktur IN ('draft', 'diposting', 'dibatalkan')),
+    subtotal_bruto INTEGER NOT NULL DEFAULT 0 CHECK (subtotal_bruto >= 0),
+    total_diskon_item INTEGER NOT NULL DEFAULT 0 CHECK (total_diskon_item >= 0),
+    diskon_faktur INTEGER NOT NULL DEFAULT 0 CHECK (diskon_faktur >= 0),
+    total_ppn_masukan INTEGER NOT NULL DEFAULT 0 CHECK (total_ppn_masukan >= 0),
+    total_faktur INTEGER NOT NULL DEFAULT 0 CHECK (total_faktur >= 0),
+    petugas_penerima TEXT NOT NULL DEFAULT 'Owner',
+    nama_apoteker_verifikasi TEXT,
+    nomor_sipa_verifikasi TEXT,
+    ada_item_ccp INTEGER NOT NULL DEFAULT 0 CHECK (ada_item_ccp IN (0, 1)),
+    suhu_terima_c_sepuluh INTEGER,
+    kondisi_coolbox_icepack TEXT CHECK (kondisi_coolbox_icepack IS NULL OR kondisi_coolbox_icepack IN ('baik', 'bermasalah')),
+    status_vvm TEXT CHECK (status_vvm IS NULL OR status_vvm IN ('A', 'B', 'C', 'D')),
+    verifikasi_fisik_sesuai INTEGER NOT NULL DEFAULT 0 CHECK (verifikasi_fisik_sesuai IN (0, 1)),
+    catatan TEXT,
+    diposting_pada TEXT,
+    dibatalkan_pada TEXT,
+    alasan_batal TEXT,
+    dibatalkan_oleh TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )
+  ''',
+  '''
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_pembelian_supplier_faktur_aktif
+  ON pembelian(supplier_id, nomor_faktur)
+  WHERE status_faktur != 'dibatalkan'
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_pembelian_tanggal
+  ON pembelian(tanggal_terima DESC, created_at DESC)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_pembelian_no_delete_non_draft
+  BEFORE DELETE ON pembelian
+  WHEN OLD.status_faktur != 'draft'
+  BEGIN
+    SELECT RAISE(ABORT, 'pembelian non-draft tidak boleh dihapus: gunakan pembatalan/reversal.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_pembelian_immutable_posted
+  BEFORE UPDATE ON pembelian
+  WHEN OLD.status_faktur = 'dibatalkan'
+    OR (
+      OLD.status_faktur = 'diposting'
+      AND (
+        NEW.status_faktur != 'dibatalkan'
+        OR NEW.dibatalkan_pada IS NULL
+        OR length(trim(COALESCE(NEW.alasan_batal, ''))) = 0
+        OR OLD.id IS NOT NEW.id
+        OR OLD.nomor_penerimaan IS NOT NEW.nomor_penerimaan
+        OR OLD.nomor_faktur IS NOT NEW.nomor_faktur
+        OR OLD.supplier_id IS NOT NEW.supplier_id
+        OR OLD.surat_pesanan_id IS NOT NEW.surat_pesanan_id
+        OR OLD.nomor_sp_referensi IS NOT NEW.nomor_sp_referensi
+        OR OLD.tanggal_faktur IS NOT NEW.tanggal_faktur
+        OR OLD.tanggal_terima IS NOT NEW.tanggal_terima
+        OR OLD.metode_pembayaran IS NOT NEW.metode_pembayaran
+        OR OLD.tanggal_jatuh_tempo IS NOT NEW.tanggal_jatuh_tempo
+        OR OLD.status_pembayaran IS NOT NEW.status_pembayaran
+        OR OLD.subtotal_bruto IS NOT NEW.subtotal_bruto
+        OR OLD.total_diskon_item IS NOT NEW.total_diskon_item
+        OR OLD.diskon_faktur IS NOT NEW.diskon_faktur
+        OR OLD.total_ppn_masukan IS NOT NEW.total_ppn_masukan
+        OR OLD.total_faktur IS NOT NEW.total_faktur
+        OR OLD.petugas_penerima IS NOT NEW.petugas_penerima
+        OR OLD.nama_apoteker_verifikasi IS NOT NEW.nama_apoteker_verifikasi
+        OR OLD.nomor_sipa_verifikasi IS NOT NEW.nomor_sipa_verifikasi
+        OR OLD.ada_item_ccp IS NOT NEW.ada_item_ccp
+        OR OLD.suhu_terima_c_sepuluh IS NOT NEW.suhu_terima_c_sepuluh
+        OR OLD.kondisi_coolbox_icepack IS NOT NEW.kondisi_coolbox_icepack
+        OR OLD.status_vvm IS NOT NEW.status_vvm
+        OR OLD.verifikasi_fisik_sesuai IS NOT NEW.verifikasi_fisik_sesuai
+        OR OLD.catatan IS NOT NEW.catatan
+        OR OLD.diposting_pada IS NOT NEW.diposting_pada
+        OR OLD.created_at IS NOT NEW.created_at
+      )
+    )
+  BEGIN
+    SELECT RAISE(ABORT, 'faktur pembelian yang sudah diposting atau dibatalkan bersifat immutable.');
+  END
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS pembelian_item (
+    id TEXT PRIMARY KEY,
+    pembelian_id TEXT NOT NULL REFERENCES pembelian(id),
+    surat_pesanan_item_id TEXT REFERENCES surat_pesanan_item(id),
+    obat_id TEXT NOT NULL REFERENCES obat(id),
+    satuan_id TEXT NOT NULL REFERENCES satuan_obat(id),
+    nama_obat_snapshot TEXT NOT NULL,
+    bentuk_sediaan_snapshot TEXT,
+    kekuatan_snapshot TEXT,
+    satuan_nama_snapshot TEXT NOT NULL,
+    faktor_konversi INTEGER NOT NULL CHECK (faktor_konversi >= 1),
+    nomor_batch TEXT NOT NULL CHECK (length(trim(nomor_batch)) > 0),
+    tanggal_ed TEXT NOT NULL CHECK (length(tanggal_ed) = 10),
+    qty_beli_input INTEGER NOT NULL CHECK (qty_beli_input >= 0),
+    qty_bonus_input INTEGER NOT NULL DEFAULT 0 CHECK (qty_bonus_input >= 0),
+    qty_total_dasar INTEGER NOT NULL CHECK (qty_total_dasar = (qty_beli_input + qty_bonus_input) * faktor_konversi AND qty_total_dasar > 0),
+    harga_beli_satuan INTEGER NOT NULL DEFAULT 0 CHECK (harga_beli_satuan >= 0),
+    diskon_item INTEGER NOT NULL DEFAULT 0 CHECK (diskon_item >= 0 AND diskon_item <= qty_beli_input * harga_beli_satuan),
+    ppn_masukan_item INTEGER NOT NULL DEFAULT 0 CHECK (ppn_masukan_item >= 0),
+    total_biaya_item INTEGER NOT NULL CHECK (total_biaya_item >= 0),
+    hpp_satuan_dasar INTEGER NOT NULL DEFAULT 0 CHECK (hpp_satuan_dasar >= 0),
+    batch_id TEXT REFERENCES batch_obat(id),
+    mutasi_stok_id TEXT REFERENCES mutasi_stok(id),
+    mutasi_reversal_id TEXT REFERENCES mutasi_stok(id),
+    konfirmasi_ed_dekat INTEGER NOT NULL DEFAULT 0 CHECK (konfirmasi_ed_dekat IN (0, 1)),
+    catatan TEXT
+  )
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_pembelian_item_pembelian
+  ON pembelian_item(pembelian_id)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_pembelian_item_batch
+  ON pembelian_item(batch_id)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_pembelian_item_no_delete_non_draft
+  BEFORE DELETE ON pembelian_item
+  WHEN (SELECT status_faktur FROM pembelian WHERE id = OLD.pembelian_id) != 'draft'
+  BEGIN
+    SELECT RAISE(ABORT, 'pembelian_item non-draft tidak boleh dihapus.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_pembelian_item_immutable_posted
+  BEFORE UPDATE ON pembelian_item
+  WHEN (SELECT status_faktur FROM pembelian WHERE id = OLD.pembelian_id) = 'dibatalkan'
+    OR (
+      (SELECT status_faktur FROM pembelian WHERE id = OLD.pembelian_id) = 'diposting'
+      AND (
+        OLD.mutasi_reversal_id IS NOT NULL
+        OR NEW.mutasi_reversal_id IS NULL
+        OR OLD.id IS NOT NEW.id
+        OR OLD.pembelian_id IS NOT NEW.pembelian_id
+        OR OLD.surat_pesanan_item_id IS NOT NEW.surat_pesanan_item_id
+        OR OLD.obat_id IS NOT NEW.obat_id
+        OR OLD.satuan_id IS NOT NEW.satuan_id
+        OR OLD.nama_obat_snapshot IS NOT NEW.nama_obat_snapshot
+        OR OLD.bentuk_sediaan_snapshot IS NOT NEW.bentuk_sediaan_snapshot
+        OR OLD.kekuatan_snapshot IS NOT NEW.kekuatan_snapshot
+        OR OLD.satuan_nama_snapshot IS NOT NEW.satuan_nama_snapshot
+        OR OLD.faktor_konversi IS NOT NEW.faktor_konversi
+        OR OLD.nomor_batch IS NOT NEW.nomor_batch
+        OR OLD.tanggal_ed IS NOT NEW.tanggal_ed
+        OR OLD.qty_beli_input IS NOT NEW.qty_beli_input
+        OR OLD.qty_bonus_input IS NOT NEW.qty_bonus_input
+        OR OLD.qty_total_dasar IS NOT NEW.qty_total_dasar
+        OR OLD.harga_beli_satuan IS NOT NEW.harga_beli_satuan
+        OR OLD.diskon_item IS NOT NEW.diskon_item
+        OR OLD.ppn_masukan_item IS NOT NEW.ppn_masukan_item
+        OR OLD.total_biaya_item IS NOT NEW.total_biaya_item
+        OR OLD.hpp_satuan_dasar IS NOT NEW.hpp_satuan_dasar
+        OR OLD.batch_id IS NOT NEW.batch_id
+        OR OLD.mutasi_stok_id IS NOT NEW.mutasi_stok_id
+        OR OLD.konfirmasi_ed_dekat IS NOT NEW.konfirmasi_ed_dekat
+        OR OLD.catatan IS NOT NEW.catatan
+      )
+    )
+  BEGIN
+    SELECT RAISE(ABORT, 'pembelian_item non-draft bersifat immutable kecuali pengisian mutasi_reversal_id.');
+  END
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS stok_opname (
+    id TEXT PRIMARY KEY,
+    nomor_ba TEXT NOT NULL UNIQUE,
+    mode_opname TEXT NOT NULL CHECK (mode_opname IN (
+      'penuh', 'parsial_rak', 'parsial_npp', 'parsial_oot_prekursor', 'parsial_pilih', 'cek_karantina'
+    )),
+    cakupan_label TEXT NOT NULL,
+    tanggal_mulai TEXT NOT NULL,
+    tanggal_finalisasi TEXT,
+    status_opname TEXT NOT NULL DEFAULT 'draft' CHECK (status_opname IN ('draft', 'final', 'dibatalkan')),
+    petugas TEXT NOT NULL DEFAULT 'Owner',
+    nama_apoteker TEXT,
+    nomor_sipa TEXT,
+    ada_selisih_terkendali INTEGER NOT NULL DEFAULT 0 CHECK (ada_selisih_terkendali IN (0, 1)),
+    total_item_dihitung INTEGER NOT NULL DEFAULT 0 CHECK (total_item_dihitung >= 0),
+    total_item_selisih INTEGER NOT NULL DEFAULT 0 CHECK (total_item_selisih >= 0),
+    total_nilai_selisih_masuk INTEGER NOT NULL DEFAULT 0 CHECK (total_nilai_selisih_masuk >= 0),
+    total_nilai_selisih_keluar INTEGER NOT NULL DEFAULT 0 CHECK (total_nilai_selisih_keluar >= 0),
+    catatan_berita_acara TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_stok_opname_status_tgl
+  ON stok_opname(status_opname, tanggal_mulai DESC)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_stok_opname_no_delete_non_draft
+  BEFORE DELETE ON stok_opname
+  WHEN OLD.status_opname != 'draft'
+  BEGIN
+    SELECT RAISE(ABORT, 'stok_opname non-draft bersifat permanen: DELETE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_stok_opname_immutable_non_draft
+  BEFORE UPDATE ON stok_opname
+  WHEN OLD.status_opname != 'draft'
+  BEGIN
+    SELECT RAISE(ABORT, 'stok_opname yang sudah final atau dibatalkan bersifat immutable.');
+  END
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS stok_opname_item (
+    id TEXT PRIMARY KEY,
+    stok_opname_id TEXT NOT NULL REFERENCES stok_opname(id),
+    obat_id TEXT NOT NULL REFERENCES obat(id),
+    batch_id TEXT REFERENCES batch_obat(id),
+    is_batch_temuan INTEGER NOT NULL DEFAULT 0 CHECK (is_batch_temuan IN (0, 1)),
+    is_cek_karantina INTEGER NOT NULL DEFAULT 0 CHECK (is_cek_karantina IN (0, 1)),
+    nama_obat_snapshot TEXT NOT NULL,
+    golongan_obat_snapshot TEXT NOT NULL,
+    jenis_sp_snapshot TEXT NOT NULL,
+    lokasi_rak_snapshot TEXT,
+    satuan_dasar_snapshot TEXT NOT NULL,
+    nomor_batch_snapshot TEXT NOT NULL,
+    tanggal_ed_snapshot TEXT NOT NULL,
+    hpp_satuan_dasar INTEGER NOT NULL DEFAULT 0 CHECK (hpp_satuan_dasar >= 0),
+    stok_sistem_awal INTEGER NOT NULL CHECK (stok_sistem_awal >= 0),
+    stok_sistem_final INTEGER,
+    qty_fisik_layak INTEGER NOT NULL DEFAULT 0 CHECK (qty_fisik_layak >= 0),
+    qty_fisik_rusak_ed INTEGER NOT NULL DEFAULT 0 CHECK (qty_fisik_rusak_ed >= 0),
+    selisih_qty INTEGER NOT NULL DEFAULT 0,
+    nilai_selisih INTEGER NOT NULL DEFAULT 0,
+    alasan_selisih TEXT,
+    hasil_investigasi TEXT,
+    mutasi_opname_id TEXT REFERENCES mutasi_stok(id),
+    mutasi_karantina_id TEXT REFERENCES mutasi_stok(id)
+  )
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_stok_opname_item_so
+  ON stok_opname_item(stok_opname_id)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_stok_opname_item_no_update_non_draft
+  BEFORE UPDATE ON stok_opname_item
+  WHEN (SELECT status_opname FROM stok_opname WHERE id = OLD.stok_opname_id) != 'draft'
+  BEGIN
+    SELECT RAISE(ABORT, 'stok_opname_item non-draft bersifat immutable: UPDATE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_stok_opname_item_no_delete_non_draft
+  BEFORE DELETE ON stok_opname_item
+  WHEN (SELECT status_opname FROM stok_opname WHERE id = OLD.stok_opname_id) != 'draft'
+  BEGIN
+    SELECT RAISE(ABORT, 'stok_opname_item non-draft tidak boleh dihapus.');
+  END
+  ''',
+];
+
 const List<String> kSchemaStatements = <String>[
   ...kSchemaV1Statements,
   ...kSchemaV2Statements,
   ...kSchemaV3Statements,
+  kSchemaV4AlterReturMetodeRefund,
+  ...kSchemaV4Statements,
 ];

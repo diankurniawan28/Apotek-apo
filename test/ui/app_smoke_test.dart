@@ -1,8 +1,11 @@
 import 'package:apotek_app/app.dart';
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
+import 'package:apotek_app/data/repositories/pembelian_repository.dart';
 import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
+import 'package:apotek_app/data/repositories/stok_opname_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
+import 'package:apotek_app/data/repositories/supplier_repository.dart';
 import 'package:apotek_app/data/repositories/transaksi_repository.dart';
 import 'package:apotek_app/services/thermal_printer_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +18,9 @@ void main() {
   late StokRepository stokRepo;
   late PengaturanRepository pengaturanRepo;
   late TransaksiRepository trxRepo;
+  late SupplierRepository supplierRepo;
+  late PembelianRepository pembelianRepo;
+  late StokOpnameRepository stokOpnameRepo;
   late FakeThermalPrinterService printerService;
   final fixedToday = DateTime(2026, 12, 6, 10, 0);
 
@@ -30,6 +36,13 @@ void main() {
       pengaturanRepository: pengaturanRepo,
       clock: () => fixedToday,
     );
+    supplierRepo = SupplierRepository(appDb, clock: () => fixedToday);
+    pembelianRepo = PembelianRepository(appDb, clock: () => fixedToday);
+    stokOpnameRepo = StokOpnameRepository(
+      appDb,
+      pengaturanRepository: pengaturanRepo,
+      clock: () => fixedToday,
+    );
     printerService = FakeThermalPrinterService();
   });
 
@@ -38,7 +51,7 @@ void main() {
   });
 
   testWidgets(
-    'Smoke test 4 tab utama: Stok & Obat dummy, Pengaturan printer, Kasir scan & checkout (printer gagal tak batalkan nota), & Riwayat',
+    'Smoke test 5 tab utama: Stok & Obat + Stok Opname, Pembelian (3 sub-tab), Pengaturan printer (Non-PKP), Kasir scan & checkout, & Riwayat',
     (tester) async {
       tester.view.physicalSize = const Size(1080, 2220);
       tester.view.devicePixelRatio = 2.625;
@@ -56,6 +69,9 @@ void main() {
           stokRepository: stokRepo,
           transaksiRepository: trxRepo,
           pengaturanRepository: pengaturanRepo,
+          supplierRepository: supplierRepo,
+          pembelianRepository: pembelianRepo,
+          stokOpnameRepository: stokOpnameRepo,
           thermalPrinterService: printerService,
           barcodeScanner: fakeScanner,
           clock: () => fixedToday,
@@ -64,12 +80,19 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 1. Tab Stok & Obat: muat dummy data, filter, & buka Detail 3 tab + Form.
+      // 1. Tab Stok & Obat: muat dummy data, buka Stok Opname, lalu buka Detail 3 tab.
       expect(find.text('Apotek Pribadi'), findsOneWidget);
       final dummyBtn = find.text('Muat Contoh Data Dummy');
       await tester.ensureVisible(dummyBtn);
       await tester.pumpAndSettle();
       await tester.tap(dummyBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Stok Opname'), findsOneWidget);
+      await tester.tap(find.text('Stok Opname'));
+      await tester.pumpAndSettle();
+      expect(find.text('Stok Opname & Karantina'), findsOneWidget);
+      await tester.pageBack();
       await tester.pumpAndSettle();
 
       final paracetamol = find.text('Paracetamol 500 mg (Dummy)');
@@ -89,10 +112,27 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
 
-      // 2. Tab Pengaturan: cari & simpan printer paired, lalu simpan profil.
+      // 2. Tab Pembelian (3 sub-tab: Faktur PBF, Surat Pesanan, Supplier).
+      await tester.tap(find.text('Pembelian'));
+      await tester.pumpAndSettle();
+      expect(find.text('Pembelian PBF'), findsOneWidget);
+      expect(find.text('Faktur PBF'), findsOneWidget);
+      expect(find.text('Surat Pesanan'), findsOneWidget);
+      expect(find.text('Supplier'), findsOneWidget);
+
+      await tester.tap(find.text('Surat Pesanan'));
+      await tester.pumpAndSettle();
+      expect(find.text('Buat SP'), findsOneWidget);
+
+      await tester.tap(find.text('Supplier'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tambah Supplier'), findsOneWidget);
+
+      // 3. Tab Pengaturan: tanpa saklar PKP, cari & simpan printer paired.
       await tester.tap(find.text('Pengaturan'));
       await tester.pumpAndSettle();
       expect(find.text('Pengaturan Apotek & Struk'), findsOneWidget);
+      expect(find.text('Mode Pengusaha Kena Pajak (PKP)'), findsNothing);
 
       final pengaturanScroll = find
           .descendant(
@@ -121,7 +161,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('Printer aktif: RPP02N-Thermal'), findsOneWidget);
 
-      // 3. Tab Kasir: scan barcode GS1, lanjut checkout, uji printer error tidak menggagalkan transaksi.
+      // 4. Tab Kasir: scan barcode GS1, lanjut checkout, uji printer error tidak menggagalkan transaksi.
       await tester.tap(find.text('Kasir'));
       await tester.pumpAndSettle();
       expect(find.text('Kasir Apotek'), findsOneWidget);
@@ -149,7 +189,7 @@ void main() {
       await tester.tap(find.text('Transaksi Baru'));
       await tester.pumpAndSettle();
 
-      // 4. Tab Riwayat: transaksi tampil & dapat dibuka detailnya.
+      // 5. Tab Riwayat: transaksi tampil & dapat dibuka detailnya.
       await tester.tap(find.text('Riwayat'));
       await tester.pumpAndSettle();
       expect(find.text('Riwayat Transaksi'), findsOneWidget);

@@ -494,6 +494,7 @@ class TransaksiRepository {
     required String transaksiId,
     required List<ReturItemRequest> items,
     required String alasanRetur,
+    MetodeBayar? metodeRefund,
     String petugas = 'Owner',
     String? catatan,
     DateTime? waktuReturOverride,
@@ -648,6 +649,9 @@ class TransaksiRepository {
         (sum, row) => sum + row.nilaiReturItem,
       );
 
+      final effectiveMetodeRefund =
+          metodeRefund ?? detail.transaksi.metodeBayar;
+
       final returHeader = ReturPenjualan(
         id: returId,
         nomorRetur: nomorRetur,
@@ -655,6 +659,7 @@ class TransaksiRepository {
         waktuRetur: waktuStr,
         alasanRetur: cleanAlasan,
         totalNilaiRetur: totalNilaiRetur,
+        metodeRefund: effectiveMetodeRefund,
         petugas: petugasFinal,
         catatan: catatan,
         createdAt: nowIso,
@@ -825,22 +830,22 @@ class TransaksiRepository {
     );
     final returRows = await _db.rawQuery(
       '''
-      SELECT COALESCE(SUM(rp.total_nilai_retur), 0) AS total_retur
+      SELECT
+        rp.total_nilai_retur,
+        substr(t.waktu_transaksi, 1, 10) AS tanggal_transaksi_asal,
+        COALESCE(rp.metode_refund, t.metode_bayar) AS metode_refund_efektif
       FROM retur_penjualan rp
       JOIN transaksi t ON t.id = rp.transaksi_id
-      WHERE substr(t.waktu_transaksi, 1, 10) = ?
+      WHERE substr(rp.waktu_retur, 1, 10) = ?
       ''',
       <Object?>[targetDate],
     );
-    final totalReturHariIni =
-        (returRows.first['total_retur'] as int?) ?? 0;
 
     var selesaiCount = 0;
     var batalCount = 0;
-    var returCount = 0;
     var totalKotor = 0;
-    var tunai = 0;
-    var nonTunai = 0;
+    var tunaiKotor = 0;
+    var nonTunaiKotor = 0;
 
     for (final row in rows) {
       final trx = Transaksi.fromDbMap(row);
@@ -849,26 +854,54 @@ class TransaksiRepository {
         continue;
       }
       selesaiCount++;
-      if (trx.statusTransaksi == StatusTransaksi.returSebagian ||
-          trx.statusTransaksi == StatusTransaksi.returPenuh) {
-        returCount++;
-      }
       totalKotor += trx.totalBayar;
       if (trx.metodeBayar == MetodeBayar.tunai) {
-        tunai += trx.totalBayar;
+        tunaiKotor += trx.totalBayar;
       } else {
-        nonTunai += trx.totalBayar;
+        nonTunaiKotor += trx.totalBayar;
+      }
+    }
+
+    var returCount = 0;
+    var returLintasHariCount = 0;
+    var totalReturHariIni = 0;
+    var totalRefundTunai = 0;
+    var totalRefundNonTunai = 0;
+
+    for (final r in returRows) {
+      returCount++;
+      final nilai = (r['total_nilai_retur'] as int?) ?? 0;
+      totalReturHariIni += nilai;
+      final tglAsal = r['tanggal_transaksi_asal'] as String?;
+      if (tglAsal != null && tglAsal != targetDate) {
+        returLintasHariCount++;
+      }
+      final metodeStr = (r['metode_refund_efektif'] as String?) ?? 'tunai';
+      if (metodeStr == MetodeBayar.tunai.dbValue) {
+        totalRefundTunai += nilai;
+      } else {
+        totalRefundNonTunai += nilai;
       }
     }
 
     final bersih = totalKotor - totalReturHariIni;
+    final tunaiBersih = tunaiKotor - totalRefundTunai;
+    final nonTunaiBersih = nonTunaiKotor - totalRefundNonTunai;
+
     return RingkasanHarian(
       jumlahTransaksiSelesai: selesaiCount,
       jumlahDibatalkan: batalCount,
       jumlahRetur: returCount,
-      totalOmzetBersih: bersih < 0 ? 0 : bersih,
-      totalTunai: tunai,
-      totalNonTunai: nonTunai,
+      jumlahReturLintasHari: returLintasHariCount,
+      totalOmzetKotor: totalKotor,
+      totalReturHariIni: totalReturHariIni,
+      totalOmzetBersih: bersih,
+      totalTunaiKotor: tunaiKotor,
+      totalRefundTunai: totalRefundTunai,
+      totalTunai: tunaiBersih,
+      totalNonTunaiKotor: nonTunaiKotor,
+      totalRefundNonTunai: totalRefundNonTunai,
+      totalNonTunai: nonTunaiBersih,
     );
   }
 

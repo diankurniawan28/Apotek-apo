@@ -60,9 +60,9 @@ void validateObatDanSatuan({
     }
   }
 
-  if (obat.isOwa && obat.batasMaksOwa != null && obat.batasMaksOwa! <= 0) {
+  if (obat.isOwa && (obat.batasMaksOwa == null || obat.batasMaksOwa! <= 0)) {
     throw const DomainValidationException(
-      'Batas maksimal OWA harus lebih dari 0.',
+      'Batas maksimal OWA wajib diisi (> 0) untuk obat OWA.',
     );
   }
 

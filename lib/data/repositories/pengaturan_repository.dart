@@ -67,7 +67,10 @@ class PengaturanRepository {
       );
     }
 
-    final updated = input.copyWith(updatedAt: _clock().toIso8601String());
+    final updated = input.copyWith(
+      modePkp: false,
+      updatedAt: _clock().toIso8601String(),
+    );
     final map = updated.toDbMap();
 
     await _db.transaction((txn) async {

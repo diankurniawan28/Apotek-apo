@@ -352,8 +352,14 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
       }
 
       int? batasOwa;
-      if (_isOwa && _batasOwaController.text.trim().isNotEmpty) {
-        batasOwa = int.tryParse(_batasOwaController.text.trim());
+      if (_isOwa) {
+        final rawBatasOwa = _batasOwaController.text.trim();
+        if (rawBatasOwa.isEmpty) {
+          throw const DomainValidationException(
+            'Batas maksimal OWA wajib diisi (> 0) untuk obat OWA.',
+          );
+        }
+        batasOwa = int.tryParse(rawBatasOwa);
         if (batasOwa == null || batasOwa <= 0) {
           throw const DomainValidationException(
             'Batas maksimal OWA harus berupa angka > 0.',
@@ -667,13 +673,15 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
                   controller: _batasOwaController,
                   keyboardType: TextInputType.number,
                   decoration: InputDecoration(
-                    labelText: 'Batas Maksimal OWA ($_satuanDasar)',
+                    labelText: 'Batas Maksimal OWA ($_satuanDasar) *',
                     hintText: 'Contoh: 20',
                   ),
                   validator: (val) {
                     if (!_isOwa) return null;
                     final clean = (val ?? '').trim();
-                    if (clean.isEmpty) return null;
+                    if (clean.isEmpty) {
+                      return 'Batas maksimal OWA wajib diisi (> 0)';
+                    }
                     final n = int.tryParse(clean);
                     return (n == null || n <= 0) ? 'Harus angka > 0' : null;
                   },

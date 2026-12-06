@@ -1,8 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'data/repositories/obat_repository.dart';
+import 'data/repositories/pembelian_repository.dart';
 import 'data/repositories/pengaturan_repository.dart';
+import 'data/repositories/stok_opname_repository.dart';
 import 'data/repositories/stok_repository.dart';
+import 'data/repositories/supplier_repository.dart';
 import 'data/repositories/transaksi_repository.dart';
 import 'services/barcode_scanner_service.dart';
 import 'services/thermal_printer_service.dart';
@@ -16,6 +19,9 @@ class ApotekApp extends StatelessWidget {
     required this.stokRepository,
     required this.transaksiRepository,
     required this.pengaturanRepository,
+    required this.supplierRepository,
+    required this.pembelianRepository,
+    required this.stokOpnameRepository,
     this.thermalPrinterService,
     this.barcodeScanner,
     this.clock,
@@ -26,6 +32,9 @@ class ApotekApp extends StatelessWidget {
   final StokRepository stokRepository;
   final TransaksiRepository transaksiRepository;
   final PengaturanRepository pengaturanRepository;
+  final SupplierRepository supplierRepository;
+  final PembelianRepository pembelianRepository;
+  final StokOpnameRepository stokOpnameRepository;
   final ThermalPrinterService? thermalPrinterService;
   final BarcodeScanLauncher? barcodeScanner;
   final DateTime Function()? clock;
@@ -42,6 +51,9 @@ class ApotekApp extends StatelessWidget {
         stokRepository: stokRepository,
         transaksiRepository: transaksiRepository,
         pengaturanRepository: pengaturanRepository,
+        supplierRepository: supplierRepository,
+        pembelianRepository: pembelianRepository,
+        stokOpnameRepository: stokOpnameRepository,
         thermalPrinterService: thermalPrinterService,
         barcodeScanner: barcodeScanner,
         clock: clock,

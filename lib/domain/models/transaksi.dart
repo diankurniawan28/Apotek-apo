@@ -344,6 +344,7 @@ class ReturPenjualan {
     required this.waktuRetur,
     required this.alasanRetur,
     required this.totalNilaiRetur,
+    this.metodeRefund,
     this.petugas = 'Owner',
     this.catatan,
     required this.createdAt,
@@ -355,6 +356,7 @@ class ReturPenjualan {
   final String waktuRetur;
   final String alasanRetur;
   final int totalNilaiRetur;
+  final MetodeBayar? metodeRefund;
   final String petugas;
   final String? catatan;
   final String createdAt;
@@ -367,6 +369,7 @@ class ReturPenjualan {
       'waktu_retur': waktuRetur,
       'alasan_retur': alasanRetur.trim(),
       'total_nilai_retur': totalNilaiRetur,
+      'metode_refund': metodeRefund?.dbValue,
       'petugas': petugas.trim().isEmpty ? 'Owner' : petugas.trim(),
       'catatan': _trimOrNull(catatan),
       'created_at': createdAt,
@@ -374,6 +377,7 @@ class ReturPenjualan {
   }
 
   factory ReturPenjualan.fromDbMap(Map<String, Object?> map) {
+    final rawMetode = map['metode_refund'] as String?;
     return ReturPenjualan(
       id: map['id'] as String,
       nomorRetur: map['nomor_retur'] as String,
@@ -381,6 +385,8 @@ class ReturPenjualan {
       waktuRetur: map['waktu_retur'] as String,
       alasanRetur: map['alasan_retur'] as String,
       totalNilaiRetur: map['total_nilai_retur'] as int,
+      metodeRefund:
+          rawMetode == null ? null : MetodeBayar.fromDb(rawMetode),
       petugas: map['petugas'] as String,
       catatan: map['catatan'] as String?,
       createdAt: map['created_at'] as String,
@@ -514,16 +520,30 @@ class RingkasanHarian {
     required this.jumlahTransaksiSelesai,
     required this.jumlahDibatalkan,
     required this.jumlahRetur,
+    required this.jumlahReturLintasHari,
+    required this.totalOmzetKotor,
+    required this.totalReturHariIni,
     required this.totalOmzetBersih,
+    required this.totalTunaiKotor,
+    required this.totalRefundTunai,
     required this.totalTunai,
+    required this.totalNonTunaiKotor,
+    required this.totalRefundNonTunai,
     required this.totalNonTunai,
   });
 
   final int jumlahTransaksiSelesai;
   final int jumlahDibatalkan;
   final int jumlahRetur;
+  final int jumlahReturLintasHari;
+  final int totalOmzetKotor;
+  final int totalReturHariIni;
   final int totalOmzetBersih;
+  final int totalTunaiKotor;
+  final int totalRefundTunai;
   final int totalTunai;
+  final int totalNonTunaiKotor;
+  final int totalRefundNonTunai;
   final int totalNonTunai;
 }
 

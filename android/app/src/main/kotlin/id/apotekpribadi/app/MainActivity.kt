@@ -17,16 +17,22 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterActivity() {
     companion object {
         private const val PRINTER_CHANNEL = "id.apotekpribadi.app/thermal_printer"
         private const val REQ_BLUETOOTH_PERMISSIONS = 4102
+        private const val CONNECT_TIMEOUT_MS = 10_000L
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val printExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val timeoutExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
 
     private var pendingPermissionAction: (() -> Unit)? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
@@ -177,8 +183,24 @@ class MainActivity : FlutterActivity() {
         result: MethodChannel.Result,
     ) {
         val adapter = getBluetoothAdapterOrError(result) ?: return
+        val resultSent = AtomicBoolean(false)
+        val timedOut = AtomicBoolean(false)
+
+        fun sendSuccess() {
+            if (resultSent.compareAndSet(false, true)) {
+                mainHandler.post { result.success(true) }
+            }
+        }
+
+        fun sendError(code: String, message: String) {
+            if (resultSent.compareAndSet(false, true)) {
+                mainHandler.post { result.error(code, message, null) }
+            }
+        }
+
         printExecutor.execute {
             var socket: BluetoothSocket? = null
+            var timeoutTask: ScheduledFuture<*>? = null
             try {
                 val device = adapter.getRemoteDevice(address)
                 try {
@@ -186,38 +208,63 @@ class MainActivity : FlutterActivity() {
                 } catch (_: SecurityException) {
                 }
                 socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
-                socket.connect()
-                val out = socket.outputStream
+                val activeSocket = socket
+                timeoutTask = timeoutExecutor.schedule(
+                    {
+                        timedOut.set(true)
+                        try {
+                            activeSocket.close()
+                        } catch (_: IOException) {
+                        }
+                        sendError(
+                            "PRINT_TIMEOUT",
+                            "Koneksi ke printer Bluetooth melebihi batas waktu (10 detik). Pastikan printer menyala dan berada dalam jangkauan.",
+                        )
+                    },
+                    CONNECT_TIMEOUT_MS,
+                    TimeUnit.MILLISECONDS,
+                )
+                activeSocket.connect()
+                timeoutTask.cancel(false)
+                if (timedOut.get()) {
+                    return@execute
+                }
+                val out = activeSocket.outputStream
                 out.write(bytes)
                 out.flush()
                 // Beri jeda singkat agar buffer SPP printer thermal selesai terkirim sebelum socket ditutup.
                 Thread.sleep(200)
-                mainHandler.post { result.success(true) }
+                sendSuccess()
             } catch (e: IllegalArgumentException) {
-                mainHandler.post {
-                    result.error(
-                        "INVALID_ADDRESS",
-                        "Alamat MAC printer tidak valid: $address",
-                        null,
-                    )
-                }
+                sendError(
+                    "INVALID_ADDRESS",
+                    "Alamat MAC printer tidak valid: $address",
+                )
             } catch (e: SecurityException) {
-                mainHandler.post {
-                    result.error(
-                        "PERMISSION_DENIED",
-                        "Izin Bluetooth ditolak saat mencetak: ${e.message}",
-                        null,
-                    )
-                }
+                sendError(
+                    "PERMISSION_DENIED",
+                    "Izin Bluetooth ditolak saat mencetak: ${e.message}",
+                )
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                sendError(
+                    "PRINT_INTERRUPTED",
+                    "Proses cetak dihentikan sebelum selesai.",
+                )
             } catch (e: IOException) {
-                mainHandler.post {
-                    result.error(
+                if (timedOut.get()) {
+                    sendError(
+                        "PRINT_TIMEOUT",
+                        "Koneksi ke printer Bluetooth melebihi batas waktu (10 detik). Pastikan printer menyala dan berada dalam jangkauan.",
+                    )
+                } else {
+                    sendError(
                         "PRINT_IO_ERROR",
                         "Gagal terhubung atau mengirim data ke printer ($address): ${e.message}",
-                        null,
                     )
                 }
             } finally {
+                timeoutTask?.cancel(false)
                 try {
                     socket?.close()
                 } catch (_: IOException) {
@@ -227,6 +274,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        timeoutExecutor.shutdownNow()
         printExecutor.shutdownNow()
         super.onDestroy()
     }

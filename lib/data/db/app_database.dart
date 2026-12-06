@@ -10,7 +10,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 3;
+  static const int schemaVersion = 4;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -83,6 +83,9 @@ class AppDatabase {
     if (version >= 3) {
       await applyV3Schema(db);
     }
+    if (version >= 4) {
+      await applyV4Schema(db);
+    }
   }
 
   static Future<void> _onUpgrade(
@@ -95,6 +98,9 @@ class AppDatabase {
     }
     if (oldVersion < 3 && newVersion >= 3) {
       await applyV3Schema(db);
+    }
+    if (oldVersion < 4 && newVersion >= 4) {
+      await applyV4Schema(db);
     }
   }
 
@@ -121,7 +127,28 @@ class AppDatabase {
   }
 
   static Future<void> applyV3Schema(DatabaseExecutor db) async {
-    for (final statement in kSchemaV3Statements) {
+    final columns = await db.rawQuery(
+      'PRAGMA table_info(transaksi_info_farmasi)',
+    );
+    final hasCol = columns.any(
+      (row) => row['name'] == 'item_jumlah_sesuai_resep',
+    );
+    if (!hasCol) {
+      for (final statement in kSchemaV3Statements) {
+        await db.execute(statement);
+      }
+    }
+  }
+
+  static Future<void> applyV4Schema(DatabaseExecutor db) async {
+    final returCols = await db.rawQuery('PRAGMA table_info(retur_penjualan)');
+    final hasMetodeRefund = returCols.any(
+      (row) => row['name'] == 'metode_refund',
+    );
+    if (!hasMetodeRefund) {
+      await db.execute(kSchemaV4AlterReturMetodeRefund);
+    }
+    for (final statement in kSchemaV4Statements) {
       await db.execute(statement);
     }
   }

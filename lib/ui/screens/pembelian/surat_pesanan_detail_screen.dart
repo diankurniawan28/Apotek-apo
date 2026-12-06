@@ -1,0 +1,436 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../../data/repositories/obat_repository.dart';
+import '../../../data/repositories/pembelian_repository.dart';
+import '../../../data/repositories/pengaturan_repository.dart';
+import '../../../data/repositories/supplier_repository.dart';
+import '../../../domain/enums/farmasi_enums.dart';
+import '../../../domain/enums/pembelian_enums.dart';
+import '../../../domain/models/domain_exceptions.dart';
+import '../../../domain/models/surat_pesanan.dart';
+import '../../../domain/utils/tanggal_ed_parser.dart';
+import '../../../domain/utils/terbilang.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/farmasi_badges.dart';
+import 'pembelian_form_screen.dart';
+import 'surat_pesanan_form_screen.dart';
+
+class SuratPesananDetailScreen extends StatefulWidget {
+  const SuratPesananDetailScreen({
+    super.key,
+    required this.suratPesananId,
+    required this.pembelianRepository,
+    required this.supplierRepository,
+    required this.obatRepository,
+    required this.pengaturanRepository,
+    this.clock,
+  });
+
+  final String suratPesananId;
+  final PembelianRepository pembelianRepository;
+  final SupplierRepository supplierRepository;
+  final ObatRepository obatRepository;
+  final PengaturanRepository pengaturanRepository;
+  final DateTime Function()? clock;
+
+  @override
+  State<SuratPesananDetailScreen> createState() =>
+      _SuratPesananDetailScreenState();
+}
+
+class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
+  bool _loading = true;
+  bool _mutated = false;
+  String? _error;
+  SuratPesananDetail? _detail;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final d = await widget.pembelianRepository.getSuratPesananDetail(
+        widget.suratPesananId,
+      );
+      if (!mounted) return;
+      setState(() {
+        _detail = d;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Gagal memuat detail SP: $e';
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _kirimSp() async {
+    final d = _detail;
+    if (d == null) return;
+    try {
+      await widget.pembelianRepository.kirimSuratPesanan(d.suratPesanan.id);
+      _mutated = true;
+      await _loadData();
+    } on DomainValidationException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    }
+  }
+
+  Future<void> _openEditDraft() async {
+    final d = _detail;
+    if (d == null) return;
+    final updated = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => SuratPesananFormScreen(
+          pembelianRepository: widget.pembelianRepository,
+          supplierRepository: widget.supplierRepository,
+          obatRepository: widget.obatRepository,
+          pengaturanRepository: widget.pengaturanRepository,
+          existing: d,
+          clock: widget.clock,
+        ),
+      ),
+    );
+    if (updated == true) {
+      _mutated = true;
+      await _loadData();
+    }
+  }
+
+  Future<void> _openTerimaBarang() async {
+    final d = _detail;
+    if (d == null) return;
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => PembelianFormScreen(
+          pembelianRepository: widget.pembelianRepository,
+          supplierRepository: widget.supplierRepository,
+          obatRepository: widget.obatRepository,
+          pengaturanRepository: widget.pengaturanRepository,
+          initialSp: d,
+          clock: widget.clock,
+        ),
+      ),
+    );
+    if (saved == true) {
+      _mutated = true;
+      await _loadData();
+    }
+  }
+
+  Future<void> _openBatalkanOrTutupDialog({required bool isTutupManual}) async {
+    final d = _detail;
+    if (d == null) return;
+    final reasonCtrl = TextEditingController();
+    String? dlgErr;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: Text(
+            isTutupManual ? 'Tutup Manual SP' : 'Batalkan Surat Pesanan',
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (dlgErr != null) ...<Widget>[
+                InfoBannerBox(isWarning: true, text: dlgErr!),
+                const SizedBox(height: 8),
+              ],
+              TextField(
+                controller: reasonCtrl,
+                maxLines: 2,
+                decoration: InputDecoration(
+                  labelText: isTutupManual
+                      ? 'Alasan Penutupan Manual *'
+                      : 'Alasan Pembatalan *',
+                ),
+              ),
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                if (reasonCtrl.text.trim().isEmpty) {
+                  setDlgState(() => dlgErr = 'Alasan wajib diisi.');
+                  return;
+                }
+                Navigator.of(ctx).pop(true);
+              },
+              child: const Text('Konfirmasi'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final reason = reasonCtrl.text.trim();
+    reasonCtrl.dispose();
+    if (confirmed != true || !mounted) return;
+    try {
+      if (isTutupManual) {
+        await widget.pembelianRepository.tutupManualSuratPesanan(
+          suratPesananId: d.suratPesanan.id,
+          alasanTutup: reason,
+        );
+      } else {
+        await widget.pembelianRepository.batalkanSuratPesanan(
+          suratPesananId: d.suratPesanan.id,
+          alasanBatal: reason,
+        );
+      }
+      _mutated = true;
+      await _loadData();
+    } on DomainValidationException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    }
+  }
+
+  Color _statusColor(StatusSp status) {
+    switch (status) {
+      case StatusSp.draft:
+        return AppTheme.textSecondary;
+      case StatusSp.dikirim:
+        return AppTheme.brandBlue;
+      case StatusSp.parsial:
+        return const Color(0xFFB45309);
+      case StatusSp.selesai:
+        return const Color(0xFF1B7F3A);
+      case StatusSp.dibatalkan:
+        return AppTheme.dangerRed;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) Navigator.of(context).pop(_mutated);
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(_detail?.suratPesanan.nomorSp ?? 'Detail Surat Pesanan'),
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => Navigator.of(context).pop(_mutated),
+          ),
+        ),
+        body: _buildBody(),
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null || _detail == null) {
+      return Center(child: Text(_error ?? 'Surat Pesanan tidak ditemukan.'));
+    }
+
+    final d = _detail!;
+    final sp = d.suratPesanan;
+    final hasReceivedAny = d.items.any((i) => i.qtyDiterimaDasar > 0);
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: <Widget>[
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        sp.nomorSp,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    StatusPill(
+                      text: sp.statusSp.label,
+                      color: _statusColor(sp.statusSp),
+                      filled: sp.statusSp == StatusSp.dibatalkan,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: <Widget>[
+                    StatusPill(
+                      text: 'SP ${sp.jenisSp.label}',
+                      color: AppTheme.brandBlue,
+                    ),
+                    if (sp.isAutoDariFaktur)
+                      const StatusPill(
+                        text: 'Auto-Arsip Faktur',
+                        color: AppTheme.submitTeal,
+                      ),
+                  ],
+                ),
+                const Divider(height: 18),
+                Text('Supplier: ${d.supplier.namaSupplier}'),
+                Text('Tanggal SP: ${formatTanggalId(sp.tanggalSp)}'),
+                if ((sp.namaApoteker ?? '').isNotEmpty)
+                  Text('Apoteker: ${sp.namaApoteker} (SIPA: ${sp.nomorSipa ?? '-'})'),
+                if ((sp.alasanBatal ?? '').isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 8),
+                  InfoBannerBox(
+                    isWarning: true,
+                    text: 'Alasan Batal: ${sp.alasanBatal}',
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (sp.statusSp == StatusSp.draft) ...<Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _openEditDraft,
+                  child: const Text('Edit Draft'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.submitTeal,
+                  ),
+                  onPressed: _kirimSp,
+                  child: const Text('Kirim SP'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppTheme.dangerRed,
+              side: const BorderSide(color: AppTheme.dangerRed),
+            ),
+            onPressed: () => _openBatalkanOrTutupDialog(isTutupManual: false),
+            child: const Text('Batalkan SP'),
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (sp.statusSp.canReceiveFaktur) ...<Widget>[
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.submitTeal,
+            ),
+            onPressed: _openTerimaBarang,
+            icon: const Icon(Icons.local_shipping_outlined),
+            label: const Text('Terima Barang (Buat Faktur)'),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => _openBatalkanOrTutupDialog(
+                    isTutupManual: true,
+                  ),
+                  child: const Text('Tutup Manual'),
+                ),
+              ),
+              if (!hasReceivedAny) ...<Widget>[
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.dangerRed,
+                      side: const BorderSide(color: AppTheme.dangerRed),
+                    ),
+                    onPressed: () => _openBatalkanOrTutupDialog(
+                      isTutupManual: false,
+                    ),
+                    child: const Text('Batalkan SP'),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 12),
+        ],
+        const Text(
+          'Rincian Item Pesanan',
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            color: AppTheme.brandBlue,
+          ),
+        ),
+        const SizedBox(height: 8),
+        ...d.items.map((item) {
+          final isNarkotika = sp.jenisSp == JenisSp.narkotika;
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      item.namaObatSnapshot,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Pesan: ${item.qtyPesanInput} ${item.satuanNamaSnapshot} (${item.qtyPesanDasar} unit dasar)',
+                    ),
+                    if (isNarkotika)
+                      Text(
+                        'Terbilang: ${item.qtyPesanInput} (${terbilangIndonesia(item.qtyPesanInput)}) ${item.satuanNamaSnapshot}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.brandBlue,
+                        ),
+                      ),
+                    Text(
+                      'Diterima: ${item.qtyDiterimaDasar} / ${item.qtyPesanDasar} unit dasar (sisa ${item.sisaBelumDiterimaDasar})',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+}

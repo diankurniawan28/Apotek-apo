@@ -116,6 +116,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
       nomorSipa: _sipaCtrl.text,
       clearNomorSipa: _sipaCtrl.text.trim().isEmpty,
       namaKasirDefault: _kasirCtrl.text.trim(),
+      modePkp: false,
       footerStruk: _footerCtrl.text.trim(),
     );
   }
@@ -476,16 +477,10 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                     },
                   ),
                   const SizedBox(height: 8),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: _current.modePkp,
-                    onChanged: (v) => setState(
-                      () => _current = _current.copyWith(modePkp: v),
-                    ),
-                    title: const Text('Mode Pengusaha Kena Pajak (PKP)'),
-                    subtitle: const Text(
-                      'Default Non-PKP UMKM (PMK 197/2013 jo. PMK 164/2023): struk tanpa baris PPN terpisah.',
-                    ),
+                  const InfoBannerBox(
+                    icon: Icons.account_balance_outlined,
+                    text:
+                        'Status Pajak: Non-PKP UMKM (PPN penjualan nonaktif per PMK 197/2013 jo. PMK 164/2023; dukungan PKP penuh disiapkan pada modul keuangan/pajak berikutnya).',
                   ),
                   const SizedBox(height: 8),
                   TextFormField(

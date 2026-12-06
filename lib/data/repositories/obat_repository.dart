@@ -1,6 +1,7 @@
 import 'package:sqflite/sqflite.dart';
 
 import '../../domain/enums/farmasi_enums.dart';
+import '../../domain/enums/kasir_enums.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/obat.dart';
 import '../../domain/utils/alert_evaluator.dart';

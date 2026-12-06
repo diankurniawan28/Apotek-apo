@@ -31,7 +31,6 @@ class _KasirCartLine {
     required this.satuanList,
     required this.satuan,
     required this.qtyInput,
-    this.diskonItem = 0,
   });
 
   final String lineKey;
@@ -39,7 +38,7 @@ class _KasirCartLine {
   List<SatuanObat> satuanList;
   SatuanObat satuan;
   int qtyInput;
-  int diskonItem;
+  int diskonItem = 0;
 
   int get qtyDasar => konversiKeSatuanDasar(
         qtyInput: qtyInput,

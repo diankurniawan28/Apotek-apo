@@ -85,7 +85,7 @@ void main() {
 
   group('Formatter Struk Thermal & Encoder ESC/POS', () {
     test('58mm (32 kolom) dan 80mm (48 kolom), Non-PKP tanpa PPN, toggle Batch/ED, dan banner VOID', () {
-      final cfg58 = PengaturanApotek(
+      const cfg58 = PengaturanApotek(
         namaApotek: 'Apotek Pribadi Dian',
         alamatApotek: 'Jl. Kesehatan No. 10',
         teleponApotek: '08123456789',

@@ -1,13 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/obat_repository.dart';
+import '../../data/repositories/pembelian_repository.dart';
 import '../../data/repositories/pengaturan_repository.dart';
+import '../../data/repositories/stok_opname_repository.dart';
 import '../../data/repositories/stok_repository.dart';
+import '../../data/repositories/supplier_repository.dart';
 import '../../data/repositories/transaksi_repository.dart';
 import '../../services/barcode_scanner_service.dart';
 import '../../services/thermal_printer_service.dart';
 import 'beranda_screen.dart';
 import 'kasir_screen.dart';
+import 'pembelian/pembelian_hub_screen.dart';
 import 'pengaturan_screen.dart';
 import 'riwayat_screen.dart';
 
@@ -18,6 +22,9 @@ class HomeShellScreen extends StatefulWidget {
     required this.stokRepository,
     required this.transaksiRepository,
     required this.pengaturanRepository,
+    required this.supplierRepository,
+    required this.pembelianRepository,
+    required this.stokOpnameRepository,
     this.thermalPrinterService,
     this.barcodeScanner,
     this.clock,
@@ -28,6 +35,9 @@ class HomeShellScreen extends StatefulWidget {
   final StokRepository stokRepository;
   final TransaksiRepository transaksiRepository;
   final PengaturanRepository pengaturanRepository;
+  final SupplierRepository supplierRepository;
+  final PembelianRepository pembelianRepository;
+  final StokOpnameRepository stokOpnameRepository;
   final ThermalPrinterService? thermalPrinterService;
   final BarcodeScanLauncher? barcodeScanner;
   final DateTime Function()? clock;
@@ -45,7 +55,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialTabIndex.clamp(0, 3);
+    _currentIndex = widget.initialTabIndex.clamp(0, 4);
     _printerService =
         widget.thermalPrinterService ?? MethodChannelThermalPrinterService();
   }
@@ -80,8 +90,18 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           BerandaScreen(
             obatRepository: widget.obatRepository,
             stokRepository: widget.stokRepository,
+            stokOpnameRepository: widget.stokOpnameRepository,
             clock: widget.clock,
             barcodeScanner: widget.barcodeScanner,
+            refreshSignal: _refreshSignal,
+            onDataMutated: _notifyDataMutated,
+          ),
+          PembelianHubScreen(
+            pembelianRepository: widget.pembelianRepository,
+            supplierRepository: widget.supplierRepository,
+            obatRepository: widget.obatRepository,
+            pengaturanRepository: widget.pengaturanRepository,
+            clock: widget.clock,
             refreshSignal: _refreshSignal,
             onDataMutated: _notifyDataMutated,
           ),
@@ -116,6 +136,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             icon: Icon(Icons.inventory_2_outlined),
             selectedIcon: Icon(Icons.inventory_2),
             label: 'Stok & Obat',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.local_shipping_outlined),
+            selectedIcon: Icon(Icons.local_shipping),
+            label: 'Pembelian',
           ),
           NavigationDestination(
             icon: Icon(Icons.receipt_long_outlined),

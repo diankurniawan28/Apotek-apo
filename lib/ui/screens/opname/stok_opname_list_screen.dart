@@ -1,0 +1,399 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../../data/repositories/obat_repository.dart';
+import '../../../data/repositories/stok_opname_repository.dart';
+import '../../../domain/enums/opname_enums.dart';
+import '../../../domain/models/domain_exceptions.dart';
+import '../../../domain/models/stok_opname.dart';
+import '../../../domain/utils/tanggal_ed_parser.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/farmasi_badges.dart';
+import 'stok_opname_detail_screen.dart';
+import 'stok_opname_form_screen.dart';
+
+class StokOpnameListScreen extends StatefulWidget {
+  const StokOpnameListScreen({
+    super.key,
+    required this.stokOpnameRepository,
+    required this.obatRepository,
+    this.clock,
+  });
+
+  final StokOpnameRepository stokOpnameRepository;
+  final ObatRepository obatRepository;
+  final DateTime Function()? clock;
+
+  @override
+  State<StokOpnameListScreen> createState() => _StokOpnameListScreenState();
+}
+
+class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
+  bool _loading = true;
+  String? _error;
+  List<StokOpnameSummary> _items = <StokOpnameSummary>[];
+  bool _mutated = false;
+
+  DateTime _now() => (widget.clock ?? DateTime.now)();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await widget.stokOpnameRepository.listStokOpname();
+      if (!mounted) return;
+      setState(() {
+        _items = list;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Gagal memuat daftar Stok Opname: $e';
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _openMulaiOpnameDialog() async {
+    var selectedMode = ModeOpname.parsialNpp;
+    var sertakanSaldoNol = false;
+    final rakList = await widget.stokOpnameRepository.listLokasiRakAktif();
+    final obatRes = await widget.obatRepository.listObatSummaries(
+      hariIni: _now(),
+    );
+    if (!mounted) return;
+
+    String? selectedRak = rakList.isNotEmpty ? rakList.first : null;
+    final selectedObatIds = <String>{};
+    final obatSearchCtrl = TextEditingController();
+    String? dlgErr;
+
+    final created = await showDialog<StokOpnameDetail>(
+      context: context,
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: obatSearchCtrl.dispose,
+        child: StatefulBuilder(
+          builder: (ctx, setDlgState) => AlertDialog(
+          title: const Text('Mulai Sesi Stok Opname'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                if (dlgErr != null) ...<Widget>[
+                  InfoBannerBox(isWarning: true, text: dlgErr!),
+                  const SizedBox(height: 8),
+                ],
+                DropdownButtonFormField<ModeOpname>(
+                  key: ValueKey<ModeOpname>(selectedMode),
+                  initialValue: selectedMode,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Mode Opname *'),
+                  items: ModeOpname.values
+                      .map(
+                        (m) => DropdownMenuItem<ModeOpname>(
+                          value: m,
+                          child: Text(m.label),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (m) {
+                    if (m != null) setDlgState(() => selectedMode = m);
+                  },
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  selectedMode.description,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+                if (selectedMode == ModeOpname.parsialRak) ...<Widget>[
+                  const SizedBox(height: 10),
+                  if (rakList.isEmpty)
+                    const InfoBannerBox(
+                      isWarning: true,
+                      text:
+                          'Belum ada lokasi rak yang terisi di Master Obat.',
+                    )
+                  else
+                    DropdownButtonFormField<String>(
+                      key: ValueKey<String?>(selectedRak),
+                      initialValue: selectedRak,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Pilih Lokasi Rak *',
+                      ),
+                      items: rakList
+                          .map(
+                            (r) => DropdownMenuItem<String>(
+                              value: r,
+                              child: Text(r),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (r) => setDlgState(() => selectedRak = r),
+                    ),
+                ],
+                if (selectedMode == ModeOpname.parsialPilih) ...<Widget>[
+                  const SizedBox(height: 10),
+                  Text(
+                    'Pilih Obat (${selectedObatIds.length} dipilih):',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: obatSearchCtrl,
+                    onChanged: (_) => setDlgState(() {}),
+                    decoration: const InputDecoration(
+                      hintText: 'Cari nama / SKU / zat aktif...',
+                      prefixIcon: Icon(Icons.search),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Builder(
+                    builder: (_) {
+                      final q = obatSearchCtrl.text.trim().toLowerCase();
+                      final filtered = obatRes.items.where((s) {
+                        if (q.isEmpty) return true;
+                        return s.obat.namaObat.toLowerCase().contains(q) ||
+                            s.obat.kodeSku.toLowerCase().contains(q) ||
+                            (s.obat.zatAktif ?? '').toLowerCase().contains(q);
+                      }).toList();
+                      if (filtered.isEmpty) {
+                        return const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 8),
+                          child: Text(
+                            'Obat tidak ditemukan.',
+                            style: TextStyle(color: AppTheme.textSecondary),
+                          ),
+                        );
+                      }
+                      return ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 240),
+                        child: SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: filtered.map((s) {
+                              final checked =
+                                  selectedObatIds.contains(s.obat.id);
+                              return CheckboxListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                value: checked,
+                                onChanged: (v) {
+                                  setDlgState(() {
+                                    if (v == true) {
+                                      selectedObatIds.add(s.obat.id);
+                                    } else {
+                                      selectedObatIds.remove(s.obat.id);
+                                    }
+                                  });
+                                },
+                                title: Text(s.obat.namaObat),
+                                subtitle: Text(
+                                  s.obat.kodeSku,
+                                  style: const TextStyle(fontSize: 11.5),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+                if (selectedMode != ModeOpname.cekKarantina) ...<Widget>[
+                  const SizedBox(height: 8),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: sertakanSaldoNol,
+                    onChanged: (v) =>
+                        setDlgState(() => sertakanSaldoNol = v ?? false),
+                    title: const Text(
+                      'Sertakan batch aktif dengan saldo 0',
+                      style: TextStyle(fontSize: 13),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                try {
+                  final d = await widget.stokOpnameRepository.mulaiSesiOpname(
+                    modeOpname: selectedMode,
+                    lokasiRak: selectedRak,
+                    selectedObatIds: selectedObatIds.toList(),
+                    sertakanSaldoNol: sertakanSaldoNol,
+                  );
+                  if (ctx.mounted) Navigator.of(ctx).pop(d);
+                } on DomainValidationException catch (e) {
+                  setDlgState(() => dlgErr = e.message);
+                } catch (e) {
+                  setDlgState(() => dlgErr = 'Gagal memulai opname: $e');
+                }
+              },
+              child: const Text('Mulai Sesi'),
+            ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (created != null && mounted) {
+      _mutated = true;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => StokOpnameFormScreen(
+            stokOpnameId: created.opname.id,
+            stokOpnameRepository: widget.stokOpnameRepository,
+            obatRepository: widget.obatRepository,
+            clock: widget.clock,
+          ),
+        ),
+      );
+      await _loadData();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) Navigator.of(context).pop(_mutated);
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Stok Opname & Karantina'),
+          leading: IconButton(
+            tooltip: 'Back',
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => Navigator.of(context).pop(_mutated),
+          ),
+          actions: <Widget>[
+            IconButton(
+              tooltip: 'Muat Ulang',
+              onPressed: _loadData,
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        floatingActionButton: FloatingActionButton.extended(
+          heroTag: 'fab_stok_opname_mulai',
+          onPressed: _openMulaiOpnameDialog,
+          icon: const Icon(Icons.fact_check_outlined),
+          label: const Text('Mulai Opname'),
+        ),
+        body: _buildBody(),
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_error != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(_error!, textAlign: TextAlign.center),
+            const SizedBox(height: 10),
+            ElevatedButton(
+              onPressed: _loadData,
+              child: const Text('Coba Lagi'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (_items.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'Belum ada sesi Stok Opname.\nTekan "Mulai Opname" untuk SO Bulanan NPP, OOT/Prekursor, SO Penuh, Per Rak, Pilih Obat, atau Cek Karantina.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppTheme.textSecondary),
+          ),
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _loadData,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+        children: _items.map((s) {
+          final o = s.opname;
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Card(
+              child: ListTile(
+                onTap: () async {
+                  if (o.statusOpname == StatusOpname.draft) {
+                    await Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) => StokOpnameFormScreen(
+                          stokOpnameId: o.id,
+                          stokOpnameRepository: widget.stokOpnameRepository,
+                          obatRepository: widget.obatRepository,
+                          clock: widget.clock,
+                        ),
+                      ),
+                    );
+                    _mutated = true;
+                  } else {
+                    await Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) => StokOpnameDetailScreen(
+                          stokOpnameId: o.id,
+                          stokOpnameRepository: widget.stokOpnameRepository,
+                        ),
+                      ),
+                    );
+                  }
+                  await _loadData();
+                },
+                title: Text(
+                  o.nomorBa,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  '${o.cakupanLabel}\n${formatTanggalId(o.tanggalMulai)} | ${s.jumlahBaris} batch | ${o.totalItemSelisih} selisih',
+                ),
+                trailing: StatusPill(
+                  text: o.statusOpname.label,
+                  color: o.statusOpname == StatusOpname.finalized
+                      ? const Color(0xFF1B7F3A)
+                      : (o.statusOpname == StatusOpname.dibatalkan
+                          ? AppTheme.dangerRed
+                          : AppTheme.brandBlue),
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+}

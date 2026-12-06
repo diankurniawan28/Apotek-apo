@@ -714,7 +714,7 @@ class _KasirScreenState extends State<KasirScreen> {
             ),
             if (evaluasi.hasLasa ||
                 evaluasi.hasColdChain ||
-                evaluasi.owaMelebihiBatas.isNotEmpty) ...<Widget>[
+                evaluasi.requiresFullOwaResep) ...<Widget>[
               const SizedBox(height: 8),
               Wrap(
                 spacing: 6,
@@ -738,8 +738,23 @@ class _KasirScreenState extends State<KasirScreen> {
                       color: AppTheme.dangerRed,
                       filled: true,
                     ),
+                  if (evaluasi.owaTanpaBatas.isNotEmpty)
+                    const StatusPill(
+                      text: 'OWA Tanpa Batas: Wajib Resep',
+                      color: AppTheme.dangerRed,
+                      filled: true,
+                    ),
                 ],
               ),
+              if (evaluasi.owaTanpaBatas.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 8),
+                const InfoBannerBox(
+                  isWarning: true,
+                  icon: Icons.warning_amber_rounded,
+                  text:
+                      'Batas maksimal OWA belum diisi di Master Obat — penyerahan tanpa resep dinonaktifkan. Hanya dapat diproses dengan resep dokter lengkap sampai batas OWA dilengkapi.',
+                ),
+              ],
             ],
             const SizedBox(height: 10),
             const Divider(height: 1, color: AppTheme.borderSubtle),

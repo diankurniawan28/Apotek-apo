@@ -14,6 +14,50 @@ String sanitizeReceiptAscii(String input) {
       .replaceAll(RegExp(r'[^\x0A\x20-\x7E]'), '');
 }
 
+List<String> wrapReceiptLine(String text, int width) {
+  final effectiveWidth = width < 1 ? 1 : width;
+  final cleanAll = sanitizeReceiptAscii(text);
+  if (cleanAll.trim().isEmpty) return const <String>[];
+  final result = <String>[];
+  for (final rawSegment in cleanAll.split('\n')) {
+    final clean = rawSegment.trim();
+    if (clean.isEmpty) continue;
+    if (clean.length <= effectiveWidth) {
+      result.add(clean);
+      continue;
+    }
+    final words = clean.split(RegExp(r'\s+'));
+    var current = StringBuffer();
+    for (final word in words) {
+      if (word.length > effectiveWidth) {
+        if (current.isNotEmpty) {
+          result.add(current.toString());
+          current = StringBuffer();
+        }
+        for (var i = 0; i < word.length; i += effectiveWidth) {
+          final end = (i + effectiveWidth > word.length)
+              ? word.length
+              : i + effectiveWidth;
+          result.add(word.substring(i, end));
+        }
+        continue;
+      }
+      if (current.isEmpty) {
+        current.write(word);
+      } else if (current.length + 1 + word.length <= effectiveWidth) {
+        current.write(' $word');
+      } else {
+        result.add(current.toString());
+        current = StringBuffer(word);
+      }
+    }
+    if (current.isNotEmpty) {
+      result.add(current.toString());
+    }
+  }
+  return result;
+}
+
 List<String> formatReceiptLines({
   required TransaksiDetail detail,
   required PengaturanApotek pengaturan,
@@ -24,46 +68,17 @@ List<String> formatReceiptLines({
   final info = detail.infoFarmasi;
 
   String sep([String ch = '-']) => ch * width;
-  String center(String text) {
+  String centerLine(String text) {
     final clean = sanitizeReceiptAscii(text).trim();
-    if (clean.length >= width) return clean.substring(0, width);
+    if (clean.length >= width) return clean;
     final pad = (width - clean.length) ~/ 2;
     return '${' ' * pad}$clean';
   }
 
-  List<String> wrapLine(String text) {
-    final clean = sanitizeReceiptAscii(text).trim();
-    if (clean.isEmpty) return const <String>[];
-    if (clean.length <= width) return <String>[clean];
-    final result = <String>[];
-    final words = clean.split(RegExp(r'\s+'));
-    var current = StringBuffer();
-    for (final word in words) {
-      if (word.length > width) {
-        if (current.isNotEmpty) {
-          result.add(current.toString());
-          current = StringBuffer();
-        }
-        for (var i = 0; i < word.length; i += width) {
-          final end = (i + width > word.length) ? word.length : i + width;
-          result.add(word.substring(i, end));
-        }
-        continue;
-      }
-      if (current.isEmpty) {
-        current.write(word);
-      } else if (current.length + 1 + word.length <= width) {
-        current.write(' $word');
-      } else {
-        result.add(current.toString());
-        current = StringBuffer(word);
-      }
-    }
-    if (current.isNotEmpty) {
-      result.add(current.toString());
-    }
-    return result;
-  }
+  List<String> wrapLine(String text) => wrapReceiptLine(text, width);
+
+  List<String> centerWrapped(String text) =>
+      wrapLine(text).map(centerLine).toList();
 
   String lr(String left, String right) {
     final l = sanitizeReceiptAscii(left).trim();
@@ -79,38 +94,38 @@ List<String> formatReceiptLines({
   }
 
   // Header profil apotek
-  lines.addAll(wrapLine(pengaturan.namaApotek).map(center));
+  lines.addAll(centerWrapped(pengaturan.namaApotek));
   if ((pengaturan.alamatApotek ?? '').trim().isNotEmpty) {
-    for (final rawLine in pengaturan.alamatApotek!.split('\n')) {
-      lines.addAll(wrapLine(rawLine).map(center));
-    }
+    lines.addAll(centerWrapped(pengaturan.alamatApotek!));
   }
   if ((pengaturan.teleponApotek ?? '').trim().isNotEmpty) {
-    lines.add(center('Telp: ${pengaturan.teleponApotek!.trim()}'));
+    lines.addAll(centerWrapped('Telp: ${pengaturan.teleponApotek!.trim()}'));
   }
   if ((pengaturan.nomorSia ?? '').trim().isNotEmpty) {
-    lines.addAll(wrapLine('SIA: ${pengaturan.nomorSia!.trim()}').map(center));
+    lines.addAll(centerWrapped('SIA: ${pengaturan.nomorSia!.trim()}'));
   }
   if ((pengaturan.namaApoteker ?? '').trim().isNotEmpty) {
     lines.addAll(
-      wrapLine('Apoteker: ${pengaturan.namaApoteker!.trim()}').map(center),
+      centerWrapped('Apoteker: ${pengaturan.namaApoteker!.trim()}'),
     );
   }
   if ((pengaturan.nomorSipa ?? '').trim().isNotEmpty) {
-    lines.addAll(wrapLine('SIPA: ${pengaturan.nomorSipa!.trim()}').map(center));
+    lines.addAll(centerWrapped('SIPA: ${pengaturan.nomorSipa!.trim()}'));
   }
   lines.add(sep('='));
 
   // Banner pembatalan / status khusus
   if (trx.statusTransaksi == StatusTransaksi.dibatalkan) {
-    lines.add(center('*** TRANSAKSI DIBATALKAN ***'));
+    lines.addAll(centerWrapped('*** TRANSAKSI DIBATALKAN ***'));
     if ((trx.alasanBatal ?? '').trim().isNotEmpty) {
       lines.addAll(wrapLine('Alasan: ${trx.alasanBatal!.trim()}'));
     }
     lines.add(sep());
   } else if (trx.statusTransaksi == StatusTransaksi.returSebagian ||
       trx.statusTransaksi == StatusTransaksi.returPenuh) {
-    lines.add(center('*** ${trx.statusTransaksi.label.toUpperCase()} ***'));
+    lines.addAll(
+      centerWrapped('*** ${trx.statusTransaksi.label.toUpperCase()} ***'),
+    );
     lines.add(sep());
   }
 
@@ -204,11 +219,7 @@ List<String> formatReceiptLines({
   lines.add(sep());
 
   // Footer
-  for (final rawLine in pengaturan.footerStruk.split('\n')) {
-    final wrapped = wrapLine(rawLine);
-    if (wrapped.isEmpty) continue;
-    lines.addAll(wrapped.map(center));
-  }
+  lines.addAll(centerWrapped(pengaturan.footerStruk));
 
   return lines;
 }

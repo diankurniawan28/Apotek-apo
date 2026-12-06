@@ -21,21 +21,27 @@ class EscPosEncoder {
     required PengaturanApotek pengaturan,
   }) {
     final lines = formatReceiptLines(detail: detail, pengaturan: pengaturan);
+    final nameLinesCount = wrapReceiptLine(
+      pengaturan.namaApotek,
+      pengaturan.lebarKarakterStruk,
+    ).length.clamp(0, lines.length);
     final builder = BytesBuilder(copy: false);
     builder.add(_cmdInit);
     builder.add(_cmdCharsetUsa);
 
-    if (lines.isNotEmpty) {
+    if (nameLinesCount > 0) {
       builder.add(_cmdAlignCenter);
       builder.add(_cmdBoldOn);
       builder.add(_cmdDoubleHeightOn);
-      builder.add(ascii.encode('${lines.first.trim()}\n'));
+      for (var i = 0; i < nameLinesCount; i++) {
+        builder.add(ascii.encode('${lines[i].trim()}\n'));
+      }
       builder.add(_cmdNormalSize);
       builder.add(_cmdBoldOff);
       builder.add(_cmdAlignLeft);
     }
 
-    for (var i = 1; i < lines.length; i++) {
+    for (var i = nameLinesCount; i < lines.length; i++) {
       final line = lines[i];
       if (line.startsWith('TOTAL BAYAR') ||
           line.contains('*** TRANSAKSI DIBATALKAN ***')) {
@@ -55,16 +61,25 @@ class EscPosEncoder {
   static Uint8List encodeTestPrint(PengaturanApotek pengaturan) {
     final width = pengaturan.lebarKarakterStruk;
     final sep = '=' * width;
-    final lines = <String>[
-      sanitizeReceiptAscii(pengaturan.namaApotek),
+    final wrappedName = wrapReceiptLine(pengaturan.namaApotek, width);
+    final nameLines = wrappedName.isEmpty
+        ? const <String>['Apotek Pribadi']
+        : wrappedName;
+    final bodyLines = <String>[
       if ((pengaturan.nomorSia ?? '').trim().isNotEmpty)
-        'SIA: ${sanitizeReceiptAscii(pengaturan.nomorSia!.trim())}',
+        ...wrapReceiptLine('SIA: ${pengaturan.nomorSia!.trim()}', width),
       sep,
-      'TES CETAK PRINTER THERMAL',
-      'Lebar kertas: ${pengaturan.lebarKertasMm} mm ($width kolom)',
-      'Printer: ${sanitizeReceiptAscii(pengaturan.printerNama ?? '-')}',
+      ...wrapReceiptLine('TES CETAK PRINTER THERMAL', width),
+      ...wrapReceiptLine(
+        'Lebar kertas: ${pengaturan.lebarKertasMm} mm ($width kolom)',
+        width,
+      ),
+      ...wrapReceiptLine(
+        'Printer: ${pengaturan.printerNama ?? '-'}',
+        width,
+      ),
       sep,
-      'Koneksi ESC/POS Bluetooth OK',
+      ...wrapReceiptLine('Koneksi ESC/POS Bluetooth OK', width),
     ];
 
     final builder = BytesBuilder(copy: false);
@@ -73,11 +88,13 @@ class EscPosEncoder {
     builder.add(_cmdAlignCenter);
     builder.add(_cmdBoldOn);
     builder.add(_cmdDoubleHeightOn);
-    builder.add(ascii.encode('${lines.first}\n'));
+    for (final line in nameLines) {
+      builder.add(ascii.encode('$line\n'));
+    }
     builder.add(_cmdNormalSize);
     builder.add(_cmdBoldOff);
-    for (var i = 1; i < lines.length; i++) {
-      builder.add(ascii.encode('${lines[i]}\n'));
+    for (final line in bodyLines) {
+      builder.add(ascii.encode('$line\n'));
     }
     builder.add(_cmdAlignLeft);
     builder.add(<int>[0x0A, 0x0A, 0x0A, 0x0A]);

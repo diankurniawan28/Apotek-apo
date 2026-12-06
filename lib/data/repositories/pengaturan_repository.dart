@@ -29,7 +29,7 @@ class PengaturanRepository {
       limit: 1,
     );
     if (rows.isNotEmpty) {
-      return PengaturanApotek.fromDbMap(rows.first);
+      return PengaturanApotek.fromDbMap(rows.first).copyWith(modePkp: false);
     }
     final fallback = PengaturanApotek.defaultConfig(
       updatedAt: _clock().toIso8601String(),
@@ -46,7 +46,7 @@ class PengaturanRepository {
       limit: 1,
     );
     return inserted.isNotEmpty
-        ? PengaturanApotek.fromDbMap(inserted.first)
+        ? PengaturanApotek.fromDbMap(inserted.first).copyWith(modePkp: false)
         : fallback;
   }
 
@@ -67,7 +67,10 @@ class PengaturanRepository {
       );
     }
 
-    final updated = input.copyWith(updatedAt: _clock().toIso8601String());
+    final updated = input.copyWith(
+      modePkp: false,
+      updatedAt: _clock().toIso8601String(),
+    );
     final map = updated.toDbMap();
 
     await _db.transaction((txn) async {

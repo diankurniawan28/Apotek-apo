@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/obat_repository.dart';
+import '../../data/repositories/stok_opname_repository.dart';
 import '../../data/repositories/stok_repository.dart';
 import '../../data/seed/dummy_data_seeder.dart';
 import '../../domain/enums/farmasi_enums.dart';
@@ -16,12 +17,14 @@ import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
 import 'obat_detail_screen.dart';
 import 'obat_form_screen.dart';
+import 'opname/stok_opname_list_screen.dart';
 
 class BerandaScreen extends StatefulWidget {
   const BerandaScreen({
     super.key,
     required this.obatRepository,
     required this.stokRepository,
+    this.stokOpnameRepository,
     this.clock,
     this.barcodeScanner,
     this.refreshSignal,
@@ -31,6 +34,7 @@ class BerandaScreen extends StatefulWidget {
 
   final ObatRepository obatRepository;
   final StokRepository stokRepository;
+  final StokOpnameRepository? stokOpnameRepository;
   final DateTime Function()? clock;
   final BarcodeScanLauncher? barcodeScanner;
   final ValueListenable<int>? refreshSignal;
@@ -151,6 +155,24 @@ class _BerandaScreenState extends State<BerandaScreen> {
       if (mounted) {
         setState(() => _isSeeding = false);
       }
+    }
+  }
+
+  Future<void> _openStokOpname() async {
+    final repo = widget.stokOpnameRepository;
+    if (repo == null) return;
+    final mutated = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => StokOpnameListScreen(
+          stokOpnameRepository: repo,
+          obatRepository: widget.obatRepository,
+          clock: widget.clock,
+        ),
+      ),
+    );
+    await _loadData();
+    if (mutated == true) {
+      widget.onDataMutated?.call();
     }
   }
 
@@ -281,6 +303,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
             )
           : null,
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: 'fab_beranda_tambah_obat',
         onPressed: _openTambahObat,
         icon: const Icon(Icons.add),
         label: const Text('Tambah Obat'),
@@ -332,6 +355,14 @@ class _BerandaScreenState extends State<BerandaScreen> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
         children: <Widget>[
+          if (widget.stokOpnameRepository != null) ...<Widget>[
+            OutlinedButton.icon(
+              onPressed: _openStokOpname,
+              icon: const Icon(Icons.fact_check_outlined),
+              label: const Text('Stok Opname'),
+            ),
+            const SizedBox(height: 12),
+          ],
           if (ringkasan != null) _buildRingkasanGrid(ringkasan),
           const SizedBox(height: 14),
           _buildSearchAndFilters(ringkasan, hasAnyFilter),

@@ -162,5 +162,60 @@ void main() {
         contains('TES CETAK PRINTER THERMAL'),
       );
     });
+
+    test('Pembungkus header panjang (>32 kolom 58mm & >48 kolom 80mm) menjaga semua kata tanpa terpotong hilang', () {
+      const longCfg58 = PengaturanApotek(
+        namaApotek: 'Apotek Sumber Sehat Sejahtera Mandiri Utama',
+        alamatApotek: 'Jl. Jenderal Sudirman Kavling Nomor 123 Kelurahan Harapan Jaya',
+        teleponApotek: '0812-3456-7890 / 021-88997766 ext. 102',
+        nomorSia: 'SIA-440/12345/DINKES-PROV/XII/2026',
+        namaApoteker: 'apt. Dian Kurniawan Farmasi Klinis, S.Farm.',
+        nomorSipa: 'SIPA-503/9876/APOTEKER/XII/2026',
+        footerStruk: 'Terima kasih banyak sudah berbelanja di apotek kami hari ini!',
+        lebarKertasMm: 58,
+        tampilkanBatchEdStruk: false,
+        modePkp: false,
+        updatedAt: '2026-12-06T00:00:00Z',
+      );
+
+      final detail = buildSampleDetail();
+      final lines58 = formatReceiptLines(detail: detail, pengaturan: longCfg58);
+      for (final line in lines58) {
+        expect(line.length, lessThanOrEqualTo(32));
+      }
+      final full58 = lines58.join(' ').replaceAll(RegExp(r'\s+'), ' ');
+      final compact58 = lines58.map((l) => l.trim()).join();
+      expect(full58, contains('Mandiri Utama'));
+      expect(full58, contains('Harapan Jaya'));
+      expect(full58, contains('021-88997766 ext. 102'));
+      expect(compact58, contains('DINKES-PROV/XII/2026'));
+      expect(full58, contains('apotek kami hari ini!'));
+
+      final encodedReceipt = ascii.decode(
+        EscPosEncoder.encodeReceipt(detail: detail, pengaturan: longCfg58),
+        allowInvalid: true,
+      );
+      expect(encodedReceipt, contains('Apotek Sumber Sehat Sejahtera'));
+      expect(encodedReceipt, contains('Mandiri Utama'));
+
+      final longCfg80 = longCfg58.copyWith(
+        lebarKertasMm: 80,
+        namaApotek:
+            'Apotek Keluarga Besar Nusantara Sehat Sentosa Jaya Abadi Sejahtera',
+        printerNama: 'Printer Thermal Bluetooth 80mm Koneksi SPP Mobile POS Seri Terbaru',
+      );
+      final lines80 = formatReceiptLines(detail: detail, pengaturan: longCfg80);
+      for (final line in lines80) {
+        expect(line.length, lessThanOrEqualTo(48));
+      }
+      expect(lines80.join(' '), contains('Abadi Sejahtera'));
+
+      final testPrintAscii = ascii.decode(
+        EscPosEncoder.encodeTestPrint(longCfg80),
+        allowInvalid: true,
+      );
+      expect(testPrintAscii, contains('Abadi Sejahtera'));
+      expect(testPrintAscii, contains('Seri Terbaru'));
+    });
   });
 }

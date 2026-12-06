@@ -27,6 +27,7 @@ class EvaluasiKepatuhan {
     required this.lasaObatNames,
     required this.coldChainObatNames,
     required this.owaMelebihiBatas,
+    this.owaTanpaBatas = const <Obat>[],
   });
 
   final KategoriKepatuhan kategori;
@@ -37,6 +38,10 @@ class EvaluasiKepatuhan {
   final List<String> lasaObatNames;
   final List<String> coldChainObatNames;
   final List<OwaExceedLimitInfo> owaMelebihiBatas;
+  final List<Obat> owaTanpaBatas;
+
+  bool get requiresFullOwaResep =>
+      owaMelebihiBatas.isNotEmpty || owaTanpaBatas.isNotEmpty;
 }
 
 EvaluasiKepatuhan evaluasiKepatuhanKeranjang(List<CartItemRequest> items) {
@@ -57,6 +62,7 @@ EvaluasiKepatuhan evaluasiKepatuhanKeranjang(List<CartItemRequest> items) {
   final lasaNames = <String>[];
   final coldChainNames = <String>[];
   final owaExceeded = <OwaExceedLimitInfo>[];
+  final owaNoLimit = <Obat>[];
   var hasNppOrOot = false;
 
   void upgradeTo(KategoriKepatuhan candidate) {
@@ -87,6 +93,7 @@ EvaluasiKepatuhan evaluasiKepatuhanKeranjang(List<CartItemRequest> items) {
       obat: obat,
       totalQtyDasar: totalQty,
       owaExceededOut: owaExceeded,
+      owaTanpaBatasOut: owaNoLimit,
     );
     upgradeTo(kategoriObat);
   }
@@ -100,6 +107,7 @@ EvaluasiKepatuhan evaluasiKepatuhanKeranjang(List<CartItemRequest> items) {
     lasaObatNames: lasaNames,
     coldChainObatNames: coldChainNames,
     owaMelebihiBatas: owaExceeded,
+    owaTanpaBatas: owaNoLimit,
   );
 }
 
@@ -107,6 +115,7 @@ KategoriKepatuhan _evaluasiObatTunggal({
   required Obat obat,
   required int totalQtyDasar,
   required List<OwaExceedLimitInfo> owaExceededOut,
+  required List<Obat> owaTanpaBatasOut,
 }) {
   // 1. NPP (narkotika/psikotropika) & OOT golongan keras.
   if (obat.golonganObat.isNpp ||
@@ -115,7 +124,11 @@ KategoriKepatuhan _evaluasiObatTunggal({
     return KategoriKepatuhan.nppOotKeras;
   }
 
-  // 2. Prekursor Golongan Keras, Keras non-OWA, item wajib_resep non-OWA, atau OWA melebihi batas.
+  // 2. Fail-safe OWA tanpa batas, Prekursor Golongan Keras, OWA melebihi batas, atau Keras non-OWA.
+  if (obat.isOwa && (obat.batasMaksOwa == null || obat.batasMaksOwa! <= 0)) {
+    owaTanpaBatasOut.add(obat);
+    return KategoriKepatuhan.kerasResep;
+  }
   if (obat.jenisSp == JenisSp.prekursor &&
       obat.golonganObat == GolonganObat.keras) {
     return KategoriKepatuhan.kerasResep;
@@ -184,26 +197,31 @@ void validateInfoFarmasi({
           'Alamat pasien wajib diisi untuk obat NPP / OOT Keras.',
         );
       }
+      if (evaluasi.requiresFullOwaResep && !input.itemJumlahSesuaiResep) {
+        throw const DomainValidationException(
+          'Konfirmasi bahwa item dan jumlah sesuai resep wajib untuk OWA tanpa batas / melebihi batas.',
+        );
+      }
       if (!input.verifikasiResepAsli) {
         throw const DomainValidationException(
           'Centang verifikasi "Resep asli diterima & diverifikasi Apoteker" wajib dikonfirmasi.',
         );
       }
     case KategoriKepatuhan.kerasResep:
-      final owaOverLimit = evaluasi.owaMelebihiBatas.isNotEmpty;
-      if (owaOverLimit && clean(input.noResep).isEmpty) {
+      final requiresFullOwaResep = evaluasi.requiresFullOwaResep;
+      if (requiresFullOwaResep && clean(input.noResep).isEmpty) {
         throw const DomainValidationException(
-          'Nomor resep wajib diisi untuk OWA yang melebihi batas.',
+          'Nomor resep wajib diisi untuk OWA yang melebihi batas atau belum memiliki batas maksimal OWA.',
         );
       }
-      if (owaOverLimit && clean(input.tanggalResep).isEmpty) {
+      if (requiresFullOwaResep && clean(input.tanggalResep).isEmpty) {
         throw const DomainValidationException(
-          'Tanggal resep wajib diisi untuk OWA yang melebihi batas.',
+          'Tanggal resep wajib diisi untuk OWA yang melebihi batas atau belum memiliki batas maksimal OWA.',
         );
       }
-      if (owaOverLimit && clean(input.namaDokter).isEmpty) {
+      if (requiresFullOwaResep && clean(input.namaDokter).isEmpty) {
         throw const DomainValidationException(
-          'Nama dokter wajib diisi untuk OWA yang melebihi batas.',
+          'Nama dokter wajib diisi untuk OWA yang melebihi batas atau belum memiliki batas maksimal OWA.',
         );
       }
       if (clean(input.namaPasien).isEmpty) {
@@ -211,14 +229,14 @@ void validateInfoFarmasi({
           'Nama pasien wajib diisi untuk obat keras / resep dokter.',
         );
       }
-      if (owaOverLimit && !input.itemJumlahSesuaiResep) {
+      if (requiresFullOwaResep && !input.itemJumlahSesuaiResep) {
         throw const DomainValidationException(
-          'Konfirmasi bahwa item dan jumlah sesuai resep wajib untuk OWA yang melebihi batas.',
+          'Konfirmasi bahwa item dan jumlah sesuai resep wajib untuk OWA yang melebihi batas atau belum memiliki batas maksimal OWA.',
         );
       }
       if (!input.verifikasiResepAsli) {
         throw const DomainValidationException(
-          'Penjualan Obat Keras (atau OWA melebihi batas) mewajibkan verifikasi resep asli oleh Apoteker.',
+          'Penjualan Obat Keras (atau OWA melebihi/tanpa batas) mewajibkan verifikasi resep asli oleh Apoteker.',
         );
       }
     case KategoriKepatuhan.prekursorOotBt:

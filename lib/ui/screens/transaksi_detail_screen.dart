@@ -180,6 +180,7 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
         appBar: AppBar(
           title: Text(_detail?.transaksi.nomorNota ?? 'Detail Transaksi'),
           leading: IconButton(
+            tooltip: 'Back',
             icon: const Icon(Icons.arrow_back),
             onPressed: () => Navigator.of(context).pop(_mutated),
           ),
@@ -459,7 +460,7 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
                             style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
                           Text(
-                            'Nilai retur: ${formatRupiah(r.retur.totalNilaiRetur)} | Alasan: ${r.retur.alasanRetur}',
+                            'Nilai retur: ${formatRupiah(r.retur.totalNilaiRetur)} (${(r.retur.metodeRefund ?? trx.metodeBayar).label}) | Alasan: ${r.retur.alasanRetur}',
                             style: const TextStyle(
                               fontSize: 12.5,
                               color: AppTheme.textSecondary,
@@ -661,12 +662,14 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
       <String, TextEditingController>{};
   final List<_ReturRowTarget> _targets = <_ReturRowTarget>[];
 
+  late MetodeBayar _metodeRefund;
   bool _submitting = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
+    _metodeRefund = widget.detail.transaksi.metodeBayar;
     for (final itemDetail in widget.detail.items) {
       for (final batch in itemDetail.batches) {
         final sisa = itemDetail.sisaUntukBatch(batch);
@@ -738,6 +741,7 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
         transaksiId: widget.detail.transaksi.id,
         items: requests,
         alasanRetur: _alasanController.text,
+        metodeRefund: _metodeRefund,
         catatan: _catatanController.text,
       );
       succeeded = true;
@@ -839,6 +843,23 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
                 labelText: 'Alasan Retur *',
                 hintText: 'Misal: pasien alergi / kemasan rusak',
               ),
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'Metode Refund',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: MetodeBayar.values.map((m) {
+                return ChoiceChip(
+                  label: Text(m.label),
+                  selected: _metodeRefund == m,
+                  onSelected: (_) => setState(() => _metodeRefund = m),
+                );
+              }).toList(),
             ),
             const SizedBox(height: 8),
             TextField(

@@ -416,6 +416,15 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               ),
               const SizedBox(height: 10),
             ],
+            if (ev.owaTanpaBatas.isNotEmpty) ...<Widget>[
+              InfoBannerBox(
+                isWarning: true,
+                icon: Icons.warning_amber_rounded,
+                text:
+                    'Batas maksimal OWA belum diisi di Master Obat (${ev.owaTanpaBatas.map((o) => o.namaObat).join(', ')}) — penyerahan tanpa resep dinonaktifkan. Hanya dapat diproses dengan resep dokter lengkap sampai batas OWA dilengkapi.',
+              ),
+              const SizedBox(height: 10),
+            ],
             if (ev.owaMelebihiBatas.isNotEmpty) ...<Widget>[
               InfoBannerBox(
                 isWarning: true,
@@ -495,6 +504,20 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                 ],
               ),
               const SizedBox(height: 6),
+              if (ev.requiresFullOwaResep)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _itemJumlahSesuaiResep,
+                  onChanged: (v) =>
+                      setState(() => _itemJumlahSesuaiResep = v ?? false),
+                  title: const Text(
+                    'Item dan jumlah diserahkan sesuai resep *',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 value: _verifikasiResepAsli,
@@ -510,16 +533,18 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               InfoBannerBox(
                 isWarning: true,
                 icon: Icons.medical_information_outlined,
-                text: ev.owaMelebihiBatas.isNotEmpty
-                    ? 'OWA yang melebihi batas wajib resep lengkap: nomor dan tanggal resep, nama dokter, nama pasien, serta verifikasi resep asli oleh Apoteker.'
-                    : 'Penjualan Obat Keras non-OWA wajib atas resep dokter (hard-block non-resep).',
+                text: ev.owaTanpaBatas.isNotEmpty
+                    ? 'OWA tanpa batas maksimal di Master Obat wajib resep dokter lengkap: nomor dan tanggal resep, nama dokter, nama pasien, kecocokan item/jumlah, serta verifikasi resep asli oleh Apoteker.'
+                    : (ev.owaMelebihiBatas.isNotEmpty
+                        ? 'OWA yang melebihi batas wajib resep lengkap: nomor dan tanggal resep, nama dokter, nama pasien, serta verifikasi resep asli oleh Apoteker.'
+                        : 'Penjualan Obat Keras non-OWA wajib atas resep dokter (hard-block non-resep).'),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: _namaPasienController,
                 decoration: const InputDecoration(labelText: 'Nama Pasien *'),
               ),
-              if (ev.owaMelebihiBatas.isNotEmpty) ...<Widget>[
+              if (ev.requiresFullOwaResep) ...<Widget>[
                 const SizedBox(height: 10),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
@@ -535,7 +560,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                   ),
                 ),
               ],
-              if (ev.owaMelebihiBatas.isNotEmpty) ...<Widget>[
+              if (ev.requiresFullOwaResep) ...<Widget>[
                 const SizedBox(height: 10),
                 TextField(
                   controller: _tanggalResepController,
@@ -557,7 +582,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                     child: TextField(
                       controller: _noResepController,
                       decoration: InputDecoration(
-                        labelText: ev.owaMelebihiBatas.isNotEmpty
+                        labelText: ev.requiresFullOwaResep
                             ? 'Nomor Resep *'
                             : 'Nomor Resep (Opsional)',
                       ),
@@ -568,7 +593,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                     child: TextField(
                       controller: _namaDokterController,
                       decoration: InputDecoration(
-                        labelText: ev.owaMelebihiBatas.isNotEmpty
+                        labelText: ev.requiresFullOwaResep
                             ? 'Nama Dokter *'
                             : 'Nama Dokter (Opsional)',
                       ),
@@ -583,7 +608,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                 onChanged: (v) =>
                     setState(() => _verifikasiResepAsli = v ?? false),
                 title: Text(
-                  ev.owaMelebihiBatas.isNotEmpty
+                  ev.requiresFullOwaResep
                       ? 'Resep asli diterima & diverifikasi Apoteker *'
                       : 'Ada resep dokter *',
                   style: const TextStyle(

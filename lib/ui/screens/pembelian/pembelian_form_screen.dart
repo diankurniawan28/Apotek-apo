@@ -1,0 +1,1405 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../../data/repositories/obat_repository.dart';
+import '../../../data/repositories/pembelian_repository.dart';
+import '../../../data/repositories/pengaturan_repository.dart';
+import '../../../data/repositories/supplier_repository.dart';
+import '../../../domain/enums/farmasi_enums.dart';
+import '../../../domain/enums/pembelian_enums.dart';
+import '../../../domain/models/domain_exceptions.dart';
+import '../../../domain/models/obat.dart';
+import '../../../domain/models/pembelian.dart';
+import '../../../domain/models/supplier.dart';
+import '../../../domain/models/surat_pesanan.dart';
+import '../../../domain/utils/pembelian_calculator.dart';
+import '../../../domain/utils/pembelian_rules.dart';
+import '../../../domain/utils/rupiah.dart';
+import '../../../domain/utils/tanggal_ed_parser.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/farmasi_badges.dart';
+
+class PembelianFormScreen extends StatefulWidget {
+  const PembelianFormScreen({
+    super.key,
+    required this.pembelianRepository,
+    required this.supplierRepository,
+    required this.obatRepository,
+    required this.pengaturanRepository,
+    this.existing,
+    this.initialSp,
+    this.clock,
+  });
+
+  final PembelianRepository pembelianRepository;
+  final SupplierRepository supplierRepository;
+  final ObatRepository obatRepository;
+  final PengaturanRepository pengaturanRepository;
+  final PembelianDetail? existing;
+  final SuratPesananDetail? initialSp;
+  final DateTime Function()? clock;
+
+  @override
+  State<PembelianFormScreen> createState() => _PembelianFormScreenState();
+}
+
+class _PembelianFormScreenState extends State<PembelianFormScreen> {
+  final _scrollController = ScrollController();
+
+  final _nomorFakturCtrl = TextEditingController();
+  final _nomorSpRefCtrl = TextEditingController();
+  final _tanggalFakturCtrl = TextEditingController();
+  final _tanggalTerimaCtrl = TextEditingController();
+  final _tanggalJatuhTempoCtrl = TextEditingController();
+  final _diskonFakturCtrl = TextEditingController(text: '0');
+  final _petugasCtrl = TextEditingController(text: 'Owner');
+  final _apotekerCtrl = TextEditingController();
+  final _sipaCtrl = TextEditingController();
+  final _suhuCtrl = TextEditingController();
+  final _catatanCtrl = TextEditingController();
+
+  MetodePembayaranPembelian _metodePembayaran =
+      MetodePembayaranPembelian.tunai;
+  KondisiCoolbox _kondisiCoolbox = KondisiCoolbox.baik;
+  StatusVvm? _statusVvm;
+  bool _verifikasiFisikSesuai = false;
+  String? _draftId;
+
+  Supplier? _selectedSupplier;
+  SuratPesananDetail? _selectedSpDetail;
+  List<Supplier> _suppliers = <Supplier>[];
+  List<SuratPesananSummary> _availableSps = <SuratPesananSummary>[];
+  List<ObatSummary> _obatSummaries = <ObatSummary>[];
+  final List<_FakturLineDraft> _lines = <_FakturLineDraft>[];
+
+  bool _loading = true;
+  bool _saving = false;
+  String? _error;
+
+  DateTime _now() => (widget.clock ?? DateTime.now)();
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.existing?.pembelian;
+    _draftId = e?.id;
+    final todayIso = formatIsoDate(_now());
+    _nomorFakturCtrl.text = e?.nomorFaktur ?? '';
+    _nomorSpRefCtrl.text =
+        e?.nomorSpReferensi ?? widget.initialSp?.suratPesanan.nomorSp ?? '';
+    _tanggalFakturCtrl.text = e?.tanggalFaktur ?? todayIso;
+    _tanggalTerimaCtrl.text = e?.tanggalTerima ?? todayIso;
+    _tanggalJatuhTempoCtrl.text = e?.tanggalJatuhTempo ?? '';
+    _diskonFakturCtrl.text = '${e?.diskonFaktur ?? 0}';
+    _petugasCtrl.text = e?.petugasPenerima ?? 'Owner';
+    _apotekerCtrl.text = e?.namaApotekerVerifikasi ?? '';
+    _sipaCtrl.text = e?.nomorSipaVerifikasi ?? '';
+    _suhuCtrl.text = e?.suhuTerimaCSepuluh != null
+        ? () {
+            final s = e!.suhuTerimaCSepuluh!;
+            return '${s < 0 ? '-' : ''}${s.abs() ~/ 10},${s.abs() % 10}';
+          }()
+        : '';
+    _metodePembayaran = e?.metodePembayaran ?? MetodePembayaranPembelian.tunai;
+    _kondisiCoolbox = e?.kondisiCoolboxIcepack ?? KondisiCoolbox.baik;
+    _statusVvm = e?.statusVvm;
+    _verifikasiFisikSesuai = e?.verifikasiFisikSesuai ?? false;
+    _catatanCtrl.text = e?.catatan ?? '';
+
+    _selectedSupplier = widget.existing?.supplier ?? widget.initialSp?.supplier;
+    _selectedSpDetail = widget.initialSp;
+    _initData();
+  }
+
+  Future<void> _initData() async {
+    try {
+      final suppliers = await widget.supplierRepository.listSuppliers();
+      final obats = await widget.obatRepository.listObatSummaries(
+        hariIni: _now(),
+      );
+      final pengaturan = await widget.pengaturanRepository.getPengaturan();
+
+      if (widget.existing == null) {
+        if (_petugasCtrl.text.trim().isEmpty || _petugasCtrl.text == 'Owner') {
+          _petugasCtrl.text = pengaturan.namaKasirDefault;
+        }
+        if (_apotekerCtrl.text.trim().isEmpty) {
+          _apotekerCtrl.text = pengaturan.namaApoteker ?? '';
+        }
+        if (_sipaCtrl.text.trim().isEmpty) {
+          _sipaCtrl.text = pengaturan.nomorSipa ?? '';
+        }
+      } else {
+        if (widget.existing!.pembelian.suratPesananId != null) {
+          _selectedSpDetail = await widget.pembelianRepository
+              .getSuratPesananDetail(widget.existing!.pembelian.suratPesananId!);
+        }
+        for (final item in widget.existing!.items) {
+          final withSatuan = await widget.obatRepository.getObatWithSatuan(
+            item.obatId,
+          );
+          if (withSatuan != null) {
+            final satuan = withSatuan.satuanList.cast<SatuanObat?>().firstWhere(
+                  (s) => s!.id == item.satuanId,
+                  orElse: () => withSatuan.satuanList.first,
+                )!;
+            _lines.add(
+              _FakturLineDraft(
+                suratPesananItemId: item.suratPesananItemId,
+                obat: withSatuan.obat,
+                satuan: satuan,
+                nomorBatch: item.nomorBatch,
+                tanggalEdInput: item.tanggalEd,
+                qtyBeliInput: item.qtyBeliInput,
+                qtyBonusInput: item.qtyBonusInput,
+                hargaBeliSatuan: item.hargaBeliSatuan,
+                diskonItem: item.diskonItem,
+                ppnMasukanItem: item.ppnMasukanItem,
+                konfirmasiEdDekat: item.konfirmasiEdDekat,
+                catatan: item.catatan,
+              ),
+            );
+          }
+        }
+      }
+
+      if (_selectedSupplier == null && suppliers.isNotEmpty) {
+        _selectedSupplier = suppliers.first;
+      }
+      final sps = _selectedSupplier == null
+          ? <SuratPesananSummary>[]
+          : await widget.pembelianRepository.listSuratPesanan(
+              supplierId: _selectedSupplier!.id,
+              onlyReceivable: true,
+            );
+
+      if (!mounted) return;
+      setState(() {
+        _suppliers = suppliers;
+        _obatSummaries = obats.items;
+        _availableSps = sps;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Gagal memuat data faktur: $e';
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    _nomorFakturCtrl.dispose();
+    _nomorSpRefCtrl.dispose();
+    _tanggalFakturCtrl.dispose();
+    _tanggalTerimaCtrl.dispose();
+    _tanggalJatuhTempoCtrl.dispose();
+    _diskonFakturCtrl.dispose();
+    _petugasCtrl.dispose();
+    _apotekerCtrl.dispose();
+    _sipaCtrl.dispose();
+    _suhuCtrl.dispose();
+    _catatanCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _onSelectSupplier(Supplier supplier) async {
+    final sps = await widget.pembelianRepository.listSuratPesanan(
+      supplierId: supplier.id,
+      onlyReceivable: true,
+    );
+    if (!mounted) return;
+    setState(() {
+      _selectedSupplier = supplier;
+      _availableSps = sps;
+      if (_selectedSpDetail != null &&
+          _selectedSpDetail!.suratPesanan.supplierId != supplier.id) {
+        _selectedSpDetail = null;
+      }
+      if (_metodePembayaran == MetodePembayaranPembelian.tempo) {
+        _recalculateDueDate();
+      }
+    });
+  }
+
+  void _recalculateDueDate() {
+    final supplier = _selectedSupplier;
+    if (supplier == null) return;
+    try {
+      final fDate = parseTanggalEd(_tanggalFakturCtrl.text);
+      final due = parseIsoDateUtc(fDate).add(
+        Duration(days: supplier.terminHariDefault),
+      );
+      _tanggalJatuhTempoCtrl.text = formatIsoDate(due);
+    } catch (_) {}
+  }
+
+  Future<void> _pickDate(TextEditingController ctrl, {bool recalcDue = false}) async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _now(),
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      ctrl.text = formatIsoDate(picked);
+      if (recalcDue && _metodePembayaran == MetodePembayaranPembelian.tempo) {
+        _recalculateDueDate();
+      }
+    });
+  }
+
+  bool get _adaItemCcp => _lines.any((l) => isItemCcp(l.obat));
+  bool get _hasDinginKulkas =>
+      _lines.any((l) => l.obat.kondisiSuhu == KondisiSuhu.dinginKulkas);
+  bool get _hasBeku =>
+      _lines.any((l) => l.obat.kondisiSuhu == KondisiSuhu.beku);
+  bool get _hasNpp => _lines.any((l) => isItemNpp(l.obat));
+  bool get _hasTerkendali =>
+      _lines.any((l) => l.obat.jenisSp != JenisSp.reguler);
+
+  HppFakturCalculation? _previewCalculation() {
+    if (_lines.isEmpty) return null;
+    try {
+      final diskonFaktur = parseRupiahInput(
+        _diskonFakturCtrl.text,
+        fieldName: 'Diskon faktur',
+      );
+      return hitungFakturDanHpp(
+        items: _lines
+            .map(
+              (l) => HppItemInput(
+                qtyBeliInput: l.qtyBeliInput,
+                qtyBonusInput: l.qtyBonusInput,
+                faktorKonversi: l.satuan.faktorKeDasar,
+                hargaBeliSatuan: l.hargaBeliSatuan,
+                diskonItem: l.diskonItem,
+                ppnMasukanItem: l.ppnMasukanItem,
+              ),
+            )
+            .toList(),
+        diskonFaktur: diskonFaktur,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _openItemDialog({
+    SuratPesananItem? fromSpItem,
+    int? editIndex,
+  }) async {
+    if (_selectedSupplier == null) {
+      setState(() => _error = 'Pilih supplier terlebih dahulu.');
+      return;
+    }
+
+    final existingLine = editIndex != null ? _lines[editIndex] : null;
+    final spObatIds = _selectedSpDetail?.items.map((i) => i.obatId).toSet();
+    final allowedObats = _obatSummaries
+        .where((s) {
+          if (_selectedSpDetail != null) {
+            final sp = _selectedSpDetail!.suratPesanan;
+            if (s.obat.jenisSp != sp.jenisSp) {
+              return false;
+            }
+            if (sp.jenisSp != JenisSp.reguler &&
+                !(spObatIds?.contains(s.obat.id) ?? false)) {
+              return false;
+            }
+          }
+          return true;
+        })
+        .map((s) => s.obat)
+        .toList();
+    if (allowedObats.isEmpty) {
+      setState(() {
+        _error = 'Tidak ada obat yang cocok dengan filter SP.';
+      });
+      return;
+    }
+
+    Obat selectedObat = existingLine?.obat ??
+        (fromSpItem != null
+            ? allowedObats.firstWhere(
+                (o) => o.id == fromSpItem.obatId,
+                orElse: () => allowedObats.first,
+              )
+            : allowedObats.first);
+
+    final withSatuan = await widget.obatRepository.getObatWithSatuan(
+      selectedObat.id,
+    );
+    if (!mounted || withSatuan == null) return;
+    var satuanList = withSatuan.satuanList;
+    SatuanObat selectedSatuan = existingLine?.satuan ??
+        (fromSpItem != null
+            ? satuanList.firstWhere(
+                (s) => s.id == fromSpItem.satuanId,
+                orElse: () => satuanList.first,
+              )
+            : satuanList.firstWhere(
+                (s) => s.isSatuanBeliDefault,
+                orElse: () => satuanList.first,
+              ));
+
+    final initialQtyBeli = existingLine?.qtyBeliInput ??
+        (fromSpItem != null
+            ? (fromSpItem.sisaBelumDiterimaDasar ~/ selectedSatuan.faktorKeDasar)
+                .clamp(1, 999999)
+            : 1);
+    final initialHarga = existingLine?.hargaBeliSatuan ??
+        (selectedObat.hargaBeliReferensi * selectedSatuan.faktorKeDasar);
+
+    final batchCtrl = TextEditingController(
+      text: existingLine?.nomorBatch ?? '',
+    );
+    final edCtrl = TextEditingController(
+      text: existingLine?.tanggalEdInput ?? '',
+    );
+    final qtyBeliCtrl = TextEditingController(text: '$initialQtyBeli');
+    final qtyBonusCtrl = TextEditingController(
+      text: '${existingLine?.qtyBonusInput ?? 0}',
+    );
+    final hargaCtrl = TextEditingController(text: '$initialHarga');
+    final diskonCtrl = TextEditingController(
+      text: '${existingLine?.diskonItem ?? 0}',
+    );
+    final ppnCtrl = TextEditingController(
+      text: '${existingLine?.ppnMasukanItem ?? 0}',
+    );
+    final noteCtrl = TextEditingController(text: existingLine?.catatan ?? '');
+    var konfirmasiEdDekat = existingLine?.konfirmasiEdDekat ?? false;
+    String? dlgErr;
+
+    final result = await showDialog<_FakturLineDraft>(
+      context: context,
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: () {
+          batchCtrl.dispose();
+          edCtrl.dispose();
+          qtyBeliCtrl.dispose();
+          qtyBonusCtrl.dispose();
+          hargaCtrl.dispose();
+          diskonCtrl.dispose();
+          ppnCtrl.dispose();
+          noteCtrl.dispose();
+        },
+        child: StatefulBuilder(
+          builder: (ctx, setDlgState) {
+          int? edDays;
+          try {
+            if (edCtrl.text.trim().isNotEmpty) {
+              final edIso = parseTanggalEd(edCtrl.text.trim());
+              final tglTerimaIso = parseTanggalEd(_tanggalTerimaCtrl.text);
+              edDays = hitungSisaHariEd(edIso, parseIsoDateUtc(tglTerimaIso));
+            }
+          } catch (_) {}
+
+          return AlertDialog(
+            title: Text(
+              editIndex != null ? 'Ubah Item Faktur' : 'Tambah Item Faktur',
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  if (dlgErr != null) ...<Widget>[
+                    InfoBannerBox(isWarning: true, text: dlgErr!),
+                    const SizedBox(height: 8),
+                  ],
+                  DropdownButtonFormField<String>(
+                    key: ValueKey<String>(selectedObat.id),
+                    initialValue: selectedObat.id,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Obat *'),
+                    items: allowedObats
+                        .map(
+                          (o) => DropdownMenuItem<String>(
+                            value: o.id,
+                            child: Text(
+                              o.namaObat,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: fromSpItem != null
+                        ? null
+                        : (id) async {
+                            if (id == null) return;
+                            final next = await widget.obatRepository
+                                .getObatWithSatuan(id);
+                            if (next == null) return;
+                            setDlgState(() {
+                              selectedObat = next.obat;
+                              satuanList = next.satuanList;
+                              selectedSatuan = satuanList.firstWhere(
+                                (s) => s.isSatuanBeliDefault,
+                                orElse: () => satuanList.first,
+                              );
+                              hargaCtrl.text =
+                                  '${selectedObat.hargaBeliReferensi * selectedSatuan.faktorKeDasar}';
+                            });
+                          },
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    key: ValueKey<String>(
+                      '${selectedObat.id}_${selectedSatuan.id}',
+                    ),
+                    initialValue: selectedSatuan.id,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Satuan Beli *'),
+                    items: satuanList
+                        .map(
+                          (s) => DropdownMenuItem<String>(
+                            value: s.id,
+                            child: Text(
+                              '${s.namaSatuan} (x${s.faktorKeDasar})',
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (sid) {
+                      if (sid == null) return;
+                      setDlgState(() {
+                        selectedSatuan =
+                            satuanList.firstWhere((s) => s.id == sid);
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: TextField(
+                          controller: batchCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'No. Batch *',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: edCtrl,
+                          onChanged: (_) => setDlgState(() {}),
+                          decoration: const InputDecoration(
+                            labelText: 'ED (MM/YYYY / ISO) *',
+                            hintText: '12/2028',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (edDays != null && edDays <= 0) ...<Widget>[
+                    const SizedBox(height: 8),
+                    const InfoBannerBox(
+                      isWarning: true,
+                      text:
+                          'Batch ini sudah kedaluwarsa pada tanggal terima dan akan ditolak saat posting!',
+                    ),
+                  ] else if (edDays != null && edDays <= 180) ...<Widget>[
+                    const SizedBox(height: 8),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: konfirmasiEdDekat,
+                      onChanged: (v) =>
+                          setDlgState(() => konfirmasiEdDekat = v ?? false),
+                      title: Text(
+                        'ED dekat ($edDays hari <= 180 hari): tetap terima *',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: TextField(
+                          controller: qtyBeliCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Qty Beli',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: qtyBonusCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Qty Bonus',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: TextField(
+                          controller: hargaCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Harga Beli / Satuan (Rp)',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: diskonCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Diskon Item (Rp)',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: TextField(
+                          controller: ppnCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'PPN Masukan (Rp)',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      TextButton(
+                        onPressed: () {
+                          try {
+                            final qB = int.tryParse(qtyBeliCtrl.text.trim()) ?? 0;
+                            final hB = parseRupiahInput(hargaCtrl.text);
+                            final dI = parseRupiahInput(diskonCtrl.text);
+                            final dpp = (qB * hB) - dI;
+                            if (dpp >= 0) {
+                              setDlgState(() {
+                                ppnCtrl.text =
+                                    '${hitungPpnMasukan11Persen(dpp)}';
+                              });
+                            }
+                          } catch (_) {}
+                        },
+                        child: const Text('11%'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: noteCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Catatan Item (Opsional)',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Batal'),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  try {
+                    validateSupplierUntukObat(
+                      supplier: _selectedSupplier!,
+                      obat: selectedObat,
+                    );
+                    if (batchCtrl.text.trim().isEmpty) {
+                      throw const DomainValidationException(
+                        'Nomor batch wajib diisi.',
+                      );
+                    }
+                    parseTanggalEd(edCtrl.text.trim());
+                    final qB = int.tryParse(qtyBeliCtrl.text.trim()) ?? -1;
+                    final qBonus =
+                        int.tryParse(qtyBonusCtrl.text.trim()) ?? -1;
+                    if (qB < 0 || qBonus < 0 || (qB + qBonus <= 0)) {
+                      throw const DomainValidationException(
+                        'Qty beli + bonus wajib > 0.',
+                      );
+                    }
+                    final hB = parseRupiahInput(
+                      hargaCtrl.text,
+                      fieldName: 'Harga beli',
+                    );
+                    final dI = parseRupiahInput(
+                      diskonCtrl.text,
+                      fieldName: 'Diskon item',
+                    );
+                    final ppn = parseRupiahInput(
+                      ppnCtrl.text,
+                      fieldName: 'PPN masukan',
+                    );
+                    if (dI > qB * hB) {
+                      throw const DomainValidationException(
+                        'Diskon item melebihi bruto item.',
+                      );
+                    }
+                    SuratPesananItem? resolvedSpItem = fromSpItem;
+                    if (resolvedSpItem == null && _selectedSpDetail != null) {
+                      final targetSpiId = existingLine?.suratPesananItemId;
+                      resolvedSpItem = _selectedSpDetail!.items
+                          .cast<SuratPesananItem?>()
+                          .firstWhere(
+                            (spi) =>
+                                (targetSpiId != null &&
+                                    spi!.id == targetSpiId) ||
+                                (targetSpiId == null &&
+                                    spi!.obatId == selectedObat.id),
+                            orElse: () => null,
+                          );
+                    }
+                    if (_selectedSpDetail != null &&
+                        _selectedSpDetail!.suratPesanan.jenisSp !=
+                            JenisSp.reguler) {
+                      if (resolvedSpItem == null) {
+                        throw DomainValidationException(
+                          'Obat "${selectedObat.namaObat}" tidak tercantum pada Surat Pesanan Terkendali ${_selectedSpDetail!.suratPesanan.nomorSp}.',
+                        );
+                      }
+                      var alreadyInDraftDasar = 0;
+                      for (var i = 0; i < _lines.length; i++) {
+                        if (i == editIndex) continue;
+                        final line = _lines[i];
+                        final matchesSpi =
+                            line.suratPesananItemId == resolvedSpItem.id ||
+                                (line.suratPesananItemId == null &&
+                                    line.obat.id == resolvedSpItem.obatId);
+                        if (matchesSpi) {
+                          alreadyInDraftDasar +=
+                              (line.qtyBeliInput + line.qtyBonusInput) *
+                                  line.satuan.faktorKeDasar;
+                        }
+                      }
+                      final newLineDasar =
+                          (qB + qBonus) * selectedSatuan.faktorKeDasar;
+                      final totalSetelah = resolvedSpItem.qtyDiterimaDasar +
+                          alreadyInDraftDasar +
+                          newLineDasar;
+                      if (totalSetelah > resolvedSpItem.qtyPesanDasar) {
+                        throw DomainValidationException(
+                          'Total penerimaan "${selectedObat.namaObat}" ($totalSetelah ${selectedObat.satuanDasar}) melebihi kuota SP ${_selectedSpDetail!.suratPesanan.nomorSp} (${resolvedSpItem.qtyPesanDasar} ${selectedObat.satuanDasar}).',
+                        );
+                      }
+                    }
+                    Navigator.of(ctx).pop(
+                      _FakturLineDraft(
+                        suratPesananItemId:
+                            resolvedSpItem?.id ?? existingLine?.suratPesananItemId,
+                        obat: selectedObat,
+                        satuan: selectedSatuan,
+                        nomorBatch: batchCtrl.text.trim(),
+                        tanggalEdInput: edCtrl.text.trim(),
+                        qtyBeliInput: qB,
+                        qtyBonusInput: qBonus,
+                        hargaBeliSatuan: hB,
+                        diskonItem: dI,
+                        ppnMasukanItem: ppn,
+                        konfirmasiEdDekat: konfirmasiEdDekat,
+                        catatan: noteCtrl.text.trim(),
+                      ),
+                    );
+                  } on DomainValidationException catch (e) {
+                    setDlgState(() => dlgErr = e.message);
+                  }
+                },
+                child: Text(editIndex != null ? 'Perbarui' : 'Tambahkan'),
+              ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+
+    if (result != null && mounted) {
+      setState(() {
+        _error = null;
+        if (editIndex != null) {
+          _lines[editIndex] = result;
+        } else {
+          _lines.add(result);
+        }
+      });
+    }
+  }
+
+  Future<void> _submit({required bool postNow}) async {
+    if (_selectedSupplier == null) {
+      setState(() => _error = 'Pilih supplier terlebih dahulu.');
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+
+    try {
+      final diskonFaktur = parseRupiahInput(
+        _diskonFakturCtrl.text,
+        fieldName: 'Diskon faktur',
+      );
+      int? suhuSepuluh;
+      if (_adaItemCcp && _suhuCtrl.text.trim().isNotEmpty) {
+        suhuSepuluh = parseSuhuPersepuluh(_suhuCtrl.text);
+      }
+
+      final saved = await widget.pembelianRepository.saveDraftPembelian(
+        id: _draftId,
+        nomorFaktur: _nomorFakturCtrl.text,
+        supplierId: _selectedSupplier!.id,
+        suratPesananId: _selectedSpDetail?.suratPesanan.id,
+        nomorSpReferensi:
+            _selectedSpDetail?.suratPesanan.nomorSp ?? _nomorSpRefCtrl.text,
+        tanggalFakturInput: _tanggalFakturCtrl.text,
+        tanggalTerimaInput: _tanggalTerimaCtrl.text,
+        metodePembayaran: _metodePembayaran,
+        tanggalJatuhTempoInput: _tanggalJatuhTempoCtrl.text,
+        diskonFaktur: diskonFaktur,
+        petugasPenerima: _petugasCtrl.text,
+        namaApotekerVerifikasi: _apotekerCtrl.text,
+        nomorSipaVerifikasi: _sipaCtrl.text,
+        suhuTerimaCSepuluh: suhuSepuluh,
+        kondisiCoolboxIcepack: _adaItemCcp ? _kondisiCoolbox : null,
+        statusVvm: _adaItemCcp ? _statusVvm : null,
+        verifikasiFisikSesuai: _verifikasiFisikSesuai,
+        catatan: _catatanCtrl.text,
+        items: _lines
+            .map(
+              (l) => PembelianItemInput(
+                suratPesananItemId: l.suratPesananItemId,
+                obat: l.obat,
+                satuan: l.satuan,
+                nomorBatch: l.nomorBatch,
+                tanggalEdInput: l.tanggalEdInput,
+                qtyBeliInput: l.qtyBeliInput,
+                qtyBonusInput: l.qtyBonusInput,
+                hargaBeliSatuan: l.hargaBeliSatuan,
+                diskonItem: l.diskonItem,
+                ppnMasukanItem: l.ppnMasukanItem,
+                konfirmasiEdDekat: l.konfirmasiEdDekat,
+                catatan: l.catatan,
+              ),
+            )
+            .toList(),
+      );
+      _draftId = saved.pembelian.id;
+
+      if (postNow) {
+        await widget.pembelianRepository.postingPembelian(saved.pembelian.id);
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on DomainValidationException catch (e) {
+      _onFail(e.message);
+    } on BatchStatusException catch (e) {
+      _onFail(e.message);
+    } catch (e) {
+      _onFail('Gagal memproses faktur pembelian: $e');
+    }
+  }
+
+  void _onFail(String message) {
+    if (!mounted) return;
+    setState(() {
+      _error = message;
+      _saving = false;
+    });
+    if (_scrollController.hasClients) {
+      _scrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final supplierWarnings = _selectedSupplier == null
+        ? const <String>[]
+        : cekPeringatanSupplierPbf(
+            supplier: _selectedSupplier!,
+            obatList: _lines.map((l) => l.obat).toList(),
+          );
+    final calc = _previewCalculation();
+
+    return Scaffold(
+      backgroundColor: Colors.white,
+      appBar: AppBar(
+        title: Text(
+          _draftId != null ? 'Ubah Draft Faktur PBF' : 'Terima Faktur PBF',
+        ),
+      ),
+      bottomNavigationBar: _loading
+          ? null
+          : Container(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                border: Border(top: BorderSide(color: AppTheme.borderSubtle)),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed:
+                            _saving ? null : () => _submit(postNow: false),
+                        child: const Text('Simpan Draft'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.submitTeal,
+                        ),
+                        onPressed:
+                            _saving ? null : () => _submit(postNow: true),
+                        child: const Text('Posting ke Stok'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              controller: _scrollController,
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+              children: <Widget>[
+                if (_error != null) ...<Widget>[
+                  InfoBannerBox(
+                    isWarning: true,
+                    icon: Icons.error_outline,
+                    text: _error!,
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                for (final w in supplierWarnings) ...<Widget>[
+                  InfoBannerBox(
+                    isWarning: true,
+                    icon: Icons.warning_amber_rounded,
+                    text: w,
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                DropdownButtonFormField<String>(
+                  key: ValueKey<String?>(_selectedSupplier?.id),
+                  initialValue: _selectedSupplier?.id,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Supplier *'),
+                  items: _suppliers
+                      .map(
+                        (s) => DropdownMenuItem<String>(
+                          value: s.id,
+                          child: Text(
+                            '${s.namaSupplier} (${s.jenisPemasok.shortLabel})',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (id) {
+                    if (id == null) return;
+                    final s = _suppliers.firstWhere((e) => e.id == id);
+                    _onSelectSupplier(s);
+                  },
+                ),
+                const SizedBox(height: 12),
+                Builder(
+                  builder: (_) {
+                    final selectedSpId = _selectedSpDetail?.suratPesanan.id;
+                    final validSpId = selectedSpId != null &&
+                            _availableSps.any(
+                              (s) => s.suratPesanan.id == selectedSpId,
+                            )
+                        ? selectedSpId
+                        : null;
+                    return DropdownButtonFormField<String?>(
+                      key: ValueKey<String?>(validSpId),
+                      initialValue: validSpId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Surat Pesanan (Wajib utk NPP/OOT/Prekursor)',
+                      ),
+                      items: <DropdownMenuItem<String?>>[
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('Tanpa SP (Jalur Cepat SP Reguler)'),
+                        ),
+                        ..._availableSps.map(
+                          (s) => DropdownMenuItem<String?>(
+                            value: s.suratPesanan.id,
+                            child: Text(
+                              '${s.suratPesanan.nomorSp} (${s.suratPesanan.jenisSp.label} - ${s.suratPesanan.statusSp.label})',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                      ],
+                      onChanged: (spId) async {
+                        if (spId == null) {
+                          setState(() => _selectedSpDetail = null);
+                          return;
+                        }
+                        final d = await widget.pembelianRepository
+                            .getSuratPesananDetail(spId);
+                        if (!mounted) return;
+                        setState(() {
+                          _selectedSpDetail = d;
+                          if (d != null) {
+                            _nomorSpRefCtrl.text = d.suratPesanan.nomorSp;
+                          }
+                        });
+                      },
+                    );
+                  },
+                ),
+                if (_selectedSpDetail == null) ...<Widget>[
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _nomorSpRefCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'No. SP Referensi Reguler (Opsional)',
+                      hintText: 'Kosongkan untuk nomor auto SP-REG',
+                    ),
+                  ),
+                ] else ...<Widget>[
+                  const SizedBox(height: 10),
+                  Card(
+                    color: AppTheme.fieldFill,
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            'Item pada SP ${_selectedSpDetail!.suratPesanan.nomorSp}:',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          ..._selectedSpDetail!.items.map(
+                            (spItem) => Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: Text(
+                                      '${spItem.namaObatSnapshot} (sisa ${spItem.sisaBelumDiterimaDasar} unit dasar)',
+                                      style: const TextStyle(fontSize: 12.5),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: () =>
+                                        _openItemDialog(fromSpItem: spItem),
+                                    child: const Text('Terima'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                if (_hasTerkendali && _selectedSpDetail == null) ...<Widget>[
+                  const SizedBox(height: 8),
+                  const InfoBannerBox(
+                    isWarning: true,
+                    text:
+                        'Item NPP/OOT/Prekursor wajib ditautkan ke Surat Pesanan resmi berstatus Dikirim/Parsial.',
+                  ),
+                ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _nomorFakturCtrl,
+                  decoration: const InputDecoration(labelText: 'Nomor Faktur PBF *'),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: TextField(
+                        controller: _tanggalFakturCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'Tgl Faktur *',
+                          suffixIcon: IconButton(
+                            tooltip: 'Pilih tanggal faktur',
+                            onPressed: () => _pickDate(
+                              _tanggalFakturCtrl,
+                              recalcDue: true,
+                            ),
+                            icon: const Icon(Icons.calendar_today_outlined),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _tanggalTerimaCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'Tgl Terima *',
+                          suffixIcon: IconButton(
+                            tooltip: 'Pilih tanggal terima',
+                            onPressed: () => _pickDate(_tanggalTerimaCtrl),
+                            icon: const Icon(Icons.calendar_today_outlined),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  children: MetodePembayaranPembelian.values.map((m) {
+                    return ChoiceChip(
+                      label: Text(m.label),
+                      selected: _metodePembayaran == m,
+                      onSelected: (_) {
+                        setState(() {
+                          _metodePembayaran = m;
+                          if (m == MetodePembayaranPembelian.tempo &&
+                              _tanggalJatuhTempoCtrl.text.trim().isEmpty) {
+                            _recalculateDueDate();
+                          }
+                        });
+                      },
+                    );
+                  }).toList(),
+                ),
+                if (_metodePembayaran == MetodePembayaranPembelian.tempo) ...<Widget>[
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _tanggalJatuhTempoCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'Tanggal Jatuh Tempo *',
+                      suffixIcon: IconButton(
+                        tooltip: 'Pilih tanggal jatuh tempo',
+                        onPressed: () => _pickDate(_tanggalJatuhTempoCtrl),
+                        icon: const Icon(Icons.calendar_today_outlined),
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Row(
+                  children: <Widget>[
+                    const Expanded(
+                      child: Text(
+                        'Item Faktur & Batch',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.brandBlue,
+                        ),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _openItemDialog(),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Tambah Item'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (_lines.isEmpty)
+                  const Card(
+                    child: Padding(
+                      padding: EdgeInsets.all(14),
+                      child: Text(
+                        'Belum ada item faktur. Tambahkan item pembelian atau pilih baris dari Surat Pesanan.',
+                        style: TextStyle(color: AppTheme.textSecondary),
+                      ),
+                    ),
+                  )
+                else
+                  ...List<Widget>.generate(_lines.length, (i) {
+                    final line = _lines[i];
+                    final hppItem = calc != null && i < calc.items.length
+                        ? calc.items[i]
+                        : null;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Card(
+                        child: ListTile(
+                          onTap: () => _openItemDialog(editIndex: i),
+                          title: Text(
+                            line.obat.namaObat,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(
+                            'Batch ${line.nomorBatch} | ED ${line.tanggalEdInput}\n'
+                            'Beli ${line.qtyBeliInput}${line.qtyBonusInput > 0 ? ' + Bonus ${line.qtyBonusInput}' : ''} ${line.satuan.namaSatuan} @ ${formatRupiah(line.hargaBeliSatuan)}'
+                            '${hppItem != null ? '\nHPP/unit dasar: ${formatRupiah(hppItem.hppSatuanDasar)} | Bersih: ${formatRupiah(hppItem.biayaBersihItem)}' : ''}',
+                          ),
+                          trailing: IconButton(
+                            tooltip: 'Hapus item',
+                            onPressed: () => setState(() => _lines.removeAt(i)),
+                            icon: const Icon(
+                              Icons.delete_outline,
+                              color: AppTheme.dangerRed,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: TextField(
+                        controller: _diskonFakturCtrl,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(
+                          labelText: 'Diskon Faktur (Rp)',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: _petugasCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Petugas Penerima',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (calc != null) ...<Widget>[
+                  const SizedBox(height: 10),
+                  Card(
+                    color: AppTheme.fieldFill,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text('Subtotal Bruto: ${formatRupiah(calc.subtotalBruto)}'),
+                          if (calc.totalDiskonItem > 0)
+                            Text('Diskon Item: -${formatRupiah(calc.totalDiskonItem)}'),
+                          if (calc.totalPpnMasukan > 0)
+                            Text('PPN Masukan (masuk HPP Non-PKP): +${formatRupiah(calc.totalPpnMasukan)}'),
+                          if (calc.diskonFaktur > 0)
+                            Text('Diskon Faktur: -${formatRupiah(calc.diskonFaktur)}'),
+                          Text(
+                            'Total Faktur: ${formatRupiah(calc.totalFaktur)}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: AppTheme.brandBlue,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                if (_hasNpp) ...<Widget>[
+                  const SizedBox(height: 14),
+                  const InfoBannerBox(
+                    isWarning: true,
+                    icon: Icons.gpp_maybe_outlined,
+                    text:
+                        'Verifikasi APJ Wajib untuk Penerimaan NPP (Narkotika/Psikotropika).',
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: TextField(
+                          controller: _apotekerCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Nama Apoteker Verifikator *',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _sipaCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Nomor SIPA *',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (_adaItemCcp) ...<Widget>[
+                  const SizedBox(height: 14),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          const Text(
+                            'Verifikasi Rantai Dingin (Cold Chain / CDOB)',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF0369A1),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _suhuCtrl,
+                            onChanged: (_) => setState(() {}),
+                            decoration: InputDecoration(
+                              labelText: 'Suhu Terima (°C) *',
+                              hintText: _hasBeku ? '-18,0' : '4,5',
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text('Kondisi Coolbox / Ice Pack *'),
+                          Wrap(
+                            spacing: 8,
+                            children: KondisiCoolbox.values.map((k) {
+                              return ChoiceChip(
+                                label: Text(k.label),
+                                selected: _kondisiCoolbox == k,
+                                onSelected: (_) =>
+                                    setState(() => _kondisiCoolbox = k),
+                              );
+                            }).toList(),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text('Status VVM (Opsional)'),
+                          Wrap(
+                            spacing: 8,
+                            children: StatusVvm.values.map((v) {
+                              return ChoiceChip(
+                                label: Text(v.dbValue),
+                                selected: _statusVvm == v,
+                                onSelected: (_) => setState(() {
+                                  _statusVvm = _statusVvm == v ? null : v;
+                                }),
+                              );
+                            }).toList(),
+                          ),
+                          if (_statusVvm != null && _statusVvm!.isRejected)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 8),
+                              child: InfoBannerBox(
+                                isWarning: true,
+                                text:
+                                    'VVM C/D: paparan panas melewati batas — posting ke stok ditolak. Tolak dan kembalikan barang ke kurir PBF.',
+                              ),
+                            ),
+                          Builder(
+                            builder: (_) {
+                              var suhuAbnormal = false;
+                              try {
+                                if (_suhuCtrl.text.trim().isNotEmpty) {
+                                  final s = parseSuhuPersepuluh(_suhuCtrl.text);
+                                  suhuAbnormal = isSuhuCcpDiLuarRentang(
+                                    suhuSepuluh: s,
+                                    hasDinginKulkas: _hasDinginKulkas,
+                                    hasBeku: _hasBeku,
+                                  );
+                                }
+                              } catch (_) {}
+                              final isDeviasi = suhuAbnormal ||
+                                  _kondisiCoolbox == KondisiCoolbox.bermasalah;
+                              if (!isDeviasi) return const SizedBox.shrink();
+                              return const Padding(
+                                padding: EdgeInsets.only(top: 8),
+                                child: InfoBannerBox(
+                                  isWarning: true,
+                                  text:
+                                      'Deviasi Cold Chain (suhu luar rentang normal atau coolbox/ice pack bermasalah): posting ke stok ditolak. Tolak dan kembalikan barang ke kurir PBF.',
+                                ),
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _catatanCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Catatan Penerimaan (Opsional)',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _verifikasiFisikSesuai,
+                  onChanged: (v) =>
+                      setState(() => _verifikasiFisikSesuai = v ?? false),
+                  title: const Text(
+                    'Fisik kemasan utuh, segel baik, & sesuai faktur/SP *',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+class _FakturLineDraft {
+  const _FakturLineDraft({
+    this.suratPesananItemId,
+    required this.obat,
+    required this.satuan,
+    required this.nomorBatch,
+    required this.tanggalEdInput,
+    required this.qtyBeliInput,
+    this.qtyBonusInput = 0,
+    required this.hargaBeliSatuan,
+    this.diskonItem = 0,
+    this.ppnMasukanItem = 0,
+    this.konfirmasiEdDekat = false,
+    this.catatan,
+  });
+
+  final String? suratPesananItemId;
+  final Obat obat;
+  final SatuanObat satuan;
+  final String nomorBatch;
+  final String tanggalEdInput;
+  final int qtyBeliInput;
+  final int qtyBonusInput;
+  final int hargaBeliSatuan;
+  final int diskonItem;
+  final int ppnMasukanItem;
+  final bool konfirmasiEdDekat;
+  final String? catatan;
+}

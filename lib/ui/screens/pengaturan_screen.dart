@@ -1,25 +1,35 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/pengaturan_repository.dart';
+import '../../data/repositories/sync_repository.dart';
+import '../../domain/enums/sync_enums.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/pengaturan_apotek.dart';
+import '../../domain/models/sync_models.dart';
 import '../../domain/utils/esc_pos_encoder.dart';
 import '../../services/thermal_printer_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
 import '../widgets/sticky_save_bar.dart';
+import 'sync_reconciliation_screen.dart';
+import 'sync_screen.dart';
 
 class PengaturanScreen extends StatefulWidget {
   const PengaturanScreen({
     super.key,
     required this.pengaturanRepository,
     required this.thermalPrinterService,
+    this.syncRepository,
+    this.refreshSignal,
     this.clock,
     this.onSaved,
   });
 
   final PengaturanRepository pengaturanRepository;
   final ThermalPrinterService thermalPrinterService;
+  final SyncRepository? syncRepository;
+  final ValueListenable<int>? refreshSignal;
   final DateTime Function()? clock;
   final VoidCallback? onSaved;
 
@@ -49,15 +59,30 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
   PengaturanApotek? _current;
   List<PairedBluetoothPrinter> _pairedPrinters =
       const <PairedBluetoothPrinter>[];
+  SyncState? _syncState;
+  int _pendingOutbox = 0;
+  int _openConflicts = 0;
+  int _openCriticalConflicts = 0;
 
   @override
   void initState() {
     super.initState();
+    widget.refreshSignal?.addListener(_onExternalRefresh);
     _loadPengaturan();
   }
 
   @override
+  void didUpdateWidget(covariant PengaturanScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshSignal != widget.refreshSignal) {
+      oldWidget.refreshSignal?.removeListener(_onExternalRefresh);
+      widget.refreshSignal?.addListener(_onExternalRefresh);
+    }
+  }
+
+  @override
   void dispose() {
+    widget.refreshSignal?.removeListener(_onExternalRefresh);
     _namaApotekCtrl.dispose();
     _alamatCtrl.dispose();
     _teleponCtrl.dispose();
@@ -69,6 +94,30 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
     super.dispose();
   }
 
+  void _onExternalRefresh() {
+    _refreshSyncSummary();
+  }
+
+  Future<void> _refreshSyncSummary() async {
+    final syncRepo = widget.syncRepository;
+    if (syncRepo == null) return;
+    try {
+      final state = await syncRepo.getSyncState();
+      final pending = await syncRepo.countPendingOutbox();
+      final open = await syncRepo.countOpenConflicts();
+      final critical = await syncRepo.countOpenConflicts(criticalOnly: true);
+      if (!mounted) return;
+      setState(() {
+        _syncState = state;
+        _pendingOutbox = pending;
+        _openConflicts = open;
+        _openCriticalConflicts = critical;
+      });
+    } catch (_) {
+      // Abaikan kegagalan ringkasan sync agar pengaturan utama tetap bisa diakses.
+    }
+  }
+
   Future<void> _loadPengaturan() async {
     setState(() {
       _isLoading = true;
@@ -76,10 +125,27 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
     });
     try {
       final cfg = await widget.pengaturanRepository.getPengaturan();
+      SyncState? syncState;
+      var pendingOutbox = 0;
+      var openConflicts = 0;
+      var openCriticalConflicts = 0;
+      final syncRepo = widget.syncRepository;
+      if (syncRepo != null) {
+        syncState = await syncRepo.getSyncState();
+        pendingOutbox = await syncRepo.countPendingOutbox();
+        openConflicts = await syncRepo.countOpenConflicts();
+        openCriticalConflicts = await syncRepo.countOpenConflicts(
+          criticalOnly: true,
+        );
+      }
       if (!mounted) return;
       _applyToForm(cfg);
       setState(() {
         _current = cfg;
+        _syncState = syncState;
+        _pendingOutbox = pendingOutbox;
+        _openConflicts = openConflicts;
+        _openCriticalConflicts = openCriticalConflicts;
         _isLoading = false;
       });
     } catch (e) {
@@ -89,6 +155,38 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
         _isLoading = false;
       });
     }
+  }
+
+  Future<void> _openSyncScreen() async {
+    final syncRepo = widget.syncRepository;
+    if (syncRepo == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => SyncScreen(
+          syncRepository: syncRepo,
+          onDataSynced: () {
+            widget.onSaved?.call();
+          },
+        ),
+      ),
+    );
+    await _loadPengaturan();
+  }
+
+  Future<void> _openSyncReconciliation() async {
+    final syncRepo = widget.syncRepository;
+    if (syncRepo == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => SyncReconciliationScreen(
+          syncRepository: syncRepo,
+          onReconciled: () {
+            widget.onSaved?.call();
+          },
+        ),
+      ),
+    );
+    await _loadPengaturan();
   }
 
   void _applyToForm(PengaturanApotek cfg) {
@@ -620,7 +718,101 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
               ),
             ),
           ),
+          if (widget.syncRepository != null) ...<Widget>[
+            const SizedBox(height: 14),
+            _buildSyncCard(),
+          ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildSyncCard() {
+    final sync = _syncState;
+    final statusLabel = sync == null
+        ? 'Memuat status...'
+        : sync.isPaired
+            ? '${sync.deviceRole.label} (Kode ${sync.deviceCode}) • ${sync.lastSyncStatus.label}'
+            : '${sync.deviceRole.label} (Kode ${sync.deviceCode}) • Belum terhubung server';
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                const Expanded(
+                  child: Text(
+                    'Sinkronisasi 2 Perangkat (Tailscale HTTPS)',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.brandBlue,
+                    ),
+                  ),
+                ),
+                if (sync != null)
+                  StatusPill(
+                    text: sync.deviceRole == DeviceRole.utama
+                        ? 'UTAMA (${sync.deviceCode})'
+                        : 'PENDAMPING (${sync.deviceCode})',
+                    color: sync.deviceRole == DeviceRole.utama
+                        ? AppTheme.brandBlue
+                        : const Color(0xFF6B21A8),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              statusLabel,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Antrean kirim (outbox): $_pendingOutbox event • Konflik terbuka: $_openConflicts',
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            if (_openConflicts > 0) ...<Widget>[
+              const SizedBox(height: 8),
+              InfoBannerBox(
+                isWarning: true,
+                icon: _openCriticalConflicts > 0
+                    ? Icons.gpp_maybe_outlined
+                    : Icons.warning_amber_rounded,
+                text: _openCriticalConflicts > 0
+                    ? 'Terdapat $_openCriticalConflicts konflik kritis obat terkendali ($_openConflicts total). Selesaikan Berita Acara Rekonsiliasi APJ.'
+                    : 'Terdapat $_openConflicts konflik sync terbuka yang memerlukan rekonsiliasi.',
+              ),
+            ],
+            const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: _openSyncScreen,
+                    icon: const Icon(Icons.sync),
+                    label: const Text('Kelola Sinkronisasi'),
+                  ),
+                ),
+                if (_openConflicts > 0) ...<Widget>[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _openSyncReconciliation,
+                      icon: const Icon(Icons.fact_check_outlined),
+                      label: Text('Rekonsiliasi ($_openConflicts)'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

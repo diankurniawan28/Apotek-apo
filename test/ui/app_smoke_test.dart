@@ -186,7 +186,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Transaksi Selesai'), findsOneWidget);
-      expect(find.textContaining('TRX-20261206-0001'), findsWidgets);
+      expect(find.textContaining('TRX-A-20261206-0001'), findsWidgets);
 
       await tester.tap(find.text('Cetak Struk Bluetooth'));
       await tester.pumpAndSettle();
@@ -200,7 +200,7 @@ void main() {
       await tester.tap(find.text('Riwayat'));
       await tester.pumpAndSettle();
       expect(find.text('Riwayat Transaksi'), findsOneWidget);
-      final notaItem = find.text('TRX-20261206-0001');
+      final notaItem = find.text('TRX-A-20261206-0001');
       await tester.scrollUntilVisible(
         notaItem,
         200,

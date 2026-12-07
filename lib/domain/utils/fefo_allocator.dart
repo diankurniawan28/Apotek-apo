@@ -21,6 +21,7 @@ class FefoAllocationPreview {
     required this.totalTersediaLayakJual,
     required this.items,
     required this.blockedExpiredBatches,
+    this.blockedConflictBatches = const <BatchStokSummary>[],
     required this.kekurangan,
   });
 
@@ -28,6 +29,7 @@ class FefoAllocationPreview {
   final int totalTersediaLayakJual;
   final List<FefoAllocationItem> items;
   final List<BatchStokSummary> blockedExpiredBatches;
+  final List<BatchStokSummary> blockedConflictBatches;
   final int kekurangan;
 
   bool get cukup => kekurangan == 0 && items.isNotEmpty;
@@ -54,9 +56,16 @@ FefoAllocationPreview previewFefoAllocation({
 
   final eligible = <BatchStokSummary>[];
   final blockedExpired = <BatchStokSummary>[];
+  final blockedConflict = <BatchStokSummary>[];
   var totalLayak = 0;
 
   for (final item in batches) {
+    if (item.ditahanRekonsiliasi) {
+      if (item.batch.statusBatch == StatusBatch.aktif && item.saldoAktif > 0) {
+        blockedConflict.add(item);
+      }
+      continue;
+    }
     if (item.batch.statusBatch != StatusBatch.aktif || item.saldoAktif <= 0) {
       continue;
     }
@@ -71,6 +80,7 @@ FefoAllocationPreview previewFefoAllocation({
 
   eligible.sort((a, b) => compareBatchFefo(a.batch, b.batch));
   blockedExpired.sort((a, b) => compareBatchFefo(a.batch, b.batch));
+  blockedConflict.sort((a, b) => compareBatchFefo(a.batch, b.batch));
 
   var remaining = qtyDasarDiminta;
   final allocations = <FefoAllocationItem>[];
@@ -93,6 +103,7 @@ FefoAllocationPreview previewFefoAllocation({
     totalTersediaLayakJual: totalLayak,
     items: allocations,
     blockedExpiredBatches: blockedExpired,
+    blockedConflictBatches: blockedConflict,
     kekurangan: remaining,
   );
 }

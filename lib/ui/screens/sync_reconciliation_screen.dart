@@ -1,0 +1,723 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../data/repositories/sync_repository.dart';
+import '../../domain/enums/sync_enums.dart';
+import '../../domain/models/domain_exceptions.dart';
+import '../../domain/models/sync_models.dart';
+import '../theme/app_theme.dart';
+import '../widgets/farmasi_badges.dart';
+
+class SyncReconciliationScreen extends StatefulWidget {
+  const SyncReconciliationScreen({
+    super.key,
+    required this.syncRepository,
+    this.onReconciled,
+  });
+
+  final SyncRepository syncRepository;
+  final VoidCallback? onReconciled;
+
+  @override
+  State<SyncReconciliationScreen> createState() =>
+      _SyncReconciliationScreenState();
+}
+
+class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
+  bool _isLoading = true;
+  bool _showCompleted = false;
+  String? _errorMessage;
+  List<SyncKonflik> _conflicts = const <SyncKonflik>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final list = await widget.syncRepository.listConflicts();
+      if (!mounted) return;
+      setState(() {
+        _conflicts = list;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'Gagal memuat daftar konflik: $e';
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _openResolveDialog(SyncKonflik konflik) async {
+    final bool? resolved;
+    if (konflik.tipeKonflik.requiresStockReconciliation &&
+        konflik.batchId != null) {
+      resolved = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _ReconcileStockDialog(
+          konflik: konflik,
+          syncRepository: widget.syncRepository,
+        ),
+      );
+    } else {
+      resolved = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _ReconcileNonStockDialog(
+          konflik: konflik,
+          syncRepository: widget.syncRepository,
+        ),
+      );
+    }
+
+    if (resolved == true && mounted) {
+      await _load();
+      widget.onReconciled?.call();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Berita Acara Rekonsiliasi Sync tersimpan.'),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final openList = _conflicts
+        .where((c) => c.status == StatusKonflikSync.terbuka)
+        .toList();
+    final closedList = _conflicts
+        .where((c) => c.status == StatusKonflikSync.selesai)
+        .toList();
+    final criticalOpenCount = openList
+        .where((c) => c.tingkat == TingkatKonflikSync.kritisTerkendali)
+        .length;
+    final visible = _showCompleted ? closedList : openList;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Rekonsiliasi Konflik Sync'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'Muat Ulang',
+            onPressed: _load,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : _errorMessage != null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(_errorMessage!, textAlign: TextAlign.center),
+                        const SizedBox(height: 12),
+                        ElevatedButton(
+                          onPressed: _load,
+                          child: const Text('Coba Lagi'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+                  children: <Widget>[
+                    if (criticalOpenCount > 0) ...<Widget>[
+                      const InfoBannerBox(
+                        isWarning: true,
+                        icon: Icons.warning_amber_rounded,
+                        text:
+                            'Terdapat konflik pada obat terkendali (NPP / OOT / Prekursor). Pelaporan bulanan SIPNAP/BPOM tidak boleh difinalisasi sebelum rekonsiliasi oleh Apoteker selesai dan dicatat ke Berita Acara.',
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    Wrap(
+                      spacing: 8,
+                      children: <Widget>[
+                        ChoiceChip(
+                          label: Text('Konflik Terbuka (${openList.length})'),
+                          selected: !_showCompleted,
+                          onSelected: (_) =>
+                              setState(() => _showCompleted = false),
+                        ),
+                        ChoiceChip(
+                          label: Text(
+                            'Riwayat Selesai (${closedList.length})',
+                          ),
+                          selected: _showCompleted,
+                          onSelected: (_) =>
+                              setState(() => _showCompleted = true),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (visible.isEmpty)
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            children: <Widget>[
+                              Icon(
+                                _showCompleted
+                                    ? Icons.history
+                                    : Icons.verified_outlined,
+                                size: 44,
+                                color: AppTheme.submitTeal,
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                _showCompleted
+                                    ? 'Belum ada riwayat rekonsiliasi selesai.'
+                                    : 'Tidak ada konflik sync terbuka.',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    else
+                      ...visible.map(_buildConflictCard),
+                  ],
+                ),
+    );
+  }
+
+  Widget _buildConflictCard(SyncKonflik konflik) {
+    final isOpen = konflik.status == StatusKonflikSync.terbuka;
+    final isCritical = konflik.tingkat == TingkatKonflikSync.kritisTerkendali;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: <Widget>[
+                  StatusPill(
+                    text: konflik.tipeKonflik.label,
+                    color: AppTheme.brandBlue,
+                  ),
+                  StatusPill(
+                    text: konflik.tingkat.label,
+                    color: isCritical
+                        ? AppTheme.criticalDarkRed
+                        : const Color(0xFFB45309),
+                    filled: isCritical && isOpen,
+                  ),
+                  StatusPill(
+                    text: konflik.status.label,
+                    color: isOpen ? AppTheme.dangerRed : AppTheme.submitTeal,
+                  ),
+                  if (konflik.holdsBatch && isOpen)
+                    const StatusPill(
+                      text: 'Batch Ditahan FEFO',
+                      color: AppTheme.dangerRed,
+                      filled: true,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (konflik.nomorRekonsiliasi != null) ...<Widget>[
+                Text(
+                  'BA: ${konflik.nomorRekonsiliasi}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.brandBlue,
+                  ),
+                ),
+                const SizedBox(height: 4),
+              ],
+              Text(
+                konflik.ringkasan,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  color: AppTheme.textPrimary,
+                  height: 1.35,
+                ),
+              ),
+              if (konflik.saldoGabungan != null) ...<Widget>[
+                const SizedBox(height: 6),
+                Text(
+                  'Saldo gabungan tercatat: ${konflik.saldoGabungan} satuan dasar',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.dangerRed,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 6),
+              Text(
+                'Tercatat: ${konflik.createdAt}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+              if (!isOpen) ...<Widget>[
+                const Divider(height: 18, color: AppTheme.borderSubtle),
+                if (konflik.kategoriTemuan != null)
+                  Text(
+                    'Kategori: ${konflik.kategoriTemuan!.label}',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                if (konflik.qtyFisikAktual != null)
+                  Text(
+                    'Qty Fisik Aktual: ${konflik.qtyFisikAktual}',
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                if ((konflik.alasanRekonsiliasi ?? '').isNotEmpty)
+                  Text(
+                    'Alasan: ${konflik.alasanRekonsiliasi}',
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                if ((konflik.hasilInvestigasi ?? '').isNotEmpty)
+                  Text(
+                    'Investigasi: ${konflik.hasilInvestigasi}',
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                if ((konflik.namaApoteker ?? '').isNotEmpty)
+                  Text(
+                    'Apoteker: ${konflik.namaApoteker} (SIPA: ${konflik.nomorSipa ?? '-'})',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+              ],
+              if (isOpen) ...<Widget>[
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () => _openResolveDialog(konflik),
+                    icon: const Icon(Icons.assignment_turned_in_outlined),
+                    label: Text(
+                      konflik.tipeKonflik.requiresStockReconciliation &&
+                              konflik.batchId != null
+                          ? 'Buat Berita Acara Rekonsiliasi'
+                          : 'Selesaikan Konflik Atribut',
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ReconcileStockDialog extends StatefulWidget {
+  const _ReconcileStockDialog({
+    required this.konflik,
+    required this.syncRepository,
+  });
+
+  final SyncKonflik konflik;
+  final SyncRepository syncRepository;
+
+  @override
+  State<_ReconcileStockDialog> createState() => _ReconcileStockDialogState();
+}
+
+class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _qtyCtrl = TextEditingController(text: '0');
+  final _alasanCtrl = TextEditingController();
+  final _investigasiCtrl = TextEditingController();
+  final _apjCtrl = TextEditingController();
+  final _sipaCtrl = TextEditingController();
+  final _petugasCtrl = TextEditingController(text: 'Owner');
+
+  KategoriTemuanSync _kategori = KategoriTemuanSync.selisihAdministratifSync;
+  bool _isSaving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _qtyCtrl.dispose();
+    _alasanCtrl.dispose();
+    _investigasiCtrl.dispose();
+    _apjCtrl.dispose();
+    _sipaCtrl.dispose();
+    _petugasCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    final qty = int.parse(_qtyCtrl.text.trim());
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+    try {
+      await widget.syncRepository.selesaikanRekonsiliasiStok(
+        konflikId: widget.konflik.id,
+        qtyFisikAktual: qty,
+        kategoriTemuan: _kategori,
+        alasanRekonsiliasi: _alasanCtrl.text,
+        hasilInvestigasi: _investigasiCtrl.text,
+        namaApoteker: _apjCtrl.text,
+        nomorSipa: _sipaCtrl.text,
+        petugas: _petugasCtrl.text,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on DomainValidationException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.message;
+        _isSaving = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Gagal menyimpan Berita Acara: $e';
+        _isSaving = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isTerkendali = widget.konflik.isObatTerkendali;
+    final showOfficialReportBanner =
+        _kategori == KategoriTemuanSync.kehilanganFisikTerkonfirmasi &&
+            isTerkendali;
+
+    return AlertDialog(
+      title: const Text('Berita Acara Rekonsiliasi Sync'),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  widget.konflik.ringkasan,
+                  style: const TextStyle(fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _qtyCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Qty Fisik Aktual (Satuan Dasar) *',
+                  ),
+                  validator: (val) {
+                    final parsed = int.tryParse((val ?? '').trim());
+                    if (parsed == null || parsed < 0) {
+                      return 'Masukkan angka bulat >= 0.';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Kategori Temuan:',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: <Widget>[
+                    ChoiceChip(
+                      label: const Text('Selisih Administratif Sync'),
+                      selected: _kategori ==
+                          KategoriTemuanSync.selisihAdministratifSync,
+                      onSelected: (_) => setState(
+                        () => _kategori =
+                            KategoriTemuanSync.selisihAdministratifSync,
+                      ),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Kehilangan Fisik Terkonfirmasi'),
+                      selected: _kategori ==
+                          KategoriTemuanSync.kehilanganFisikTerkonfirmasi,
+                      onSelected: (_) => setState(
+                        () => _kategori =
+                            KategoriTemuanSync.kehilanganFisikTerkonfirmasi,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                if (showOfficialReportBanner)
+                  const InfoBannerBox(
+                    isWarning: true,
+                    icon: Icons.gavel_outlined,
+                    text:
+                        'Wajib Lapor Resmi: PerBPOM 12/2025 Pasal 10 mewajibkan laporan kehilangan OOT ke Kepala BPOM (bila pencurian/kejahatan maks. 5 hari kerja disertai BA & bukti laporan polisi; investigasi & CAPA maks. 1 bulan). Untuk NPP berlaku arsip & laporan bulanan SIPNAP sesuai Permenkes 5/2023 Pasal 86-88 paling lambat tanggal 10 bulan berikutnya.',
+                  )
+                else
+                  const InfoBannerBox(
+                    icon: Icons.fact_check_outlined,
+                    text:
+                        'Selisih hitung/batch karena sync offline dicatat ke Berita Acara internal tanpa memicu klaim pelaporan kehilangan fisik palsu.',
+                  ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _alasanCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Alasan & Penjelasan Rekonsiliasi *',
+                  ),
+                  validator: (val) => (val ?? '').trim().isEmpty
+                      ? 'Alasan rekonsiliasi wajib diisi.'
+                      : null,
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _investigasiCtrl,
+                  maxLines: 2,
+                  decoration: InputDecoration(
+                    labelText: isTerkendali
+                        ? 'Hasil Investigasi & CAPA *'
+                        : 'Hasil Investigasi (Opsional)',
+                  ),
+                  validator: isTerkendali
+                      ? (val) => (val ?? '').trim().isEmpty
+                          ? 'Hasil investigasi wajib diisi untuk obat terkendali.'
+                          : null
+                      : null,
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _apjCtrl,
+                  decoration: InputDecoration(
+                    labelText: isTerkendali
+                        ? 'Nama Apoteker (APJ) *'
+                        : 'Nama Apoteker (Opsional)',
+                  ),
+                  validator: isTerkendali
+                      ? (val) => (val ?? '').trim().isEmpty
+                          ? 'Nama Apoteker wajib diisi untuk obat terkendali.'
+                          : null
+                      : null,
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _sipaCtrl,
+                  decoration: InputDecoration(
+                    labelText: isTerkendali
+                        ? 'Nomor SIPA *'
+                        : 'Nomor SIPA (Opsional)',
+                  ),
+                  validator: isTerkendali
+                      ? (val) => (val ?? '').trim().isEmpty
+                          ? 'Nomor SIPA wajib diisi untuk obat terkendali.'
+                          : null
+                      : null,
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _petugasCtrl,
+                  decoration: const InputDecoration(labelText: 'Petugas'),
+                ),
+                if (_error != null) ...<Widget>[
+                  const SizedBox(height: 10),
+                  InfoBannerBox(
+                    isWarning: true,
+                    icon: Icons.error_outline,
+                    text: _error!,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Batal'),
+        ),
+        ElevatedButton(
+          onPressed: _isSaving ? null : _submit,
+          child: Text(_isSaving ? 'Menyimpan...' : 'Simpan Berita Acara'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ReconcileNonStockDialog extends StatefulWidget {
+  const _ReconcileNonStockDialog({
+    required this.konflik,
+    required this.syncRepository,
+  });
+
+  final SyncKonflik konflik;
+  final SyncRepository syncRepository;
+
+  @override
+  State<_ReconcileNonStockDialog> createState() =>
+      _ReconcileNonStockDialogState();
+}
+
+class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _alasanCtrl = TextEditingController();
+  final _investigasiCtrl = TextEditingController();
+  final _apjCtrl = TextEditingController();
+  final _sipaCtrl = TextEditingController();
+  bool _isSaving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _alasanCtrl.dispose();
+    _investigasiCtrl.dispose();
+    _apjCtrl.dispose();
+    _sipaCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+    try {
+      await widget.syncRepository.selesaikanKonflikNonStok(
+        konflikId: widget.konflik.id,
+        alasanRekonsiliasi: _alasanCtrl.text,
+        hasilInvestigasi: _investigasiCtrl.text,
+        namaApoteker: _apjCtrl.text,
+        nomorSipa: _sipaCtrl.text,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on DomainValidationException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.message;
+        _isSaving = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Gagal menyelesaikan konflik: $e';
+        _isSaving = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isTerkendali = widget.konflik.isObatTerkendali;
+    return AlertDialog(
+      title: const Text('Selesaikan Konflik Atribut'),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  widget.konflik.ringkasan,
+                  style: const TextStyle(fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _alasanCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Keputusan / Catatan Verifikasi *',
+                  ),
+                  validator: (val) => (val ?? '').trim().isEmpty
+                      ? 'Catatan verifikasi wajib diisi.'
+                      : null,
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _investigasiCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Detail Tindak Lanjut (Opsional)',
+                  ),
+                ),
+                if (isTerkendali) ...<Widget>[
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: _apjCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nama Apoteker (APJ) *',
+                    ),
+                    validator: (val) => (val ?? '').trim().isEmpty
+                        ? 'Nama Apoteker wajib diisi.'
+                        : null,
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: _sipaCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nomor SIPA *',
+                    ),
+                    validator: (val) => (val ?? '').trim().isEmpty
+                        ? 'Nomor SIPA wajib diisi.'
+                        : null,
+                  ),
+                ],
+                if (_error != null) ...<Widget>[
+                  const SizedBox(height: 10),
+                  InfoBannerBox(
+                    isWarning: true,
+                    icon: Icons.error_outline,
+                    text: _error!,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Batal'),
+        ),
+        ElevatedButton(
+          onPressed: _isSaving ? null : _submit,
+          child: Text(_isSaving ? 'Menyimpan...' : 'Tandai Selesai'),
+        ),
+      ],
+    );
+  }
+}

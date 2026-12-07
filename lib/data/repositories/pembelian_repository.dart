@@ -15,6 +15,7 @@ import '../../domain/utils/pembelian_rules.dart';
 import '../../domain/utils/satuan_converter.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
+import 'sync_db_helper.dart';
 
 class PembelianRepository {
   PembelianRepository(
@@ -118,10 +119,15 @@ class PembelianRepository {
             'Supplier "${supplier.namaSupplier}" sedang diarsipkan.',
           );
         }
+        await assertCompanionAllowedForControlledSp(txn, jenisSp: jenisSp);
+
+        final hasV5 = await hasV5SyncSchema(txn);
+        final syncState = hasV5 ? await getSyncStateInExecutor(txn) : null;
 
         final itemModels = <SuratPesananItem>[];
         final seenObatIds = <String>{};
-        for (final req in items) {
+        for (var i = 0; i < items.length; i++) {
+          final req = items[i];
           if (req.qtyPesanInput <= 0) {
             throw const DomainValidationException(
               'Jumlah pesanan item harus lebih dari 0.',
@@ -164,6 +170,7 @@ class PembelianRepository {
               qtyPesanInput: req.qtyPesanInput,
               qtyPesanDasar: qtyDasar,
               catatan: req.catatan,
+              urutanBaris: i + 1,
             ),
           );
         }
@@ -178,10 +185,11 @@ class PembelianRepository {
           namaApoteker: namaApoteker,
           nomorSipa: nomorSipa,
           catatan: catatan,
+          sourceDeviceId: syncState?.deviceId,
           createdAt: createdAt,
           updatedAt: nowIso,
         );
-        final map = sp.toDbMap();
+        final map = sp.toDbMap(includeV5: hasV5);
         if (id == null) {
           await txn.insert('surat_pesanan', map);
         } else {
@@ -194,7 +202,10 @@ class PembelianRepository {
           );
         }
         for (final item in itemModels) {
-          await txn.insert('surat_pesanan_item', item.toDbMap());
+          await txn.insert(
+            'surat_pesanan_item',
+            item.toDbMap(includeV5: hasV5),
+          );
         }
       });
     } on DatabaseException catch (e) {
@@ -214,7 +225,8 @@ class PembelianRepository {
     String? namaApoteker,
     String? nomorSipa,
   }) async {
-    final nowIso = _clock().toIso8601String();
+    final now = _clock();
+    final nowIso = now.toIso8601String();
     await _db.transaction((txn) async {
       final detail = await _getSuratPesananDetailInExecutor(txn, suratPesananId);
       if (detail == null) {
@@ -226,6 +238,7 @@ class PembelianRepository {
           'Hanya Surat Pesanan berstatus Draft yang dapat dikirim.',
         );
       }
+      await assertCompanionAllowedForControlledSp(txn, jenisSp: sp.jenisSp);
       if (detail.items.isEmpty) {
         throw const DomainValidationException(
           'Surat Pesanan belum memiliki item.',
@@ -277,6 +290,9 @@ class PembelianRepository {
         where: 'id = ?',
         whereArgs: <Object?>[sp.id],
       );
+
+      final updated = (await _getSuratPesananDetailInExecutor(txn, sp.id))!;
+      await _enqueueSuratPesananOutbox(txn, updated, now: now);
     });
 
     return (await getSuratPesananDetail(suratPesananId))!;
@@ -292,7 +308,8 @@ class PembelianRepository {
         'Alasan pembatalan Surat Pesanan wajib diisi.',
       );
     }
-    final nowIso = _clock().toIso8601String();
+    final now = _clock();
+    final nowIso = now.toIso8601String();
     await _db.transaction((txn) async {
       final detail = await _getSuratPesananDetailInExecutor(txn, suratPesananId);
       if (detail == null) {
@@ -311,6 +328,7 @@ class PembelianRepository {
           'SP yang sudah menerima sebagian barang tidak dapat dibatalkan; gunakan tutup manual jika sisa pesanan batal.',
         );
       }
+      final wasSent = sp.statusSp != StatusSp.draft;
       await txn.update(
         'surat_pesanan',
         <String, Object?>{
@@ -321,6 +339,10 @@ class PembelianRepository {
         where: 'id = ?',
         whereArgs: <Object?>[sp.id],
       );
+      if (wasSent) {
+        final updated = (await _getSuratPesananDetailInExecutor(txn, sp.id))!;
+        await _enqueueSuratPesananOutbox(txn, updated, now: now);
+      }
     });
     return (await getSuratPesananDetail(suratPesananId))!;
   }
@@ -335,7 +357,8 @@ class PembelianRepository {
         'Alasan penutupan manual Surat Pesanan wajib diisi.',
       );
     }
-    final nowIso = _clock().toIso8601String();
+    final now = _clock();
+    final nowIso = now.toIso8601String();
     await _db.transaction((txn) async {
       final detail = await _getSuratPesananDetailInExecutor(txn, suratPesananId);
       if (detail == null) {
@@ -360,8 +383,32 @@ class PembelianRepository {
         where: 'id = ?',
         whereArgs: <Object?>[sp.id],
       );
+      final updated = (await _getSuratPesananDetailInExecutor(txn, sp.id))!;
+      await _enqueueSuratPesananOutbox(txn, updated, now: now);
     });
     return (await getSuratPesananDetail(suratPesananId))!;
+  }
+
+  Future<void> _enqueueSuratPesananOutbox(
+    DatabaseExecutor txn,
+    SuratPesananDetail detail, {
+    required DateTime now,
+  }) async {
+    if (!await hasV5SyncSchema(txn)) return;
+    await enqueueOutboxEvent(
+      txn,
+      aggregateType: 'surat_pesanan',
+      aggregateId: detail.suratPesanan.id,
+      eventType: 'surat_pesanan_synced',
+      payload: <String, Object?>{
+        'surat_pesanan': detail.suratPesanan.toDbMap(includeV5: true),
+        'items': detail.items
+            .map((i) => i.toDbMap(includeV5: true))
+            .toList(),
+      },
+      now: now,
+      uuid: _uuid,
+    );
   }
 
   Future<SuratPesananDetail?> getSuratPesananDetail(String id) async {
@@ -657,6 +704,8 @@ class PembelianRepository {
         final effectiveLegacySuhu =
             suhuTerimaCSepuluh ?? effectiveSuhuKulkas ?? effectiveSuhuBeku;
         final cleanKondisiVvmKontainer = (kondisiVvmKontainer ?? '').trim();
+        final hasV5 = await hasV5SyncSchema(txn);
+        final syncState = hasV5 ? await getSyncStateInExecutor(txn) : null;
 
         final header = Pembelian(
           id: pembelianId,
@@ -691,11 +740,12 @@ class PembelianRepository {
               : cleanKondisiVvmKontainer,
           verifikasiFisikSesuai: verifikasiFisikSesuai,
           catatan: catatan,
+          sourceDeviceId: syncState?.deviceId,
           createdAt: createdAt,
           updatedAt: nowIso,
         );
 
-        final map = header.toDbMap();
+        final map = header.toDbMap(includeV5: hasV5);
         if (id == null) {
           await txn.insert('pembelian', map);
         } else {
@@ -737,8 +787,12 @@ class PembelianRepository {
             hppSatuanDasar: res.hppSatuanDasar,
             konfirmasiEdDekat: req.konfirmasiEdDekat,
             catatan: req.catatan,
+            urutanBaris: i + 1,
           );
-          await txn.insert('pembelian_item', itemModel.toDbMap());
+          await txn.insert(
+            'pembelian_item',
+            itemModel.toDbMap(includeV5: hasV5),
+          );
         }
       });
     } on DatabaseException catch (e) {
@@ -938,7 +992,12 @@ class PembelianRepository {
         );
       }
 
+      final hasV5 = await hasV5SyncSchema(txn);
+      final syncState = hasV5 ? await getSyncStateInExecutor(txn) : null;
       final linkedExistingSp = effectiveSpId != null;
+      SuratPesanan? autoSpModel;
+      final autoSpItemModels = <SuratPesananItem>[];
+
       if (linkedExistingSp) {
         final spDetail =
             await _getSuratPesananDetailInExecutor(txn, effectiveSpId);
@@ -1026,10 +1085,12 @@ class PembelianRepository {
           nomorSipa: header.nomorSipaVerifikasi,
           isAutoDariFaktur: true,
           catatan: 'Auto-arsip dari penerimaan faktur ${header.nomorFaktur}',
+          sourceDeviceId: syncState?.deviceId,
           createdAt: nowIso,
           updatedAt: nowIso,
         );
-        await txn.insert('surat_pesanan', autoSp.toDbMap());
+        autoSpModel = autoSp;
+        await txn.insert('surat_pesanan', autoSp.toDbMap(includeV5: hasV5));
 
         for (var i = 0; i < items.length; i++) {
           final item = items[i];
@@ -1049,8 +1110,13 @@ class PembelianRepository {
             qtyPesanInput: item.qtyBeliInput + item.qtyBonusInput,
             qtyPesanDasar: item.qtyTotalDasar,
             qtyDiterimaDasar: item.qtyTotalDasar,
+            urutanBaris: i + 1,
           );
-          await txn.insert('surat_pesanan_item', spi.toDbMap());
+          autoSpItemModels.add(spi);
+          await txn.insert(
+            'surat_pesanan_item',
+            spi.toDbMap(includeV5: hasV5),
+          );
           effectiveSpItemIdByItemId[item.id] = autoSpiId;
         }
         effectiveSpId = autoSpId;
@@ -1058,6 +1124,11 @@ class PembelianRepository {
       }
 
       // Eksekusi posting stok append-only ke batch_obat & mutasi_stok.
+      final touchedBatches = <String, Map<String, Object?>>{};
+      final createdMutasiMaps = <Map<String, Object?>>[];
+      final updatedObatHpp = <Map<String, Object?>>[];
+      String? lastHlc;
+
       for (var i = 0; i < items.length; i++) {
         final item = items[i];
         final obat = obats[i];
@@ -1090,11 +1161,15 @@ class PembelianRepository {
             );
           }
         }
+        touchedBatches[batch.id] = batch.toDbMap();
 
         final saldoBatchSebelum = await _getSaldoAktifBatch(txn, batch.id);
         final saldoObatSebelum = await _getSaldoAktifObat(txn, obat.id);
         final saldoBatchSesudah = saldoBatchSebelum + item.qtyTotalDasar;
         final saldoObatSesudah = saldoObatSebelum + item.qtyTotalDasar;
+
+        final hlcAlloc = hasV5 ? await allocateNextHlc(txn, now: now) : null;
+        if (hlcAlloc != null) lastHlc = hlcAlloc.hlc;
 
         final mutasiId = _uuid.v4();
         final mutasi = MutasiStok(
@@ -1121,8 +1196,11 @@ class PembelianRepository {
           petugas: header.petugasPenerima,
           catatan:
               'Penerimaan ${header.nomorPenerimaan}${item.qtyBonusInput > 0 ? ' (+bonus ${item.qtyBonusInput} ${item.satuanNamaSnapshot})' : ''}',
+          sourceDeviceId: hlcAlloc?.deviceId,
+          hlcTimestamp: hlcAlloc?.hlc,
         );
-        await txn.insert('mutasi_stok', mutasi.toDbMap());
+        await txn.insert('mutasi_stok', mutasi.toDbMap(includeV5: hasV5));
+        createdMutasiMaps.add(mutasi.toDbMap(includeV5: true));
 
         if (item.hppSatuanDasar > 0) {
           await txn.update(
@@ -1134,6 +1212,11 @@ class PembelianRepository {
             where: 'id = ?',
             whereArgs: <Object?>[obat.id],
           );
+          updatedObatHpp.add(<String, Object?>{
+            'obat_id': obat.id,
+            'harga_beli_referensi': item.hppSatuanDasar,
+            'updated_at': nowIso,
+          });
         }
 
         final linkedSpiId = effectiveSpItemIdByItemId[item.id];
@@ -1178,6 +1261,36 @@ class PembelianRepository {
         where: 'id = ?',
         whereArgs: <Object?>[header.id],
       );
+
+      if (hasV5) {
+        final latestPembelianDetail =
+            (await _getPembelianDetailInExecutor(txn, header.id))!;
+        await enqueueOutboxEvent(
+          txn,
+          aggregateType: 'pembelian',
+          aggregateId: header.id,
+          eventType: 'pembelian_posted',
+          hlcOverride: lastHlc,
+          payload: <String, Object?>{
+            'pembelian': latestPembelianDetail.pembelian.toDbMap(includeV5: true),
+            'items': latestPembelianDetail.items
+                .map((it) => it.toDbMap(includeV5: true))
+                .toList(),
+            'batches': touchedBatches.values.toList(),
+            'mutasi_list': createdMutasiMaps,
+            'auto_sp': autoSpModel?.toDbMap(includeV5: true),
+            'auto_sp_items': autoSpItemModels
+                .map((it) => it.toDbMap(includeV5: true))
+                .toList(),
+            'linked_sp': linkedExistingSp
+                ? latestPembelianDetail.suratPesanan?.toDbMap(includeV5: true)
+                : null,
+            'updated_obat_hpp': updatedObatHpp,
+          },
+          now: now,
+          uuid: _uuid,
+        );
+      }
     });
 
     return (await getPembelianDetail(pembelianId))!;
@@ -1218,6 +1331,10 @@ class PembelianRepository {
       final detail = (await _getPembelianDetailInExecutor(txn, pembelianId))!;
       final header = detail.pembelian;
       final supplier = detail.supplier;
+      final hasV5 = await hasV5SyncSchema(txn);
+      final reversalMutasiMaps = <Map<String, Object?>>[];
+      final itemReversalIds = <String, String>{};
+      String? lastHlc;
 
       for (final item in detail.items) {
         final batchId = item.batchId!;
@@ -1238,6 +1355,9 @@ class PembelianRepository {
             'Saldo batch tidak cukup untuk reversal faktur.',
           );
         }
+
+        final hlcAlloc = hasV5 ? await allocateNextHlc(txn, now: now) : null;
+        if (hlcAlloc != null) lastHlc = hlcAlloc.hlc;
 
         final reversalId = _uuid.v4();
         final reversalMutasi = MutasiStok(
@@ -1263,8 +1383,15 @@ class PembelianRepository {
           sumberAtauTujuan: supplier.namaSupplier,
           petugas: cleanUser,
           catatan: 'Reversal faktur ${header.nomorPenerimaan}: $cleanAlasan',
+          sourceDeviceId: hlcAlloc?.deviceId,
+          hlcTimestamp: hlcAlloc?.hlc,
         );
-        await txn.insert('mutasi_stok', reversalMutasi.toDbMap());
+        await txn.insert(
+          'mutasi_stok',
+          reversalMutasi.toDbMap(includeV5: hasV5),
+        );
+        reversalMutasiMaps.add(reversalMutasi.toDbMap(includeV5: true));
+        itemReversalIds[item.id] = reversalId;
 
         // Isi mutasi_reversal_id SEBELUM status_faktur header diubah ke 'dibatalkan'.
         await txn.update(
@@ -1330,6 +1457,27 @@ class PembelianRepository {
         where: 'id = ?',
         whereArgs: <Object?>[header.id],
       );
+
+      if (hasV5) {
+        await enqueueOutboxEvent(
+          txn,
+          aggregateType: 'pembelian',
+          aggregateId: header.id,
+          eventType: 'pembelian_reversed',
+          hlcOverride: lastHlc,
+          payload: <String, Object?>{
+            'pembelian_id': header.id,
+            'dibatalkan_pada': nowIso,
+            'alasan_batal': cleanAlasan,
+            'dibatalkan_oleh': cleanUser,
+            'updated_at': nowIso,
+            'item_reversal_ids': itemReversalIds,
+            'mutasi_list': reversalMutasiMaps,
+          },
+          now: now,
+          uuid: _uuid,
+        );
+      }
     });
 
     return (await getPembelianDetail(pembelianId))!;
@@ -1386,6 +1534,26 @@ class PembelianRepository {
         where: 'id = ?',
         whereArgs: <Object?>[header.id],
       );
+
+      if (await hasV5SyncSchema(txn)) {
+        final hlcAlloc = await allocateNextHlc(txn, now: now);
+        await enqueueOutboxEvent(
+          txn,
+          aggregateType: 'pembelian',
+          aggregateId: header.id,
+          eventType: 'pembelian_dilunasi',
+          hlcOverride: hlcAlloc?.hlc,
+          payload: <String, Object?>{
+            'pembelian_id': header.id,
+            'status_pembayaran': StatusPembayaranPembelian.lunas.dbValue,
+            'tanggal_lunas': tanggalLunasIso,
+            'catatan_pelunasan': cleanCatatan.isEmpty ? null : cleanCatatan,
+            'updated_at': nowIso,
+          },
+          now: now,
+          uuid: _uuid,
+        );
+      }
     });
 
     return (await getPembelianDetail(pembelianId))!;
@@ -1515,30 +1683,89 @@ class PembelianRepository {
         );
       }
 
+      final hasV5 = await hasV5SyncSchema(executor);
+      if (hasV5) {
+        final heldIds = await getHeldBatchIds(executor);
+        if (heldIds.contains(batchId)) {
+          return PembelianReversalEligibility(
+            allowed: false,
+            blockingReason:
+                'Batch ${batch.nomorBatch} sedang ditahan untuk rekonsiliasi sync. Selesaikan rekonsiliasi terlebih dahulu.',
+          );
+        }
+      }
+
       final postedIds = postedMutasiIdsByBatch[batchId]!;
       final placeholders = List<String>.filled(postedIds.length, '?').join(',');
-      final rowIdRes = await executor.rawQuery(
-        'SELECT MIN(rowid) AS min_rid FROM mutasi_stok WHERE id IN ($placeholders)',
-        postedIds,
-      );
-      final minRid = (rowIdRes.first['min_rid'] as int?) ?? 0;
-      final postMutRows = await executor.rawQuery(
-        '''
-        SELECT 1
-        FROM mutasi_stok
-        WHERE batch_id = ?
-          AND rowid > ?
-          AND id NOT IN ($placeholders)
-        LIMIT 1
-        ''',
-        <Object?>[batchId, minRid, ...postedIds],
-      );
-      if (postMutRows.isNotEmpty) {
-        return PembelianReversalEligibility(
-          allowed: false,
-          blockingReason:
-              'Batch ${batch.nomorBatch} sudah memiliki mutasi pasca-posting faktur ini (penjualan/karantina/opname). Gunakan Retur ke PBF per batch atau Stok Opname.',
+      if (hasV5) {
+        final postingMetaRows = await executor.rawQuery(
+          '''
+          SELECT
+            MAX(hlc_timestamp) AS max_hlc,
+            MAX(waktu_mutasi) AS max_waktu
+          FROM mutasi_stok
+          WHERE id IN ($placeholders)
+          ''',
+          postedIds,
         );
+        final maxHlc = postingMetaRows.first['max_hlc'] as String?;
+        final maxWaktu = postingMetaRows.first['max_waktu'] as String?;
+        final postMutRows = await executor.rawQuery(
+          '''
+          SELECT 1
+          FROM mutasi_stok
+          WHERE batch_id = ?
+            AND id NOT IN ($placeholders)
+            AND (
+              (? IS NOT NULL AND hlc_timestamp IS NOT NULL AND hlc_timestamp > ?)
+              OR ((hlc_timestamp IS NULL OR ? IS NULL) AND ? IS NOT NULL AND waktu_mutasi > ?)
+              OR (? IS NOT NULL AND waktu_mutasi > ? AND jenis_mutasi != 'saldo_awal')
+            )
+          LIMIT 1
+          ''',
+          <Object?>[
+            batchId,
+            ...postedIds,
+            maxHlc,
+            maxHlc,
+            maxHlc,
+            maxWaktu,
+            maxWaktu,
+            maxWaktu,
+            maxWaktu,
+          ],
+        );
+        if (postMutRows.isNotEmpty) {
+          return PembelianReversalEligibility(
+            allowed: false,
+            blockingReason:
+                'Batch ${batch.nomorBatch} sudah memiliki mutasi pasca-posting faktur ini (penjualan/karantina/opname). Gunakan Retur ke PBF per batch atau Stok Opname.',
+          );
+        }
+      } else {
+        final postingMetaRows = await executor.rawQuery(
+          'SELECT MAX(waktu_mutasi) AS max_waktu FROM mutasi_stok WHERE id IN ($placeholders)',
+          postedIds,
+        );
+        final maxWaktu = postingMetaRows.first['max_waktu'] as String?;
+        final postMutRows = await executor.rawQuery(
+          '''
+          SELECT 1
+          FROM mutasi_stok
+          WHERE batch_id = ?
+            AND id NOT IN ($placeholders)
+            AND (? IS NOT NULL AND waktu_mutasi > ?)
+          LIMIT 1
+          ''',
+          <Object?>[batchId, ...postedIds, maxWaktu, maxWaktu],
+        );
+        if (postMutRows.isNotEmpty) {
+          return PembelianReversalEligibility(
+            allowed: false,
+            blockingReason:
+                'Batch ${batch.nomorBatch} sudah memiliki mutasi pasca-posting faktur ini (penjualan/karantina/opname). Gunakan Retur ke PBF per batch atau Stok Opname.',
+          );
+        }
       }
     }
 
@@ -1589,11 +1816,12 @@ class PembelianRepository {
     if (spRows.isEmpty) return null;
     final sp = SuratPesanan.fromDbMap(spRows.first);
     final supplier = await _getSupplierOrThrow(executor, sp.supplierId);
+    final hasV5 = await hasV5SyncSchema(executor);
     final itemRows = await executor.query(
       'surat_pesanan_item',
       where: 'surat_pesanan_id = ?',
       whereArgs: <Object?>[sp.id],
-      orderBy: 'rowid ASC',
+      orderBy: hasV5 ? 'urutan_baris ASC, id ASC' : 'id ASC',
     );
     return SuratPesananDetail(
       suratPesanan: sp,
@@ -1627,11 +1855,12 @@ class PembelianRepository {
         sp = SuratPesanan.fromDbMap(spRows.first);
       }
     }
+    final hasV5 = await hasV5SyncSchema(executor);
     final itemRows = await executor.query(
       'pembelian_item',
       where: 'pembelian_id = ?',
       whereArgs: <Object?>[pembelian.id],
-      orderBy: 'rowid ASC',
+      orderBy: hasV5 ? 'urutan_baris ASC, id ASC' : 'id ASC',
     );
     return PembelianDetail(
       pembelian: pembelian,
@@ -1721,14 +1950,18 @@ class PembelianRepository {
     required String prefix,
     required DateTime date,
   }) async {
+    final deviceCode = await getActiveDeviceCode(executor);
+    final activePrefix = '$prefix-$deviceCode';
     final yyyymmdd = formatIsoDate(date).replaceAll('-', '');
-    final docPrefix = '$prefix-$yyyymmdd-';
+    final docPrefix = '$activePrefix-$yyyymmdd-';
     final rows = await executor.rawQuery(
       'SELECT $column AS doc_no FROM $table WHERE $column LIKE ?',
       <Object?>['$docPrefix%'],
     );
     var maxSeq = 0;
-    final regex = RegExp('^$prefix-$yyyymmdd-(\\d+)\$');
+    final regex = RegExp(
+      '^${RegExp.escape(prefix)}-${RegExp.escape(deviceCode)}-$yyyymmdd-(\\d+)\$',
+    );
     for (final row in rows) {
       final docNo = (row['doc_no'] as String?) ?? '';
       final match = regex.firstMatch(docNo);

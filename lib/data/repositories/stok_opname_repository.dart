@@ -11,6 +11,7 @@ import '../../domain/models/stok_opname.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'pengaturan_repository.dart';
+import 'sync_db_helper.dart';
 
 class StokOpnameRepository {
   StokOpnameRepository(
@@ -165,6 +166,9 @@ class StokOpnameRepository {
         );
       }
 
+      final hasV5 = await hasV5SyncSchema(txn);
+      final syncState = hasV5 ? await getSyncStateInExecutor(txn) : null;
+
       final opname = StokOpname(
         id: soId,
         nomorBa: nomorBa,
@@ -177,14 +181,16 @@ class StokOpnameRepository {
         nomorSipa: pengaturan.nomorSipa,
         totalItemDihitung: batchRows.length,
         catatanBeritaAcara: catatanBeritaAcara,
+        sourceDeviceId: syncState?.deviceId,
         createdAt: nowIso,
         updatedAt: nowIso,
       );
-      await txn.insert('stok_opname', opname.toDbMap());
+      await txn.insert('stok_opname', opname.toDbMap(includeV5: hasV5));
 
       final isCekKarantina = modeOpname == ModeOpname.cekKarantina;
       final todayUtc = DateTime.utc(now.year, now.month, now.day);
-      for (final row in batchRows) {
+      for (var i = 0; i < batchRows.length; i++) {
+        final row = batchRows[i];
         final saldoAktif = (row['saldo_aktif'] as int?) ?? 0;
         final saldoKarantina = (row['saldo_karantina'] as int?) ?? 0;
         final stokAwal = isCekKarantina ? saldoKarantina : saldoAktif;
@@ -214,8 +220,9 @@ class StokOpnameRepository {
           stokSistemAwal: stokAwal,
           qtyFisikLayak: (isCekKarantina || isExpiredBatch) ? 0 : stokAwal,
           qtyFisikRusakEd: (isCekKarantina || isExpiredBatch) ? stokAwal : 0,
+          urutanBaris: i + 1,
         );
-        await txn.insert('stok_opname_item', item.toDbMap());
+        await txn.insert('stok_opname_item', item.toDbMap(includeV5: hasV5));
       }
     });
 
@@ -471,6 +478,16 @@ class StokOpnameRepository {
         );
       }
 
+      final hasV5 = await hasV5SyncSchema(txn);
+      var nextUrutan = 1;
+      if (hasV5) {
+        final maxRows = await txn.rawQuery(
+          'SELECT COALESCE(MAX(urutan_baris), 0) AS max_u FROM stok_opname_item WHERE stok_opname_id = ?',
+          <Object?>[stokOpnameId],
+        );
+        nextUrutan = ((maxRows.first['max_u'] as int?) ?? 0) + 1;
+      }
+
       final totalFisik = qtyFisikLayak + qtyFisikRusakEd;
       final selisih = totalFisik - stokSistemAwal;
       final item = StokOpnameItem(
@@ -495,8 +512,9 @@ class StokOpnameRepository {
         nilaiSelisih: selisih * resolvedHpp,
         alasanSelisih: alasanSelisih.trim(),
         hasilInvestigasi: _trimOrNull(hasilInvestigasi),
+        urutanBaris: nextUrutan,
       );
-      await txn.insert('stok_opname_item', item.toDbMap());
+      await txn.insert('stok_opname_item', item.toDbMap(includeV5: hasV5));
 
       await txn.rawUpdate(
         '''
@@ -562,7 +580,8 @@ class StokOpnameRepository {
   }
 
   Future<void> batalkanDraftOpname(String stokOpnameId) async {
-    final nowIso = _clock().toIso8601String();
+    final now = _clock();
+    final nowIso = now.toIso8601String();
     await _db.transaction((txn) async {
       final header = await _getOpnameHeaderOrThrow(txn, stokOpnameId);
       if (header.statusOpname != StatusOpname.draft) {
@@ -579,6 +598,23 @@ class StokOpnameRepository {
         where: 'id = ?',
         whereArgs: <Object?>[stokOpnameId],
       );
+      if (await hasV5SyncSchema(txn)) {
+        final detail = (await _getStokOpnameDetailInExecutor(txn, stokOpnameId))!;
+        await enqueueOutboxEvent(
+          txn,
+          aggregateType: 'stok_opname',
+          aggregateId: stokOpnameId,
+          eventType: 'stok_opname_cancelled',
+          payload: <String, Object?>{
+            'stok_opname': detail.opname.toDbMap(includeV5: true),
+            'items': detail.items
+                .map((it) => it.toDbMap(includeV5: true))
+                .toList(),
+          },
+          now: now,
+          uuid: _uuid,
+        );
+      }
     });
   }
 
@@ -611,6 +647,10 @@ class StokOpnameRepository {
           'Sesi Stok Opname belum memiliki item untuk difinalisasi.',
         );
       }
+      await assertCompanionAllowedForSoFinalisasi(txn);
+
+      final hasV5 = await hasV5SyncSchema(txn);
+      final heldBatchIds = hasV5 ? await getHeldBatchIds(txn) : const <String>{};
 
       final apj = (namaApoteker ?? header.namaApoteker ?? '').trim();
       final sipa = (nomorSipa ?? header.nomorSipa ?? '').trim();
@@ -621,8 +661,16 @@ class StokOpnameRepository {
       var totalItemSelisih = 0;
       var totalNilaiMasuk = 0;
       var totalNilaiKeluar = 0;
+      final createdMutasiMaps = <Map<String, Object?>>[];
+      final touchedBatches = <String, Map<String, Object?>>{};
+      String? lastHlc;
 
       for (final item in detail.items) {
+        if (item.batchId != null && heldBatchIds.contains(item.batchId)) {
+          throw DomainValidationException(
+            'Batch "${item.namaObatSnapshot}" (${item.nomorBatchSnapshot}) memiliki konflik sync terbuka. Selesaikan Rekonsiliasi Sync sebelum finalisasi Stok Opname.',
+          );
+        }
         final obatRows = await txn.query(
           'obat',
           where: 'id = ?',
@@ -700,6 +748,7 @@ class StokOpnameRepository {
         }
 
         String resolvedBatchId;
+        late BatchObat resolvedBatch;
         if (item.batchId != null) {
           final existingBatchRows = await txn.query(
             'batch_obat',
@@ -718,6 +767,7 @@ class StokOpnameRepository {
               'Batch ${b.nomorBatch} berstatus ${b.statusBatch.label} dan tidak dapat disesuaikan melalui Stok Opname stok aktif.',
             );
           }
+          resolvedBatch = b;
           resolvedBatchId = b.id;
         } else {
           final existingBatchRows = await txn.query(
@@ -743,6 +793,7 @@ class StokOpnameRepository {
               createdAt: nowIso,
             );
             await txn.insert('batch_obat', newBatch.toDbMap());
+            resolvedBatch = newBatch;
           } else {
             final b = BatchObat.fromDbMap(existingBatchRows.first);
             if (b.statusBatch != StatusBatch.aktif) {
@@ -750,9 +801,16 @@ class StokOpnameRepository {
                 'Batch ${b.nomorBatch} berstatus ${b.statusBatch.label} dan tidak dapat disesuaikan melalui Stok Opname stok aktif.',
               );
             }
+            if (heldBatchIds.contains(b.id)) {
+              throw DomainValidationException(
+                'Batch "${item.namaObatSnapshot}" (${b.nomorBatch}) memiliki konflik sync terbuka. Selesaikan Rekonsiliasi Sync sebelum finalisasi Stok Opname.',
+              );
+            }
+            resolvedBatch = b;
             resolvedBatchId = b.id;
           }
         }
+        touchedBatches[resolvedBatchId] = resolvedBatch.toDbMap();
 
         // Hitung ulang saldo sistem real-time di dalam transaksi (anti-stale).
         final stokSistemFinal =
@@ -789,6 +847,9 @@ class StokOpnameRepository {
         if (selisihQty > 0) {
           runningBatchSaldo += selisihQty;
           runningObatSaldo += selisihQty;
+          final hlcAlloc = hasV5 ? await allocateNextHlc(txn, now: now) : null;
+          if (hlcAlloc != null) lastHlc = hlcAlloc.hlc;
+
           mutasiOpnameId = _uuid.v4();
           final mutasiMasuk = MutasiStok(
             id: mutasiOpnameId,
@@ -814,8 +875,14 @@ class StokOpnameRepository {
             petugas: header.petugas,
             catatan: _trimOrNull(item.alasanSelisih) ??
                 'Penyesuaian opname masuk (${header.cakupanLabel})',
+            sourceDeviceId: hlcAlloc?.deviceId,
+            hlcTimestamp: hlcAlloc?.hlc,
           );
-          await txn.insert('mutasi_stok', mutasiMasuk.toDbMap());
+          await txn.insert(
+            'mutasi_stok',
+            mutasiMasuk.toDbMap(includeV5: hasV5),
+          );
+          createdMutasiMaps.add(mutasiMasuk.toDbMap(includeV5: true));
         } else if (selisihQty < 0) {
           final absSelisih = selisihQty.abs();
           runningBatchSaldo -= absSelisih;
@@ -825,6 +892,9 @@ class StokOpnameRepository {
               'Saldo opname tidak boleh menjadi negatif.',
             );
           }
+          final hlcAlloc = hasV5 ? await allocateNextHlc(txn, now: now) : null;
+          if (hlcAlloc != null) lastHlc = hlcAlloc.hlc;
+
           mutasiOpnameId = _uuid.v4();
           final mutasiKeluar = MutasiStok(
             id: mutasiOpnameId,
@@ -850,8 +920,14 @@ class StokOpnameRepository {
             petugas: header.petugas,
             catatan: _trimOrNull(item.alasanSelisih) ??
                 'Penyesuaian opname keluar (${header.cakupanLabel})',
+            sourceDeviceId: hlcAlloc?.deviceId,
+            hlcTimestamp: hlcAlloc?.hlc,
           );
-          await txn.insert('mutasi_stok', mutasiKeluar.toDbMap());
+          await txn.insert(
+            'mutasi_stok',
+            mutasiKeluar.toDbMap(includeV5: hasV5),
+          );
+          createdMutasiMaps.add(mutasiKeluar.toDbMap(includeV5: true));
         }
 
         if (item.qtyFisikRusakEd > 0) {
@@ -862,6 +938,9 @@ class StokOpnameRepository {
               'Saldo karantina opname melebihi saldo aktif.',
             );
           }
+          final hlcAlloc = hasV5 ? await allocateNextHlc(txn, now: now) : null;
+          if (hlcAlloc != null) lastHlc = hlcAlloc.hlc;
+
           mutasiKarantinaId = _uuid.v4();
           final mutasiKarantina = MutasiStok(
             id: mutasiKarantinaId,
@@ -887,9 +966,14 @@ class StokOpnameRepository {
             petugas: header.petugas,
             catatan: _trimOrNull(item.alasanSelisih) ??
                 'Rusak/ED ditemukan saat Stok Opname ${header.nomorBa}',
+            sourceDeviceId: hlcAlloc?.deviceId,
+            hlcTimestamp: hlcAlloc?.hlc,
           );
-          await txn.insert('mutasi_stok', mutasiKarantina.toDbMap());
-          // R3 (P1-18): mutasi unit rusak/ED ke karantina tidak pernah mengubah status_batch tingkat lot.
+          await txn.insert(
+            'mutasi_stok',
+            mutasiKarantina.toDbMap(includeV5: hasV5),
+          );
+          createdMutasiMaps.add(mutasiKarantina.toDbMap(includeV5: true));
         }
 
         // Update stok_opname_item SEBELUM mengunci header stok_opname menjadi 'final'.
@@ -934,6 +1018,28 @@ class StokOpnameRepository {
         where: 'id = ?',
         whereArgs: <Object?>[header.id],
       );
+
+      if (hasV5) {
+        final finalDetail =
+            (await _getStokOpnameDetailInExecutor(txn, header.id))!;
+        await enqueueOutboxEvent(
+          txn,
+          aggregateType: 'stok_opname',
+          aggregateId: header.id,
+          eventType: 'stok_opname_finalized',
+          hlcOverride: lastHlc,
+          payload: <String, Object?>{
+            'stok_opname': finalDetail.opname.toDbMap(includeV5: true),
+            'items': finalDetail.items
+                .map((it) => it.toDbMap(includeV5: true))
+                .toList(),
+            'batches': touchedBatches.values.toList(),
+            'mutasi_list': createdMutasiMaps,
+          },
+          now: now,
+          uuid: _uuid,
+        );
+      }
     });
 
     return (await getStokOpnameDetail(stokOpnameId))!;
@@ -967,7 +1073,7 @@ class StokOpnameRepository {
         (SELECT COUNT(*) FROM stok_opname_item soi WHERE soi.stok_opname_id = so.id) AS jumlah_baris
       FROM stok_opname so
       $whereSql
-      ORDER BY so.created_at DESC, so.rowid DESC
+      ORDER BY so.created_at DESC, so.id DESC
     ''', args);
 
     return rows.map((row) {
@@ -990,11 +1096,12 @@ class StokOpnameRepository {
     );
     if (rows.isEmpty) return null;
     final opname = StokOpname.fromDbMap(rows.first);
+    final hasV5 = await hasV5SyncSchema(executor);
     final itemRows = await executor.query(
       'stok_opname_item',
       where: 'stok_opname_id = ?',
       whereArgs: <Object?>[opname.id],
-      orderBy: 'rowid ASC',
+      orderBy: hasV5 ? 'urutan_baris ASC, id ASC' : 'id ASC',
     );
     return StokOpnameDetail(
       opname: opname,
@@ -1055,14 +1162,15 @@ class StokOpnameRepository {
     DatabaseExecutor executor, {
     required DateTime date,
   }) async {
+    final deviceCode = await getActiveDeviceCode(executor);
     final yyyymmdd = formatIsoDate(date).replaceAll('-', '');
-    final docPrefix = 'SO-$yyyymmdd-';
+    final docPrefix = 'SO-$deviceCode-$yyyymmdd-';
     final rows = await executor.rawQuery(
       'SELECT nomor_ba FROM stok_opname WHERE nomor_ba LIKE ?',
       <Object?>['$docPrefix%'],
     );
     var maxSeq = 0;
-    final regex = RegExp('^SO-$yyyymmdd-(\\d+)\$');
+    final regex = RegExp('^SO-${RegExp.escape(deviceCode)}-$yyyymmdd-(\\d+)\$');
     for (final row in rows) {
       final docNo = (row['nomor_ba'] as String?) ?? '';
       final match = regex.firstMatch(docNo);

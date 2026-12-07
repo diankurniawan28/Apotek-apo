@@ -1,0 +1,9 @@
+[Unit]
+Description=Jadwal Backup Harian Sync Server Apotek Pribadi
+
+[Timer]
+OnCalendar=*-*-* 02:15:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

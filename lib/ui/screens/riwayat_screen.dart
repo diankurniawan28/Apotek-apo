@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/pengaturan_repository.dart';
+import '../../data/repositories/sync_repository.dart';
 import '../../data/repositories/transaksi_repository.dart';
 import '../../domain/enums/kasir_enums.dart';
 import '../../domain/models/transaksi.dart';
@@ -12,6 +13,7 @@ import '../../domain/utils/tanggal_ed_parser.dart';
 import '../../services/thermal_printer_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
+import 'sync_reconciliation_screen.dart';
 import 'transaksi_detail_screen.dart';
 
 class RiwayatScreen extends StatefulWidget {
@@ -20,6 +22,7 @@ class RiwayatScreen extends StatefulWidget {
     required this.transaksiRepository,
     required this.pengaturanRepository,
     required this.thermalPrinterService,
+    this.syncRepository,
     this.clock,
     this.refreshSignal,
     this.onDataMutated,
@@ -28,6 +31,7 @@ class RiwayatScreen extends StatefulWidget {
   final TransaksiRepository transaksiRepository;
   final PengaturanRepository pengaturanRepository;
   final ThermalPrinterService thermalPrinterService;
+  final SyncRepository? syncRepository;
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
   final VoidCallback? onDataMutated;
@@ -49,6 +53,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
   StatusTransaksi? _statusFilter;
   DateTime? _selectedDate;
   late String _autoTodayIso;
+  int _openCriticalConflicts = 0;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
@@ -112,10 +117,18 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
         statusFilter: _statusFilter,
         tanggalIso: _selectedDate != null ? formatIsoDate(_selectedDate!) : null,
       );
+      var criticalConflicts = 0;
+      final syncRepo = widget.syncRepository;
+      if (syncRepo != null) {
+        criticalConflicts = await syncRepo.countOpenConflicts(
+          criticalOnly: true,
+        );
+      }
       if (!mounted || seq != _loadSeq) return;
       setState(() {
         _ringkasan = ringkasan;
         _items = list;
+        _openCriticalConflicts = criticalConflicts;
         _isLoading = false;
       });
     } catch (e) {
@@ -187,6 +200,79 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
     );
   }
 
+  Future<void> _openSyncReconciliation() async {
+    final syncRepo = widget.syncRepository;
+    if (syncRepo == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => SyncReconciliationScreen(
+          syncRepository: syncRepo,
+          onReconciled: () {
+            widget.onDataMutated?.call();
+          },
+        ),
+      ),
+    );
+    await _loadData();
+    widget.onDataMutated?.call();
+  }
+
+  Widget _buildCriticalConflictReportBanner() {
+    return Container(
+      key: const ValueKey<String>('riwayat_critical_sync_banner'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF2F2),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.dangerRed, width: 1.2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              const Icon(
+                Icons.gpp_maybe_rounded,
+                color: AppTheme.dangerRed,
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Peringatan Akurasi Laporan SIPNAP/BPOM ($_openCriticalConflicts konflik kritis)',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.dangerRed,
+                    fontSize: 13.5,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Data pelaporan SIPNAP/BPOM belum dapat difinalisasi sebelum seluruh konflik obat terkendali direkonsiliasi oleh APJ. Akses baca riwayat transaksi tetap terbuka.',
+            style: TextStyle(
+              color: AppTheme.dangerRed,
+              fontSize: 12.5,
+              height: 1.35,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: OutlinedButton.icon(
+              onPressed: _openSyncReconciliation,
+              icon: const Icon(Icons.fact_check_outlined, size: 18),
+              label: const Text('Buka Rekonsiliasi APJ'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildBody() {
     if (_isLoading && _ringkasan == null) {
       return const Center(child: CircularProgressIndicator());
@@ -222,6 +308,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
         children: <Widget>[
+          if (_openCriticalConflicts > 0) _buildCriticalConflictReportBanner(),
           if (ringkasan != null) _buildDailySummaryCard(ringkasan),
           const SizedBox(height: 12),
           _buildFilters(),

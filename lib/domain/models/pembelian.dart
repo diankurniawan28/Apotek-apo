@@ -40,6 +40,8 @@ class Pembelian {
     this.dibatalkanPada,
     this.alasanBatal,
     this.dibatalkanOleh,
+    this.sourceDeviceId,
+    this.syncedAt,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -79,10 +81,12 @@ class Pembelian {
   final String? dibatalkanPada;
   final String? alasanBatal;
   final String? dibatalkanOleh;
+  final String? sourceDeviceId;
+  final String? syncedAt;
   final String createdAt;
   final String updatedAt;
 
-  Map<String, Object?> toDbMap() {
+  Map<String, Object?> toDbMap({bool includeV5 = true}) {
     return <String, Object?>{
       'id': id,
       'nomor_penerimaan': nomorPenerimaan.trim(),
@@ -120,6 +124,8 @@ class Pembelian {
       'dibatalkan_pada': _trimOrNull(dibatalkanPada),
       'alasan_batal': _trimOrNull(alasanBatal),
       'dibatalkan_oleh': _trimOrNull(dibatalkanOleh),
+      if (includeV5) 'source_device_id': _trimOrNull(sourceDeviceId),
+      if (includeV5) 'synced_at': _trimOrNull(syncedAt),
       'created_at': createdAt,
       'updated_at': updatedAt,
     };
@@ -169,6 +175,8 @@ class Pembelian {
       dibatalkanPada: map['dibatalkan_pada'] as String?,
       alasanBatal: map['alasan_batal'] as String?,
       dibatalkanOleh: map['dibatalkan_oleh'] as String?,
+      sourceDeviceId: map['source_device_id'] as String?,
+      syncedAt: map['synced_at'] as String?,
       createdAt: map['created_at'] as String,
       updatedAt: map['updated_at'] as String,
     );
@@ -202,6 +210,7 @@ class PembelianItem {
     this.mutasiReversalId,
     this.konfirmasiEdDekat = false,
     this.catatan,
+    this.urutanBaris = 0,
   });
 
   final String id;
@@ -229,8 +238,9 @@ class PembelianItem {
   final String? mutasiReversalId;
   final bool konfirmasiEdDekat;
   final String? catatan;
+  final int urutanBaris;
 
-  Map<String, Object?> toDbMap() {
+  Map<String, Object?> toDbMap({bool includeV5 = true}) {
     return <String, Object?>{
       'id': id,
       'pembelian_id': pembelianId,
@@ -257,6 +267,7 @@ class PembelianItem {
       'mutasi_reversal_id': _trimOrNull(mutasiReversalId),
       'konfirmasi_ed_dekat': konfirmasiEdDekat ? 1 : 0,
       'catatan': _trimOrNull(catatan),
+      if (includeV5) 'urutan_baris': urutanBaris,
     };
   }
 
@@ -287,6 +298,7 @@ class PembelianItem {
       mutasiReversalId: map['mutasi_reversal_id'] as String?,
       konfirmasiEdDekat: (map['konfirmasi_ed_dekat'] as int) == 1,
       catatan: map['catatan'] as String?,
+      urutanBaris: (map['urutan_baris'] as int?) ?? 0,
     );
   }
 }

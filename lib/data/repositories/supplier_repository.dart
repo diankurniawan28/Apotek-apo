@@ -5,6 +5,7 @@ import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/supplier.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
+import 'sync_db_helper.dart';
 
 class SupplierRepository {
   SupplierRepository(
@@ -18,19 +19,23 @@ class SupplierRepository {
   Database get _db => _appDb.db;
 
   Future<String> generateNextKodeSupplier() async {
+    final deviceCode = await getActiveDeviceCode(_db);
+    final prefix = 'SUP-$deviceCode-';
     final rows = await _db.rawQuery(
-      "SELECT kode_supplier FROM supplier WHERE kode_supplier LIKE 'SUP-%'",
+      'SELECT kode_supplier FROM supplier WHERE kode_supplier LIKE ?',
+      <Object?>['$prefix%'],
     );
+    final regex = RegExp('^SUP-${RegExp.escape(deviceCode)}-(\\d+)\$');
     var maxNum = 0;
     for (final row in rows) {
       final code = (row['kode_supplier'] as String?) ?? '';
-      final match = RegExp(r'^SUP-(\d+)$').firstMatch(code.trim());
+      final match = regex.firstMatch(code.trim());
       if (match != null) {
         final value = int.tryParse(match.group(1)!) ?? 0;
         if (value > maxNum) maxNum = value;
       }
     }
-    return 'SUP-${(maxNum + 1).toString().padLeft(4, '0')}';
+    return '$prefix${(maxNum + 1).toString().padLeft(4, '0')}';
   }
 
   Future<Supplier> saveSupplier(Supplier supplier) async {
@@ -78,6 +83,7 @@ class SupplierRepository {
             whereArgs: <Object?>[toSave.id],
           );
         }
+        await _enqueueSupplierOutbox(txn, toSave.id);
       });
     } on DatabaseException catch (e) {
       final msg = e.toString();
@@ -93,33 +99,65 @@ class SupplierRepository {
   }
 
   Future<void> arsipkanSupplier(String supplierId) async {
-    final updated = await _db.update(
-      'supplier',
-      <String, Object?>{
-        'is_aktif': 0,
-        'updated_at': _clock().toIso8601String(),
-      },
-      where: 'id = ?',
-      whereArgs: <Object?>[supplierId],
-    );
-    if (updated == 0) {
-      throw const DomainValidationException('Supplier tidak ditemukan.');
-    }
+    final nowIso = _clock().toIso8601String();
+    await _db.transaction((txn) async {
+      final updated = await txn.update(
+        'supplier',
+        <String, Object?>{
+          'is_aktif': 0,
+          'updated_at': nowIso,
+        },
+        where: 'id = ?',
+        whereArgs: <Object?>[supplierId],
+      );
+      if (updated == 0) {
+        throw const DomainValidationException('Supplier tidak ditemukan.');
+      }
+      await _enqueueSupplierOutbox(txn, supplierId);
+    });
   }
 
   Future<void> aktifkanKembaliSupplier(String supplierId) async {
-    final updated = await _db.update(
+    final nowIso = _clock().toIso8601String();
+    await _db.transaction((txn) async {
+      final updated = await txn.update(
+        'supplier',
+        <String, Object?>{
+          'is_aktif': 1,
+          'updated_at': nowIso,
+        },
+        where: 'id = ?',
+        whereArgs: <Object?>[supplierId],
+      );
+      if (updated == 0) {
+        throw const DomainValidationException('Supplier tidak ditemukan.');
+      }
+      await _enqueueSupplierOutbox(txn, supplierId);
+    });
+  }
+
+  Future<void> _enqueueSupplierOutbox(
+    DatabaseExecutor txn,
+    String supplierId,
+  ) async {
+    if (!await hasV5SyncSchema(txn)) return;
+    final rows = await txn.query(
       'supplier',
-      <String, Object?>{
-        'is_aktif': 1,
-        'updated_at': _clock().toIso8601String(),
-      },
       where: 'id = ?',
       whereArgs: <Object?>[supplierId],
+      limit: 1,
     );
-    if (updated == 0) {
-      throw const DomainValidationException('Supplier tidak ditemukan.');
-    }
+    if (rows.isEmpty) return;
+    await enqueueOutboxEvent(
+      txn,
+      aggregateType: 'supplier',
+      aggregateId: supplierId,
+      eventType: 'supplier_upserted',
+      payload: <String, Object?>{
+        'supplier': Map<String, Object?>.from(rows.first),
+      },
+      now: _clock(),
+    );
   }
 
   Future<Supplier?> getSupplierById(String supplierId) async {

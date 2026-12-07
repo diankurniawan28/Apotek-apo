@@ -24,6 +24,9 @@ class MutasiStok {
     this.sumberAtauTujuan,
     this.petugas = 'Owner',
     this.catatan,
+    this.sourceDeviceId,
+    this.hlcTimestamp,
+    this.syncedAt,
   });
 
   final String id;
@@ -48,8 +51,11 @@ class MutasiStok {
   final String? sumberAtauTujuan;
   final String petugas;
   final String? catatan;
+  final String? sourceDeviceId;
+  final String? hlcTimestamp;
+  final String? syncedAt;
 
-  Map<String, Object?> toDbMap() {
+  Map<String, Object?> toDbMap({bool includeV5 = true}) {
     return <String, Object?>{
       'id': id,
       'waktu_mutasi': waktuMutasi,
@@ -73,6 +79,9 @@ class MutasiStok {
       'sumber_atau_tujuan': _trimOrNull(sumberAtauTujuan),
       'petugas': petugas.trim().isEmpty ? 'Owner' : petugas.trim(),
       'catatan': _trimOrNull(catatan),
+      if (includeV5) 'source_device_id': _trimOrNull(sourceDeviceId),
+      if (includeV5) 'hlc_timestamp': _trimOrNull(hlcTimestamp),
+      if (includeV5) 'synced_at': _trimOrNull(syncedAt),
     };
   }
 
@@ -100,6 +109,9 @@ class MutasiStok {
       sumberAtauTujuan: map['sumber_atau_tujuan'] as String?,
       petugas: map['petugas'] as String,
       catatan: map['catatan'] as String?,
+      sourceDeviceId: map['source_device_id'] as String?,
+      hlcTimestamp: map['hlc_timestamp'] as String?,
+      syncedAt: map['synced_at'] as String?,
     );
   }
 }

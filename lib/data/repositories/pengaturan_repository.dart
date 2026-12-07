@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/pengaturan_apotek.dart';
 import '../db/app_database.dart';
+import 'sync_db_helper.dart';
 
 class PengaturanRepository {
   PengaturanRepository(
@@ -67,9 +68,10 @@ class PengaturanRepository {
       );
     }
 
+    final now = _clock();
     final updated = input.copyWith(
       modePkp: false,
-      updatedAt: _clock().toIso8601String(),
+      updatedAt: now.toIso8601String(),
     );
     final map = updated.toDbMap();
 
@@ -83,6 +85,21 @@ class PengaturanRepository {
       if (count == 0) {
         await txn.insert('pengaturan_apotek', map);
       }
+      if (await hasV5SyncSchema(txn)) {
+        // Printer MAC/nama bersifat lokal per perangkat dan tidak boleh ikut disinkronkan.
+        final syncPayload = Map<String, Object?>.from(map)
+          ..remove('printer_mac_address')
+          ..remove('printer_nama')
+          ..['mode_pkp'] = 0;
+        await enqueueOutboxEvent(
+          txn,
+          aggregateType: 'pengaturan_apotek',
+          aggregateId: 'default',
+          eventType: 'pengaturan_updated',
+          payload: <String, Object?>{'pengaturan': syncPayload},
+          now: now,
+        );
+      }
     });
     return getPengaturan();
   }
@@ -91,17 +108,36 @@ class PengaturanRepository {
     required String macAddress,
     required String printerName,
   }) async {
-    final current = await getPengaturan();
-    return savePengaturan(
-      current.copyWith(
-        printerMacAddress: macAddress.trim(),
-        printerNama: printerName.trim(),
-      ),
-    );
+    await _db.transaction((txn) async {
+      await getPengaturanInExecutor(txn);
+      // Pengaturan printer bersifat lokal per perangkat; jangan ubah updated_at
+      // agar tidak mengalahkan pembaruan profil apotek hasil sinkronisasi.
+      await txn.update(
+        'pengaturan_apotek',
+        <String, Object?>{
+          'printer_mac_address': macAddress.trim(),
+          'printer_nama': printerName.trim(),
+        },
+        where: 'id = ?',
+        whereArgs: const <Object?>['default'],
+      );
+    });
+    return getPengaturan();
   }
 
   Future<PengaturanApotek> clearPrinter() async {
-    final current = await getPengaturan();
-    return savePengaturan(current.copyWith(clearPrinter: true));
+    await _db.transaction((txn) async {
+      await getPengaturanInExecutor(txn);
+      await txn.update(
+        'pengaturan_apotek',
+        <String, Object?>{
+          'printer_mac_address': null,
+          'printer_nama': null,
+        },
+        where: 'id = ?',
+        whereArgs: const <Object?>['default'],
+      );
+    });
+    return getPengaturan();
   }
 }

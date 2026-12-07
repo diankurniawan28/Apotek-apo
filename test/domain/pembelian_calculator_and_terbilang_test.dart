@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/utils/pembelian_calculator.dart';
 import 'package:apotek_app/domain/utils/pembelian_rules.dart';
@@ -115,6 +117,49 @@ void main() {
       );
       expect(calc.items[2].qtyTotalDasar, 50);
       expect(calc.items[2].hppSatuanDasar, 0);
+    });
+
+    test('hitungFakturDanHpp anti-overflow BigInt untuk perkalian diskon faktur nominal besar (> int64)', () {
+      // Pada int64, 2_000_000_000_000 * 5_000_000_000_000 = 10^25 > 9.22e18 -> tanpa BigInt akan overflow silent.
+      final calc = hitungFakturDanHpp(
+        items: const <HppItemInput>[
+          HppItemInput(
+            qtyBeliInput: 1000,
+            faktorKonversi: 1,
+            hargaBeliSatuan: 5000000000,
+          ),
+          HppItemInput(
+            qtyBeliInput: 1000,
+            faktorKonversi: 1,
+            hargaBeliSatuan: 3333333333,
+          ),
+          HppItemInput(
+            qtyBeliInput: 1000,
+            faktorKonversi: 1,
+            hargaBeliSatuan: 1666666667,
+          ),
+        ],
+        diskonFaktur: 2000000000000,
+      );
+
+      expect(calc.subtotalBruto, 10000000000000);
+      expect(calc.totalFaktur, 8000000000000);
+      final sumBiayaBersih =
+          calc.items.fold<int>(0, (s, e) => s + e.biayaBersihItem);
+      final sumDiskonAlloc =
+          calc.items.fold<int>(0, (s, e) => s + e.alokasiDiskonFaktur);
+      expect(sumDiskonAlloc, 2000000000000);
+      expect(sumBiayaBersih, calc.totalFaktur);
+      expect(calc.items[0].alokasiDiskonFaktur, 1000000000000);
+      expect(calc.items[1].alokasiDiskonFaktur, 666666666600);
+      expect(calc.items[2].alokasiDiskonFaktur, 333333333400);
+
+      final source = File('lib/domain/utils/pembelian_calculator.dart')
+          .readAsStringSync();
+      expect(
+        RegExp(r'\b(double|float)\b|toDouble').hasMatch(source),
+        isFalse,
+      );
     });
   });
 }

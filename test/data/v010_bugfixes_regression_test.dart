@@ -343,8 +343,8 @@ void main() {
 
       final all = await obatRepo.listObatSummaries(hariIni: today);
       expect(all.items.every((i) => i.obat.kodeSku.startsWith('DUM-')), isTrue);
-      // Dummy tidak memicu loncatan ke OBT-9007.
-      expect(await obatRepo.generateNextSku(), 'OBT-0001');
+      // Dummy tidak memicu loncatan ke OBT-A-9007.
+      expect(await obatRepo.generateNextSku(), 'OBT-A-0001');
 
       // Uji batch dimusnahkan menyembunyikan tombol Retur Pelanggan & 4 field Ringkasan tampil.
       final d = await seedObat(id: 'b6', sku: 'OBT-0001');

@@ -18,6 +18,7 @@ import '../../domain/utils/satuan_converter.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'pengaturan_repository.dart';
+import 'sync_db_helper.dart';
 
 class TransaksiRepository {
   TransaksiRepository(
@@ -96,6 +97,11 @@ class TransaksiRepository {
             'Obat "${obat.namaObat}" berstatus Tidak Dijual.',
           );
         }
+        await assertCompanionAllowedForControlledObat(
+          txn,
+          obat: obat,
+          actionLabel: 'Penjualan kasir',
+        );
 
         final satuanRows = await txn.query(
           'satuan_obat',
@@ -164,6 +170,12 @@ class TransaksiRepository {
           hariIni: now,
         );
         if (!precheck.cukup) {
+          if (precheck.blockedConflictBatches.isNotEmpty &&
+              precheck.totalTersediaLayakJual < totalRequired) {
+            throw InsufficientStockException(
+              'Stok layak jual "${req.obat.namaObat}" tidak cukup (tersedia ${precheck.totalTersediaLayakJual} ${req.obat.satuanDasar}, diminta $totalRequired ${req.obat.satuanDasar}; ada batch ditahan rekonsiliasi sync).',
+            );
+          }
           if (precheck.blockedExpiredBatches.isNotEmpty &&
               precheck.totalTersediaLayakJual < totalRequired) {
             throw InsufficientStockException(
@@ -176,6 +188,8 @@ class TransaksiRepository {
         }
       }
 
+      final hasV5 = await hasV5SyncSchema(txn);
+      final syncState = hasV5 ? await getSyncStateInExecutor(txn) : null;
       final nomorNota = await _generateNextDocNumber(
         txn,
         table: 'transaksi',
@@ -201,9 +215,10 @@ class TransaksiRepository {
         referensiPembayaran: referensiPembayaran,
         namaKasir: kasirFinal,
         catatan: catatan,
+        sourceDeviceId: syncState?.deviceId,
         createdAt: nowIso,
       );
-      await txn.insert('transaksi', transaksi.toDbMap());
+      await txn.insert('transaksi', transaksi.toDbMap(includeV5: hasV5));
 
       final hasResepFields = evaluasi.requiresResep;
       final effectiveVerifId18 =
@@ -245,6 +260,10 @@ class TransaksiRepository {
       await txn.insert('transaksi_info_farmasi', infoRow.toDbMap());
 
       final itemDetails = <TransaksiItemDetail>[];
+      final createdMutasiMaps = <Map<String, Object?>>[];
+      final touchedBatches = <String, Map<String, Object?>>{};
+      String? lastHlc;
+
       for (var i = 0; i < verifiedItems.length; i++) {
         final req = verifiedItems[i];
         final obat = req.obat;
@@ -276,8 +295,9 @@ class TransaksiRepository {
           hargaSatuan: satuan.hargaJual,
           diskonItem: req.diskonItem,
           subtotalItem: subtotalItem,
+          urutanBaris: i + 1,
         );
-        await txn.insert('transaksi_item', trxItem.toDbMap());
+        await txn.insert('transaksi_item', trxItem.toDbMap(includeV5: hasV5));
 
         final currentBatches = batchesByObat[obat.id]!;
         final preview = previewFefoAllocation(
@@ -305,13 +325,15 @@ class TransaksiRepository {
             saldoKarantina: summary.saldoKarantina,
             sisaHari: summary.sisaHari,
             statusEd: summary.statusEd,
+            ditahanRekonsiliasi: summary.ditahanRekonsiliasi,
           );
         }).toList();
 
         final hargaDasarEff = subtotalItem ~/ qtyDasar;
         final batchLinks = <TransaksiItemBatch>[];
 
-        for (final alloc in preview.items) {
+        for (var bIdx = 0; bIdx < preview.items.length; bIdx++) {
+          final alloc = preview.items[bIdx];
           final take = alloc.qtyDasarDiambil;
           final nextObatSaldo = runningObatSaldo[obat.id]! - take;
           if (nextObatSaldo < 0 || alloc.saldoSesudah < 0) {
@@ -326,6 +348,9 @@ class TransaksiRepository {
               exactPack ? satuan.namaSatuan : obat.satuanDasar;
           final rowQtyInput = exactPack ? take ~/ satuan.faktorKeDasar : take;
           final rowFaktor = exactPack ? satuan.faktorKeDasar : 1;
+
+          final hlcAlloc = hasV5 ? await allocateNextHlc(txn, now: now) : null;
+          if (hlcAlloc != null) lastHlc = hlcAlloc.hlc;
 
           final mutasiId = _uuid.v4();
           final mutasi = MutasiStok(
@@ -351,8 +376,13 @@ class TransaksiRepository {
             sumberAtauTujuan: infoFarmasi.namaPasien,
             petugas: kasirFinal,
             catatan: 'Penjualan kasir $nomorNota',
+            sourceDeviceId: hlcAlloc?.deviceId,
+            hlcTimestamp: hlcAlloc?.hlc,
           );
-          await txn.insert('mutasi_stok', mutasi.toDbMap());
+          await txn.insert('mutasi_stok', mutasi.toDbMap(includeV5: hasV5));
+          createdMutasiMaps.add(mutasi.toDbMap(includeV5: true));
+          touchedBatches[alloc.batchSummary.batch.id] =
+              alloc.batchSummary.batch.toDbMap();
 
           final batchLink = TransaksiItemBatch(
             id: _uuid.v4(),
@@ -362,8 +392,12 @@ class TransaksiRepository {
             nomorBatchSnapshot: alloc.batchSummary.batch.nomorBatch,
             tanggalEdSnapshot: alloc.batchSummary.batch.tanggalEd,
             qtyDasar: take,
+            urutanBaris: bIdx + 1,
           );
-          await txn.insert('transaksi_item_batch', batchLink.toDbMap());
+          await txn.insert(
+            'transaksi_item_batch',
+            batchLink.toDbMap(includeV5: hasV5),
+          );
           batchLinks.add(batchLink);
         }
 
@@ -373,6 +407,31 @@ class TransaksiRepository {
             batches: batchLinks,
             qtyDireturPerBatch: const <String, int>{},
           ),
+        );
+      }
+
+      if (hasV5) {
+        await enqueueOutboxEvent(
+          txn,
+          aggregateType: 'transaksi',
+          aggregateId: transaksiId,
+          eventType: 'transaksi_created',
+          hlcOverride: lastHlc,
+          payload: <String, Object?>{
+            'transaksi': transaksi.toDbMap(includeV5: true),
+            'info_farmasi': infoRow.toDbMap(),
+            'items': itemDetails
+                .map((d) => d.item.toDbMap(includeV5: true))
+                .toList(),
+            'item_batches': <Map<String, Object?>>[
+              for (final d in itemDetails)
+                for (final b in d.batches) b.toDbMap(includeV5: true),
+            ],
+            'batches': touchedBatches.values.toList(),
+            'mutasi_list': createdMutasiMaps,
+          },
+          now: now,
+          uuid: _uuid,
         );
       }
 
@@ -422,6 +481,10 @@ class TransaksiRepository {
         );
       }
 
+      final hasV5 = await hasV5SyncSchema(txn);
+      final voidMutasiMaps = <Map<String, Object?>>[];
+      String? lastHlc;
+
       for (final itemDetail in detail.items) {
         final item = itemDetail.item;
         final obatRows = await txn.query(
@@ -465,6 +528,9 @@ class TransaksiRepository {
               exactPack ? take ~/ item.faktorKonversi : take;
           final mutasiFaktor = exactPack ? item.faktorKonversi : 1;
 
+          final hlcAlloc = hasV5 ? await allocateNextHlc(txn, now: now) : null;
+          if (hlcAlloc != null) lastHlc = hlcAlloc.hlc;
+
           final mutasi = MutasiStok(
             id: _uuid.v4(),
             waktuMutasi: waktuStr,
@@ -488,8 +554,11 @@ class TransaksiRepository {
             sumberAtauTujuan: detail.infoFarmasi.namaPasien,
             petugas: petugasFinal,
             catatan: 'Void ${detail.transaksi.nomorNota}: $cleanAlasan',
+            sourceDeviceId: hlcAlloc?.deviceId,
+            hlcTimestamp: hlcAlloc?.hlc,
           );
-          await txn.insert('mutasi_stok', mutasi.toDbMap());
+          await txn.insert('mutasi_stok', mutasi.toDbMap(includeV5: hasV5));
+          voidMutasiMaps.add(mutasi.toDbMap(includeV5: true));
         }
       }
 
@@ -504,6 +573,26 @@ class TransaksiRepository {
         where: 'id = ?',
         whereArgs: <Object?>[transaksiId],
       );
+
+      if (hasV5) {
+        await enqueueOutboxEvent(
+          txn,
+          aggregateType: 'transaksi',
+          aggregateId: transaksiId,
+          eventType: 'transaksi_voided',
+          hlcOverride: lastHlc,
+          payload: <String, Object?>{
+            'transaksi_id': transaksiId,
+            'status_transaksi': StatusTransaksi.dibatalkan.dbValue,
+            'dibatalkan_pada': waktuStr,
+            'alasan_batal': cleanAlasan,
+            'dibatalkan_oleh': petugasFinal,
+            'mutasi_list': voidMutasiMaps,
+          },
+          now: now,
+          uuid: _uuid,
+        );
+      }
     });
 
     return (await getTransaksiDetail(transaksiId))!;
@@ -630,6 +719,8 @@ class TransaksiRepository {
           .toList();
       final totalNilaiRetur = kalkulasi.totalNilaiRetur;
 
+      final hasV5 = await hasV5SyncSchema(txn);
+      final syncState = hasV5 ? await getSyncStateInExecutor(txn) : null;
       final nomorRetur = await _generateNextDocNumber(
         txn,
         table: 'retur_penjualan',
@@ -652,11 +743,17 @@ class TransaksiRepository {
         metodeRefund: effectiveMetodeRefund,
         petugas: petugasFinal,
         catatan: catatan,
+        sourceDeviceId: syncState?.deviceId,
         createdAt: nowIso,
       );
-      await txn.insert('retur_penjualan', returHeader.toDbMap());
+      await txn.insert('retur_penjualan', returHeader.toDbMap(includeV5: hasV5));
 
-      for (final line in pendingRows) {
+      final returItemMaps = <Map<String, Object?>>[];
+      final returMutasiMaps = <Map<String, Object?>>[];
+      String? lastHlc;
+
+      for (var rIdx = 0; rIdx < pendingRows.length; rIdx++) {
+        final line = pendingRows[rIdx];
         final item = line.itemDetail.item;
         final obatRows = await txn.query(
           'obat',
@@ -672,6 +769,9 @@ class TransaksiRepository {
         final saldoAktifBatch =
             await _getSaldoAktifBatch(txn, line.batch.id);
         final saldoAktifObat = await _getSaldoAktifObat(txn, item.obatId);
+
+        final hlcAlloc = hasV5 ? await allocateNextHlc(txn, now: now) : null;
+        if (hlcAlloc != null) lastHlc = hlcAlloc.hlc;
 
         final mutasiId = _uuid.v4();
         final mutasi = MutasiStok(
@@ -698,8 +798,11 @@ class TransaksiRepository {
           sumberAtauTujuan: detail.infoFarmasi.namaPasien,
           petugas: petugasFinal,
           catatan: 'Retur ${detail.transaksi.nomorNota}: $cleanAlasan',
+          sourceDeviceId: hlcAlloc?.deviceId,
+          hlcTimestamp: hlcAlloc?.hlc,
         );
-        await txn.insert('mutasi_stok', mutasi.toDbMap());
+        await txn.insert('mutasi_stok', mutasi.toDbMap(includeV5: hasV5));
+        returMutasiMaps.add(mutasi.toDbMap(includeV5: true));
 
         final returItem = ReturPenjualanItem(
           id: _uuid.v4(),
@@ -709,8 +812,13 @@ class TransaksiRepository {
           mutasiStokId: mutasiId,
           qtyDasar: line.qtyDasar,
           nilaiReturItem: line.nilaiReturItem,
+          urutanBaris: rIdx + 1,
         );
-        await txn.insert('retur_penjualan_item', returItem.toDbMap());
+        await txn.insert(
+          'retur_penjualan_item',
+          returItem.toDbMap(includeV5: hasV5),
+        );
+        returItemMaps.add(returItem.toDbMap(includeV5: true));
       }
 
       final totalSoldDasar = detail.items.fold<int>(
@@ -735,6 +843,24 @@ class TransaksiRepository {
         where: 'id = ?',
         whereArgs: <Object?>[transaksiId],
       );
+
+      if (hasV5) {
+        await enqueueOutboxEvent(
+          txn,
+          aggregateType: 'retur_penjualan',
+          aggregateId: returId,
+          eventType: 'retur_penjualan_created',
+          hlcOverride: lastHlc,
+          payload: <String, Object?>{
+            'retur': returHeader.toDbMap(includeV5: true),
+            'items': returItemMaps,
+            'mutasi_list': returMutasiMaps,
+            'transaksi_status': nextStatus.dbValue,
+          },
+          now: now,
+          uuid: _uuid,
+        );
+      }
     });
 
     return (await getTransaksiDetail(transaksiId))!;
@@ -776,7 +902,7 @@ class TransaksiRepository {
       FROM transaksi t
       JOIN transaksi_info_farmasi f ON f.transaksi_id = t.id
       $whereSql
-      ORDER BY t.waktu_transaksi DESC, t.rowid DESC
+      ORDER BY t.waktu_transaksi DESC, t.created_at DESC, t.id DESC
     ''', args);
 
     final normalizedQuery = query.trim().toLowerCase();
@@ -956,11 +1082,14 @@ class TransaksiRepository {
     }
     final infoFarmasi = TransaksiInfoFarmasi.fromDbMap(infoRows.first);
 
+    final hasV5 = await hasV5SyncSchema(executor);
+    final childOrder = hasV5 ? 'urutan_baris ASC, id ASC' : 'id ASC';
+
     final itemRows = await executor.query(
       'transaksi_item',
       where: 'transaksi_id = ?',
       whereArgs: <Object?>[transaksiId],
-      orderBy: 'rowid ASC, id ASC',
+      orderBy: childOrder,
     );
     final items = itemRows.map(TransaksiItem.fromDbMap).toList();
 
@@ -968,7 +1097,7 @@ class TransaksiRepository {
       'retur_penjualan',
       where: 'transaksi_id = ?',
       whereArgs: <Object?>[transaksiId],
-      orderBy: 'waktu_retur DESC, rowid DESC',
+      orderBy: 'waktu_retur DESC, created_at DESC, id DESC',
     );
     final returHeaders = returHeaderRows.map(ReturPenjualan.fromDbMap).toList();
 
@@ -980,7 +1109,7 @@ class TransaksiRepository {
         'retur_penjualan_item',
         where: 'retur_penjualan_id = ?',
         whereArgs: <Object?>[header.id],
-        orderBy: 'rowid ASC, id ASC',
+        orderBy: childOrder,
       );
       final riList = riRows.map(ReturPenjualanItem.fromDbMap).toList();
       for (final ri in riList) {
@@ -999,7 +1128,7 @@ class TransaksiRepository {
         'transaksi_item_batch',
         where: 'transaksi_item_id = ?',
         whereArgs: <Object?>[item.id],
-        orderBy: 'rowid ASC, id ASC',
+        orderBy: childOrder,
       );
       final batches = batchRows.map(TransaksiItemBatch.fromDbMap).toList();
       itemDetails.add(
@@ -1027,14 +1156,17 @@ class TransaksiRepository {
     required String prefix,
     required DateTime date,
   }) async {
+    final deviceCode = await getActiveDeviceCode(executor);
     final yyyymmdd = formatIsoDate(date).replaceAll('-', '');
-    final docPrefix = '$prefix-$yyyymmdd-';
+    final docPrefix = '$prefix-$deviceCode-$yyyymmdd-';
     final rows = await executor.rawQuery(
       'SELECT $column AS doc_no FROM $table WHERE $column LIKE ?',
       <Object?>['$docPrefix%'],
     );
     var maxSeq = 0;
-    final regex = RegExp('^$prefix-$yyyymmdd-(\\d+)\$');
+    final regex = RegExp(
+      '^${RegExp.escape(prefix)}-${RegExp.escape(deviceCode)}-$yyyymmdd-(\\d+)\$',
+    );
     for (final row in rows) {
       final docNo = (row['doc_no'] as String?) ?? '';
       final match = regex.firstMatch(docNo);
@@ -1052,6 +1184,7 @@ class TransaksiRepository {
     Obat obat,
     DateTime hariIni,
   ) async {
+    final heldIds = await getHeldBatchIds(executor, obatId: obat.id);
     final rows = await executor.rawQuery('''
       SELECT
         b.*,
@@ -1079,6 +1212,7 @@ class TransaksiRepository {
           statusReturPbf: obat.statusReturPbf,
           batasReturEdHari: obat.batasReturEdHari,
         ),
+        ditahanRekonsiliasi: heldIds.contains(batch.id),
       );
     }).toList();
   }

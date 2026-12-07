@@ -9,6 +9,7 @@ import '../../domain/utils/obat_rules.dart';
 import '../../domain/utils/pharmacy_barcode_parser.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
+import 'sync_db_helper.dart';
 
 class ScannedBarcodeLookupResult {
   const ScannedBarcodeLookupResult({
@@ -36,13 +37,17 @@ class ObatRepository {
   Database get _db => _appDb.db;
 
   Future<String> generateNextSku() async {
+    final deviceCode = await getActiveDeviceCode(_db);
+    final prefix = 'OBT-$deviceCode-';
     final rows = await _db.rawQuery(
-      "SELECT kode_sku FROM obat WHERE kode_sku LIKE 'OBT-%'",
+      'SELECT kode_sku FROM obat WHERE kode_sku LIKE ?',
+      <Object?>['$prefix%'],
     );
+    final regex = RegExp('^OBT-${RegExp.escape(deviceCode)}-(\\d+)\$');
     var maxNum = 0;
     for (final row in rows) {
       final sku = (row['kode_sku'] as String?) ?? '';
-      final match = RegExp(r'^OBT-(\d+)$').firstMatch(sku.trim());
+      final match = regex.firstMatch(sku.trim());
       if (match != null) {
         final value = int.tryParse(match.group(1)!) ?? 0;
         // Abaikan SKU dummy lawas >= 9000 agar nomor SKU obat baru tetap urut wajar.
@@ -53,7 +58,7 @@ class ObatRepository {
       }
     }
     final next = maxNum + 1;
-    return 'OBT-${next.toString().padLeft(4, '0')}';
+    return '$prefix${next.toString().padLeft(4, '0')}';
   }
 
   Future<void> saveObat({
@@ -66,12 +71,14 @@ class ObatRepository {
       await _db.transaction((txn) async {
         final existing = await txn.query(
           'obat',
-          columns: <String>['id', 'created_at', 'satuan_dasar'],
+          columns: <String>['id', 'created_at', 'updated_at', 'satuan_dasar'],
           where: 'id = ?',
           whereArgs: <Object?>[obat.id],
           limit: 1,
         );
+        String? baseUpdatedAt;
         if (existing.isNotEmpty) {
+          baseUpdatedAt = existing.first['updated_at'] as String?;
           final hasMutations = await txn.rawQuery(
             'SELECT 1 FROM mutasi_stok WHERE obat_id = ? LIMIT 1',
             <Object?>[obat.id],
@@ -154,6 +161,12 @@ class ObatRepository {
             await txn.insert('satuan_obat', satuanMap);
           }
         }
+
+        await _enqueueObatOutbox(
+          txn,
+          obatId: obat.id,
+          baseUpdatedAt: baseUpdatedAt,
+        );
       });
     } on DatabaseException catch (e) {
       final msg = e.toString();
@@ -204,34 +217,99 @@ class ObatRepository {
 
   Future<void> arsipkanObat(String obatId) async {
     final nowIso = _clock().toIso8601String();
-    final updated = await _db.update(
-      'obat',
-      <String, Object?>{
-        'is_aktif': 0,
-        'updated_at': nowIso,
-      },
-      where: 'id = ?',
-      whereArgs: <Object?>[obatId],
-    );
-    if (updated == 0) {
-      throw const DomainValidationException('Obat tidak ditemukan.');
-    }
+    await _db.transaction((txn) async {
+      final existing = await txn.query(
+        'obat',
+        columns: <String>['updated_at'],
+        where: 'id = ?',
+        whereArgs: <Object?>[obatId],
+        limit: 1,
+      );
+      if (existing.isEmpty) {
+        throw const DomainValidationException('Obat tidak ditemukan.');
+      }
+      final baseUpdatedAt = existing.first['updated_at'] as String?;
+      await txn.update(
+        'obat',
+        <String, Object?>{
+          'is_aktif': 0,
+          'updated_at': nowIso,
+        },
+        where: 'id = ?',
+        whereArgs: <Object?>[obatId],
+      );
+      await _enqueueObatOutbox(
+        txn,
+        obatId: obatId,
+        baseUpdatedAt: baseUpdatedAt,
+      );
+    });
   }
 
   Future<void> aktifkanKembaliObat(String obatId) async {
     final nowIso = _clock().toIso8601String();
-    final updated = await _db.update(
+    await _db.transaction((txn) async {
+      final existing = await txn.query(
+        'obat',
+        columns: <String>['updated_at'],
+        where: 'id = ?',
+        whereArgs: <Object?>[obatId],
+        limit: 1,
+      );
+      if (existing.isEmpty) {
+        throw const DomainValidationException('Obat tidak ditemukan.');
+      }
+      final baseUpdatedAt = existing.first['updated_at'] as String?;
+      await txn.update(
+        'obat',
+        <String, Object?>{
+          'is_aktif': 1,
+          'updated_at': nowIso,
+        },
+        where: 'id = ?',
+        whereArgs: <Object?>[obatId],
+      );
+      await _enqueueObatOutbox(
+        txn,
+        obatId: obatId,
+        baseUpdatedAt: baseUpdatedAt,
+      );
+    });
+  }
+
+  Future<void> _enqueueObatOutbox(
+    DatabaseExecutor txn, {
+    required String obatId,
+    String? baseUpdatedAt,
+  }) async {
+    if (!await hasV5SyncSchema(txn)) return;
+    final obatRows = await txn.query(
       'obat',
-      <String, Object?>{
-        'is_aktif': 1,
-        'updated_at': nowIso,
-      },
       where: 'id = ?',
       whereArgs: <Object?>[obatId],
+      limit: 1,
     );
-    if (updated == 0) {
-      throw const DomainValidationException('Obat tidak ditemukan.');
-    }
+    if (obatRows.isEmpty) return;
+    final satuanRows = await txn.query(
+      'satuan_obat',
+      where: 'obat_id = ?',
+      whereArgs: <Object?>[obatId],
+      orderBy: 'is_satuan_dasar DESC, faktor_ke_dasar ASC, nama_satuan ASC',
+    );
+    await enqueueOutboxEvent(
+      txn,
+      aggregateType: 'obat',
+      aggregateId: obatId,
+      eventType: 'obat_upserted',
+      payload: <String, Object?>{
+        'obat': Map<String, Object?>.from(obatRows.first),
+        'satuan_list': satuanRows
+            .map((r) => Map<String, Object?>.from(r))
+            .toList(),
+        'base_updated_at': baseUpdatedAt,
+      },
+      now: _clock(),
+    );
   }
 
   Future<ObatWithSatuan?> getObatWithSatuan(String obatId) async {
@@ -279,6 +357,7 @@ class ObatRepository {
   }) async {
     final effectiveToday = hariIni ?? _clock();
 
+    final heldBatchIds = await getHeldBatchIds(_db);
     final obatRows = await _db.query(
       'obat',
       orderBy: 'is_aktif DESC, nama_obat ASC',
@@ -335,6 +414,8 @@ class ObatRepository {
       var hasPraReturPbf = false;
 
       for (final bRow in batchRows) {
+        final batchId = bRow['batch_id'] as String;
+        final isHeld = heldBatchIds.contains(batchId);
         final saldoAktif = bRow['saldo_aktif'] as int;
         final saldoKarantina = bRow['saldo_karantina'] as int;
         final statusBatch = StatusBatch.fromDb(bRow['status_batch'] as String);
@@ -356,7 +437,9 @@ class ObatRepository {
             totalEdAktif += saldoAktif;
             hasEdKritisAtauLewat = true;
           } else {
-            totalLayakJual += saldoAktif;
+            if (!isHeld) {
+              totalLayakJual += saldoAktif;
+            }
             if (statusEd == StatusEdBatch.kritis) {
               hasEdKritisAtauLewat = true;
             } else if (statusEd == StatusEdBatch.waspada) {

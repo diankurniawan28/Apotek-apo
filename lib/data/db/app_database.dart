@@ -2,7 +2,9 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:uuid/uuid.dart';
 
+import '../../domain/utils/hlc_clock.dart';
 import 'schema.dart';
 
 class AppDatabase {
@@ -10,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 5;
+  static const int schemaVersion = 6;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -97,6 +99,9 @@ class AppDatabase {
     if (version >= 5) {
       await applyV5Schema(db);
     }
+    if (version >= 6) {
+      await applyV6Schema(db);
+    }
   }
 
   static Future<void> _onUpgrade(
@@ -115,6 +120,9 @@ class AppDatabase {
     }
     if (oldVersion < 5 && newVersion >= 5) {
       await applyV5Schema(db);
+    }
+    if (oldVersion < 6 && newVersion >= 6) {
+      await applyV6Schema(db);
     }
   }
 
@@ -212,6 +220,193 @@ class AppDatabase {
       throw StateError(
         'Pelanggaran foreign key terdeteksi pasca migrasi v5: ${fkIssues.first}',
       );
+    }
+  }
+
+
+  static Future<void> applyV6Schema(
+    DatabaseExecutor db, {
+    DateTime? now,
+    Uuid? uuid,
+  }) async {
+    final effectiveNow = now ?? DateTime.now();
+    final nowIso = effectiveNow.toIso8601String();
+    final idGen = uuid ?? const Uuid();
+
+    for (final statement in kSchemaV6TablesStatements) {
+      await db.execute(statement);
+    }
+    await db.rawInsert(
+      '''
+      INSERT OR IGNORE INTO sync_state (
+        id, device_id, device_code, device_name, device_role,
+        batasi_terkendali_utama, last_pulled_seq, last_sync_status,
+        hlc_last_ms, hlc_counter, updated_at
+      ) VALUES (
+        'default', ?, 'A', 'Perangkat Utama', 'utama',
+        1, 0, 'belum_pernah', 0, 0, ?
+      )
+      ''',
+      <Object?>[idGen.v4(), nowIso],
+    );
+
+    final syncRows = await db.query(
+      'sync_state',
+      where: 'id = ?',
+      whereArgs: const <Object?>['default'],
+      limit: 1,
+    );
+    final localDeviceId = syncRows.first['device_id'] as String;
+    final localDeviceCode = HlcClock.sanitizeDeviceCode(
+      syncRows.first['device_code'] as String,
+    );
+    var hlcLastMs = syncRows.first['hlc_last_ms'] as int;
+    var hlcCounter = syncRows.first['hlc_counter'] as int;
+    final startHlcMs = hlcLastMs;
+    final startHlcCounter = hlcCounter;
+
+    // Tambahkan kolom urutan_baris pada 6 tabel anak untuk menggantikan rowid.
+    const childTables = <String>[
+      'transaksi_item',
+      'transaksi_item_batch',
+      'retur_penjualan_item',
+      'surat_pesanan_item',
+      'pembelian_item',
+      'stok_opname_item',
+    ];
+    for (final table in childTables) {
+      await _addColumnIfMissing(
+        db,
+        table: table,
+        column: 'urutan_baris',
+        alterSql:
+            'ALTER TABLE $table ADD COLUMN urutan_baris INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+
+    // Tambahkan jejak perangkat & stempel kausal HLC pada mutasi_stok serta dokumen utama.
+    await _addColumnIfMissing(
+      db,
+      table: 'mutasi_stok',
+      column: 'source_device_id',
+      alterSql: 'ALTER TABLE mutasi_stok ADD COLUMN source_device_id TEXT',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'mutasi_stok',
+      column: 'hlc_timestamp',
+      alterSql: 'ALTER TABLE mutasi_stok ADD COLUMN hlc_timestamp TEXT',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'mutasi_stok',
+      column: 'synced_at',
+      alterSql: 'ALTER TABLE mutasi_stok ADD COLUMN synced_at TEXT',
+    );
+
+    const headerTables = <String>[
+      'transaksi',
+      'retur_penjualan',
+      'surat_pesanan',
+      'pembelian',
+      'stok_opname',
+    ];
+    for (final table in headerTables) {
+      await _addColumnIfMissing(
+        db,
+        table: table,
+        column: 'source_device_id',
+        alterSql: 'ALTER TABLE $table ADD COLUMN source_device_id TEXT',
+      );
+      await _addColumnIfMissing(
+        db,
+        table: table,
+        column: 'synced_at',
+        alterSql: 'ALTER TABLE $table ADD COLUMN synced_at TEXT',
+      );
+    }
+
+    // Indeks HLC dibuat setelah kolom hlc_timestamp dijamin ada (DB baru maupun upgrade).
+    for (final indexSql in kSchemaV6MutasiHlcIndexes) {
+      await db.execute(indexSql);
+    }
+
+    // Drop sementara trigger immutable agar backfill deterministik aman, lalu recreate persis utuh di finally.
+    try {
+      for (final triggerName in kSchemaV5MutableTriggersToDropDuringMigration) {
+        await db.execute('DROP TRIGGER IF EXISTS $triggerName');
+      }
+
+      for (final table in childTables) {
+        await db.execute(
+          'UPDATE $table SET urutan_baris = rowid WHERE urutan_baris = 0',
+        );
+      }
+
+      for (final table in headerTables) {
+        await db.rawUpdate(
+          'UPDATE $table SET source_device_id = ? WHERE source_device_id IS NULL',
+          <Object?>[localDeviceId],
+        );
+      }
+
+      final mutasiRows = await db.rawQuery('''
+        SELECT id, waktu_mutasi, source_device_id, hlc_timestamp
+        FROM mutasi_stok
+        WHERE hlc_timestamp IS NULL OR source_device_id IS NULL
+        ORDER BY waktu_mutasi ASC, rowid ASC
+      ''');
+      for (final row in mutasiRows) {
+        final mutasiId = row['id'] as String;
+        final existingSource = row['source_device_id'] as String?;
+        final existingHlc = row['hlc_timestamp'] as String?;
+        String nextHlc;
+        if (existingHlc == null) {
+          final waktuMs = HlcClock.parseWaktuToEpochMs(
+            row['waktu_mutasi'] as String?,
+            fallbackMs: effectiveNow.toUtc().millisecondsSinceEpoch,
+          );
+          final stepped = HlcClock.nextLocal(
+            lastMs: hlcLastMs,
+            lastCounter: hlcCounter,
+            nowMs: waktuMs,
+            deviceCode: localDeviceCode,
+          );
+          hlcLastMs = stepped.lastMs;
+          hlcCounter = stepped.lastCounter;
+          nextHlc = stepped.hlc;
+        } else {
+          nextHlc = existingHlc;
+        }
+        await db.rawUpdate(
+          'UPDATE mutasi_stok SET source_device_id = ?, hlc_timestamp = ? WHERE id = ?',
+          <Object?>[existingSource ?? localDeviceId, nextHlc, mutasiId],
+        );
+      }
+
+      if (hlcLastMs != startHlcMs || hlcCounter != startHlcCounter) {
+        await db.rawUpdate(
+          'UPDATE sync_state SET hlc_last_ms = ?, hlc_counter = ? WHERE id = ?',
+          <Object?>[hlcLastMs, hlcCounter, 'default'],
+        );
+      }
+    } finally {
+      for (final triggerSql in kSchemaV6RecreateTriggersStatements) {
+        await db.execute(triggerSql);
+      }
+    }
+  }
+
+  static Future<void> _addColumnIfMissing(
+    DatabaseExecutor db, {
+    required String table,
+    required String column,
+    required String alterSql,
+  }) async {
+    final cols = await db.rawQuery('PRAGMA table_info($table)');
+    final exists = cols.any((row) => row['name'] == column);
+    if (!exists) {
+      await db.execute(alterSql);
     }
   }
 

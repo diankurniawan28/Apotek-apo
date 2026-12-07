@@ -16,6 +16,8 @@ class SuratPesanan {
     this.isAutoDariFaktur = false,
     this.catatan,
     this.alasanBatal,
+    this.sourceDeviceId,
+    this.syncedAt,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -31,10 +33,12 @@ class SuratPesanan {
   final bool isAutoDariFaktur;
   final String? catatan;
   final String? alasanBatal;
+  final String? sourceDeviceId;
+  final String? syncedAt;
   final String createdAt;
   final String updatedAt;
 
-  Map<String, Object?> toDbMap() {
+  Map<String, Object?> toDbMap({bool includeV5 = true}) {
     return <String, Object?>{
       'id': id,
       'nomor_sp': nomorSp.trim(),
@@ -47,6 +51,8 @@ class SuratPesanan {
       'is_auto_dari_faktur': isAutoDariFaktur ? 1 : 0,
       'catatan': _trimOrNull(catatan),
       'alasan_batal': _trimOrNull(alasanBatal),
+      if (includeV5) 'source_device_id': _trimOrNull(sourceDeviceId),
+      if (includeV5) 'synced_at': _trimOrNull(syncedAt),
       'created_at': createdAt,
       'updated_at': updatedAt,
     };
@@ -65,6 +71,8 @@ class SuratPesanan {
       isAutoDariFaktur: (map['is_auto_dari_faktur'] as int) == 1,
       catatan: map['catatan'] as String?,
       alasanBatal: map['alasan_batal'] as String?,
+      sourceDeviceId: map['source_device_id'] as String?,
+      syncedAt: map['synced_at'] as String?,
       createdAt: map['created_at'] as String,
       updatedAt: map['updated_at'] as String,
     );
@@ -87,6 +95,7 @@ class SuratPesananItem {
     required this.qtyPesanDasar,
     this.qtyDiterimaDasar = 0,
     this.catatan,
+    this.urutanBaris = 0,
   });
 
   final String id;
@@ -103,13 +112,14 @@ class SuratPesananItem {
   final int qtyPesanDasar;
   final int qtyDiterimaDasar;
   final String? catatan;
+  final int urutanBaris;
 
   int get sisaBelumDiterimaDasar {
     final rem = qtyPesanDasar - qtyDiterimaDasar;
     return rem < 0 ? 0 : rem;
   }
 
-  Map<String, Object?> toDbMap() {
+  Map<String, Object?> toDbMap({bool includeV5 = true}) {
     return <String, Object?>{
       'id': id,
       'surat_pesanan_id': suratPesananId,
@@ -125,6 +135,7 @@ class SuratPesananItem {
       'qty_pesan_dasar': qtyPesanDasar,
       'qty_diterima_dasar': qtyDiterimaDasar,
       'catatan': _trimOrNull(catatan),
+      if (includeV5) 'urutan_baris': urutanBaris,
     };
   }
 
@@ -144,6 +155,7 @@ class SuratPesananItem {
       qtyPesanDasar: map['qty_pesan_dasar'] as int,
       qtyDiterimaDasar: map['qty_diterima_dasar'] as int,
       catatan: map['catatan'] as String?,
+      urutanBaris: (map['urutan_baris'] as int?) ?? 0,
     );
   }
 }

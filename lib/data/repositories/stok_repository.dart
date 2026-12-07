@@ -117,6 +117,11 @@ class StokRepository {
           'Obat sedang diarsipkan dan tidak dapat menerima stok masuk. Aktifkan kembali terlebih dahulu.',
         );
       }
+      await assertCompanionAllowedForControlledObat(
+        txn,
+        obat: obat,
+        actionLabel: 'Stok masuk',
+      );
       final verifiedSatuan = await _verifySatuanAgainstDb(txn, obatId, satuan);
       final qtyDasar = konversiKeSatuanDasar(
         qtyInput: qtyInput,
@@ -181,8 +186,8 @@ class StokRepository {
         qtyInput: qtyInput,
         faktorKonversiInput: verifiedSatuan.faktorKeDasar,
         hargaSatuanDasar: hargaSatuanDasar,
-        saldoAkhirBatch: saldoBatchSesudah,
-        saldoAkhirObat: saldoObatSesudah,
+        saldoAkhirBatch: saldoBatchSesudah < 0 ? 0 : saldoBatchSesudah,
+        saldoAkhirObat: saldoObatSesudah < 0 ? 0 : saldoObatSesudah,
         jenisRef: jenisRef,
         noDokumenRef: noDokumenRef,
         sumberAtauTujuan: sumberAtauTujuan,
@@ -337,7 +342,9 @@ class StokRepository {
       }
 
       final hasV5 = await hasV5SyncSchema(txn);
-      var runningObatSaldo = await _getSaldoAktifObat(txn, obatId);
+      // F2: saldo acuan hanya dari batch layak jual (bukan batch yang ditahan
+      // rekonsiliasi/negatif) agar batch sehat lain tetap bisa dikeluarkan.
+      var runningObatSaldo = preview.totalTersediaLayakJual;
       final created = <MutasiStok>[];
       String? lastHlc;
 
@@ -376,8 +383,8 @@ class StokRepository {
           qtyInput: rowQtyInput,
           faktorKonversiInput: rowFaktor,
           hargaSatuanDasar: hargaDasar,
-          saldoAkhirBatch: item.saldoSesudah,
-          saldoAkhirObat: runningObatSaldo,
+          saldoAkhirBatch: item.saldoSesudah < 0 ? 0 : item.saldoSesudah,
+          saldoAkhirObat: runningObatSaldo < 0 ? 0 : runningObatSaldo,
           jenisRef: jenisRef,
           noDokumenRef: noDokumenRef,
           sumberAtauTujuan: sumberAtauTujuan,
@@ -463,6 +470,13 @@ class StokRepository {
 
     return _db.transaction((txn) async {
       final obat = await _getObatOrThrow(txn, obatId);
+      await assertCompanionAllowedForControlledObat(
+        txn,
+        obat: obat,
+        actionLabel: jenisMutasi == JenisMutasi.pemusnahan
+            ? 'Pemusnahan batch'
+            : 'Mutasi batch',
+      );
       final verifiedSatuan = await _verifySatuanAgainstDb(txn, obatId, satuan);
       final qtyDasar = konversiKeSatuanDasar(
         qtyInput: qtyInput,
@@ -556,11 +570,6 @@ class StokRepository {
         );
       }
 
-      if (saldoAkhirBatch < 0 || saldoAkhirObat < 0) {
-        throw const InsufficientStockException(
-          'Saldo akhir tidak boleh negatif.',
-        );
-      }
 
       final hasV5 = await hasV5SyncSchema(txn);
       final hlcAlloc = hasV5 ? await allocateNextHlc(txn, now: now) : null;
@@ -581,8 +590,8 @@ class StokRepository {
         qtyInput: qtyInput,
         faktorKonversiInput: verifiedSatuan.faktorKeDasar,
         hargaSatuanDasar: batch.hargaBeliSatuanDasar,
-        saldoAkhirBatch: saldoAkhirBatch,
-        saldoAkhirObat: saldoAkhirObat,
+        saldoAkhirBatch: saldoAkhirBatch < 0 ? 0 : saldoAkhirBatch,
+        saldoAkhirObat: saldoAkhirObat < 0 ? 0 : saldoAkhirObat,
         jenisRef: jenisRef,
         noDokumenRef: noDokumenRef,
         sumberAtauTujuan: sumberAtauTujuan,
@@ -633,6 +642,11 @@ class StokRepository {
     final now = hariIni ?? _clock();
     return _db.transaction((txn) async {
       final obat = await _getObatOrThrow(txn, obatId);
+      await assertCompanionAllowedForControlledObat(
+        txn,
+        obat: obat,
+        actionLabel: 'Ubah status lot batch',
+      );
       final batchRows = await txn.query(
         'batch_obat',
         where: 'id = ? AND obat_id = ?',
@@ -646,6 +660,12 @@ class StokRepository {
       final saldoAktif = await _getSaldoAktifBatch(txn, batchId);
       final saldoKarantina = await _getSaldoKarantinaBatch(txn, batchId);
 
+      if (_batchStatusRank(statusBaru.dbValue) <
+          _batchStatusRank(batch.statusBatch.dbValue)) {
+        throw BatchStatusException(
+          'Status batch tidak dapat dilonggarkan dari ${batch.statusBatch.label} menjadi ${statusBaru.label}.',
+        );
+      }
       if (statusBaru == StatusBatch.dimusnahkanLot &&
           (saldoAktif > 0 || saldoKarantina > 0)) {
         throw BatchStatusException(
@@ -700,6 +720,15 @@ class StokRepository {
         ),
       );
     });
+  }
+
+  int _batchStatusRank(String status) {
+    return switch (StatusBatch.fromDb(status)) {
+      StatusBatch.aktif => 1,
+      StatusBatch.karantinaLot => 2,
+      StatusBatch.recall => 3,
+      StatusBatch.dimusnahkanLot => 4,
+    };
   }
 
   Future<List<BatchStokSummary>> _fetchBatchSummariesInExecutor(

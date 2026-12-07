@@ -1132,6 +1132,11 @@ class PembelianRepository {
       for (var i = 0; i < items.length; i++) {
         final item = items[i];
         final obat = obats[i];
+        await assertCompanionAllowedForControlledObat(
+          txn,
+          obat: obat,
+          actionLabel: 'Posting pembelian',
+        );
 
         final existingBatchRows = await txn.query(
           'batch_obat',
@@ -1188,8 +1193,8 @@ class PembelianRepository {
           qtyInput: item.qtyBeliInput + item.qtyBonusInput,
           faktorKonversiInput: item.faktorKonversi,
           hargaSatuanDasar: item.hppSatuanDasar,
-          saldoAkhirBatch: saldoBatchSesudah,
-          saldoAkhirObat: saldoObatSesudah,
+          saldoAkhirBatch: saldoBatchSesudah < 0 ? 0 : saldoBatchSesudah,
+          saldoAkhirObat: saldoObatSesudah < 0 ? 0 : saldoObatSesudah,
           jenisRef: 'faktur_pbf',
           noDokumenRef: header.nomorFaktur,
           sumberAtauTujuan: supplier.namaSupplier,
@@ -1337,6 +1342,12 @@ class PembelianRepository {
       String? lastHlc;
 
       for (final item in detail.items) {
+        final controlledObat = await _getObatOrThrow(txn, item.obatId);
+        await assertCompanionAllowedForControlledObat(
+          txn,
+          obat: controlledObat,
+          actionLabel: 'Pembatalan pembelian',
+        );
         final batchId = item.batchId!;
         final batchRows = await txn.query(
           'batch_obat',
@@ -1376,8 +1387,8 @@ class PembelianRepository {
           qtyInput: item.qtyBeliInput + item.qtyBonusInput,
           faktorKonversiInput: item.faktorKonversi,
           hargaSatuanDasar: item.hppSatuanDasar,
-          saldoAkhirBatch: saldoBatchSesudah,
-          saldoAkhirObat: saldoObatSesudah,
+          saldoAkhirBatch: saldoBatchSesudah < 0 ? 0 : saldoBatchSesudah,
+          saldoAkhirObat: saldoObatSesudah < 0 ? 0 : saldoObatSesudah,
           jenisRef: 'batal_faktur_pbf',
           noDokumenRef: header.nomorFaktur,
           sumberAtauTujuan: supplier.namaSupplier,

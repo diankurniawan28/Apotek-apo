@@ -108,6 +108,7 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
   }
 
   Future<void> _simpan() async {
+    if (_isSaving) return;
     setState(() => _errorMessage = null);
     if (!_formKey.currentState!.validate()) return;
 

@@ -379,6 +379,7 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
   }
 
   Future<void> _submit({required bool kirimLangsung}) async {
+    if (_saving) return;
     if (_selectedSupplier == null) {
       setState(() => _error = 'Pilih supplier terlebih dahulu.');
       return;
@@ -461,9 +462,9 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
     ];
 
     return PopScope<bool>(
-      canPop: false,
+      canPop: !_saving,
       onPopInvokedWithResult: (didPop, result) {
-        if (didPop) return;
+        if (didPop || _saving) return;
         Navigator.of(context).pop(_savedAnyDraft);
       },
       child: Scaffold(

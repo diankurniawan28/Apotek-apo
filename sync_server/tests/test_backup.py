@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
+import sync_server.backup as backup_module
 from sync_server.backup import (
     create_backup,
     main as backup_main,
@@ -135,6 +138,105 @@ class SyncBackupTest(unittest.TestCase):
         )
         self.assertEqual(res.integrity.lower(), "ok")
         self.assertEqual(res.events_count, 1)
+        self.assertEqual(outcome.backup_file.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.backup_dir.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(list(self.backup_dir.glob(".apotek-backup-*")), [])
+
+    @unittest.skipUnless(shutil.which("openssl"), "openssl tidak tersedia di PATH")
+    def test_environment_passphrase_is_not_exposed_in_process_arguments(self) -> None:
+        self.storage.bootstrap_primary(
+            bootstrap_secret="sec",
+            expected_secret="sec",
+            device_id="dev-a",
+            device_name="Utama",
+        )
+        passphrase = "environment-secret-for-tests"
+        previous = os.environ.get("APOTEK_OPENSSL_PASS")
+        os.environ["APOTEK_OPENSSL_PASS"] = passphrase
+        try:
+            original_run = backup_module.subprocess.run
+
+            def capture_run(*args: object, **kwargs: object) -> object:
+                cmd = args[0]
+                self.assertNotIn(passphrase, cmd)
+                self.assertEqual(kwargs["env"]["APOTEK_OPENSSL_PASS"], passphrase)  # type: ignore[index]
+                return original_run(*args, **kwargs)  # type: ignore[arg-type]
+
+            with mock.patch.object(backup_module.subprocess, "run", side_effect=capture_run):
+                outcome = create_backup(
+                    self.db_path,
+                    self.backup_dir,
+                    verify=True,
+                    now=datetime(2026, 12, 6, 4, 0, tzinfo=timezone.utc),
+                )
+        finally:
+            if previous is None:
+                os.environ.pop("APOTEK_OPENSSL_PASS", None)
+            else:
+                os.environ["APOTEK_OPENSSL_PASS"] = previous
+        self.assertTrue(outcome.encrypted)
+        self.assertTrue(outcome.backup_file.name.endswith(".db.enc"))
+        self.assertIsNotNone(outcome.verified)
+
+    @unittest.skipUnless(shutil.which("openssl"), "openssl tidak tersedia di PATH")
+    def test_restore_verification_temp_file_is_private_and_deleted(self) -> None:
+        self.storage.bootstrap_primary(
+            bootstrap_secret="sec",
+            expected_secret="sec",
+            device_id="dev-a",
+            device_name="Utama",
+        )
+        observed: list[tuple[int, int, bool]] = []
+        original_verify = backup_module.verify_sqlite_backup
+
+        def capture_verify(path: str | os.PathLike[str]) -> object:
+            candidate = Path(path)
+            observed.append(
+                (
+                    candidate.stat().st_mode & 0o777,
+                    candidate.parent.stat().st_mode & 0o777,
+                    candidate.exists(),
+                )
+            )
+            return original_verify(candidate)
+
+        with mock.patch.object(backup_module, "verify_sqlite_backup", side_effect=capture_verify):
+            outcome = create_backup(
+                self.db_path,
+                self.backup_dir,
+                encrypt_passphrase="kunci-backup-apotek-uji",
+                verify=True,
+                now=datetime(2026, 12, 6, 5, 0, tzinfo=timezone.utc),
+            )
+        self.assertTrue(outcome.encrypted)
+        restored_checks = [entry for entry in observed if entry[0] == 0o600]
+        self.assertTrue(restored_checks)
+        self.assertEqual(restored_checks[0][1], 0o700)
+        self.assertTrue(restored_checks[0][2])
+
+    def test_failed_encryption_removes_plaintext_temp_files(self) -> None:
+        self.storage.bootstrap_primary(
+            bootstrap_secret="sec",
+            expected_secret="sec",
+            device_id="dev-a",
+            device_name="Utama",
+        )
+        with mock.patch.object(
+            backup_module,
+            "_run_openssl",
+            side_effect=RuntimeError("enkripsi gagal"),
+        ):
+            with self.assertRaises(RuntimeError):
+                create_backup(
+                    self.db_path,
+                    self.backup_dir,
+                    encrypt_passphrase="kunci-backup-apotek-uji",
+                    verify=False,
+                    now=datetime(2026, 12, 6, 6, 0, tzinfo=timezone.utc),
+                )
+        self.assertEqual(list(self.backup_dir.glob("*.db")), [])
+        self.assertEqual(list(self.backup_dir.glob("*.enc")), [])
+        self.assertEqual(list(self.backup_dir.glob(".apotek-backup-*")), [])
 
 
 if __name__ == "__main__":  # pragma: no cover

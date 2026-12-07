@@ -10,6 +10,7 @@ import '../../../domain/models/domain_exceptions.dart';
 import '../../../domain/models/surat_pesanan.dart';
 import '../../../domain/utils/tanggal_ed_parser.dart';
 import '../../../domain/utils/terbilang.dart';
+import '../../../services/document_printer_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/farmasi_badges.dart';
 import 'pembelian_form_screen.dart';
@@ -23,6 +24,7 @@ class SuratPesananDetailScreen extends StatefulWidget {
     required this.supplierRepository,
     required this.obatRepository,
     required this.pengaturanRepository,
+    this.documentPrinterService,
     this.clock,
   });
 
@@ -31,6 +33,7 @@ class SuratPesananDetailScreen extends StatefulWidget {
   final SupplierRepository supplierRepository;
   final ObatRepository obatRepository;
   final PengaturanRepository pengaturanRepository;
+  final DocumentPrinterService? documentPrinterService;
   final DateTime Function()? clock;
 
   @override
@@ -43,6 +46,9 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
   bool _submitting = false;
   bool _mutated = false;
   String? _error;
+  String? _printError;
+  String? _printStatus;
+  bool _printing = false;
   SuratPesananDetail? _detail;
 
   @override
@@ -71,6 +77,72 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
         _error = 'Gagal memuat detail SP: $e';
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _printSp() async {
+    final d = _detail;
+    if (d == null) return;
+    setState(() {
+      _printing = true;
+      _printError = null;
+      _printStatus = null;
+    });
+    final sp = d.suratPesanan;
+    final supplier = d.supplier;
+    final lines = <DocumentPrintLine>[
+      const DocumentPrintLine(text: 'SURAT PESANAN OBAT', bold: true, sizeSp: 18, align: 'center'),
+      DocumentPrintLine(text: 'Nomor: ${sp.nomorSp}', bold: true),
+      if (sp.statusSp == StatusSp.draft)
+        const DocumentPrintLine(text: '*** DRAFT, BELUM DIKIRIM ***', bold: true, align: 'center'),
+      DocumentPrintLine(text: 'Jenis: ${sp.jenisSp.label}'),
+      DocumentPrintLine(text: 'Tanggal: ${formatTanggalId(sp.tanggalSp)}'),
+      DocumentPrintLine(text: 'Supplier: ${supplier.namaSupplier}', bold: true),
+      if ((supplier.alamat ?? '').trim().isNotEmpty)
+        DocumentPrintLine(text: 'Alamat: ${supplier.alamat!.trim()}'),
+      if ((supplier.telepon ?? '').trim().isNotEmpty)
+        DocumentPrintLine(text: 'Telp: ${supplier.telepon!.trim()}'),
+      if ((supplier.npwp ?? '').trim().isNotEmpty)
+        DocumentPrintLine(text: 'NPWP: ${supplier.npwp!.trim()}'),
+      if ((supplier.noIzinPbf ?? '').trim().isNotEmpty)
+        DocumentPrintLine(text: 'No. Izin PBF: ${supplier.noIzinPbf!.trim()}'),
+      if ((supplier.noSertifikatCdob ?? '').trim().isNotEmpty)
+        DocumentPrintLine(
+          text: 'CDOB: ${supplier.noSertifikatCdob!.trim()}'
+              '${supplier.tglBerlakuCdob == null ? '' : ' s.d. ${formatTanggalId(supplier.tglBerlakuCdob!)}'}',
+        ),
+      DocumentPrintLine(text: 'Apoteker: ${sp.namaApoteker ?? '-'}  SIPA: ${sp.nomorSipa ?? '-'}'),
+      const DocumentPrintLine(text: '', divider: true),
+      const DocumentPrintLine(text: 'RINCIAN PESANAN', bold: true),
+      for (final item in d.items)
+        DocumentPrintLine(text: '${item.qtyPesanInput} ${item.satuanNamaSnapshot} | ${item.namaObatSnapshot} | ${item.qtyPesanDasar} ${item.satuanNamaSnapshot}'),
+      if ((sp.catatan ?? '').trim().isNotEmpty) DocumentPrintLine(text: 'Catatan: ${sp.catatan!.trim()}'),
+      const DocumentPrintLine(text: '', divider: true),
+      DocumentPrintLine(text: 'Apoteker Penanggung Jawab: ${sp.namaApoteker ?? '-'}'),
+      const DocumentPrintLine(text: 'Tanda tangan: ____________________'),
+      const DocumentPrintLine(text: '', divider: true),
+      const DocumentPrintLine(text: 'Dokumen dicetak dari Apotek Pribadi', align: 'center'),
+    ];
+    try {
+      final status = await (widget.documentPrinterService ??
+              MethodChannelDocumentPrinterService())
+          .printDocument(
+        jobName: 'Surat Pesanan ${sp.nomorSp}',
+        pageWidthMm: 210,
+        pageHeightMm: 297,
+        lines: lines,
+      );
+      if (mounted) {
+        setState(() {
+          _printStatus = status == 'dialog_dibuka'
+              ? 'Dialog cetak dibuka. Pilih printer dan konfirmasi cetak.'
+              : 'Status cetak: $status';
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _printError = 'Gagal membuka dialog cetak: $e');
+    } finally {
+      if (mounted) setState(() => _printing = false);
     }
   }
 
@@ -334,6 +406,22 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
             ),
           ),
         ),
+        const SizedBox(height: 12),
+        if (_printStatus != null) ...<Widget>[
+          InfoBannerBox(icon: Icons.print_outlined, text: _printStatus!),
+          const SizedBox(height: 8),
+        ],
+        if (_printError != null) ...<Widget>[
+          InfoBannerBox(isWarning: true, icon: Icons.print_disabled_outlined, text: _printError!),
+          TextButton(onPressed: _printing ? null : _printSp, child: const Text('Coba lagi')),
+          const SizedBox(height: 8),
+        ],
+        if (sp.statusSp != StatusSp.draft && sp.statusSp != StatusSp.dibatalkan)
+          OutlinedButton.icon(
+            onPressed: _printing ? null : _printSp,
+            icon: const Icon(Icons.description_outlined),
+            label: Text(_printing ? 'Membuka dialog cetak...' : 'Cetak Dokumen A4'),
+          ),
         const SizedBox(height: 12),
         if (sp.statusSp == StatusSp.draft) ...<Widget>[
           Row(

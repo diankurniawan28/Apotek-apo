@@ -813,6 +813,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
   }
 
   Future<void> _submit({required bool postNow}) async {
+    if (_saving) return;
     if (_selectedSupplier == null) {
       setState(() => _error = 'Pilih supplier terlebih dahulu.');
       return;
@@ -930,9 +931,9 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
     ];
 
     return PopScope<bool>(
-      canPop: false,
+      canPop: !_saving,
       onPopInvokedWithResult: (didPop, result) {
-        if (didPop) return;
+        if (didPop || _saving) return;
         Navigator.of(context).pop(_savedAnyDraft);
       },
       child: Scaffold(

@@ -11,6 +11,8 @@ import '../../domain/utils/receipt_formatter.dart';
 import '../../domain/utils/retur_calculator.dart';
 import '../../domain/utils/rupiah.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
+import '../../services/document_printer_service.dart';
+import '../../services/receipt_pdf_layout.dart';
 import '../../services/thermal_printer_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
@@ -22,6 +24,7 @@ class TransaksiDetailScreen extends StatefulWidget {
     required this.transaksiRepository,
     required this.pengaturanRepository,
     required this.thermalPrinterService,
+    this.documentPrinterService,
     this.clock,
   });
 
@@ -29,6 +32,7 @@ class TransaksiDetailScreen extends StatefulWidget {
   final TransaksiRepository transaksiRepository;
   final PengaturanRepository pengaturanRepository;
   final ThermalPrinterService thermalPrinterService;
+  final DocumentPrinterService? documentPrinterService;
   final DateTime Function()? clock;
 
   @override
@@ -43,6 +47,9 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
   bool _mutated = false;
 
   bool _isPrinting = false;
+  bool _isDocumentPrinting = false;
+  int _documentWidth = 80;
+  String? _documentError;
   String? _printBanner;
   bool _printFailed = false;
 
@@ -135,11 +142,41 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
     }
   }
 
+  Future<void> _cetakDokumen() async {
+    final detail = _detail;
+    final pengaturan = _pengaturan;
+    if (detail == null || pengaturan == null) return;
+    setState(() {
+      _isDocumentPrinting = true;
+      _documentError = null;
+    });
+    try {
+      final status = await (widget.documentPrinterService ?? MethodChannelDocumentPrinterService()).printDocument(
+        jobName: 'Nota ${detail.transaksi.nomorNota}',
+        pageWidthMm: _documentWidth,
+        pageHeightMm: _documentWidth == 80 ? 600 : 297,
+        lines: _documentWidth == 80
+            ? const ReceiptPdfLayout().nota80mm(detail: detail, pengaturan: pengaturan)
+            : const ReceiptPdfLayout().a4(detail: detail, pengaturan: pengaturan),
+      );
+      if (!mounted) return;
+      setState(() => _printBanner = status == 'dialog_dibuka'
+          ? 'Dialog cetak dibuka. Pilih printer dan konfirmasi cetak.'
+          : 'Status cetak: $status');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _documentError = 'Gagal membuka dialog cetak: $e');
+    } finally {
+      if (mounted) setState(() => _isDocumentPrinting = false);
+    }
+  }
+
   Future<void> _openVoidDialog() async {
     final detail = _detail;
     if (detail == null) return;
     final updated = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => _VoidTransaksiDialog(
         detail: detail,
         transaksiRepository: widget.transaksiRepository,
@@ -157,6 +194,7 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
     if (detail == null) return;
     final updated = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => _ReturPelangganDialog(
         detail: detail,
         transaksiRepository: widget.transaksiRepository,
@@ -304,11 +342,30 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
                 : Icons.print_outlined,
           ),
         ],
-        const SizedBox(height: 12),
+        if (_documentError != null) ...<Widget>[
+          const SizedBox(height: 8),
+          InfoBannerBox(text: _documentError!, isWarning: true, icon: Icons.print_disabled_outlined),
+          TextButton(onPressed: _isDocumentPrinting ? null : _cetakDokumen, child: const Text('Coba lagi')),
+        ],
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: <Widget>[
+            OutlinedButton(onPressed: _isDocumentPrinting ? null : () => setState(() => _documentWidth = 80), child: const Text('Nota 80 mm')),
+            OutlinedButton(onPressed: _isDocumentPrinting ? null : () => setState(() => _documentWidth = 210), child: const Text('A4')),
+          ],
+        ),
+        OutlinedButton.icon(
+          onPressed: _isDocumentPrinting ? null : _cetakDokumen,
+          icon: const Icon(Icons.description_outlined),
+          label: Text(_isDocumentPrinting ? 'Membuka dialog cetak...' : 'Cetak Dokumen ${_documentWidth == 80 ? 'Nota 80 mm' : 'A4'}'),
+        ),
+        const SizedBox(height: 10),
         ElevatedButton.icon(
           onPressed: _isPrinting ? null : _cetakUlang,
           icon: const Icon(Icons.print_outlined),
-          label: const Text('Cetak Ulang Struk'),
+          label: const Text('Cetak Struk Bluetooth'),
         ),
         if (canVoid || canRetur) ...<Widget>[
           const SizedBox(height: 10),
@@ -547,6 +604,7 @@ class _VoidTransaksiDialogState extends State<_VoidTransaksiDialog> {
   }
 
   Future<void> _submit() async {
+    if (_submitting) return;
     setState(() {
       _error = null;
       _submitting = true;
@@ -579,7 +637,7 @@ class _VoidTransaksiDialogState extends State<_VoidTransaksiDialog> {
     final trxDate = widget.detail.transaksi.waktuTransaksi.substring(0, 10);
     final isDifferentDay = trxDate != widget.todayIso;
 
-    return AlertDialog(
+    final dialog = AlertDialog(
       title: const Text('Void Transaksi (Belum Keluar)'),
       content: SingleChildScrollView(
         child: Column(
@@ -651,6 +709,7 @@ class _VoidTransaksiDialogState extends State<_VoidTransaksiDialog> {
         ),
       ],
     );
+    return PopScope(canPop: !_submitting, child: dialog);
   }
 }
 
@@ -746,6 +805,7 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
   }
 
   Future<void> _submit() async {
+    if (_submitting) return;
     setState(() {
       _error = null;
     });
@@ -825,7 +885,7 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
       penyesuaianInfo = null;
     }
 
-    return AlertDialog(
+    final dialog = AlertDialog(
       title: const Text('Retur Pelanggan (Karantina)'),
       content: SingleChildScrollView(
         child: Column(
@@ -1021,6 +1081,10 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
           child: const Text('Simpan Retur'),
         ),
       ],
+      ),
+    return PopScope(
+      canPop: !_submitting,
+      child: dialog,
     );
   }
 }

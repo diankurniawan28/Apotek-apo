@@ -6,6 +6,8 @@ import '../../domain/models/transaksi.dart';
 import '../../domain/utils/esc_pos_encoder.dart';
 import '../../domain/utils/receipt_formatter.dart';
 import '../../domain/utils/rupiah.dart';
+import '../../services/document_printer_service.dart';
+import '../../services/receipt_pdf_layout.dart';
 import '../../services/thermal_printer_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
@@ -16,11 +18,13 @@ class TransaksiSuksesScreen extends StatefulWidget {
     required this.detail,
     required this.pengaturan,
     required this.thermalPrinterService,
+    this.documentPrinterService,
   });
 
   final TransaksiDetail detail;
   final PengaturanApotek pengaturan;
   final ThermalPrinterService thermalPrinterService;
+  final DocumentPrinterService? documentPrinterService;
 
   @override
   State<TransaksiSuksesScreen> createState() => _TransaksiSuksesScreenState();
@@ -29,8 +33,37 @@ class TransaksiSuksesScreen extends StatefulWidget {
 class _TransaksiSuksesScreenState extends State<TransaksiSuksesScreen> {
   bool _isPrinting = false;
   bool _printedOnce = false;
+  bool _isDocumentPrinting = false;
+  int _documentWidth = 80;
+  String? _documentError;
   String? _printStatusMessage;
   bool _printFailed = false;
+
+  Future<void> _cetakDokumen() async {
+    setState(() {
+      _isDocumentPrinting = true;
+      _documentError = null;
+    });
+    try {
+      final status = await (widget.documentPrinterService ?? MethodChannelDocumentPrinterService()).printDocument(
+        jobName: 'Nota ${widget.detail.transaksi.nomorNota}',
+        pageWidthMm: _documentWidth,
+        pageHeightMm: _documentWidth == 80 ? 600 : 297,
+        lines: _documentWidth == 80
+            ? const ReceiptPdfLayout().nota80mm(detail: widget.detail, pengaturan: widget.pengaturan)
+            : const ReceiptPdfLayout().a4(detail: widget.detail, pengaturan: widget.pengaturan),
+      );
+      if (!mounted) return;
+      setState(() => _printStatusMessage = status == 'dialog_dibuka'
+          ? 'Dialog cetak dibuka. Pilih printer dan konfirmasi cetak.'
+          : 'Status cetak: $status');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _documentError = 'Gagal membuka dialog cetak: $e. Transaksi tetap tersimpan.');
+    } finally {
+      if (mounted) setState(() => _isDocumentPrinting = false);
+    }
+  }
 
   Future<void> _cetakStruk() async {
     final mac = widget.pengaturan.printerMacAddress;
@@ -143,7 +176,40 @@ class _TransaksiSuksesScreenState extends State<TransaksiSuksesScreen> {
                   : Icons.print_outlined,
             ),
           ],
+          if (_documentError != null) ...<Widget>[
+            const SizedBox(height: 8),
+            InfoBannerBox(text: _documentError!, isWarning: true, icon: Icons.print_disabled_outlined),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(onPressed: _isDocumentPrinting ? null : _cetakDokumen, child: const Text('Coba lagi')),
+            ),
+          ],
           const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              OutlinedButton.icon(
+                onPressed: _isDocumentPrinting ? null : () => setState(() => _documentWidth = 80),
+                icon: const Icon(Icons.receipt_outlined),
+                label: const Text('Nota 80 mm'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _isDocumentPrinting ? null : () => setState(() => _documentWidth = 210),
+                icon: const Icon(Icons.description_outlined),
+                label: const Text('A4'),
+              ),
+            ],
+          ),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _isDocumentPrinting ? null : _cetakDokumen,
+              icon: _isDocumentPrinting ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.print_outlined),
+              label: Text(_isDocumentPrinting ? 'Membuka dialog cetak...' : 'Cetak Dokumen ${_documentWidth == 80 ? 'Nota 80 mm' : 'A4'}'),
+            ),
+          ),
+          const SizedBox(height: 10),
           Row(
             children: <Widget>[
               Expanded(

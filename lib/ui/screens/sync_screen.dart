@@ -265,6 +265,11 @@ class _SyncScreenState extends State<SyncScreen> {
   }
 
   Future<void> _enqueueInitialSnapshot() async {
+    final state = _state;
+    if (_isBusy || state == null || !state.isPaired ||
+        state.deviceRole != DeviceRole.utama) {
+      return;
+    }
     setState(() => _isBusy = true);
     try {
       final added = await widget.syncRepository.enqueueInitialSnapshot();
@@ -588,7 +593,10 @@ class _SyncScreenState extends State<SyncScreen> {
             SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(
-                onPressed: _isBusy ? null : _enqueueInitialSnapshot,
+                onPressed: _isBusy || !state.isPaired ||
+                        state.deviceRole != DeviceRole.utama
+                    ? null
+                    : _enqueueInitialSnapshot,
                 icon: const Icon(Icons.cloud_upload_outlined),
                 label: const Text('Unggah Data Awal ke Server (Inisialisasi)'),
               ),

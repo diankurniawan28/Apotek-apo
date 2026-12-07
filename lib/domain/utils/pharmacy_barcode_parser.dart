@@ -21,6 +21,8 @@ class ParsedPharmacyBarcode {
   final String? expiryDateIso;
   final String? serialNumber;
   final String? nieBpom;
+  final bool get isQrBpomWithNie =>
+      kind == BarcodeKind.bpomQr && nieBpom != null;
 }
 
 String normalizeNieBpom(String value) {
@@ -65,8 +67,13 @@ ParsedPharmacyBarcode parsePharmacyBarcode(String rawInput) {
   return ParsedPharmacyBarcode(
     raw: trimmed,
     kind: BarcodeKind.plain1dOrSku,
-    barcodeCandidates: <String>[trimmed],
+    barcodeCandidates: _plainBarcodeCandidates(trimmed),
   );
+}
+
+List<String> _plainBarcodeCandidates(String value) {
+  if (!RegExp(r'^\d{13}$').hasMatch(value)) return <String>[value];
+  return <String>[value, '0$value'];
 }
 
 ParsedPharmacyBarcode _buildFromAiMap(
@@ -80,7 +87,7 @@ ParsedPharmacyBarcode _buildFromAiMap(
   if (rawGtin != null && RegExp(r'^\d{14}$').hasMatch(rawGtin)) {
     gtin14 = rawGtin;
     candidates.add(rawGtin);
-    // Hanya GTIN-14 berawalan '0' yang dipadankan ke EAN-13; jangan strip '1'..'8'.
+    // A zero-indicator GTIN-14 and its EAN-13 representation are aliases.
     if (rawGtin.startsWith('0')) {
       candidates.add(rawGtin.substring(1));
     }

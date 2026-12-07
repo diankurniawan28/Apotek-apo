@@ -76,6 +76,7 @@ class StokOpnameRepository {
     final soId = _uuid.v4();
 
     await _db.transaction((txn) async {
+      final heldBatchIds = await getHeldBatchIds(txn);
       final pengaturan =
           await _pengaturanRepository.getPengaturanInExecutor(txn);
       final nomorBa = await _generateNextDocNumber(txn, date: now);
@@ -91,6 +92,9 @@ class StokOpnameRepository {
 
       late final List<Map<String, Object?>> batchRows;
       if (modeOpname == ModeOpname.cekKarantina) {
+        final heldPlaceholders = heldBatchIds.isEmpty
+            ? ''
+            : 'AND b.id NOT IN (${List<String>.filled(heldBatchIds.length, '?').join(',')})';
         batchRows = await txn.rawQuery('''
           SELECT
             b.*,
@@ -106,10 +110,11 @@ class StokOpnameRepository {
           JOIN obat o ON o.id = b.obat_id
           LEFT JOIN mutasi_stok m ON m.batch_id = b.id
           WHERE b.status_batch NOT IN ('dimusnahkan', 'dimusnahkan_lot')
+            $heldPlaceholders
           GROUP BY b.id
           HAVING saldo_karantina > 0
           ORDER BY o.nama_obat ASC, b.tanggal_ed ASC, b.nomor_batch ASC
-        ''');
+        ''', heldBatchIds.toList());
       } else {
         final whereClauses = <String>[
           'o.is_aktif = 1',
@@ -117,6 +122,11 @@ class StokOpnameRepository {
         ];
         final args = <Object?>[];
 
+        if (heldBatchIds.isNotEmpty) {
+          final placeholders = List<String>.filled(heldBatchIds.length, '?').join(',');
+          whereClauses.add('b.id NOT IN ($placeholders)');
+          args.addAll(heldBatchIds);
+        }
         switch (modeOpname) {
           case ModeOpname.penuh:
             break;
@@ -194,6 +204,9 @@ class StokOpnameRepository {
         final saldoAktif = (row['saldo_aktif'] as int?) ?? 0;
         final saldoKarantina = (row['saldo_karantina'] as int?) ?? 0;
         final stokAwal = isCekKarantina ? saldoKarantina : saldoAktif;
+        if (stokAwal < 0 || heldBatchIds.contains(row['id'] as String)) {
+          continue;
+        }
         final hppBatch = (row['harga_beli_satuan_dasar'] as int?) ?? 0;
         final hppRef = (row['harga_beli_referensi'] as int?) ?? 0;
         final hpp = hppBatch > 0 ? hppBatch : hppRef;
@@ -478,7 +491,19 @@ class StokOpnameRepository {
         );
       }
 
+      if (stokSistemAwal < 0) {
+        throw const DomainValidationException(
+          'Batch memiliki saldo negatif dan harus direkonsiliasi sebelum dimasukkan ke Stok Opname.',
+        );
+      }
+
       final hasV5 = await hasV5SyncSchema(txn);
+      if (hasV5 && existingBatchId != null &&
+          (await getHeldBatchIds(txn)).contains(existingBatchId)) {
+        throw const DomainValidationException(
+          'Batch sedang ditahan untuk rekonsiliasi sync dan tidak dapat dimasukkan ke Stok Opname.',
+        );
+      }
       var nextUrutan = 1;
       if (hasV5) {
         final maxRows = await txn.rawQuery(
@@ -867,8 +892,8 @@ class StokOpnameRepository {
             qtyInput: selisihQty,
             faktorKonversiInput: 1,
             hargaSatuanDasar: item.hppSatuanDasar,
-            saldoAkhirBatch: runningBatchSaldo,
-            saldoAkhirObat: runningObatSaldo,
+            saldoAkhirBatch: runningBatchSaldo < 0 ? 0 : runningBatchSaldo,
+            saldoAkhirObat: runningObatSaldo < 0 ? 0 : runningObatSaldo,
             jenisRef: 'stok_opname',
             noDokumenRef: header.nomorBa,
             sumberAtauTujuan: 'Stok Opname ${header.nomorBa}',
@@ -887,9 +912,9 @@ class StokOpnameRepository {
           final absSelisih = selisihQty.abs();
           runningBatchSaldo -= absSelisih;
           runningObatSaldo -= absSelisih;
-          if (runningBatchSaldo < 0 || runningObatSaldo < 0) {
+          if (runningBatchSaldo < 0) {
             throw const InsufficientStockException(
-              'Saldo opname tidak boleh menjadi negatif.',
+              'Saldo batch opname tidak boleh menjadi negatif.',
             );
           }
           final hlcAlloc = hasV5 ? await allocateNextHlc(txn, now: now) : null;
@@ -912,8 +937,8 @@ class StokOpnameRepository {
             qtyInput: absSelisih,
             faktorKonversiInput: 1,
             hargaSatuanDasar: item.hppSatuanDasar,
-            saldoAkhirBatch: runningBatchSaldo,
-            saldoAkhirObat: runningObatSaldo,
+            saldoAkhirBatch: runningBatchSaldo < 0 ? 0 : runningBatchSaldo,
+            saldoAkhirObat: runningObatSaldo < 0 ? 0 : runningObatSaldo,
             jenisRef: 'stok_opname',
             noDokumenRef: header.nomorBa,
             sumberAtauTujuan: 'Stok Opname ${header.nomorBa}',
@@ -958,8 +983,8 @@ class StokOpnameRepository {
             qtyInput: item.qtyFisikRusakEd,
             faktorKonversiInput: 1,
             hargaSatuanDasar: item.hppSatuanDasar,
-            saldoAkhirBatch: runningBatchSaldo,
-            saldoAkhirObat: runningObatSaldo,
+            saldoAkhirBatch: runningBatchSaldo < 0 ? 0 : runningBatchSaldo,
+            saldoAkhirObat: runningObatSaldo < 0 ? 0 : runningObatSaldo,
             jenisRef: 'stok_opname',
             noDokumenRef: header.nomorBa,
             sumberAtauTujuan: 'Karantina Hasil SO ${header.nomorBa}',

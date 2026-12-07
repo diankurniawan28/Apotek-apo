@@ -8,8 +8,11 @@ import '../../data/repositories/sync_repository.dart';
 import '../../data/repositories/transaksi_repository.dart';
 import '../../domain/enums/kasir_enums.dart';
 import '../../domain/models/transaksi.dart';
+import '../../domain/utils/esc_pos_encoder.dart';
 import '../../domain/utils/rupiah.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
+import '../../services/document_printer_service.dart';
+import '../../services/receipt_pdf_layout.dart';
 import '../../services/thermal_printer_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
@@ -22,6 +25,7 @@ class RiwayatScreen extends StatefulWidget {
     required this.transaksiRepository,
     required this.pengaturanRepository,
     required this.thermalPrinterService,
+    this.documentPrinterService,
     this.syncRepository,
     this.clock,
     this.refreshSignal,
@@ -31,6 +35,7 @@ class RiwayatScreen extends StatefulWidget {
   final TransaksiRepository transaksiRepository;
   final PengaturanRepository pengaturanRepository;
   final ThermalPrinterService thermalPrinterService;
+  final DocumentPrinterService? documentPrinterService;
   final SyncRepository? syncRepository;
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
@@ -54,6 +59,9 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
   DateTime? _selectedDate;
   late String _autoTodayIso;
   int _openCriticalConflicts = 0;
+  String? _printingId;
+  String? _printMessage;
+  bool _printWarning = false;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
@@ -160,6 +168,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
           transaksiRepository: widget.transaksiRepository,
           pengaturanRepository: widget.pengaturanRepository,
           thermalPrinterService: widget.thermalPrinterService,
+          documentPrinterService: widget.documentPrinterService,
           clock: widget.clock,
         ),
       ),
@@ -167,6 +176,73 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
     await _loadData();
     if (mutated == true) {
       widget.onDataMutated?.call();
+    }
+  }
+
+  Future<void> _printFromHistory(TransaksiSummary summary, int width) async {
+    final id = summary.transaksi.id;
+    setState(() {
+      _printingId = id;
+      _printMessage = null;
+      _printWarning = false;
+    });
+    try {
+      final detail = await widget.transaksiRepository.getTransaksiDetail(id);
+      final config = await widget.pengaturanRepository.getPengaturan();
+      if (detail == null) throw StateError('Data transaksi tidak ditemukan.');
+      final service = widget.documentPrinterService ?? MethodChannelDocumentPrinterService();
+      final status = await service.printDocument(
+        jobName: 'Nota ${summary.transaksi.nomorNota}',
+        pageWidthMm: width,
+        pageHeightMm: width == 80 ? 600 : 297,
+        lines: width == 80
+            ? const ReceiptPdfLayout().nota80mm(detail: detail, pengaturan: config)
+            : const ReceiptPdfLayout().a4(detail: detail, pengaturan: config),
+      );
+      if (!mounted) return;
+      setState(() => _printMessage = status == 'dialog_dibuka'
+          ? 'Dialog cetak dibuka. Pilih printer dan konfirmasi cetak.'
+          : 'Status cetak: $status');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _printWarning = true;
+        _printMessage = 'Gagal membuka dialog cetak: $e. Transaksi tetap tersimpan.';
+      });
+    } finally {
+      if (mounted) setState(() => _printingId = null);
+    }
+  }
+
+  Future<void> _printBluetoothFromHistory(TransaksiSummary summary) async {
+    final id = summary.transaksi.id;
+    setState(() {
+      _printingId = id;
+      _printMessage = null;
+      _printWarning = false;
+    });
+    try {
+      final detail = await widget.transaksiRepository.getTransaksiDetail(id);
+      final config = await widget.pengaturanRepository.getPengaturan();
+      if (detail == null) throw StateError('Data transaksi tidak ditemukan.');
+      final mac = (config.printerMacAddress ?? '').trim();
+      if (mac.isEmpty) {
+        throw StateError('Printer Bluetooth belum dipilih di Pengaturan.');
+      }
+      await widget.thermalPrinterService.printBytes(
+        address: mac,
+        bytes: EscPosEncoder.encodeReceipt(detail: detail, pengaturan: config),
+      );
+      if (!mounted) return;
+      setState(() => _printMessage = 'Struk berhasil dikirim ke ${config.printerNama ?? mac}.');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _printWarning = true;
+        _printMessage = 'Gagal cetak struk: $e. Transaksi tetap tersimpan.';
+      });
+    } finally {
+      if (mounted) setState(() => _printingId = null);
     }
   }
 
@@ -579,9 +655,38 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
                     ),
                   ),
                 ],
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
+          if (_printMessage != null) ...<Widget>[
+            InfoBannerBox(text: _printMessage!, isWarning: _printWarning, icon: _printWarning ? Icons.print_disabled_outlined : Icons.print_outlined),
+            if (_printWarning)
+              TextButton(onPressed: _printingId == null ? () => _printBluetoothFromHistory(s) : null, child: const Text('Coba lagi')),
+          ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: <Widget>[
+              OutlinedButton.icon(
+                onPressed: _printingId == trx.id ? null : () => _printBluetoothFromHistory(s),
+                icon: const Icon(Icons.bluetooth),
+                label: const Text('Struk Bluetooth'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _printingId == trx.id ? null : () => _printFromHistory(s, 80),
+                icon: const Icon(Icons.receipt_outlined),
+                label: const Text('Cetak Dokumen Nota 80 mm'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _printingId == trx.id ? null : () => _printFromHistory(s, 210),
+                icon: const Icon(Icons.description_outlined),
+                label: const Text('Cetak Dokumen A4'),
+              ),
+            ],
+          ),
+          if (_printingId == trx.id)
+            const Padding(padding: EdgeInsets.only(top: 6), child: LinearProgressIndicator()),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
                   runSpacing: 6,
                   children: <Widget>[
                     StatusPill(

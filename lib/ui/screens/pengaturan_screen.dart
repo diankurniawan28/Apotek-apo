@@ -618,6 +618,16 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   const Text(
+                    'Cetak tersedia melalui dua cara',
+                    style: TextStyle(fontWeight: FontWeight.w700, color: AppTheme.brandBlue),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Struk Bluetooth ESC/POS memerlukan printer thermal paired dan alamat MAC. Cetak Dokumen Nota 80 mm atau A4 membuka Android System Print untuk printer Wi-Fi seperti HP DeskJet. Mode dokumen tidak memerlukan pairing Bluetooth.',
+                    style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.35),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
                     'Printer Thermal Bluetooth (ESC/POS)',
                     style: TextStyle(
                       fontSize: 15,
@@ -626,6 +636,10 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
+                  const Text(
+                    'Mode Bluetooth saja yang menggunakan alamat MAC berikut. Cetak Dokumen Nota 80 mm / A4 memakai dialog cetak Android dan dapat memilih printer Wi-Fi tanpa pengaturan MAC.',
+                    style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+                  ),
                   if (current.printerMacAddress != null) ...<Widget>[
                     Row(
                       children: <Widget>[

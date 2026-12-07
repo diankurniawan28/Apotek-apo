@@ -58,7 +58,39 @@ class TransaksiRepository {
     final waktuStr = formatWaktuMutasi(now);
     final nowIso = now.toIso8601String();
 
-    return _db.transaction((txn) async {
+    return _runSaleWithUniqueRetry(
+      items: items,
+      infoFarmasi: infoFarmasi,
+      metodeBayar: metodeBayar,
+      diskonNota: diskonNota,
+      nominalDiterima: nominalDiterima,
+      referensiPembayaran: referensiPembayaran,
+      namaKasir: namaKasir,
+      catatan: catatan,
+      pajakNominal: pajakNominal,
+      now: now,
+      waktuStr: waktuStr,
+      nowIso: nowIso,
+    );
+  }
+
+  Future<TransaksiDetail> _runSaleWithUniqueRetry({
+    required List<CartItemRequest> items,
+    required InfoFarmasiInput infoFarmasi,
+    required MetodeBayar metodeBayar,
+    required int diskonNota,
+    required int? nominalDiterima,
+    required String? referensiPembayaran,
+    required String? namaKasir,
+    required String? catatan,
+    required int pajakNominal,
+    required DateTime now,
+    required String waktuStr,
+    required String nowIso,
+  }) async {
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await _db.transaction((txn) async {
       final pengaturan =
           await _pengaturanRepository.getPengaturanInExecutor(txn);
       final kasirFinal = (namaKasir ?? '').trim().isNotEmpty
@@ -161,7 +193,6 @@ class TransaksiRepository {
         obatById[obatId] = req.obat;
         final batches = await _fetchBatchSummaries(txn, req.obat, now);
         batchesByObat[obatId] = batches;
-        runningObatSaldo[obatId] = await _getSaldoAktifObat(txn, obatId);
 
         final totalRequired = evaluasi.totalQtyDasarPerObat[obatId] ?? 0;
         final precheck = previewFefoAllocation(
@@ -186,6 +217,8 @@ class TransaksiRepository {
             'Stok layak jual "${req.obat.namaObat}" tidak cukup (tersedia ${precheck.totalTersediaLayakJual} ${req.obat.satuanDasar}, diminta $totalRequired ${req.obat.satuanDasar}).',
           );
         }
+        // F2: saldo acuan obat hanya dari batch layak jual.
+        runningObatSaldo[obatId] = precheck.totalTersediaLayakJual;
       }
 
       final hasV5 = await hasV5SyncSchema(txn);
@@ -441,7 +474,16 @@ class TransaksiRepository {
         items: itemDetails,
         returList: const <ReturPenjualanDetail>[],
       );
-    });
+        });
+      } on DatabaseException catch (e) {
+        final message = e.toString();
+        final isNotaUnique = message.contains('UNIQUE constraint failed') &&
+            message.contains('transaksi.nomor_nota');
+        if (!isNotaUnique || attempt == 2) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 15 * (attempt + 1)));
+      }
+    }
+    throw StateError('Retry nomor nota tidak menghasilkan transaksi.');
   }
 
   Future<TransaksiDetail> batalkanTransaksi({
@@ -547,8 +589,8 @@ class TransaksiRepository {
             qtyInput: mutasiQtyInput,
             faktorKonversiInput: mutasiFaktor,
             hargaSatuanDasar: item.subtotalItem ~/ item.qtyDasar,
-            saldoAkhirBatch: saldoBatchSebelum + take,
-            saldoAkhirObat: saldoObatSebelum + take,
+            saldoAkhirBatch: (saldoBatchSebelum + take) < 0 ? 0 : (saldoBatchSebelum + take),
+            saldoAkhirObat: (saldoObatSebelum + take) < 0 ? 0 : (saldoObatSebelum + take),
             jenisRef: 'void_transaksi',
             noDokumenRef: detail.transaksi.nomorNota,
             sumberAtauTujuan: detail.infoFarmasi.namaPasien,
@@ -791,8 +833,8 @@ class TransaksiRepository {
           qtyInput: line.qtyDasar,
           faktorKonversiInput: 1,
           hargaSatuanDasar: line.batch.hargaBeliSatuanDasar,
-          saldoAkhirBatch: saldoAktifBatch,
-          saldoAkhirObat: saldoAktifObat,
+          saldoAkhirBatch: saldoAktifBatch < 0 ? 0 : saldoAktifBatch,
+          saldoAkhirObat: saldoAktifObat < 0 ? 0 : saldoAktifObat,
           jenisRef: 'retur_penjualan',
           noDokumenRef: nomorRetur,
           sumberAtauTujuan: detail.infoFarmasi.namaPasien,

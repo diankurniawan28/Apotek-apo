@@ -9,6 +9,7 @@ import '../../data/repositories/supplier_repository.dart';
 import '../../data/repositories/sync_repository.dart';
 import '../../data/repositories/transaksi_repository.dart';
 import '../../services/barcode_scanner_service.dart';
+import '../../services/document_printer_service.dart';
 import '../../services/thermal_printer_service.dart';
 import 'beranda_screen.dart';
 import 'kasir_screen.dart';
@@ -28,6 +29,7 @@ class HomeShellScreen extends StatefulWidget {
     required this.stokOpnameRepository,
     this.syncRepository,
     this.thermalPrinterService,
+    this.documentPrinterService,
     this.barcodeScanner,
     this.clock,
     this.initialTabIndex = 0,
@@ -42,6 +44,7 @@ class HomeShellScreen extends StatefulWidget {
   final StokOpnameRepository stokOpnameRepository;
   final SyncRepository? syncRepository;
   final ThermalPrinterService? thermalPrinterService;
+  final DocumentPrinterService? documentPrinterService;
   final BarcodeScanLauncher? barcodeScanner;
   final DateTime Function()? clock;
   final int initialTabIndex;
@@ -54,6 +57,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   late int _currentIndex;
   final ValueNotifier<int> _refreshSignal = ValueNotifier<int>(0);
   late final ThermalPrinterService _printerService;
+  late final DocumentPrinterService _documentPrinterService;
 
   @override
   void initState() {
@@ -61,6 +65,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     _currentIndex = widget.initialTabIndex.clamp(0, 4);
     _printerService =
         widget.thermalPrinterService ?? MethodChannelThermalPrinterService();
+    _documentPrinterService =
+        widget.documentPrinterService ?? MethodChannelDocumentPrinterService();
   }
 
   @override
@@ -85,6 +91,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             transaksiRepository: widget.transaksiRepository,
             pengaturanRepository: widget.pengaturanRepository,
             thermalPrinterService: _printerService,
+            documentPrinterService: _documentPrinterService,
             barcodeScanner: widget.barcodeScanner,
             clock: widget.clock,
             refreshSignal: _refreshSignal,
@@ -114,6 +121,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             pengaturanRepository: widget.pengaturanRepository,
             syncRepository: widget.syncRepository,
             thermalPrinterService: _printerService,
+            documentPrinterService: _documentPrinterService,
             clock: widget.clock,
             refreshSignal: _refreshSignal,
             onDataMutated: _notifyDataMutated,

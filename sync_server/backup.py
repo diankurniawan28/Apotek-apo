@@ -28,6 +28,77 @@ class BackupOutcome:
 
 
 _TS_REGEX = re.compile(r"^apotek-sync-(\d{8}-\d{6})\.db(?:\.enc)?$")
+_OPENSSL_PASS_ENV = "APOTEK_OPENSSL_PASS"
+_TEMP_PREFIX = ".apotek-backup-"
+
+
+def _secure_temp_file(directory: Path, suffix: str) -> Path:
+    fd, raw_name = tempfile.mkstemp(prefix=_TEMP_PREFIX, suffix=suffix, dir=str(directory))
+    os.close(fd)
+    os.chmod(raw_name, 0o600)
+    return Path(raw_name)
+
+
+def _openssl_env(passphrase: str) -> dict[str, str]:
+    env = os.environ.copy()
+    env[_OPENSSL_PASS_ENV] = passphrase
+    return env
+
+
+def _run_openssl(source: Path, dest: Path, *, passphrase: str, decrypt: bool) -> None:
+    cmd = [
+        "openssl",
+        "enc",
+        "-d" if decrypt else "-e",
+        "-aes-256-cbc",
+        "-pbkdf2",
+        "-salt",
+        "-pass",
+        f"env:{_OPENSSL_PASS_ENV}",
+        "-in",
+        str(source),
+        "-out",
+        str(dest),
+    ]
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_openssl_env(passphrase),
+    )
+    if proc.returncode != 0:
+        action = "Dekripsi" if decrypt else "Enkripsi"
+        raise RuntimeError(f"{action} openssl gagal: {proc.stderr.strip()}")
+
+
+def _apply_private_permissions(path: Path, mode: int) -> None:
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        # Direktori bisa berada di filesystem yang tidak mendukung chmod.
+        pass
+
+
+def _ensure_private_dir(directory: Path) -> None:
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _apply_private_permissions(directory, 0o700)
+
+
+def _fsync_file(path: Path) -> None:
+    with path.open("rb") as handle:
+        os.fsync(handle.fileno())
+
+
+def _fsync_dir(directory: Path) -> None:
+    try:
+        fd = os.open(str(directory), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def verify_sqlite_backup(backup_db_path: str | os.PathLike[str]) -> BackupVerifyResult:
@@ -73,25 +144,14 @@ def verify_restore_artifact(
     if path.name.endswith(".enc"):
         if not passphrase:
             raise ValueError("Passphrase wajib diberikan untuk memverifikasi backup .enc")
-        with tempfile.TemporaryDirectory(prefix="apotek_verify_") as tmpdir:
-            restored = Path(tmpdir) / "restored.db"
-            cmd = [
-                "openssl",
-                "enc",
-                "-d",
-                "-aes-256-cbc",
-                "-pbkdf2",
-                "-pass",
-                f"pass:{passphrase}",
-                "-in",
-                str(path),
-                "-out",
-                str(restored),
-            ]
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-            if proc.returncode != 0:
-                raise RuntimeError(f"Dekripsi openssl gagal: {proc.stderr.strip()}")
-            return verify_sqlite_backup(restored)
+        with tempfile.TemporaryDirectory(prefix=_TEMP_PREFIX) as tmpdir:
+            os.chmod(tmpdir, 0o700)
+            restored = _secure_temp_file(Path(tmpdir), ".db")
+            try:
+                _run_openssl(path, restored, passphrase=passphrase, decrypt=True)
+                return verify_sqlite_backup(restored)
+            finally:
+                restored.unlink(missing_ok=True)
     return verify_sqlite_backup(path)
 
 
@@ -150,50 +210,54 @@ def create_backup(
     if not src_path.is_file():
         raise FileNotFoundError(f"Database sumber tidak ditemukan: {src_path}")
 
+    if not encrypt_passphrase:
+        encrypt_passphrase = os.environ.get(_OPENSSL_PASS_ENV) or None
+
     out_dir = Path(backup_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    _ensure_private_dir(out_dir)
 
     ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    plain_dest = out_dir / f"apotek-sync-{ts}.db"
-
-    src_conn = sqlite3.connect(f"file:{src_path}?mode=ro", uri=True, timeout=30.0)
-    dest_conn = sqlite3.connect(str(plain_dest))
-    try:
-        src_conn.backup(dest_conn)
-        dest_conn.commit()
-    finally:
-        dest_conn.close()
-        src_conn.close()
-
+    final_file = out_dir / f"apotek-sync-{ts}.db{'.enc' if encrypt_passphrase else ''}"
+    plain_tmp = _secure_temp_file(out_dir, ".db.tmp")
+    publish_tmp = _secure_temp_file(out_dir, ".publish.tmp")
     verified_res: BackupVerifyResult | None = None
-    if verify:
-        verified_res = verify_sqlite_backup(plain_dest)
+    encrypted = bool(encrypt_passphrase)
 
-    final_file = plain_dest
-    encrypted = False
-    if encrypt_passphrase:
-        enc_dest = out_dir / f"apotek-sync-{ts}.db.enc"
-        cmd = [
-            "openssl",
-            "enc",
-            "-aes-256-cbc",
-            "-pbkdf2",
-            "-salt",
-            "-pass",
-            f"pass:{encrypt_passphrase}",
-            "-in",
-            str(plain_dest),
-            "-out",
-            str(enc_dest),
-        ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if proc.returncode != 0:
-            raise RuntimeError(f"Enkripsi openssl gagal: {proc.stderr.strip()}")
-        plain_dest.unlink(missing_ok=True)
-        if verify:
-            verified_res = verify_restore_artifact(enc_dest, passphrase=encrypt_passphrase)
-        final_file = enc_dest
-        encrypted = True
+    try:
+        src_conn = sqlite3.connect(f"file:{src_path}?mode=ro", uri=True, timeout=30.0)
+        dest_conn = sqlite3.connect(str(plain_tmp))
+        try:
+            src_conn.backup(dest_conn)
+            dest_conn.commit()
+        finally:
+            dest_conn.close()
+            src_conn.close()
+        _apply_private_permissions(plain_tmp, 0o600)
+
+        if verify and not encrypt_passphrase:
+            verified_res = verify_sqlite_backup(plain_tmp)
+
+        if encrypt_passphrase:
+            _run_openssl(plain_tmp, publish_tmp, passphrase=encrypt_passphrase, decrypt=False)
+            _apply_private_permissions(publish_tmp, 0o600)
+            if verify:
+                with tempfile.TemporaryDirectory(prefix=_TEMP_PREFIX, dir=str(out_dir)) as tmpdir:
+                    os.chmod(tmpdir, 0o700)
+                    restored = _secure_temp_file(Path(tmpdir), ".db")
+                    try:
+                        _run_openssl(publish_tmp, restored, passphrase=encrypt_passphrase, decrypt=True)
+                        verified_res = verify_sqlite_backup(restored)
+                    finally:
+                        restored.unlink(missing_ok=True)
+        else:
+            os.replace(plain_tmp, publish_tmp)
+
+        _fsync_file(publish_tmp)
+        os.replace(publish_tmp, final_file)
+        _fsync_dir(out_dir)
+    finally:
+        plain_tmp.unlink(missing_ok=True)
+        publish_tmp.unlink(missing_ok=True)
 
     pruned = rotate_backups(
         out_dir,
@@ -216,7 +280,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--retention-weekly", type=int, default=4)
     parser.add_argument(
         "--encrypt-passphrase",
-        default=os.environ.get("APOTEK_SYNC_BACKUP_PASSPHRASE"),
+        default=os.environ.get("APOTEK_OPENSSL_PASS")
+        or os.environ.get("APOTEK_SYNC_BACKUP_PASSPHRASE"),
         help="Passphrase opsional untuk enkripsi AES-256 via openssl",
     )
     parser.add_argument(

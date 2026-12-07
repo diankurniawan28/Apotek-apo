@@ -108,15 +108,15 @@ class PengaturanRepository {
     required String macAddress,
     required String printerName,
   }) async {
-    final nowIso = _clock().toIso8601String();
     await _db.transaction((txn) async {
       await getPengaturanInExecutor(txn);
+      // Pengaturan printer bersifat lokal per perangkat; jangan ubah updated_at
+      // agar tidak mengalahkan pembaruan profil apotek hasil sinkronisasi.
       await txn.update(
         'pengaturan_apotek',
         <String, Object?>{
           'printer_mac_address': macAddress.trim(),
           'printer_nama': printerName.trim(),
-          'updated_at': nowIso,
         },
         where: 'id = ?',
         whereArgs: const <Object?>['default'],
@@ -126,7 +126,6 @@ class PengaturanRepository {
   }
 
   Future<PengaturanApotek> clearPrinter() async {
-    final nowIso = _clock().toIso8601String();
     await _db.transaction((txn) async {
       await getPengaturanInExecutor(txn);
       await txn.update(
@@ -134,7 +133,6 @@ class PengaturanRepository {
         <String, Object?>{
           'printer_mac_address': null,
           'printer_nama': null,
-          'updated_at': nowIso,
         },
         where: 'id = ?',
         whereArgs: const <Object?>['default'],

@@ -195,6 +195,24 @@ class SyncRepository {
         where: 'id = ?',
         whereArgs: const <Object?>['default'],
       );
+      // Bila pendamping belum pernah menyimpan profil apotek sendiri,
+      // turunkan updated_at baris default agar profil dari Perangkat Utama
+      // selalu menang saat tarik snapshot pertama tanpa menyentuh printer lokal.
+      final localPengaturanOutbox = await txn.query(
+        'sync_outbox',
+        columns: const <String>['event_id'],
+        where: 'event_type = ?',
+        whereArgs: const <Object?>['pengaturan_updated'],
+        limit: 1,
+      );
+      if (localPengaturanOutbox.isEmpty) {
+        await txn.update(
+          'pengaturan_apotek',
+          const <String, Object?>{'updated_at': '1970-01-01T00:00:00.000Z'},
+          where: 'id = ?',
+          whereArgs: const <Object?>['default'],
+        );
+      }
       await _insertAuditLog(
         txn,
         waktuLog: formatWaktuMutasi(now),

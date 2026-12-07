@@ -259,7 +259,7 @@ void main() {
         await tester.enterText(fields.at(1), 'secret-uji');
         await tester.enterText(fields.at(2), 'HP Utama UI');
         await tester.tap(find.text('Hubungkan'));
-        await tester.pumpAndSettle();
+        await settleDb(tester);
 
         expect(find.text('Buat Kode Pairing'), findsOneWidget);
 
@@ -281,16 +281,16 @@ void main() {
           "UPDATE sync_state SET device_role = 'pendamping', batasi_terkendali_utama = 1 WHERE id = 'default'",
         );
         await tester.tap(find.byTooltip('Muat Ulang'));
-        await tester.pumpAndSettle();
+        await settleDb(tester);
 
-        final unlockBtn = find.textContaining('Buka Kunci');
+        final unlockBtn = find.text('Buka-Kunci Kontrol APJ');
         await tester.scrollUntilVisible(
-          unlockBtn.first,
+          unlockBtn,
           200,
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
-        await tester.tap(unlockBtn.first);
+        await tester.tap(unlockBtn);
         await tester.pumpAndSettle();
 
         expect(find.text('Otorisasi Buka-Kunci APJ'), findsOneWidget);
@@ -307,7 +307,7 @@ void main() {
             matching: find.text('Buka Kunci'),
           ),
         );
-        await tester.pumpAndSettle();
+        await settleDb(tester);
 
         final updatedState = await syncRepo.getSyncState();
         expect(updatedState.batasiTerkendaliUtama, isFalse);

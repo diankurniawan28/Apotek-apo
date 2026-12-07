@@ -1122,8 +1122,8 @@ void main() {
         tanggalTerimaInput: '2026-12-07',
         metodePembayaran: MetodePembayaranPembelian.tunai,
         verifikasiFisikSesuai: true,
-        namaApotekerVerifikator: 'apt. Dian',
-        nomorSipaVerifikator: 'SIPA-B6-01',
+        namaApotekerVerifikasi: 'apt. Dian',
+        nomorSipaVerifikasi: 'SIPA-B6-01',
         items: <PembelianItemInput>[
           PembelianItemInput(
             obat: obatOot,
@@ -1186,8 +1186,8 @@ void main() {
         tanggalTerimaInput: '2026-12-07',
         metodePembayaran: MetodePembayaranPembelian.tunai,
         verifikasiFisikSesuai: true,
-        namaApotekerVerifikator: 'apt. Dian',
-        nomorSipaVerifikator: 'SIPA-B6-01',
+        namaApotekerVerifikasi: 'apt. Dian',
+        nomorSipaVerifikasi: 'SIPA-B6-01',
         items: <PembelianItemInput>[
           PembelianItemInput(
             obat: obatOot,

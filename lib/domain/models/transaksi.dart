@@ -520,12 +520,14 @@ class TransaksiDetail {
     required this.infoFarmasi,
     required this.items,
     required this.returList,
+    this.hasKonflikVoidVsRetur = false,
   });
 
   final Transaksi transaksi;
   final TransaksiInfoFarmasi infoFarmasi;
   final List<TransaksiItemDetail> items;
   final List<ReturPenjualanDetail> returList;
+  final bool hasKonflikVoidVsRetur;
 
   bool get hasNppOrOotItem => items.any(
         (d) =>
@@ -547,6 +549,7 @@ class TransaksiSummary {
     required this.hasLasa,
     required this.hasColdChain,
     this.namaPasien,
+    this.hasKonflikVoidVsRetur = false,
   });
 
   final Transaksi transaksi;
@@ -556,6 +559,7 @@ class TransaksiSummary {
   final bool hasLasa;
   final bool hasColdChain;
   final String? namaPasien;
+  final bool hasKonflikVoidVsRetur;
 }
 
 class RingkasanHarian {
@@ -577,6 +581,7 @@ class RingkasanHarian {
     required this.totalRefundNonTunai,
     this.totalVoidNonTunaiLintasHari = 0,
     required this.totalNonTunai,
+    this.jumlahKonflikVoidVsRetur = 0,
   });
 
   final int jumlahTransaksiSelesai;
@@ -596,6 +601,7 @@ class RingkasanHarian {
   final int totalRefundNonTunai;
   final int totalVoidNonTunaiLintasHari;
   final int totalNonTunai;
+  final int jumlahKonflikVoidVsRetur;
 }
 
 class CartItemRequest {

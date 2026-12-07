@@ -931,7 +931,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
     ];
 
     return PopScope<bool>(
-      canPop: !_saving,
+      canPop: false,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop || _saving) return;
         Navigator.of(context).pop(_savedAnyDraft);
@@ -941,6 +941,13 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
       appBar: AppBar(
         title: Text(
           _draftId != null ? 'Ubah Draft Faktur PBF' : 'Terima Faktur PBF',
+        ),
+        leading: IconButton(
+          tooltip: 'Back',
+          icon: const Icon(Icons.arrow_back),
+          onPressed: _saving
+              ? null
+              : () => Navigator.of(context).pop(_savedAnyDraft),
         ),
       ),
       bottomNavigationBar: _loading

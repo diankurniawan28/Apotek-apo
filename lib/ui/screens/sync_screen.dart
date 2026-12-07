@@ -102,6 +102,7 @@ class _SyncScreenState extends State<SyncScreen> {
   }
 
   Future<void> _saveServerAndName() async {
+    if (_isBusy) return;
     setState(() {
       _isBusy = true;
       _connectionInfo = null;
@@ -130,6 +131,7 @@ class _SyncScreenState extends State<SyncScreen> {
   }
 
   Future<void> _testConnection() async {
+    if (_isBusy) return;
     setState(() {
       _isBusy = true;
       _connectionInfo = null;
@@ -210,6 +212,7 @@ class _SyncScreenState extends State<SyncScreen> {
   }
 
   Future<void> _createPairingCode() async {
+    if (_isBusy) return;
     setState(() => _isBusy = true);
     try {
       final res = await widget.syncRepository.createPairingCode();
@@ -226,6 +229,7 @@ class _SyncScreenState extends State<SyncScreen> {
   }
 
   Future<void> _revokeDevice(RegisteredSyncDevice device) async {
+    if (_isBusy) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -295,6 +299,7 @@ class _SyncScreenState extends State<SyncScreen> {
   }
 
   Future<void> _syncNow() async {
+    if (_isBusy) return;
     setState(() => _isBusy = true);
     try {
       final res = await widget.syncRepository.syncNow();
@@ -320,6 +325,7 @@ class _SyncScreenState extends State<SyncScreen> {
   }
 
   Future<void> _toggleControlledLock() async {
+    if (_isBusy) return;
     final state = _state;
     if (state == null) return;
     if (state.batasiTerkendaliUtama) {
@@ -360,17 +366,24 @@ class _SyncScreenState extends State<SyncScreen> {
   @override
   Widget build(BuildContext context) {
     final state = _state;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Sinkronisasi 2 Perangkat'),
-        actions: <Widget>[
-          IconButton(
-            tooltip: 'Muat Ulang',
-            onPressed: _isBusy ? null : _load,
-            icon: const Icon(Icons.refresh),
+    return PopScope(
+      canPop: !_isBusy,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Sinkronisasi 2 Perangkat'),
+          leading: IconButton(
+            tooltip: 'Back',
+            icon: const Icon(Icons.arrow_back),
+            onPressed: _isBusy ? null : () => Navigator.of(context).maybePop(),
           ),
-        ],
-      ),
+          actions: <Widget>[
+            IconButton(
+              tooltip: 'Muat Ulang',
+              onPressed: _isBusy ? null : _load,
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
       body: _isLoading && state == null
           ? const Center(child: CircularProgressIndicator())
           : _errorMessage != null && state == null
@@ -430,6 +443,7 @@ class _SyncScreenState extends State<SyncScreen> {
                     _buildAuditCard(),
                   ],
                 ),
+      ),
     );
   }
 
@@ -861,6 +875,7 @@ class _BootstrapPrimaryDialogState extends State<_BootstrapPrimaryDialog> {
   }
 
   Future<void> _submit() async {
+    if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
     setState(() {
       _isSaving = true;
@@ -885,8 +900,10 @@ class _BootstrapPrimaryDialogState extends State<_BootstrapPrimaryDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Bootstrap Perangkat Utama'),
+    return PopScope(
+      canPop: !_isSaving,
+      child: AlertDialog(
+        title: const Text('Bootstrap Perangkat Utama'),
       content: SizedBox(
         width: 420,
         child: Form(
@@ -945,6 +962,7 @@ class _BootstrapPrimaryDialogState extends State<_BootstrapPrimaryDialog> {
           child: Text(_isSaving ? 'Memproses...' : 'Hubungkan'),
         ),
       ],
+      ),
     );
   }
 }
@@ -988,6 +1006,7 @@ class _ClaimPairingDialogState extends State<_ClaimPairingDialog> {
   }
 
   Future<void> _submit() async {
+    if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
     setState(() {
       _isSaving = true;
@@ -1012,8 +1031,10 @@ class _ClaimPairingDialogState extends State<_ClaimPairingDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Pairing Perangkat Pendamping'),
+    return PopScope(
+      canPop: !_isSaving,
+      child: AlertDialog(
+        title: const Text('Pairing Perangkat Pendamping'),
       content: SizedBox(
         width: 420,
         child: Form(
@@ -1071,6 +1092,7 @@ class _ClaimPairingDialogState extends State<_ClaimPairingDialog> {
           child: Text(_isSaving ? 'Mengklaim...' : 'Klaim Pairing'),
         ),
       ],
+      ),
     );
   }
 }
@@ -1101,6 +1123,7 @@ class _ApjUnlockDialogState extends State<_ApjUnlockDialog> {
   }
 
   Future<void> _submit() async {
+    if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
     setState(() {
       _isSaving = true;
@@ -1127,8 +1150,10 @@ class _ApjUnlockDialogState extends State<_ApjUnlockDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Otorisasi Buka-Kunci APJ'),
+    return PopScope(
+      canPop: !_isSaving,
+      child: AlertDialog(
+        title: const Text('Otorisasi Buka-Kunci APJ'),
       content: SizedBox(
         width: 420,
         child: Form(
@@ -1195,6 +1220,7 @@ class _ApjUnlockDialogState extends State<_ApjUnlockDialog> {
           child: Text(_isSaving ? 'Menyimpan...' : 'Buka Kunci'),
         ),
       ],
+      ),
     );
   }
 }

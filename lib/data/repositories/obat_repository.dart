@@ -507,14 +507,21 @@ class ObatRepository {
       }
 
       if (normalizedQuery.isNotEmpty) {
+        final queryCandidates = parsePharmacyBarcode(query)
+            .barcodeCandidates
+            .map((c) => c.toLowerCase())
+            .toList();
         final matchNama =
             obat.namaObat.toLowerCase().contains(normalizedQuery);
         final matchZat =
             (obat.zatAktif ?? '').toLowerCase().contains(normalizedQuery);
         final matchSku = obat.kodeSku.toLowerCase().contains(normalizedQuery);
-        final matchBarcode = summary.satuanList.any(
-          (s) => (s.barcode ?? '').toLowerCase().contains(normalizedQuery),
-        );
+        final matchBarcode = summary.satuanList.any((s) {
+          final barcodeLower = (s.barcode ?? '').toLowerCase();
+          if (barcodeLower.isEmpty) return false;
+          if (barcodeLower.contains(normalizedQuery)) return true;
+          return queryCandidates.contains(barcodeLower);
+        });
         if (!matchNama && !matchZat && !matchSku && !matchBarcode) {
           return false;
         }

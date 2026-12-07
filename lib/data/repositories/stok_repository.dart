@@ -666,11 +666,28 @@ class StokRepository {
           'Status batch tidak dapat dilonggarkan dari ${batch.statusBatch.label} menjadi ${statusBaru.label}.',
         );
       }
-      if (statusBaru == StatusBatch.dimusnahkanLot &&
-          (saldoAktif > 0 || saldoKarantina > 0)) {
-        throw BatchStatusException(
-          'Status lot tidak dapat diubah ke Dimusnahkan (Lot) karena masih ada saldo aktif ($saldoAktif) atau karantina ($saldoKarantina) ${obat.satuanDasar}.',
+      if (statusBaru == StatusBatch.dimusnahkanLot) {
+        if (saldoAktif != 0 || saldoKarantina != 0) {
+          throw BatchStatusException(
+            'Status lot tidak dapat diubah ke Dimusnahkan (Lot) karena saldo aktif ($saldoAktif) atau karantina ($saldoKarantina) ${obat.satuanDasar} belum nol.',
+          );
+        }
+        final pemusnahanRows = await txn.rawQuery(
+          '''
+          SELECT 1
+          FROM mutasi_stok
+          WHERE batch_id = ?
+            AND jenis_mutasi = 'pemusnahan'
+            AND length(trim(COALESCE(no_dokumen_ref, ''))) > 0
+          LIMIT 1
+          ''',
+          <Object?>[batchId],
         );
+        if (pemusnahanRows.isEmpty) {
+          throw const BatchStatusException(
+            'Status lot hanya dapat diubah ke Dimusnahkan (Lot) jika terdapat mutasi pemusnahan dengan Nomor BAP yang sah.',
+          );
+        }
       }
 
       if (batch.statusBatch != statusBaru) {

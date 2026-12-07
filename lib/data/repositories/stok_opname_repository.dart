@@ -50,6 +50,24 @@ class StokOpnameRepository {
     return rows.map((r) => r['rak'] as String).toList();
   }
 
+  Future<int> countHeldOrNegativeBatches() async {
+    final heldIds = await getHeldBatchIds(_db);
+    final negRows = await _db.rawQuery('''
+      SELECT b.id
+      FROM batch_obat b
+      LEFT JOIN mutasi_stok m ON m.batch_id = b.id
+      WHERE b.status_batch NOT IN ('dimusnahkan', 'dimusnahkan_lot')
+      GROUP BY b.id
+      HAVING COALESCE(SUM(m.efek_stok_aktif), 0) < 0
+         OR COALESCE(SUM(m.efek_stok_karantina), 0) < 0
+    ''');
+    final all = <String>{
+      ...heldIds,
+      for (final row in negRows) row['id'] as String,
+    };
+    return all.length;
+  }
+
   Future<StokOpnameDetail> mulaiSesiOpname({
     required ModeOpname modeOpname,
     String? lokasiRak,
@@ -146,7 +164,8 @@ class StokOpnameRepository {
             break;
         }
 
-        final havingSql = sertakanSaldoNol ? '' : 'HAVING saldo_aktif > 0';
+        final havingSql =
+            sertakanSaldoNol ? 'HAVING saldo_aktif >= 0' : 'HAVING saldo_aktif > 0';
         batchRows = await txn.rawQuery('''
           SELECT
             b.*,
@@ -168,7 +187,15 @@ class StokOpnameRepository {
         ''', args);
       }
 
-      if (batchRows.isEmpty &&
+      final isCekKarantina = modeOpname == ModeOpname.cekKarantina;
+      final eligibleRows = batchRows.where((row) {
+        final saldoAktif = (row['saldo_aktif'] as int?) ?? 0;
+        final saldoKarantina = (row['saldo_karantina'] as int?) ?? 0;
+        final stokAwal = isCekKarantina ? saldoKarantina : saldoAktif;
+        return stokAwal >= 0 && !heldBatchIds.contains(row['id'] as String);
+      }).toList();
+
+      if (eligibleRows.isEmpty &&
           modeOpname != ModeOpname.penuh &&
           modeOpname != ModeOpname.parsialPilih) {
         throw DomainValidationException(
@@ -189,7 +216,7 @@ class StokOpnameRepository {
         petugas: petugasFinal,
         namaApoteker: pengaturan.namaApoteker,
         nomorSipa: pengaturan.nomorSipa,
-        totalItemDihitung: batchRows.length,
+        totalItemDihitung: eligibleRows.length,
         catatanBeritaAcara: catatanBeritaAcara,
         sourceDeviceId: syncState?.deviceId,
         createdAt: nowIso,
@@ -197,16 +224,12 @@ class StokOpnameRepository {
       );
       await txn.insert('stok_opname', opname.toDbMap(includeV5: hasV5));
 
-      final isCekKarantina = modeOpname == ModeOpname.cekKarantina;
       final todayUtc = DateTime.utc(now.year, now.month, now.day);
-      for (var i = 0; i < batchRows.length; i++) {
-        final row = batchRows[i];
+      for (var i = 0; i < eligibleRows.length; i++) {
+        final row = eligibleRows[i];
         final saldoAktif = (row['saldo_aktif'] as int?) ?? 0;
         final saldoKarantina = (row['saldo_karantina'] as int?) ?? 0;
         final stokAwal = isCekKarantina ? saldoKarantina : saldoAktif;
-        if (stokAwal < 0 || heldBatchIds.contains(row['id'] as String)) {
-          continue;
-        }
         final hppBatch = (row['harga_beli_satuan_dasar'] as int?) ?? 0;
         final hppRef = (row['harga_beli_referensi'] as int?) ?? 0;
         final hpp = hppBatch > 0 ? hppBatch : hppRef;
@@ -958,7 +981,7 @@ class StokOpnameRepository {
         if (item.qtyFisikRusakEd > 0) {
           runningBatchSaldo -= item.qtyFisikRusakEd;
           runningObatSaldo -= item.qtyFisikRusakEd;
-          if (runningBatchSaldo < 0 || runningObatSaldo < 0) {
+          if (runningBatchSaldo < 0) {
             throw const InsufficientStockException(
               'Saldo karantina opname melebihi saldo aktif.',
             );

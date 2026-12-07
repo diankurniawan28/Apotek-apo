@@ -576,23 +576,13 @@ class _KasirScreenState extends State<KasirScreen> {
 
   Future<void> _lanjutCheckout() async {
     if (_checkoutOpening || _cart.isEmpty) return;
-    _checkoutOpening = true;
+    setState(() => _checkoutOpening = true);
     final requests = _cart.map((l) => l.toRequest()).toList();
     final evaluasi = evaluasiKepatuhanKeranjang(requests);
-    final PengaturanApotek pengaturan;
-    try {
-      pengaturan = await widget.pengaturanRepository.getPengaturan();
-    } catch (_) {
-      _checkoutOpening = false;
-      rethrow;
-    }
-    if (!mounted) {
-      _checkoutOpening = false;
-      return;
-    }
-
     bool? completed;
     try {
+      final pengaturan = await widget.pengaturanRepository.getPengaturan();
+      if (!mounted) return;
       completed = await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
           builder: (_) => KasirCheckoutScreen(
@@ -607,8 +597,17 @@ class _KasirScreenState extends State<KasirScreen> {
           ),
         ),
       );
+    } catch (e) {
+      if (mounted) {
+        _showSnack('Gagal membuka layar checkout: $e');
+      }
+      return;
     } finally {
-      _checkoutOpening = false;
+      if (mounted) {
+        setState(() => _checkoutOpening = false);
+      } else {
+        _checkoutOpening = false;
+      }
     }
     if (!mounted) return;
     if (completed == true) {
@@ -659,8 +658,9 @@ class _KasirScreenState extends State<KasirScreen> {
         label: _cart.isEmpty
             ? 'Keranjang Kosong'
             : 'Checkout ($totalQtyInput item | ${formatRupiah(subtotal)})',
-        enabled: canCheckout,
-        onPressed: canCheckout ? _lanjutCheckout : null,
+        enabled: canCheckout && !_checkoutOpening,
+        isSaving: _checkoutOpening,
+        onPressed: canCheckout && !_checkoutOpening ? _lanjutCheckout : null,
       ),
       body: _buildBody(evaluasi),
     );

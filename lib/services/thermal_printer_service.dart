@@ -27,6 +27,8 @@ abstract class ThermalPrinterService {
     required String address,
     required Uint8List bytes,
   });
+
+  Future<bool> openAppSettings() async => false;
 }
 
 class MethodChannelThermalPrinterService implements ThermalPrinterService {
@@ -92,6 +94,18 @@ class MethodChannelThermalPrinterService implements ThermalPrinterService {
       );
     }
   }
+
+  @override
+  Future<bool> openAppSettings() async {
+    try {
+      final opened = await _channel.invokeMethod<bool>('openAppSettings');
+      return opened ?? true;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
 }
 
 class FakeThermalPrinterService implements ThermalPrinterService {
@@ -102,19 +116,22 @@ class FakeThermalPrinterService implements ThermalPrinterService {
     this.shouldFailList = false,
     this.shouldFailPrint = false,
     this.failMessage = 'Printer sedang mati atau di luar jangkauan.',
+    this.failCode,
   });
 
   List<PairedBluetoothPrinter> pairedDevices;
   bool shouldFailList;
   bool shouldFailPrint;
   String failMessage;
+  String? failCode;
+  int openAppSettingsCalls = 0;
   final List<({String address, Uint8List bytes})> printedJobs =
       <({String address, Uint8List bytes})>[];
 
   @override
   Future<List<PairedBluetoothPrinter>> listPairedDevices() async {
     if (shouldFailList) {
-      throw PrinterException(failMessage, code: 'BLUETOOTH_DISABLED');
+      throw PrinterException(failMessage, code: failCode ?? 'BLUETOOTH_DISABLED');
     }
     return pairedDevices;
   }
@@ -125,8 +142,14 @@ class FakeThermalPrinterService implements ThermalPrinterService {
     required Uint8List bytes,
   }) async {
     if (shouldFailPrint) {
-      throw PrinterException(failMessage, code: 'PRINT_IO_ERROR');
+      throw PrinterException(failMessage, code: failCode ?? 'PRINT_IO_ERROR');
     }
     printedJobs.add((address: address, bytes: bytes));
+  }
+
+  @override
+  Future<bool> openAppSettings() async {
+    openAppSettingsCalls++;
+    return true;
   }
 }

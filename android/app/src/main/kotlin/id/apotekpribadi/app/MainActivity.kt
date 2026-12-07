@@ -6,16 +6,19 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.net.Uri
 import android.os.CancellationSignal
 import android.print.PageRange
 import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
+import android.provider.Settings
 import android.os.ParcelFileDescriptor
 import java.io.FileOutputStream
 import android.os.Build
@@ -79,6 +82,9 @@ class MainActivity : FlutterActivity() {
                         printBytes(address, bytes, result)
                     }
                 }
+                "openAppSettings" -> {
+                    openAppSettings(result)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -97,13 +103,15 @@ class MainActivity : FlutterActivity() {
                         return@setMethodCallHandler
                     }
                     val lines = rawLines.mapNotNull { raw ->
-                        val text = raw["text"] as? String ?: return@mapNotNull null
+                        val divider = raw["divider"] as? Boolean ?: false
+                        val text = raw["text"] as? String
+                        if (!divider && text == null) return@mapNotNull null
                         DocumentLine(
-                            text = text,
+                            text = text.orEmpty(),
                             bold = raw["bold"] as? Boolean ?: false,
                             sizeSp = (raw["sizeSp"] as? Number)?.toFloat() ?: 11f,
                             align = raw["align"] as? String ?: "left",
-                            divider = raw["divider"] as? Boolean ?: false,
+                            divider = divider,
                         )
                     }
                     if (lines.isEmpty()) {
@@ -142,28 +150,38 @@ class MainActivity : FlutterActivity() {
         result: MethodChannel.Result,
     ) {
         try {
-            val printManager = getSystemService(Context.PRINT_SERVICE) as PrintManager
-            val requestedWidthMils = (pageWidthMm * MM_TO_MILS).toInt()
-            val requestedHeightMils = (pageHeightMm * MM_TO_MILS).toInt()
-            val attributes = PrintAttributes.Builder()
-                .setMediaSize(
-                    PrintAttributes.MediaSize(
-                        "APOTEK",
-                        "Apotek",
-                        requestedWidthMils,
-                        requestedHeightMils,
-                    ),
+            val printManager = getSystemService(Context.PRINT_SERVICE) as? PrintManager
+            if (printManager == null) {
+                result.error("PRINT_UNAVAILABLE", "Layanan cetak Android tidak tersedia di perangkat ini.", null)
+                return
+            }
+            val requestedWidthMils = (pageWidthMm * MM_TO_MILS).toInt().coerceAtLeast(1000)
+            val requestedHeightMils = (pageHeightMm * MM_TO_MILS).toInt().coerceAtLeast(1000)
+            val defaultMediaSize = if (pageWidthMm == 210 && pageHeightMm == 297) {
+                PrintAttributes.MediaSize.ISO_A4
+            } else {
+                PrintAttributes.MediaSize(
+                    "APOTEK_NOTA_${pageWidthMm}X$pageHeightMm",
+                    "Nota ${pageWidthMm}mm",
+                    requestedWidthMils,
+                    requestedHeightMils,
                 )
+            }
+            val attributes = PrintAttributes.Builder()
+                .setMediaSize(defaultMediaSize)
                 .setResolution(PrintAttributes.Resolution("apotek", "Apotek", 300, 300))
                 .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
                 .build()
             val monospace = pageWidthMm <= 120
+            val defaultMarginPt = if (monospace) mmToPoints(4f) else mmToPoints(10f)
             val adapter = object : PrintDocumentAdapter() {
                 private var pages: List<IntRange> = emptyList()
                 private var visual: List<VisualLine> = emptyList()
                 private var pageWidthPt = mmToPoints(pageWidthMm.toFloat())
                 private var pageHeightPt = mmToPoints(pageHeightMm.toFloat())
-                private var marginPt = mmToPoints(4f)
+                private var leftMarginPt = defaultMarginPt
+                private var topMarginPt = defaultMarginPt
+                private var contentWidthPt = (pageWidthPt - 2f * defaultMarginPt).coerceAtLeast(24f)
 
                 override fun onLayout(
                     oldAttributes: PrintAttributes?,
@@ -176,20 +194,29 @@ class MainActivity : FlutterActivity() {
                         callback.onLayoutCancelled()
                         return
                     }
-                    val media = newAttributes.mediaSize ?: PrintAttributes.MediaSize(
-                        "APOTEK",
-                        "Apotek",
-                        requestedWidthMils,
-                        requestedHeightMils,
-                    )
-                    pageWidthPt = milsToPoints(media.widthMils)
-                    pageHeightPt = milsToPoints(media.heightMils)
+                    val media = newAttributes.mediaSize ?: defaultMediaSize
+                    pageWidthPt = milsToPoints(media.widthMils).coerceAtLeast(72f)
+                    pageHeightPt = milsToPoints(media.heightMils).coerceAtLeast(72f)
                     val minMargins = newAttributes.minMargins
-                    marginPt = maxOf(milsToPoints(minMargins.leftMils), mmToPoints(4f))
-                    val contentWidth = (pageWidthPt - 2 * marginPt).coerceAtLeast(24f)
-                    val contentHeight = (pageHeightPt - 2 * marginPt).coerceAtLeast(24f)
-                    visual = buildVisualLines(lines, contentWidth, monospace)
+                    leftMarginPt = maxOf(milsToPoints(minMargins?.leftMils ?: 0), defaultMarginPt)
+                    val rightMarginPt = maxOf(milsToPoints(minMargins?.rightMils ?: 0), defaultMarginPt)
+                    topMarginPt = maxOf(milsToPoints(minMargins?.topMils ?: 0), defaultMarginPt)
+                    val bottomMarginPt = maxOf(milsToPoints(minMargins?.bottomMils ?: 0), defaultMarginPt)
+                    val availWidth = (pageWidthPt - leftMarginPt - rightMarginPt).coerceAtLeast(24f)
+                    // Saat Nota 80 mm dicetak ke kertas A4 (mis. HP DeskJet 2775), pertahankan lebar kolom 80 mm agar proporsional.
+                    contentWidthPt = if (monospace) {
+                        val targetReceiptWidth = (mmToPoints(pageWidthMm.toFloat()) - 2f * mmToPoints(4f)).coerceAtLeast(24f)
+                        minOf(availWidth, targetReceiptWidth)
+                    } else {
+                        availWidth
+                    }
+                    val contentHeight = (pageHeightPt - topMarginPt - bottomMarginPt).coerceAtLeast(24f)
+                    visual = buildVisualLines(lines, contentWidthPt, monospace)
                     pages = paginate(visual, contentHeight)
+                    if (cancellationSignal.isCanceled) {
+                        callback.onLayoutCancelled()
+                        return
+                    }
                     val info = PrintDocumentInfo.Builder("$jobName.pdf")
                         .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
                         .setPageCount(pages.size.coerceAtLeast(1))
@@ -228,14 +255,35 @@ class MainActivity : FlutterActivity() {
                                 }
                             }.distinct().sorted()
                         }
-                        selected.forEach { index ->
-                            if (cancellationSignal.isCanceled) return@forEach
+                        if (selected.isEmpty()) {
+                            callback.onWriteFinished(emptyArray())
+                            return
+                        }
+                        for (index in selected) {
+                            if (cancellationSignal.isCanceled) {
+                                callback.onWriteCancelled()
+                                return
+                            }
                             val pageInfo = PdfDocument.PageInfo.Builder(
-                                pageWidthPt.toInt(), pageHeightPt.toInt(), index + 1,
+                                pageWidthPt.toInt().coerceAtLeast(1),
+                                pageHeightPt.toInt().coerceAtLeast(1),
+                                index + 1,
                             ).create()
                             val page = pdf.startPage(pageInfo)
-                            drawPage(page.canvas, visual, pages[index], pageWidthPt, marginPt, monospace)
+                            drawPage(
+                                canvas = page.canvas,
+                                visual = visual,
+                                range = pages[index],
+                                contentLeft = leftMarginPt,
+                                contentWidth = contentWidthPt,
+                                topMargin = topMarginPt,
+                                monospace = monospace,
+                            )
                             pdf.finishPage(page)
+                        }
+                        if (cancellationSignal.isCanceled) {
+                            callback.onWriteCancelled()
+                            return
                         }
                         FileOutputStream(destination.fileDescriptor).use { output ->
                             pdf.writeTo(output)
@@ -283,8 +331,10 @@ class MainActivity : FlutterActivity() {
                 continue
             }
             val paint = textPaint(size, line.bold, monospace, line.align)
-            for (segment in wrapText(line.text, paint, maxWidth)) {
-                out.add(VisualLine(segment, line.bold, size, line.align, false, size * 1.35f))
+            for (paragraph in line.text.split(Regex("\\r?\\n"))) {
+                for (segment in wrapText(paragraph, paint, maxWidth)) {
+                    out.add(VisualLine(segment, line.bold, size, line.align, false, size * 1.35f))
+                }
             }
         }
         return out
@@ -348,11 +398,12 @@ class MainActivity : FlutterActivity() {
         canvas: android.graphics.Canvas,
         visual: List<VisualLine>,
         range: IntRange,
-        pageWidth: Float,
-        margin: Float,
+        contentLeft: Float,
+        contentWidth: Float,
+        topMargin: Float,
         monospace: Boolean,
     ) {
-        var y = margin
+        var y = topMargin
         for (index in range) {
             val line = visual[index]
             if (line.divider) {
@@ -361,13 +412,13 @@ class MainActivity : FlutterActivity() {
                     strokeWidth = 0.6f
                 }
                 val lineY = y + line.height / 2f
-                canvas.drawLine(margin, lineY, pageWidth - margin, lineY, paint)
+                canvas.drawLine(contentLeft, lineY, contentLeft + contentWidth, lineY, paint)
             } else {
                 val paint = textPaint(line.sizePt, line.bold, monospace, line.align)
                 val x = when (line.align) {
-                    "center" -> pageWidth / 2f
-                    "right" -> pageWidth - margin
-                    else -> margin
+                    "center" -> contentLeft + contentWidth / 2f
+                    "right" -> contentLeft + contentWidth
+                    else -> contentLeft
                 }
                 canvas.drawText(line.text.orEmpty(), x, y + line.sizePt * 1.05f, paint)
             }
@@ -379,12 +430,28 @@ class MainActivity : FlutterActivity() {
 
     private fun milsToPoints(mils: Int): Float = mils / 1000f * POINTS_PER_INCH
 
+    private fun openAppSettings(result: MethodChannel.Result) {
+        try {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null),
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            result.success(true)
+        } catch (e: Exception) {
+            result.error(
+                "OPEN_SETTINGS_FAILED",
+                "Tidak dapat membuka Setelan Aplikasi: ${e.message ?: e::class.java.simpleName}",
+                null,
+            )
+        }
+    }
+
     private fun requiredBluetoothPermissions(): List<String> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            return listOf(
-                Manifest.permission.BLUETOOTH_CONNECT,
-                Manifest.permission.BLUETOOTH_SCAN,
-            )
+            return listOf(Manifest.permission.BLUETOOTH_CONNECT)
         }
         return emptyList()
     }

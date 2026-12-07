@@ -218,45 +218,44 @@ def create_backup(
 
     ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y%m%d-%H%M%S")
     final_file = out_dir / f"apotek-sync-{ts}.db{'.enc' if encrypt_passphrase else ''}"
-    plain_tmp = _secure_temp_file(out_dir, ".db.tmp")
     publish_tmp = _secure_temp_file(out_dir, ".publish.tmp")
     verified_res: BackupVerifyResult | None = None
     encrypted = bool(encrypt_passphrase)
 
     try:
-        src_conn = sqlite3.connect(f"file:{src_path}?mode=ro", uri=True, timeout=30.0)
-        dest_conn = sqlite3.connect(str(plain_tmp))
-        try:
-            src_conn.backup(dest_conn)
-            dest_conn.commit()
-        finally:
-            dest_conn.close()
-            src_conn.close()
-        _apply_private_permissions(plain_tmp, 0o600)
+        with tempfile.TemporaryDirectory(prefix=_TEMP_PREFIX, dir=str(out_dir)) as workdir:
+            _apply_private_permissions(Path(workdir), 0o700)
+            plain_tmp = _secure_temp_file(Path(workdir), ".db.tmp")
+            src_conn = sqlite3.connect(f"file:{src_path}?mode=ro", uri=True, timeout=30.0)
+            dest_conn = sqlite3.connect(str(plain_tmp))
+            try:
+                src_conn.backup(dest_conn)
+                dest_conn.commit()
+            finally:
+                dest_conn.close()
+                src_conn.close()
+            _apply_private_permissions(plain_tmp, 0o600)
 
-        if verify and not encrypt_passphrase:
-            verified_res = verify_sqlite_backup(plain_tmp)
+            if verify and not encrypt_passphrase:
+                verified_res = verify_sqlite_backup(plain_tmp)
 
-        if encrypt_passphrase:
-            _run_openssl(plain_tmp, publish_tmp, passphrase=encrypt_passphrase, decrypt=False)
-            _apply_private_permissions(publish_tmp, 0o600)
-            if verify:
-                with tempfile.TemporaryDirectory(prefix=_TEMP_PREFIX, dir=str(out_dir)) as tmpdir:
-                    os.chmod(tmpdir, 0o700)
-                    restored = _secure_temp_file(Path(tmpdir), ".db")
+            if encrypt_passphrase:
+                _run_openssl(plain_tmp, publish_tmp, passphrase=encrypt_passphrase, decrypt=False)
+                _apply_private_permissions(publish_tmp, 0o600)
+                if verify:
+                    restored = _secure_temp_file(Path(workdir), ".restore.db")
                     try:
                         _run_openssl(publish_tmp, restored, passphrase=encrypt_passphrase, decrypt=True)
                         verified_res = verify_sqlite_backup(restored)
                     finally:
                         restored.unlink(missing_ok=True)
-        else:
-            os.replace(plain_tmp, publish_tmp)
+            else:
+                os.replace(plain_tmp, publish_tmp)
 
         _fsync_file(publish_tmp)
         os.replace(publish_tmp, final_file)
         _fsync_dir(out_dir)
     finally:
-        plain_tmp.unlink(missing_ok=True)
         publish_tmp.unlink(missing_ok=True)
 
     pruned = rotate_backups(

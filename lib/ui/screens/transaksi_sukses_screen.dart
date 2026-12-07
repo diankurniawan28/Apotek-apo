@@ -40,23 +40,34 @@ class _TransaksiSuksesScreenState extends State<TransaksiSuksesScreen> {
   bool _printFailed = false;
 
   Future<void> _cetakDokumen() async {
+    if (_isDocumentPrinting) return;
     setState(() {
       _isDocumentPrinting = true;
       _documentError = null;
     });
     try {
-      final status = await (widget.documentPrinterService ?? MethodChannelDocumentPrinterService()).printDocument(
+      const layout = ReceiptPdfLayout();
+      final lines = _documentWidth == 80
+          ? layout.nota80mm(detail: widget.detail, pengaturan: widget.pengaturan)
+          : layout.a4(detail: widget.detail, pengaturan: widget.pengaturan);
+      final pageHeightMm = _documentWidth == 80
+          ? layout.estimateNota80mmHeightMm(lines)
+          : 297;
+      final status = await (widget.documentPrinterService ??
+              MethodChannelDocumentPrinterService())
+          .printDocument(
         jobName: 'Nota ${widget.detail.transaksi.nomorNota}',
         pageWidthMm: _documentWidth,
-        pageHeightMm: _documentWidth == 80 ? 600 : 297,
-        lines: _documentWidth == 80
-            ? const ReceiptPdfLayout().nota80mm(detail: widget.detail, pengaturan: widget.pengaturan)
-            : const ReceiptPdfLayout().a4(detail: widget.detail, pengaturan: widget.pengaturan),
+        pageHeightMm: pageHeightMm,
+        lines: lines,
       );
       if (!mounted) return;
-      setState(() => _printStatusMessage = status == 'dialog_dibuka'
-          ? 'Dialog cetak dibuka. Pilih printer dan konfirmasi cetak.'
-          : 'Status cetak: $status');
+      setState(() {
+        _printFailed = false;
+        _printStatusMessage = status == 'dialog_dibuka'
+            ? 'Dialog cetak dibuka. Pilih printer dan konfirmasi cetak.'
+            : 'Status cetak: $status';
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() => _documentError = 'Gagal membuka dialog cetak: $e. Transaksi tetap tersimpan.');
@@ -66,6 +77,7 @@ class _TransaksiSuksesScreenState extends State<TransaksiSuksesScreen> {
   }
 
   Future<void> _cetakStruk() async {
+    if (_isPrinting) return;
     final mac = widget.pengaturan.printerMacAddress;
     if (mac == null || mac.trim().isEmpty) {
       setState(() {
@@ -189,18 +201,25 @@ class _TransaksiSuksesScreenState extends State<TransaksiSuksesScreen> {
             spacing: 8,
             runSpacing: 8,
             children: <Widget>[
-              OutlinedButton.icon(
-                onPressed: _isDocumentPrinting ? null : () => setState(() => _documentWidth = 80),
-                icon: const Icon(Icons.receipt_outlined),
+              ChoiceChip(
+                avatar: const Icon(Icons.receipt_outlined, size: 16),
                 label: const Text('Nota 80 mm'),
+                selected: _documentWidth == 80,
+                onSelected: _isDocumentPrinting
+                    ? null
+                    : (_) => setState(() => _documentWidth = 80),
               ),
-              OutlinedButton.icon(
-                onPressed: _isDocumentPrinting ? null : () => setState(() => _documentWidth = 210),
-                icon: const Icon(Icons.description_outlined),
+              ChoiceChip(
+                avatar: const Icon(Icons.description_outlined, size: 16),
                 label: const Text('A4'),
+                selected: _documentWidth == 210,
+                onSelected: _isDocumentPrinting
+                    ? null
+                    : (_) => setState(() => _documentWidth = 210),
               ),
             ],
           ),
+          const SizedBox(height: 6),
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(

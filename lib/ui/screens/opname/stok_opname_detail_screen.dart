@@ -63,6 +63,7 @@ class _StokOpnameDetailScreenState extends State<StokOpnameDetailScreen> {
   }
 
   Future<void> _printBa() async {
+    if (_printing) return;
     final d = _detail;
     if (d == null) return;
     setState(() {
@@ -96,11 +97,13 @@ class _StokOpnameDetailScreenState extends State<StokOpnameDetailScreen> {
     for (final item in d.items) {
       final sistemQty = item.stokSistemFinal ?? item.stokSistemAwal;
       lines.add(DocumentPrintLine(
-        text: '${item.namaObatSnapshot} | Batch ${item.nomorBatchSnapshot} ED ${item.tanggalEdSnapshot}',
+        text: '${item.namaObatSnapshot} | Batch ${item.nomorBatchSnapshot} ED ${formatTanggalId(item.tanggalEdSnapshot)}',
         bold: true,
       ));
       lines.add(DocumentPrintLine(
-        text: 'Sistem: $sistemQty | Layak: ${item.qtyFisikLayak} | Rusak/ED: ${item.qtyFisikRusakEd} | Selisih: ${item.selisihQty >= 0 ? '+${item.selisihQty}' : item.selisihQty} (${item.satuanDasarSnapshot})',
+        text: item.isCekKarantina
+            ? 'Sistem Karantina: $sistemQty | Fisik Karantina: ${item.qtyFisikRusakEd} | Selisih: ${item.selisihQty >= 0 ? '+${item.selisihQty}' : item.selisihQty} (${item.satuanDasarSnapshot})'
+            : 'Sistem: $sistemQty | Layak: ${item.qtyFisikLayak} | Rusak/ED: ${item.qtyFisikRusakEd} | Selisih: ${item.selisihQty >= 0 ? '+${item.selisihQty}' : item.selisihQty} (${item.satuanDasarSnapshot})',
       ));
       if (item.selisihQty != 0) lines.add(DocumentPrintLine(text: 'Nilai selisih: ${formatRupiah(item.nilaiSelisih)}'));
       if ((item.alasanSelisih ?? '').isNotEmpty) lines.add(DocumentPrintLine(text: 'Alasan: ${item.alasanSelisih}'));

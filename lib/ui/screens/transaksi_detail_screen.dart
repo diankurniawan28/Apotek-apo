@@ -94,6 +94,7 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
   }
 
   Future<void> _cetakUlang() async {
+    if (_isPrinting) return;
     final detail = _detail;
     final pengaturan = _pengaturan;
     if (detail == null || pengaturan == null) return;
@@ -143,6 +144,7 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
   }
 
   Future<void> _cetakDokumen() async {
+    if (_isDocumentPrinting) return;
     final detail = _detail;
     final pengaturan = _pengaturan;
     if (detail == null || pengaturan == null) return;
@@ -151,18 +153,28 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
       _documentError = null;
     });
     try {
-      final status = await (widget.documentPrinterService ?? MethodChannelDocumentPrinterService()).printDocument(
+      const layout = ReceiptPdfLayout();
+      final lines = _documentWidth == 80
+          ? layout.nota80mm(detail: detail, pengaturan: pengaturan)
+          : layout.a4(detail: detail, pengaturan: pengaturan);
+      final pageHeightMm = _documentWidth == 80
+          ? layout.estimateNota80mmHeightMm(lines)
+          : 297;
+      final status = await (widget.documentPrinterService ??
+              MethodChannelDocumentPrinterService())
+          .printDocument(
         jobName: 'Nota ${detail.transaksi.nomorNota}',
         pageWidthMm: _documentWidth,
-        pageHeightMm: _documentWidth == 80 ? 600 : 297,
-        lines: _documentWidth == 80
-            ? const ReceiptPdfLayout().nota80mm(detail: detail, pengaturan: pengaturan)
-            : const ReceiptPdfLayout().a4(detail: detail, pengaturan: pengaturan),
+        pageHeightMm: pageHeightMm,
+        lines: lines,
       );
       if (!mounted) return;
-      setState(() => _printBanner = status == 'dialog_dibuka'
-          ? 'Dialog cetak dibuka. Pilih printer dan konfirmasi cetak.'
-          : 'Status cetak: $status');
+      setState(() {
+        _printFailed = false;
+        _printBanner = status == 'dialog_dibuka'
+            ? 'Dialog cetak dibuka. Pilih printer dan konfirmasi cetak.'
+            : 'Status cetak: $status';
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() => _documentError = 'Gagal membuka dialog cetak: $e');
@@ -300,6 +312,15 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
                     color: AppTheme.textSecondary,
                   ),
                 ),
+                if (detail.hasKonflikVoidVsRetur) ...<Widget>[
+                  const SizedBox(height: 10),
+                  const InfoBannerBox(
+                    isWarning: true,
+                    icon: Icons.gpp_maybe_outlined,
+                    text:
+                        'Konflik Void vs Retur, menunggu rekonsiliasi APJ. Pastikan status fisik obat dan refund diverifikasi melalui layar Rekonsiliasi Sync.',
+                  ),
+                ],
                 if (trx.statusTransaksi == StatusTransaksi.dibatalkan) ...<Widget>[
                   const SizedBox(height: 10),
                   InfoBannerBox(
@@ -352,10 +373,23 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
           spacing: 8,
           runSpacing: 8,
           children: <Widget>[
-            OutlinedButton(onPressed: _isDocumentPrinting ? null : () => setState(() => _documentWidth = 80), child: const Text('Nota 80 mm')),
-            OutlinedButton(onPressed: _isDocumentPrinting ? null : () => setState(() => _documentWidth = 210), child: const Text('A4')),
+            ChoiceChip(
+              label: const Text('Nota 80 mm'),
+              selected: _documentWidth == 80,
+              onSelected: _isDocumentPrinting
+                  ? null
+                  : (_) => setState(() => _documentWidth = 80),
+            ),
+            ChoiceChip(
+              label: const Text('A4'),
+              selected: _documentWidth == 210,
+              onSelected: _isDocumentPrinting
+                  ? null
+                  : (_) => setState(() => _documentWidth = 210),
+            ),
           ],
         ),
+        const SizedBox(height: 6),
         OutlinedButton.icon(
           onPressed: _isDocumentPrinting ? null : _cetakDokumen,
           icon: const Icon(Icons.description_outlined),
@@ -1081,7 +1115,7 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
           child: const Text('Simpan Retur'),
         ),
       ],
-      ),
+    );
     return PopScope(
       canPop: !_submitting,
       child: dialog,

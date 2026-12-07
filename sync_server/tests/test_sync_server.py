@@ -329,6 +329,9 @@ class SyncServerHttpTest(unittest.TestCase):
         self.assertNotIn("detail-rahasia", payload["message"])
 
     def test_pairing_attempt_rate_limit_by_ip_and_code(self) -> None:
+        self.assertTrue(self.httpd.daemon_threads)
+        self.assertGreater(self.config.socket_timeout, 0)
+
         for attempt in range(5):
             status, _ = self._req(
                 "POST",
@@ -343,6 +346,36 @@ class SyncServerHttpTest(unittest.TestCase):
         )
         self.assertEqual(status, 429)
         self.assertEqual(limited["error"], "rate_limited")
+
+    def test_bootstrap_rate_limit_and_per_code_claim_limit(self) -> None:
+        for attempt in range(5):
+            status, _ = self._req(
+                "POST",
+                "/v1/pairing/bootstrap",
+                body={
+                    "bootstrap_secret": f"wrong-{attempt}",
+                    "device_id": f"dev-{attempt}",
+                    "device_name": "HP Salah",
+                },
+            )
+            self.assertEqual(status, 403)
+        status, limited = self._req(
+            "POST",
+            "/v1/pairing/bootstrap",
+            body={
+                "bootstrap_secret": "wrong-5",
+                "device_id": "dev-5",
+                "device_name": "HP Salah",
+            },
+        )
+        self.assertEqual(status, 429)
+        self.assertEqual(limited["error"], "rate_limited")
+
+        # Per-code limit: walaupun IP berbeda-beda, percobaan berulang pada satu pairing_code diblokir.
+        limiter = self.httpd.rate_limiter  # type: ignore[attr-defined]
+        for _ in range(5):
+            self.assertIsNone(limiter.hit("claim:code:SAME-CODE"))
+        self.assertIsNotNone(limiter.hit("claim:code:SAME-CODE"))
 
     def test_pairing_code_ttl_expiration_and_concurrent_push(self) -> None:
         clock = _MutableClock(datetime(2026, 12, 6, 10, 0, tzinfo=timezone.utc))

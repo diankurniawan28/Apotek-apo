@@ -462,7 +462,7 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
     ];
 
     return PopScope<bool>(
-      canPop: !_saving,
+      canPop: false,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop || _saving) return;
         Navigator.of(context).pop(_savedAnyDraft);
@@ -471,6 +471,13 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
       backgroundColor: Colors.white,
       appBar: AppBar(
         title: Text(isEdit ? 'Ubah Draft SP' : 'Buat Surat Pesanan'),
+        leading: IconButton(
+          tooltip: 'Back',
+          icon: const Icon(Icons.arrow_back),
+          onPressed: _saving
+              ? null
+              : () => Navigator.of(context).pop(_savedAnyDraft),
+        ),
       ),
       bottomNavigationBar: _loading
           ? null

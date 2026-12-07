@@ -529,16 +529,23 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
       if (!kSatuanDasarStandar.contains(_satuanDasar)) _satuanDasar,
     ];
 
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        title: Text(_isEdit ? 'Edit Obat' : 'Tambah Obat'),
-      ),
-      bottomNavigationBar: StickySaveBar(
-        label: 'Simpan',
-        isSaving: _isSaving,
-        onPressed: _simpan,
-      ),
+    return PopScope(
+      canPop: !_isSaving,
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        appBar: AppBar(
+          title: Text(_isEdit ? 'Edit Obat' : 'Tambah Obat'),
+          leading: IconButton(
+            tooltip: 'Back',
+            icon: const Icon(Icons.arrow_back),
+            onPressed: _isSaving ? null : () => Navigator.of(context).maybePop(),
+          ),
+        ),
+        bottomNavigationBar: StickySaveBar(
+          label: 'Simpan',
+          isSaving: _isSaving,
+          onPressed: _simpan,
+        ),
       body: Form(
         key: _formKey,
         child: ListView(
@@ -1000,6 +1007,7 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

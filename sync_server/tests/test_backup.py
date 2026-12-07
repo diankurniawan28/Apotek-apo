@@ -157,8 +157,9 @@ class SyncBackupTest(unittest.TestCase):
             original_run = backup_module.subprocess.run
 
             def capture_run(*args: object, **kwargs: object) -> object:
-                cmd = args[0]
-                self.assertNotIn(passphrase, cmd)
+                cmd = list(args[0])  # type: ignore[arg-type]
+                self.assertTrue(all(passphrase not in str(a) for a in cmd))
+                self.assertIn("env:APOTEK_OPENSSL_PASS", cmd)
                 self.assertEqual(kwargs["env"]["APOTEK_OPENSSL_PASS"], passphrase)  # type: ignore[index]
                 return original_run(*args, **kwargs)  # type: ignore[arg-type]
 

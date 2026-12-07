@@ -21,7 +21,7 @@ class ParsedPharmacyBarcode {
   final String? expiryDateIso;
   final String? serialNumber;
   final String? nieBpom;
-  final bool get isQrBpomWithNie =>
+  bool get isQrBpomWithNie =>
       kind == BarcodeKind.bpomQr && nieBpom != null;
 }
 
@@ -72,8 +72,13 @@ ParsedPharmacyBarcode parsePharmacyBarcode(String rawInput) {
 }
 
 List<String> _plainBarcodeCandidates(String value) {
-  if (!RegExp(r'^\d{13}$').hasMatch(value)) return <String>[value];
-  return <String>[value, '0$value'];
+  if (RegExp(r'^\d{13}$').hasMatch(value)) {
+    return <String>[value, '0$value'];
+  }
+  if (RegExp(r'^0\d{13}$').hasMatch(value)) {
+    return <String>[value, value.substring(1)];
+  }
+  return <String>[value];
 }
 
 ParsedPharmacyBarcode _buildFromAiMap(

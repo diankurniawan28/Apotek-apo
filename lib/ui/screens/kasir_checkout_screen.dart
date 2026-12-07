@@ -257,8 +257,12 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         catatan: _catatanController.text,
       );
       _transactionCommitted = true;
-      final latestPengaturan =
-          await widget.pengaturanRepository.getPengaturan();
+      PengaturanApotek latestPengaturan = widget.pengaturan;
+      try {
+        latestPengaturan = await widget.pengaturanRepository.getPengaturan();
+      } catch (_) {
+        // Fallback ke pengaturan awal bila baca ulang gagal setelah transaksi commit.
+      }
       if (!mounted) return;
 
       await Navigator.of(context).push<void>(
@@ -304,7 +308,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
     final ev = widget.evaluasi;
 
     return PopScope(
-      canPop: !_isSaving,
+      canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !_isSaving) {
           Navigator.of(context).pop(_transactionCommitted);

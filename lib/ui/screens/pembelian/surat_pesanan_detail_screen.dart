@@ -81,6 +81,7 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
   }
 
   Future<void> _printSp() async {
+    if (_printing) return;
     final d = _detail;
     if (d == null) return;
     setState(() {
@@ -115,7 +116,11 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
       const DocumentPrintLine(text: '', divider: true),
       const DocumentPrintLine(text: 'RINCIAN PESANAN', bold: true),
       for (final item in d.items)
-        DocumentPrintLine(text: '${item.qtyPesanInput} ${item.satuanNamaSnapshot} | ${item.namaObatSnapshot} | ${item.qtyPesanDasar} ${item.satuanNamaSnapshot}'),
+        DocumentPrintLine(
+          text:
+              '${item.qtyPesanInput} ${item.satuanNamaSnapshot} | ${item.namaObatSnapshot} | ${item.qtyPesanDasar} unit dasar'
+              '${sp.jenisSp == JenisSp.narkotika ? ' | Terbilang: ${terbilangIndonesia(item.qtyPesanInput)} ${item.satuanNamaSnapshot}' : ''}',
+        ),
       if ((sp.catatan ?? '').trim().isNotEmpty) DocumentPrintLine(text: 'Catatan: ${sp.catatan!.trim()}'),
       const DocumentPrintLine(text: '', divider: true),
       DocumentPrintLine(text: 'Apoteker Penanggung Jawab: ${sp.namaApoteker ?? '-'}'),

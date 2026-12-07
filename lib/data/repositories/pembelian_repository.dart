@@ -1361,7 +1361,7 @@ class PembelianRepository {
         final saldoBatchSesudah = saldoBatchSebelum - item.qtyTotalDasar;
         final saldoObatSesudah = saldoObatSebelum - item.qtyTotalDasar;
 
-        if (saldoBatchSesudah < 0 || saldoObatSesudah < 0) {
+        if (saldoBatchSesudah < 0) {
           throw const InsufficientStockException(
             'Saldo batch tidak cukup untuk reversal faktur.',
           );

@@ -8,6 +8,25 @@ import 'document_printer_service.dart';
 class ReceiptPdfLayout {
   const ReceiptPdfLayout();
 
+  int estimateNota80mmHeightMm(List<DocumentPrintLine> lines) {
+    var estimatedRows = 0;
+    for (final line in lines) {
+      if (line.divider) {
+        estimatedRows += 1;
+        continue;
+      }
+      final parts = line.text.split('\n');
+      for (final part in parts) {
+        final len = part.length;
+        estimatedRows += len <= 36 ? 1 : ((len - 1) ~/ 36) + 1;
+      }
+    }
+    final heightMm = (estimatedRows * 5) + 32;
+    if (heightMm < 120) return 120;
+    if (heightMm > 1200) return 1200;
+    return heightMm;
+  }
+
   List<DocumentPrintLine> nota80mm({
     required TransaksiDetail detail,
     required PengaturanApotek pengaturan,
@@ -45,22 +64,28 @@ class ReceiptPdfLayout {
         text: '${item.qtyInput} ${item.satuanNamaSnapshot} x ${formatRupiah(item.hargaSatuan, withPrefix: false)} = ${formatRupiah(gross, withPrefix: false)}',
         sizeSp: 9,
       ));
-      if (item.diskonItem > 0) ...<DocumentPrintLine>[
-        DocumentPrintLine(
-          text: '  Diskon: -${formatRupiah(item.diskonItem, withPrefix: false)}',
-          sizeSp: 9,
-        ),
-        DocumentPrintLine(
-          text: '  Netto: ${formatRupiah(item.subtotalItem, withPrefix: false)}',
-          sizeSp: 9,
-        ),
-      ],
-      if (pengaturan.tampilkanBatchEdStruk)
-        for (final batch in itemDetail.batches)
+      if (item.diskonItem > 0) {
+        lines.addAll(<DocumentPrintLine>[
           DocumentPrintLine(
-            text: '  Batch ${batch.nomorBatchSnapshot} ED ${formatTanggalId(batch.tanggalEdSnapshot)} (${batch.qtyDasar})',
-            sizeSp: 8,
+            text: '  Diskon: -${formatRupiah(item.diskonItem, withPrefix: false)}',
+            sizeSp: 9,
           ),
+          DocumentPrintLine(
+            text: '  Netto: ${formatRupiah(item.subtotalItem, withPrefix: false)}',
+            sizeSp: 9,
+          ),
+        ]);
+      }
+      if (pengaturan.tampilkanBatchEdStruk) {
+        for (final batch in itemDetail.batches) {
+          lines.add(
+            DocumentPrintLine(
+              text: '  Batch ${batch.nomorBatchSnapshot} ED ${formatTanggalId(batch.tanggalEdSnapshot)} (${batch.qtyDasar})',
+              sizeSp: 8,
+            ),
+          );
+        }
+      }
     }
     lines.addAll(_paymentLines(detail, pengaturan, compact: true));
     return lines;
@@ -104,15 +129,21 @@ class ReceiptPdfLayout {
       lines.add(DocumentPrintLine(
         text: '${item.qtyInput} ${item.satuanNamaSnapshot} x ${formatRupiah(item.hargaSatuan)} = ${formatRupiah(gross)}',
       ));
-      if (item.diskonItem > 0) ...<DocumentPrintLine>[
-        DocumentPrintLine(text: 'Diskon item: -${formatRupiah(item.diskonItem)}'),
-        DocumentPrintLine(text: 'Netto item: ${formatRupiah(item.subtotalItem)}'),
-      ];
-      if (pengaturan.tampilkanBatchEdStruk)
-        for (final batch in itemDetail.batches)
-          DocumentPrintLine(
-            text: 'Batch ${batch.nomorBatchSnapshot}, ED ${formatTanggalId(batch.tanggalEdSnapshot)}, qty ${batch.qtyDasar}',
-          ),
+      if (item.diskonItem > 0) {
+        lines.addAll(<DocumentPrintLine>[
+          DocumentPrintLine(text: 'Diskon item: -${formatRupiah(item.diskonItem)}'),
+          DocumentPrintLine(text: 'Netto item: ${formatRupiah(item.subtotalItem)}'),
+        ]);
+      }
+      if (pengaturan.tampilkanBatchEdStruk) {
+        for (final batch in itemDetail.batches) {
+          lines.add(
+            DocumentPrintLine(
+              text: 'Batch ${batch.nomorBatchSnapshot}, ED ${formatTanggalId(batch.tanggalEdSnapshot)}, qty ${batch.qtyDasar}',
+            ),
+          );
+        }
+      }
     }
     lines.addAll(_paymentLines(detail, pengaturan, compact: false));
     return lines;
@@ -155,10 +186,15 @@ class ReceiptPdfLayout {
         ),
       DocumentPrintLine(text: 'TOTAL BAYAR: ${formatRupiah(trx.totalBayar)}', bold: true, sizeSp: compact ? 10 : 15),
       DocumentPrintLine(text: 'Metode bayar: ${trx.metodeBayar.label}'),
-      if (trx.metodeBayar == MetodeBayar.tunai) ...<DocumentPrintLine>[
+      if (trx.metodeBayar == MetodeBayar.tunai && compact) ...<DocumentPrintLine>[
         DocumentPrintLine(text: 'Diterima: ${formatRupiah(trx.nominalDiterima)}'),
         DocumentPrintLine(text: 'Kembalian: ${formatRupiah(trx.kembalian)}'),
       ],
+      if (trx.metodeBayar == MetodeBayar.tunai && !compact)
+        DocumentPrintLine(
+          text:
+              'Diterima: ${formatRupiah(trx.nominalDiterima)}  |  Kembalian: ${formatRupiah(trx.kembalian)}',
+        ),
       if ((trx.referensiPembayaran ?? '').trim().isNotEmpty)
         DocumentPrintLine(text: 'Ref: ${trx.referensiPembayaran!.trim()}'),
     ];

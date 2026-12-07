@@ -1534,6 +1534,26 @@ class PembelianRepository {
         where: 'id = ?',
         whereArgs: <Object?>[header.id],
       );
+
+      if (await hasV5SyncSchema(txn)) {
+        final hlcAlloc = await allocateNextHlc(txn, now: now);
+        await enqueueOutboxEvent(
+          txn,
+          aggregateType: 'pembelian',
+          aggregateId: header.id,
+          eventType: 'pembelian_dilunasi',
+          hlcOverride: hlcAlloc?.hlc,
+          payload: <String, Object?>{
+            'pembelian_id': header.id,
+            'status_pembayaran': StatusPembayaranPembelian.lunas.dbValue,
+            'tanggal_lunas': tanggalLunasIso,
+            'catatan_pelunasan': cleanCatatan.isEmpty ? null : cleanCatatan,
+            'updated_at': nowIso,
+          },
+          now: now,
+          uuid: _uuid,
+        );
+      }
     });
 
     return (await getPembelianDetail(pembelianId))!;

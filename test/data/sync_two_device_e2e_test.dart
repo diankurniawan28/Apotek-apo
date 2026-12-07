@@ -21,6 +21,7 @@ import 'package:apotek_app/domain/models/pembelian.dart';
 import 'package:apotek_app/domain/models/supplier.dart';
 import 'package:apotek_app/domain/models/surat_pesanan.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
+import 'package:apotek_app/domain/utils/obat_rules.dart';
 import 'package:apotek_app/services/sync_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -1108,9 +1109,22 @@ void main() {
 
         final mergedOnA = (await devA.obatRepo.getObatWithSatuan(baseObat.id))!.obat;
         expect(mergedOnA.wajibResep, isTrue);
+        expect(mergedOnA.isOwa, isFalse);
+        expect(mergedOnA.batasMaksOwa, isNull);
         expect(mergedOnA.isLasa, isTrue);
         expect(mergedOnA.statusDijual, isFalse);
         expect(mergedOnA.kondisiSuhu, KondisiSuhu.beku);
+        expect(
+          () => validateObatDanSatuan(
+            obat: mergedOnA,
+            satuanList: const <SatuanObat>[baseSat],
+          ),
+          returnsNormally,
+        );
+        final mergedOnB = (await devB.obatRepo.getObatWithSatuan(baseObat.id))!.obat;
+        expect(mergedOnB.wajibResep, isTrue);
+        expect(mergedOnB.isOwa, isFalse);
+        expect(mergedOnB.batasMaksOwa, isNull);
 
         final conflicts = await devA.syncRepo.listConflicts();
         expect(
@@ -1306,6 +1320,528 @@ void main() {
           devB.syncRepo.syncNow(),
           throwsA(isA<SyncClientException>()),
         );
+      },
+    );
+
+    test(
+      'QA #1: Sinkronisasi StatusBatch.recall, konflik recall vs karantina_lot, & tolak dimusnahkan ilegal pada batch recall',
+      () async {
+        await pairAandB();
+
+        const obat = Obat(
+          id: 'o-qa-recall',
+          kodeSku: 'OBT-A-0050',
+          namaObat: 'Valsartan Recall Uji',
+          golonganObat: GolonganObat.keras,
+          jenisSp: JenisSp.reguler,
+          wajibResep: true,
+          lemariKhususNpp: false,
+          satuanDasar: 'Tablet',
+          hargaJualDasar: 2000,
+          hargaBeliReferensi: 1200,
+          createdAt: '2026-12-06T10:00:00Z',
+          updatedAt: '2026-12-06T10:00:00Z',
+        );
+        const sat = SatuanObat(
+          id: 's-qa-recall',
+          obatId: 'o-qa-recall',
+          namaSatuan: 'Tablet',
+          faktorKeDasar: 1,
+          isSatuanDasar: true,
+          hargaJual: 2000,
+          isSatuanJualDefault: true,
+        );
+        await devA.obatRepo.saveObat(obat: obat, satuanList: const <SatuanObat>[sat]);
+        final b1 = await devA.stokRepo.catatStokMasuk(
+          obatId: obat.id,
+          jenisMutasi: JenisMutasi.saldoAwal,
+          nomorBatch: 'B-REC-01',
+          tanggalEdInput: '12/2028',
+          satuan: sat,
+          qtyInput: 10,
+          hargaBeliSatuanInput: 1200,
+        );
+        final b2 = await devA.stokRepo.catatStokMasuk(
+          obatId: obat.id,
+          jenisMutasi: JenisMutasi.saldoAwal,
+          nomorBatch: 'B-REC-02',
+          tanggalEdInput: '12/2028',
+          satuan: sat,
+          qtyInput: 10,
+          hargaBeliSatuanInput: 1200,
+        );
+        await syncBothDirections();
+
+        // 1) Recall di Perangkat Utama harus tersinkron ke Perangkat Pendamping.
+        await devA.stokRepo.ubahStatusLotBatch(
+          obatId: obat.id,
+          batchId: b1.batch.id,
+          statusBaru: StatusBatch.recall,
+        );
+        await syncBothDirections();
+
+        final b1OnB = (await devB.stokRepo.listBatchSummaries(obat.id))
+            .firstWhere((b) => b.batch.id == b1.batch.id);
+        expect(b1OnB.batch.statusBatch, StatusBatch.recall);
+
+        // 2) Konflik offline: A menandai recall, B menandai karantina_lot -> recall menang di kedua sisi.
+        await devA.stokRepo.ubahStatusLotBatch(
+          obatId: obat.id,
+          batchId: b2.batch.id,
+          statusBaru: StatusBatch.recall,
+        );
+        await devB.stokRepo.ubahStatusLotBatch(
+          obatId: obat.id,
+          batchId: b2.batch.id,
+          statusBaru: StatusBatch.karantinaLot,
+        );
+        await syncBothDirections();
+
+        final b2OnA = (await devA.stokRepo.listBatchSummaries(obat.id))
+            .firstWhere((b) => b.batch.id == b2.batch.id);
+        final b2OnB = (await devB.stokRepo.listBatchSummaries(obat.id))
+            .firstWhere((b) => b.batch.id == b2.batch.id);
+        expect(b2OnA.batch.statusBatch, StatusBatch.recall);
+        expect(b2OnB.batch.statusBatch, StatusBatch.recall);
+
+        // 3) Permintaan dimusnahkan_lot ilegal tanpa BAP pada batch recall tetap menahan status di recall + buka tiket.
+        final stateB = await devB.syncRepo.getSyncState();
+        server.injectRawEvent(
+          eventId: 'ev-illegal-destroy-recall',
+          sourceDeviceId: stateB.deviceId,
+          aggregateType: 'batch_obat',
+          aggregateId: b1.batch.id,
+          eventType: 'batch_status_changed',
+          hlcTimestamp: '1900000000000-0009-B',
+          payload: <String, Object?>{
+            'obat_id': obat.id,
+            'requested_status_batch': StatusBatch.dimusnahkanLot.dbValue,
+            'batch': <String, Object?>{
+              'id': b1.batch.id,
+              'obat_id': obat.id,
+              'nomor_batch': 'B-REC-01',
+              'tanggal_ed': '2028-12-31',
+              'tanggal_masuk': '2026-12-06',
+              'harga_beli_satuan_dasar': 1200,
+              'status_batch': StatusBatch.dimusnahkanLot.dbValue,
+              'created_at': '2026-12-06T10:00:00Z',
+            },
+          },
+        );
+        await devA.syncRepo.syncNow();
+
+        final b1OnA = (await devA.stokRepo.listBatchSummaries(obat.id))
+            .firstWhere((b) => b.batch.id == b1.batch.id);
+        expect(b1OnA.batch.statusBatch, StatusBatch.recall);
+        final conflicts = await devA.syncRepo.listConflicts();
+        expect(
+          conflicts.any(
+            (c) =>
+                c.tipeKonflik == TipeKonflikSync.konflikStatusBatch &&
+                c.batchId == b1.batch.id,
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'QA #2: Edit sekuensial arsipkanObat -> aktifkanKembaliObat tersinkron & konflik OWA vs Prekursor menonaktifkan OWA',
+      () async {
+        await pairAandB();
+
+        const obatSeq = Obat(
+          id: 'o-qa-seq',
+          kodeSku: 'OBT-A-0051',
+          namaObat: 'Cetirizine Sekuensial',
+          golonganObat: GolonganObat.keras,
+          jenisSp: JenisSp.reguler,
+          wajibResep: false,
+          isOwa: true,
+          batasMaksOwa: 10,
+          lemariKhususNpp: false,
+          satuanDasar: 'Tablet',
+          hargaJualDasar: 1000,
+          hargaBeliReferensi: 500,
+          createdAt: '2026-12-06T10:00:00Z',
+          updatedAt: '2026-12-06T10:00:00Z',
+        );
+        const satSeq = SatuanObat(
+          id: 's-qa-seq',
+          obatId: 'o-qa-seq',
+          namaSatuan: 'Tablet',
+          faktorKeDasar: 1,
+          isSatuanDasar: true,
+          hargaJual: 1000,
+          isSatuanJualDefault: true,
+        );
+        await devA.obatRepo.saveObat(obat: obatSeq, satuanList: const <SatuanObat>[satSeq]);
+        await syncBothDirections();
+
+        // Edit sekuensial 1: Arsipkan di A -> sync -> B ikut non-aktif.
+        clockA = DateTime(2026, 12, 6, 10, 5);
+        await devA.obatRepo.arsipkanObat(obatSeq.id);
+        await syncBothDirections();
+        expect((await devB.obatRepo.getObatWithSatuan(obatSeq.id))!.obat.isAktif, isFalse);
+
+        // Edit sekuensial 2: Aktifkan kembali di A -> sync -> B harus ikut aktif kembali tanpa konflik.
+        clockA = DateTime(2026, 12, 6, 10, 10);
+        await devA.obatRepo.aktifkanKembaliObat(obatSeq.id);
+        await syncBothDirections();
+        final reactivatedOnB = (await devB.obatRepo.getObatWithSatuan(obatSeq.id))!.obat;
+        expect(reactivatedOnB.isAktif, isTrue);
+        expect(
+          (await devB.syncRepo.listConflicts())
+              .where((c) => c.tipeKonflik == TipeKonflikSync.konflikAtributObat),
+          isEmpty,
+        );
+
+        // Konflik konkuren OWA (A) vs SP Prekursor (B) -> OWA wajib nonaktif & lulus validateObatDanSatuan.
+        clockA = DateTime(2026, 12, 6, 10, 15);
+        await devA.obatRepo.saveObat(
+          obat: reactivatedOnB.copyWith(
+            isOwa: true,
+            batasMaksOwa: 6,
+            wajibResep: false,
+            jenisSp: JenisSp.reguler,
+            updatedAt: clockA.toIso8601String(),
+          ),
+          satuanList: const <SatuanObat>[satSeq],
+        );
+        clockB = DateTime(2026, 12, 6, 10, 16);
+        await devB.obatRepo.saveObat(
+          obat: reactivatedOnB.copyWith(
+            jenisSp: JenisSp.prekursor,
+            isOwa: false,
+            clearBatasMaksOwa: true,
+            wajibResep: true,
+            updatedAt: clockB.toIso8601String(),
+          ),
+          satuanList: const <SatuanObat>[satSeq],
+        );
+        await syncBothDirections();
+
+        final mergedA = (await devA.obatRepo.getObatWithSatuan(obatSeq.id))!.obat;
+        final mergedB = (await devB.obatRepo.getObatWithSatuan(obatSeq.id))!.obat;
+        for (final m in <Obat>[mergedA, mergedB]) {
+          expect(m.jenisSp, JenisSp.prekursor);
+          expect(m.wajibResep, isTrue);
+          expect(m.isOwa, isFalse);
+          expect(m.batasMaksOwa, isNull);
+          expect(
+            () => validateObatDanSatuan(
+              obat: m,
+              satuanList: const <SatuanObat>[satSeq],
+            ),
+            returnsNormally,
+          );
+        }
+      },
+    );
+
+    test(
+      'QA #3: Saldo karantina gabungan negatif terdeteksi & dapat direkonsiliasi append-only lintas 2 perangkat',
+      () async {
+        await pairAandB();
+
+        const obat = Obat(
+          id: 'o-qa-kar-neg',
+          kodeSku: 'OBT-A-0052',
+          namaObat: 'Amoxicillin Karantina Uji',
+          golonganObat: GolonganObat.keras,
+          jenisSp: JenisSp.reguler,
+          wajibResep: true,
+          lemariKhususNpp: false,
+          satuanDasar: 'Kapsul',
+          hargaJualDasar: 1500,
+          hargaBeliReferensi: 800,
+          createdAt: '2026-12-06T10:00:00Z',
+          updatedAt: '2026-12-06T10:00:00Z',
+        );
+        const sat = SatuanObat(
+          id: 's-qa-kar-neg',
+          obatId: 'o-qa-kar-neg',
+          namaSatuan: 'Kapsul',
+          faktorKeDasar: 1,
+          isSatuanDasar: true,
+          hargaJual: 1500,
+          isSatuanJualDefault: true,
+        );
+        await devA.obatRepo.saveObat(obat: obat, satuanList: const <SatuanObat>[sat]);
+        final masuk = await devA.stokRepo.catatStokMasuk(
+          obatId: obat.id,
+          jenisMutasi: JenisMutasi.saldoAwal,
+          nomorBatch: 'B-KAR-NEG-01',
+          tanggalEdInput: '12/2028',
+          satuan: sat,
+          qtyInput: 10,
+          hargaBeliSatuanInput: 800,
+        );
+        await devA.stokRepo.catatMutasiBatchSpesifik(
+          obatId: obat.id,
+          batchId: masuk.batch.id,
+          jenisMutasi: JenisMutasi.karantinaMasuk,
+          satuan: sat,
+          qtyInput: 4,
+          catatan: 'Kemasan penyok dipindah ke karantina',
+        );
+        await syncBothDirections();
+
+        // Offline serentak: A memusnahkan 3 unit karantina, B meretur 3 unit karantina ke PBF.
+        await devA.stokRepo.catatMutasiBatchSpesifik(
+          obatId: obat.id,
+          batchId: masuk.batch.id,
+          jenisMutasi: JenisMutasi.pemusnahan,
+          satuan: sat,
+          qtyInput: 3,
+          noDokumenRef: 'BAP-MUSNAH-01',
+          catatan: 'Pemusnahan offline perangkat A',
+        );
+        await devB.stokRepo.catatMutasiBatchSpesifik(
+          obatId: obat.id,
+          batchId: masuk.batch.id,
+          jenisMutasi: JenisMutasi.returPbf,
+          satuan: sat,
+          qtyInput: 3,
+          dariKarantina: true,
+          noDokumenRef: 'RET-PBF-01',
+          catatan: 'Retur karantina offline perangkat B',
+        );
+
+        await syncBothDirections();
+
+        final sumA = (await devA.stokRepo.listBatchSummaries(obat.id)).single;
+        final sumB = (await devB.stokRepo.listBatchSummaries(obat.id)).single;
+        expect(sumA.saldoAktif, 6);
+        expect(sumA.saldoKarantina, -2);
+        expect(sumB.saldoKarantina, -2);
+        expect(sumA.ditahanRekonsiliasi, isTrue);
+        expect(sumB.ditahanRekonsiliasi, isTrue);
+
+        final openKonflikA = (await devA.syncRepo.listConflicts(
+          status: StatusKonflikSync.terbuka,
+        ))
+            .firstWhere(
+          (c) =>
+              c.tipeKonflik == TipeKonflikSync.stokNegatifGabungan &&
+              c.batchId == masuk.batch.id,
+        );
+        expect(openKonflikA.saldoGabungan, -2);
+
+        final mutBeforeCount = (await devA.stokRepo.listMutasiStok(obat.id)).length;
+
+        // Selesaikan lewat Berita Acara Rekonsiliasi (qty fisik karantina aktual = 0) secara append-only.
+        final closed = await devA.syncRepo.selesaikanRekonsiliasiStok(
+          konflikId: openKonflikA.id,
+          qtyFisikAktual: 0,
+          kategoriTemuan: KategoriTemuanSync.selisihAdministratifSync,
+          alasanRekonsiliasi: 'Pemusnahan & retur PBF karantina tercatat ganda offline',
+          namaApoteker: 'apt. Dian, S.Farm',
+          nomorSipa: 'SIPA-QA-003',
+        );
+        expect(closed.status, StatusKonflikSync.selesai);
+        expect(closed.mutasiKoreksiId, isNotNull);
+
+        await syncBothDirections();
+
+        final mutAfterA = await devA.stokRepo.listMutasiStok(obat.id);
+        expect(mutAfterA.length, mutBeforeCount + 1);
+        final afterA = (await devA.stokRepo.listBatchSummaries(obat.id)).single;
+        final afterB = (await devB.stokRepo.listBatchSummaries(obat.id)).single;
+        expect(afterA.saldoAktif, 6);
+        expect(afterA.saldoKarantina, 0);
+        expect(afterB.saldoAktif, 6);
+        expect(afterB.saldoKarantina, 0);
+        expect(afterA.ditahanRekonsiliasi, isFalse);
+        expect(afterB.ditahanRekonsiliasi, isFalse);
+      },
+    );
+
+    test(
+      'QA #4: Pelunasan faktur tempo (lunasiPembelian) tersinkron idempoten lintas 2 perangkat',
+      () async {
+        await pairAandB();
+
+        const obat = Obat(
+          id: 'o-qa-lunas',
+          kodeSku: 'OBT-A-0053',
+          namaObat: 'Omeprazole Tempo Uji',
+          golonganObat: GolonganObat.keras,
+          jenisSp: JenisSp.reguler,
+          wajibResep: true,
+          lemariKhususNpp: false,
+          satuanDasar: 'Kapsul',
+          hargaJualDasar: 1800,
+          hargaBeliReferensi: 900,
+          createdAt: '2026-12-06T10:00:00Z',
+          updatedAt: '2026-12-06T10:00:00Z',
+        );
+        const sat = SatuanObat(
+          id: 's-qa-lunas',
+          obatId: 'o-qa-lunas',
+          namaSatuan: 'Kapsul',
+          faktorKeDasar: 1,
+          isSatuanDasar: true,
+          hargaJual: 1800,
+          isSatuanJualDefault: true,
+          isSatuanBeliDefault: true,
+        );
+        const sup = Supplier(
+          id: 'sup-qa-lunas',
+          kodeSupplier: 'SUP-A-0053',
+          namaSupplier: 'PBF Tempo Uji',
+          jenisPemasok: JenisPemasok.pbfResmi,
+          createdAt: '2026-12-06T10:00:00Z',
+          updatedAt: '2026-12-06T10:00:00Z',
+        );
+        await devA.obatRepo.saveObat(obat: obat, satuanList: const <SatuanObat>[sat]);
+        await devA.supplierRepo.saveSupplier(sup);
+
+        final draftPb = await devA.pembelianRepo.saveDraftPembelian(
+          nomorPenerimaan: await devA.pembelianRepo.generateNextNomorPenerimaan(),
+          nomorFaktur: 'FKT-TEMPO-01',
+          supplierId: sup.id,
+          tanggalFakturInput: '2026-12-06',
+          tanggalTerimaInput: '2026-12-06',
+          metodePembayaran: MetodePembayaranPembelian.tempo,
+          tanggalJatuhTempoInput: '2026-12-30',
+          verifikasiFisikSesuai: true,
+          items: const <PembelianItemInput>[
+            PembelianItemInput(
+              obat: obat,
+              satuan: sat,
+              nomorBatch: 'B-TEMPO-01',
+              tanggalEdInput: '12/2028',
+              qtyBeliInput: 10,
+              hargaBeliSatuan: 900,
+            ),
+          ],
+        );
+        await devA.pembelianRepo.postingPembelian(draftPb.pembelian.id);
+        await syncBothDirections();
+
+        final pbBeforeOnB =
+            (await devB.pembelianRepo.getPembelianDetail(draftPb.pembelian.id))!;
+        expect(
+          pbBeforeOnB.pembelian.statusPembayaran,
+          StatusPembayaranPembelian.belumLunas,
+        );
+        expect(pbBeforeOnB.pembelian.tanggalLunas, isNull);
+
+        await devA.pembelianRepo.lunasiPembelian(
+          pembelianId: draftPb.pembelian.id,
+          tanggalLunasInput: '2026-12-06',
+          catatanPelunasan: 'Transfer BCA #REF-001',
+        );
+        await syncBothDirections();
+        // Sync ulang untuk memastikan idempoten terhadap trigger immutable.
+        await syncBothDirections();
+
+        final pbAfterOnB =
+            (await devB.pembelianRepo.getPembelianDetail(draftPb.pembelian.id))!;
+        expect(
+          pbAfterOnB.pembelian.statusPembayaran,
+          StatusPembayaranPembelian.lunas,
+        );
+        expect(pbAfterOnB.pembelian.tanggalLunas, '2026-12-06');
+        expect(pbAfterOnB.pembelian.catatanPelunasan, 'Transfer BCA #REF-001');
+      },
+    );
+
+    test(
+      'QA #6: Void vs Retur offline serentak tidak memacetkan syncNow() & mencatat audit + tiket konflik',
+      () async {
+        await pairAandB();
+
+        const obat = Obat(
+          id: 'o-qa-void-ret',
+          kodeSku: 'OBT-A-0054',
+          namaObat: 'Ibuprofen Void Retur Uji',
+          golonganObat: GolonganObat.bebasTerbatas,
+          jenisSp: JenisSp.reguler,
+          wajibResep: false,
+          lemariKhususNpp: false,
+          satuanDasar: 'Tablet',
+          hargaJualDasar: 1000,
+          hargaBeliReferensi: 500,
+          createdAt: '2026-12-06T10:00:00Z',
+          updatedAt: '2026-12-06T10:00:00Z',
+        );
+        const sat = SatuanObat(
+          id: 's-qa-void-ret',
+          obatId: 'o-qa-void-ret',
+          namaSatuan: 'Tablet',
+          faktorKeDasar: 1,
+          isSatuanDasar: true,
+          hargaJual: 1000,
+          isSatuanJualDefault: true,
+        );
+        await devA.obatRepo.saveObat(obat: obat, satuanList: const <SatuanObat>[sat]);
+        await devA.stokRepo.catatStokMasuk(
+          obatId: obat.id,
+          jenisMutasi: JenisMutasi.saldoAwal,
+          nomorBatch: 'B-VR-01',
+          tanggalEdInput: '12/2028',
+          satuan: sat,
+          qtyInput: 10,
+          hargaBeliSatuanInput: 500,
+        );
+        final trx = await devA.trxRepo.simpanPenjualan(
+          items: const <CartItemRequest>[
+            CartItemRequest(obat: obat, satuan: sat, qtyInput: 3),
+          ],
+          infoFarmasi: const InfoFarmasiInput(),
+          metodeBayar: MetodeBayar.tunai,
+          nominalDiterima: 5000,
+        );
+        await syncBothDirections();
+
+        // Offline serentak: A membatalkan (void) nota, B mencatat retur sebagian nota yang sama.
+        await devA.trxRepo.batalkanTransaksi(
+          transaksiId: trx.transaksi.id,
+          alasanBatal: 'Salah input transaksi',
+          konfirmasiFisikBelumKeluar: true,
+        );
+        await devB.trxRepo.catatReturPenjualan(
+          transaksiId: trx.transaksi.id,
+          alasanRetur: 'Pembeli tukar barang',
+          items: <ReturItemRequest>[
+            ReturItemRequest(
+              transaksiItemId: trx.items.single.item.id,
+              batchId: trx.items.single.batches.single.batchId,
+              qtyDasar: 1,
+            ),
+          ],
+        );
+
+        // Sync dua arah WAJIB berhasil tanpa ABORT / macet di cursorSeq.
+        await syncBothDirections();
+
+        // Buktikan cursorSeq tidak macet: event baru setelah konflik tetap tersinkron penuh.
+        clockA = DateTime(2026, 12, 6, 10, 20);
+        await devA.obatRepo.saveObat(
+          obat: obat.copyWith(
+            catatan: 'Sinkron lanjut pasca konflik void vs retur',
+            updatedAt: clockA.toIso8601String(),
+          ),
+          satuanList: const <SatuanObat>[sat],
+        );
+        await syncBothDirections();
+        final obatOnB = (await devB.obatRepo.getObatWithSatuan(obat.id))!.obat;
+        expect(obatOnB.catatan, 'Sinkron lanjut pasca konflik void vs retur');
+
+        // Kedua perangkat mencatat audit konflik_void_vs_retur & tiket konflik terbuka.
+        final logsB = await devB.syncRepo.listAuditLogs();
+        expect(logsB.any((l) => l.aksi == 'konflik_void_vs_retur'), isTrue);
+        final conflictsB = await devB.syncRepo.listConflicts(
+          status: StatusKonflikSync.terbuka,
+        );
+        expect(
+          conflictsB.any((c) => c.entitasId == trx.transaksi.id),
+          isTrue,
+        );
+        final logsA = await devA.syncRepo.listAuditLogs();
+        expect(logsA.any((l) => l.aksi == 'konflik_void_vs_retur'), isTrue);
       },
     );
   });

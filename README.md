@@ -11,7 +11,7 @@ Aplikasi operasional apotek pribadi **offline-first** berbasis **Flutter** dan *
 | **Fase 2 — Pembelian PBF, Surat Pesanan, & Stok Opname** | `v0.3.0` | Selesai | Master Supplier PBF/CDOB/Narkotika, Surat Pesanan, penerimaan faktur PBF, Cold Chain multi-zona, reversal faktur, dan Stok Opname multi-mode. |
 | **Hotfix Stabilitas** | `v0.3.1` | Selesai | Perbaikan stabilitas pasca-Fase 2. |
 | **Gelombang Stabilisasi Audit** | `v0.3.2+5` | Selesai | Skema SQLite `v5`, temuan audit P0/P1/P2, hardening kasir/opname/pembelian, dan signing Android. Dirilis sebagai `v0.3.2` pada `main` commit `998c974`. |
-| **Fase 3 — Sinkronisasi 2 Perangkat** | `v0.4.0+6` | Dalam pengerjaan | Sync idempoten dua perangkat, rekonsiliasi stok gabungan, pembatasan perangkat pendamping, server privat, dan layar pengaturan/rekonsiliasi. |
+| **Fase 3 — Sinkronisasi 2 Perangkat** | `v0.4.0+6` | Selesai | Sync idempoten dua perangkat, rekonsiliasi stok gabungan, pembatasan perangkat pendamping, server privat, dan layar pengaturan/rekonsiliasi. |
 
 ## Arsitektur & Invarian Inti
 

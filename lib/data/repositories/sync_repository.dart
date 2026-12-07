@@ -629,6 +629,26 @@ class SyncRepository {
           },
         );
 
+        if (statusFaktur == 'diposting' &&
+            pbRow['status_pembayaran'] ==
+                StatusPembayaranPembelian.lunas.dbValue) {
+          await enqueueIfNotExists(
+            txn,
+            eventId: 'init-pb-lunas-$pbId',
+            aggregateType: 'pembelian',
+            aggregateId: pbId,
+            eventType: 'pembelian_dilunasi',
+            payload: <String, Object?>{
+              'pembelian_id': pbId,
+              'status_pembayaran': StatusPembayaranPembelian.lunas.dbValue,
+              'tanggal_lunas': pbRow['tanggal_lunas'],
+              'catatan_pelunasan': pbRow['catatan_pelunasan'],
+              'updated_at': pbRow['updated_at'],
+              'is_snapshot': true,
+            },
+          );
+        }
+
         if (statusFaktur == 'dibatalkan') {
           final revMutIds = pbItems
               .map((it) => it['mutasi_reversal_id'] as String?)
@@ -1103,6 +1123,7 @@ class SyncRepository {
     required int qtyFisikAktual,
     required KategoriTemuanSync kategoriTemuan,
     required String alasanRekonsiliasi,
+    int? qtyKarantinaAktual,
     String? hasilInvestigasi,
     String? namaApoteker,
     String? nomorSipa,
@@ -1111,6 +1132,11 @@ class SyncRepository {
     if (qtyFisikAktual < 0) {
       throw const DomainValidationException(
         'Qty fisik aktual tidak boleh negatif.',
+      );
+    }
+    if (qtyKarantinaAktual != null && qtyKarantinaAktual < 0) {
+      throw const DomainValidationException(
+        'Qty karantina aktual tidak boleh negatif.',
       );
     }
     final cleanAlasan = alasanRekonsiliasi.trim();
@@ -1203,25 +1229,56 @@ class SyncRepository {
         date: now,
       );
 
-      final saldoBatchSekarang = await _getSaldoAktifBatch(txn, konflik.batchId!);
+      final saldoAktifSekarang = await _getSaldoAktifBatch(txn, konflik.batchId!);
+      final saldoKarantinaSekarang =
+          await _getSaldoKarantinaBatch(txn, konflik.batchId!);
       final saldoObatSekarang = await _getSaldoAktifObat(txn, obatId);
-      final delta = qtyFisikAktual - saldoBatchSekarang;
 
+      String? targetSaldo;
+      if ((konflik.detailJson ?? '').trim().isNotEmpty) {
+        try {
+          final decoded = jsonDecode(konflik.detailJson!);
+          if (decoded is Map && decoded['target_saldo'] is String) {
+            targetSaldo = decoded['target_saldo'] as String;
+          }
+        } catch (_) {
+          targetSaldo = null;
+        }
+      }
+
+      final isPureKarantina = (saldoAktifSekarang >= 0 &&
+              saldoKarantinaSekarang < 0 &&
+              qtyKarantinaAktual == null) ||
+          (targetSaldo == 'karantina' &&
+              saldoAktifSekarang >= 0 &&
+              qtyKarantinaAktual == null);
+
+      final deltaAktif =
+          isPureKarantina ? 0 : (qtyFisikAktual - saldoAktifSekarang);
+      final targetKarantinaQty = isPureKarantina
+          ? qtyFisikAktual
+          : (qtyKarantinaAktual ??
+              (saldoKarantinaSekarang < 0 ? 0 : saldoKarantinaSekarang));
+      final deltaKarantina = targetKarantinaQty - saldoKarantinaSekarang;
+
+      final mutasiMaps = <Map<String, Object?>>[];
       String? mutasiKoreksiId;
-      Map<String, Object?>? mutasiMap;
       String? eventHlc;
 
-      if (delta != 0) {
-        final hlcAlloc = await allocateNextHlc(txn, now: now);
-        eventHlc = hlcAlloc!.hlc;
-        mutasiKoreksiId = _uuid.v4();
-        final isMasuk = delta > 0;
-        final absDelta = delta.abs();
-        final rawObatAfter = saldoObatSekarang + delta;
+      if (deltaAktif != 0) {
+        final hlcAlloc = (await allocateNextHlc(txn, now: now))!;
+        eventHlc = hlcAlloc.hlc;
+        final mId = _uuid.v4();
+        mutasiKoreksiId = mId;
+        final isMasuk = deltaAktif > 0;
+        final absDelta = deltaAktif.abs();
+        final rawObatAfter = saldoObatSekarang + deltaAktif;
         final safeObatAfter = rawObatAfter < 0 ? 0 : rawObatAfter;
+        final safeBatchAfter =
+            (saldoAktifSekarang + deltaAktif) < 0 ? 0 : (saldoAktifSekarang + deltaAktif);
 
         final mutasi = MutasiStok(
-          id: mutasiKoreksiId,
+          id: mId,
           waktuMutasi: waktuStr,
           obatId: obatId,
           batchId: konflik.batchId!,
@@ -1232,13 +1289,13 @@ class SyncRepository {
               : JenisMutasi.penyesuaianOpnameKeluar,
           qtyMasuk: isMasuk ? absDelta : 0,
           qtyKeluar: isMasuk ? 0 : absDelta,
-          efekStokAktif: delta,
+          efekStokAktif: deltaAktif,
           efekStokKarantina: 0,
           satuanInput: satuanDasar,
           qtyInput: absDelta,
           faktorKonversiInput: 1,
           hargaSatuanDasar: hpp,
-          saldoAkhirBatch: qtyFisikAktual,
+          saldoAkhirBatch: safeBatchAfter,
           saldoAkhirObat: safeObatAfter,
           jenisRef: 'rekonsiliasi_sync',
           noDokumenRef: nomorRekonsiliasi,
@@ -1249,9 +1306,61 @@ class SyncRepository {
           sourceDeviceId: hlcAlloc.deviceId,
           hlcTimestamp: hlcAlloc.hlc,
         );
-        mutasiMap = mutasi.toDbMap(includeV5: true);
-        await txn.insert('mutasi_stok', mutasiMap);
+        final map = mutasi.toDbMap(includeV5: true);
+        await txn.insert('mutasi_stok', map);
+        mutasiMaps.add(map);
       }
+
+      if (deltaKarantina != 0) {
+        final hlcAlloc = (await allocateNextHlc(txn, now: now))!;
+        eventHlc ??= hlcAlloc.hlc;
+        final mId = _uuid.v4();
+        mutasiKoreksiId ??= mId;
+        final isMasuk = deltaKarantina > 0;
+        final absDelta = deltaKarantina.abs();
+        final safeBatchAktif = (saldoAktifSekarang + deltaAktif) < 0
+            ? 0
+            : (saldoAktifSekarang + deltaAktif);
+        final safeObatAktif = (saldoObatSekarang + deltaAktif) < 0
+            ? 0
+            : (saldoObatSekarang + deltaAktif);
+
+        final mutasiKarantina = MutasiStok(
+          id: mId,
+          waktuMutasi: waktuStr,
+          obatId: obatId,
+          batchId: konflik.batchId!,
+          nomorBatchSnapshot: nomorBatch,
+          tanggalEdSnapshot: tanggalEd,
+          jenisMutasi: isMasuk
+              ? JenisMutasi.penyesuaianOpnameMasuk
+              : JenisMutasi.penyesuaianOpnameKeluar,
+          qtyMasuk: isMasuk ? absDelta : 0,
+          qtyKeluar: isMasuk ? 0 : absDelta,
+          efekStokAktif: 0,
+          efekStokKarantina: deltaKarantina,
+          satuanInput: satuanDasar,
+          qtyInput: absDelta,
+          faktorKonversiInput: 1,
+          hargaSatuanDasar: hpp,
+          saldoAkhirBatch: safeBatchAktif,
+          saldoAkhirObat: safeObatAktif,
+          jenisRef: 'rekonsiliasi_sync',
+          noDokumenRef: nomorRekonsiliasi,
+          sumberAtauTujuan: 'Berita Acara Rekonsiliasi $nomorRekonsiliasi',
+          petugas: petugasFinal,
+          catatan:
+              '[${kategoriTemuan.label}] [Rekonsiliasi Karantina: $saldoKarantinaSekarang -> $targetKarantinaQty] $cleanAlasan${cleanInvestigasi.isEmpty ? '' : ' | Investigasi: $cleanInvestigasi'}',
+          sourceDeviceId: hlcAlloc.deviceId,
+          hlcTimestamp: hlcAlloc.hlc,
+        );
+        final map = mutasiKarantina.toDbMap(includeV5: true);
+        await txn.insert('mutasi_stok', map);
+        mutasiMaps.add(map);
+      }
+
+      final Map<String, Object?>? mutasiMap =
+          mutasiMaps.isEmpty ? null : mutasiMaps.first;
 
       await txn.update(
         'sync_konflik',
@@ -1290,15 +1399,19 @@ class SyncRepository {
         petugas: petugasFinal,
         namaApoteker: cleanApj.isEmpty ? null : cleanApj,
         nomorSipa: cleanSipa.isEmpty ? null : cleanSipa,
-        catatan:
-            'BA $nomorRekonsiliasi (${kategoriTemuan.label}): saldo batch $nomorBatch dari $saldoBatchSekarang -> $qtyFisikAktual ($cleanAlasan)',
+        catatan: isPureKarantina
+            ? 'BA $nomorRekonsiliasi (${kategoriTemuan.label}): saldo karantina batch $nomorBatch dari $saldoKarantinaSekarang -> $targetKarantinaQty ($cleanAlasan)'
+            : 'BA $nomorRekonsiliasi (${kategoriTemuan.label}): saldo batch $nomorBatch aktif $saldoAktifSekarang -> ${saldoAktifSekarang + deltaAktif}, karantina $saldoKarantinaSekarang -> $targetKarantinaQty ($cleanAlasan)',
         detailJson: jsonEncode(<String, Object?>{
           'konflik_id': konflikId,
           'nomor_rekonsiliasi': nomorRekonsiliasi,
           'batch_id': konflik.batchId,
-          'saldo_sebelum': saldoBatchSekarang,
+          'saldo_aktif_sebelum': saldoAktifSekarang,
+          'saldo_karantina_sebelum': saldoKarantinaSekarang,
           'qty_fisik_aktual': qtyFisikAktual,
-          'delta': delta,
+          'qty_karantina_aktual': targetKarantinaQty,
+          'delta_aktif': deltaAktif,
+          'delta_karantina': deltaKarantina,
         }),
       );
 
@@ -1311,6 +1424,7 @@ class SyncRepository {
         payload: <String, Object?>{
           'konflik': Map<String, Object?>.from(updatedKonflikRow),
           'mutasi': ?mutasiMap,
+          if (mutasiMaps.isNotEmpty) 'mutasi_list': mutasiMaps,
           'audit_log': auditEntry.toDbMap(),
         },
         now: now,
@@ -1654,6 +1768,7 @@ class SyncRepository {
         await _applyRemoteTransaksiVoided(
           txn,
           payload: p,
+          sourceDeviceId: event.sourceDeviceId,
           nowIso: nowIso,
           touchedBatchIds: touchedBatchIds,
         );
@@ -1691,6 +1806,12 @@ class SyncRepository {
           payload: p,
           nowIso: nowIso,
           touchedBatchIds: touchedBatchIds,
+        );
+      case 'pembelian_dilunasi':
+        await _applyRemotePembelianDilunasi(
+          txn,
+          payload: p,
+          nowIso: nowIso,
         );
       case 'stok_opname_finalized':
         await _applyRemoteStokOpnameFinalized(
@@ -1865,11 +1986,13 @@ class SyncRepository {
       }
       merged['satuan_dasar'] = effectiveSatuanDasar;
 
-      // Atribut keselamatan & regulasi: merge monotonik konservatif saat konkuren (atau saat konflik nilai keselamatan).
+      // Atribut keselamatan & regulasi: merge monotonik konservatif saat konkuren
+      // atau saat event remote lebih lama dari data lokal; edit sekuensial yang lebih
+      // baru (!isConcurrent && remoteIsNewer) menerapkan pembaruan sah APJ secara utuh.
       final safetyDiffers = _safetyAttributesDiffer(local, obatMap);
-      if (isConcurrent || safetyDiffers) {
+      if (isConcurrent || !remoteIsNewer) {
         _applyConservativeObatMerge(merged, local: local, remote: obatMap);
-      } else if (remoteIsNewer) {
+      } else {
         for (final key in <String>[
           'golongan_obat',
           'jenis_sp',
@@ -2272,14 +2395,24 @@ class SyncRepository {
       );
     }
 
-    final localStatus = local['status_batch'] as String;
+    final localStatus = _normalizeRemoteBatchStatus(
+      local['status_batch'] as String,
+    );
+    final batchPayloadStatus = _normalizeRemoteBatchStatus(
+      (batchMap['status_batch'] as String?) ?? 'aktif',
+    );
     var mergedStatus = localStatus;
     if (localStatus != StatusBatch.dimusnahkanLot.dbValue) {
       if (rawStatus == StatusBatch.dimusnahkanLot.dbValue) {
         if (await hasValidDestroy(canonicalId)) {
           mergedStatus = StatusBatch.dimusnahkanLot.dbValue;
         } else {
-          mergedStatus = StatusBatch.karantinaLot.dbValue;
+          final hasRecallSide =
+              localStatus == StatusBatch.recall.dbValue ||
+                  batchPayloadStatus == StatusBatch.recall.dbValue;
+          mergedStatus = hasRecallSide
+              ? StatusBatch.recall.dbValue
+              : StatusBatch.karantinaLot.dbValue;
           await _insertConflictTicket(
             txn,
             tipe: TipeKonflikSync.konflikStatusBatch,
@@ -2288,15 +2421,14 @@ class SyncRepository {
             obatId: obatId,
             batchId: canonicalId,
             ringkasan:
-                'Permintaan ubah status batch $nomorBatch menjadi dimusnahkan ditolak karena tanpa mutasi pemusnahan + BAP sah; ditahan di Karantina.',
+                'Permintaan ubah status batch $nomorBatch menjadi dimusnahkan ditolak karena tanpa mutasi pemusnahan + BAP sah; ditahan di ${hasRecallSide ? 'Recall' : 'Karantina'}.',
             sourceDeviceId: sourceDeviceId,
             nowIso: nowIso,
           );
         }
-      } else if (rawStatus == StatusBatch.karantinaLot.dbValue ||
-          localStatus == StatusBatch.karantinaLot.dbValue) {
-        // Karantina selalu menang atas aktif.
-        mergedStatus = StatusBatch.karantinaLot.dbValue;
+      } else if (_batchStatusRank(rawStatus) > _batchStatusRank(localStatus)) {
+        // Urutan monotonik ketat: aktif < karantina_lot < recall < dimusnahkan_lot.
+        mergedStatus = rawStatus;
       }
     }
 
@@ -2435,10 +2567,19 @@ class SyncRepository {
   Future<void> _applyRemoteTransaksiVoided(
     Transaction txn, {
     required Map<String, Object?> payload,
+    required String sourceDeviceId,
     required String nowIso,
     required Set<String> touchedBatchIds,
   }) async {
-    for (final mMap in _asMapList(payload['mutasi_list'])) {
+    final voidMutasiList = _asMapList(payload['mutasi_list']);
+    final voidBatchIds = <String>{};
+    for (final mMap in voidMutasiList) {
+      final canonicalBatchId = await _resolveCanonicalId(
+        txn,
+        'batch_obat',
+        mMap['batch_id'] as String,
+      );
+      voidBatchIds.add(canonicalBatchId);
       await _insertRemoteMutasi(
         txn,
         mMap,
@@ -2450,26 +2591,50 @@ class SyncRepository {
     if (trxId == null) return;
     final rows = await txn.query(
       'transaksi',
-      columns: <String>['status_transaksi'],
+      columns: <String>['status_transaksi', 'nomor_nota'],
       where: 'id = ?',
       whereArgs: <Object?>[trxId],
       limit: 1,
     );
     if (rows.isEmpty) return;
-    if ((rows.first['status_transaksi'] as String) !=
-        StatusTransaksi.dibatalkan.dbValue) {
+    final currentStatus = rows.first['status_transaksi'] as String;
+    final nomorNota = (rows.first['nomor_nota'] as String?) ?? trxId;
+    if (currentStatus == StatusTransaksi.dibatalkan.dbValue) {
+      return;
+    }
+    if (currentStatus == StatusTransaksi.selesai.dbValue) {
+      final rawAlasan = (payload['alasan_batal'] as String?)?.trim() ?? '';
+      final rawDibatalkanPada =
+          (payload['dibatalkan_pada'] as String?)?.trim() ?? '';
       await txn.update(
         'transaksi',
         <String, Object?>{
           'status_transaksi': StatusTransaksi.dibatalkan.dbValue,
-          'dibatalkan_pada': payload['dibatalkan_pada'],
-          'alasan_batal': payload['alasan_batal'],
+          'dibatalkan_pada':
+              rawDibatalkanPada.isNotEmpty ? rawDibatalkanPada : nowIso,
+          'alasan_batal':
+              rawAlasan.isNotEmpty ? rawAlasan : 'Pembatalan dari sinkronisasi',
           'dibatalkan_oleh': payload['dibatalkan_oleh'],
         },
         where: 'id = ?',
         whereArgs: <Object?>[trxId],
       );
+      return;
     }
+
+    // Defensif anti-macet: transaksi lokal sudah retur_sebagian / retur_penuh
+    // saat perangkat lain melakukan void offline serentak. Hindari ABORT dari
+    // trigger trg_transaksi_immutable_fields dan catat konflik + audit log aman.
+    await _recordVoidVsReturConflict(
+      txn,
+      trxId: trxId,
+      nomorNota: nomorNota,
+      localStatus: currentStatus,
+      remoteAction: 'transaksi_voided',
+      affectedBatchIds: voidBatchIds,
+      sourceDeviceId: sourceDeviceId,
+      nowIso: nowIso,
+    );
   }
 
   Future<void> _applyRemoteReturCreated(
@@ -2516,7 +2681,7 @@ class SyncRepository {
       final trxId = returMap['transaksi_id'] as String;
       final trxRows = await txn.query(
         'transaksi',
-        columns: <String>['status_transaksi'],
+        columns: <String>['status_transaksi', 'nomor_nota'],
         where: 'id = ?',
         whereArgs: <Object?>[trxId],
         limit: 1,
@@ -2524,6 +2689,7 @@ class SyncRepository {
       final targetStatus = payload['transaksi_status'] as String?;
       if (trxRows.isNotEmpty && targetStatus != null) {
         final cur = trxRows.first['status_transaksi'] as String;
+        final nomorNota = (trxRows.first['nomor_nota'] as String?) ?? trxId;
         if (cur == StatusTransaksi.selesai.dbValue ||
             (cur == StatusTransaksi.returSebagian.dbValue &&
                 targetStatus == StatusTransaksi.returPenuh.dbValue)) {
@@ -2532,6 +2698,26 @@ class SyncRepository {
             <String, Object?>{'status_transaksi': targetStatus},
             where: 'id = ?',
             whereArgs: <Object?>[trxId],
+          );
+        } else if (cur == StatusTransaksi.dibatalkan.dbValue) {
+          final returBatchIds = <String>{};
+          for (final riMap in _asMapList(payload['items'])) {
+            final canonicalBatchId = await _resolveCanonicalId(
+              txn,
+              'batch_obat',
+              riMap['batch_id'] as String,
+            );
+            returBatchIds.add(canonicalBatchId);
+          }
+          await _recordVoidVsReturConflict(
+            txn,
+            trxId: trxId,
+            nomorNota: nomorNota,
+            localStatus: cur,
+            remoteAction: 'retur_penjualan_created',
+            affectedBatchIds: returBatchIds,
+            sourceDeviceId: sourceDeviceId,
+            nowIso: nowIso,
           );
         }
       }
@@ -2945,6 +3131,49 @@ class SyncRepository {
     );
   }
 
+  Future<void> _applyRemotePembelianDilunasi(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+    required String nowIso,
+  }) async {
+    final pbId = payload['pembelian_id'] as String?;
+    if (pbId == null) return;
+    final pbRows = await txn.query(
+      'pembelian',
+      columns: <String>['status_faktur', 'status_pembayaran'],
+      where: 'id = ?',
+      whereArgs: <Object?>[pbId],
+      limit: 1,
+    );
+    if (pbRows.isEmpty) return;
+    final statusFaktur = pbRows.first['status_faktur'] as String;
+    final statusPembayaran = pbRows.first['status_pembayaran'] as String;
+    // Trigger trg_pembelian_immutable_posted hanya mengizinkan pelunasan saat
+    // faktur diposting & belum_lunas; jika sudah lunas atau dibatalkan, lewati idempoten.
+    if (statusFaktur != StatusFaktur.diposting.dbValue ||
+        statusPembayaran != StatusPembayaranPembelian.belumLunas.dbValue) {
+      return;
+    }
+    final rawTanggalLunas = (payload['tanggal_lunas'] as String?)?.trim() ?? '';
+    final tanggalLunas =
+        rawTanggalLunas.isNotEmpty ? rawTanggalLunas : nowIso.substring(0, 10);
+    final rawCatatan = (payload['catatan_pelunasan'] as String?)?.trim();
+    final updAt = (payload['updated_at'] as String?) ?? nowIso;
+
+    await txn.update(
+      'pembelian',
+      <String, Object?>{
+        'status_pembayaran': StatusPembayaranPembelian.lunas.dbValue,
+        'tanggal_lunas': tanggalLunas,
+        'catatan_pelunasan':
+            (rawCatatan == null || rawCatatan.isEmpty) ? null : rawCatatan,
+        'updated_at': updAt,
+      },
+      where: 'id = ?',
+      whereArgs: <Object?>[pbId],
+    );
+  }
+
   Future<void> _applyRemoteStokOpnameFinalized(
     Transaction txn, {
     required Map<String, Object?> payload,
@@ -3086,6 +3315,14 @@ class SyncRepository {
         touchedBatchIds: touchedBatchIds,
       );
     }
+    for (final m in _asMapList(payload['mutasi_list'])) {
+      await _insertRemoteMutasi(
+        txn,
+        m,
+        nowIso: nowIso,
+        touchedBatchIds: touchedBatchIds,
+      );
+    }
 
     final konflikMap = _asMap(payload['konflik']);
     if (konflikMap != null) {
@@ -3180,11 +3417,27 @@ class SyncRepository {
     required String nowIso,
   }) async {
     final saldoRows = await txn.rawQuery(
-      'SELECT COALESCE(SUM(efek_stok_aktif), 0) AS saldo FROM mutasi_stok WHERE batch_id = ?',
+      '''
+      SELECT
+        COALESCE(SUM(efek_stok_aktif), 0) AS saldo_aktif,
+        COALESCE(SUM(efek_stok_karantina), 0) AS saldo_karantina
+      FROM mutasi_stok
+      WHERE batch_id = ?
+      ''',
       <Object?>[batchId],
     );
-    final saldoAktif = (saldoRows.first['saldo'] as int?) ?? 0;
-    if (saldoAktif >= 0) return;
+    final saldoAktif = (saldoRows.first['saldo_aktif'] as int?) ?? 0;
+    final saldoKarantina = (saldoRows.first['saldo_karantina'] as int?) ?? 0;
+    if (saldoAktif >= 0 && saldoKarantina >= 0) return;
+
+    final isAktifNeg = saldoAktif < 0;
+    final isKarantinaNeg = saldoKarantina < 0;
+    final reportedSaldo = isAktifNeg && isKarantinaNeg
+        ? (saldoAktif < saldoKarantina ? saldoAktif : saldoKarantina)
+        : (isAktifNeg ? saldoAktif : saldoKarantina);
+    final targetSaldo = isAktifNeg && isKarantinaNeg
+        ? 'aktif_dan_karantina'
+        : (isKarantinaNeg ? 'karantina' : 'aktif');
 
     final batchRows = await txn.query(
       'batch_obat',
@@ -3219,14 +3472,26 @@ class SyncRepository {
       whereArgs: <Object?>[batchId],
       limit: 1,
     );
-    final summaryText =
-        'Saldo gabungan batch $nomorBatch ($obatName) menjadi $saldoAktif setelah sinkronisasi offline serentak. Batch ditahan dari FEFO hingga rekonsiliasi APJ.';
+    final summaryText = isAktifNeg && isKarantinaNeg
+        ? 'Saldo gabungan batch $nomorBatch ($obatName) negatif (aktif: $saldoAktif, karantina: $saldoKarantina) setelah sinkronisasi offline serentak. Batch ditahan hingga rekonsiliasi APJ.'
+        : (isKarantinaNeg
+            ? 'Saldo karantina gabungan batch $nomorBatch ($obatName) menjadi $saldoKarantina setelah sinkronisasi offline serentak. Batch ditahan hingga rekonsiliasi APJ.'
+            : 'Saldo gabungan batch $nomorBatch ($obatName) menjadi $saldoAktif setelah sinkronisasi offline serentak. Batch ditahan dari FEFO hingga rekonsiliasi APJ.');
+    final detailMap = <String, Object?>{
+      'batch_id': batchId,
+      'nomor_batch': nomorBatch,
+      'saldo_gabungan': reportedSaldo,
+      'saldo_aktif': saldoAktif,
+      'saldo_karantina': saldoKarantina,
+      'target_saldo': targetSaldo,
+    };
     if (existingOpen.isNotEmpty) {
       await txn.update(
         'sync_konflik',
         <String, Object?>{
-          'saldo_gabungan': saldoAktif,
+          'saldo_gabungan': reportedSaldo,
           'ringkasan': summaryText,
+          'detail_json': jsonEncode(detailMap),
         },
         where: 'id = ?',
         whereArgs: <Object?>[existingOpen.first['id']],
@@ -3240,12 +3505,102 @@ class SyncRepository {
         obatId: obatId,
         batchId: batchId,
         entitasId: batchId,
-        saldoGabungan: saldoAktif,
+        saldoGabungan: reportedSaldo,
         ringkasan: summaryText,
+        detail: detailMap,
+        sourceDeviceId: sourceDeviceId,
+        nowIso: nowIso,
+      );
+    }
+  }
+
+  Future<void> _recordVoidVsReturConflict(
+    Transaction txn, {
+    required String trxId,
+    required String nomorNota,
+    required String localStatus,
+    required String remoteAction,
+    required Set<String> affectedBatchIds,
+    required String sourceDeviceId,
+    required String nowIso,
+  }) async {
+    final ringkasan =
+        'Konflik Void vs Retur offline serentak pada nota $nomorNota (status lokal: $localStatus, event remote: $remoteAction). Transaksi dipertahankan agar sync tidak macet; harap verifikasi stok oleh APJ.';
+    await _insertAuditLog(
+      txn,
+      waktuLog: formatWaktuMutasi(_clock()),
+      deviceId: sourceDeviceId,
+      aksi: 'konflik_void_vs_retur',
+      petugas: 'Sync',
+      catatan: ringkasan,
+      detailJson: jsonEncode(<String, Object?>{
+        'transaksi_id': trxId,
+        'nomor_nota': nomorNota,
+        'local_status': localStatus,
+        'remote_action': remoteAction,
+        'batch_ids': affectedBatchIds.toList(),
+      }),
+    );
+
+    if (affectedBatchIds.isEmpty) {
+      await _insertConflictTicket(
+        txn,
+        tipe: TipeKonflikSync.konflikStatusBatch,
+        tingkat: TingkatKonflikSync.sedang,
+        isObatTerkendali: false,
+        entitasId: trxId,
+        ringkasan: ringkasan,
         detail: <String, Object?>{
+          'transaksi_id': trxId,
+          'nomor_nota': nomorNota,
+          'local_status': localStatus,
+          'remote_action': remoteAction,
+        },
+        sourceDeviceId: sourceDeviceId,
+        nowIso: nowIso,
+      );
+      return;
+    }
+
+    for (final batchId in affectedBatchIds) {
+      final batchRows = await txn.query(
+        'batch_obat',
+        columns: <String>['obat_id', 'nomor_batch'],
+        where: 'id = ?',
+        whereArgs: <Object?>[batchId],
+        limit: 1,
+      );
+      final obatId =
+          batchRows.isNotEmpty ? (batchRows.first['obat_id'] as String) : null;
+      var isTerkendali = false;
+      if (obatId != null) {
+        final obatRows = await txn.query(
+          'obat',
+          columns: <String>['golongan_obat', 'jenis_sp'],
+          where: 'id = ?',
+          whereArgs: <Object?>[obatId],
+          limit: 1,
+        );
+        isTerkendali =
+            obatRows.isNotEmpty && _isObatMapTerkendali(obatRows.first);
+      }
+      await _insertConflictTicket(
+        txn,
+        tipe: TipeKonflikSync.konflikStatusBatch,
+        tingkat: isTerkendali
+            ? TingkatKonflikSync.kritisTerkendali
+            : TingkatKonflikSync.sedang,
+        isObatTerkendali: isTerkendali,
+        obatId: obatId,
+        batchId: batchId,
+        entitasId: trxId,
+        ringkasan: ringkasan,
+        detail: <String, Object?>{
+          'transaksi_id': trxId,
+          'nomor_nota': nomorNota,
+          'local_status': localStatus,
+          'remote_action': remoteAction,
           'batch_id': batchId,
-          'nomor_batch': nomorBatch,
-          'saldo_gabungan': saldoAktif,
         },
         sourceDeviceId: sourceDeviceId,
         nowIso: nowIso,
@@ -3321,7 +3676,17 @@ class SyncRepository {
       'dimusnahkan' => StatusBatch.dimusnahkanLot.dbValue,
       'karantina_lot' => StatusBatch.karantinaLot.dbValue,
       'dimusnahkan_lot' => StatusBatch.dimusnahkanLot.dbValue,
+      'recall' => StatusBatch.recall.dbValue,
       _ => value,
+    };
+  }
+
+  int _batchStatusRank(String status) {
+    return switch (_normalizeRemoteBatchStatus(status)) {
+      'dimusnahkan_lot' => 4,
+      'recall' => 3,
+      'karantina_lot' => 2,
+      _ => 1,
     };
   }
 
@@ -3498,13 +3863,7 @@ class SyncRepository {
 
     var mergedWajibResep = wajibResep;
     var mergedLemariNpp = lemariNpp;
-    var mergedIsOwa =
-        ((local['is_owa'] as int?) == 1 && (remote['is_owa'] as int?) == 1)
-            ? 1
-            : (((local['is_owa'] as int?) == 1 && mergedGol == 'keras') ||
-                    ((remote['is_owa'] as int?) == 1 && mergedGol == 'keras'))
-                ? 1
-                : 0;
+    var mergedIsOwa = 0;
     int? mergedBatasOwa;
 
     if (mergedGol == 'narkotika' || mergedGol == 'psikotropika') {
@@ -3514,25 +3873,35 @@ class SyncRepository {
       mergedLemariNpp = 1;
       mergedIsOwa = 0;
       mergedBatasOwa = null;
+    } else if (mergedSp == 'narkotika' || mergedSp == 'psikotropika') {
+      mergedGol = mergedSp;
+      mergedWajibResep = 1;
+      mergedLemariNpp = 1;
+      mergedIsOwa = 0;
+      mergedBatasOwa = null;
+    } else if (mergedWajibResep == 1 ||
+        mergedGol != 'keras' ||
+        mergedSp != 'reguler') {
+      // Mutual-exclusive v0.3.2 P1-14: OWA hanya sah untuk Obat Keras + SP Reguler
+      // yang tidak bertanda Wajib Resep.
+      mergedIsOwa = 0;
+      mergedBatasOwa = null;
     } else {
-      if (mergedSp == 'narkotika' || mergedSp == 'psikotropika') {
-        mergedGol = mergedSp;
-        mergedWajibResep = 1;
-        mergedLemariNpp = 1;
-        mergedIsOwa = 0;
-        mergedBatasOwa = null;
-      } else if (mergedIsOwa == 1) {
+      // Kedua sisi Obat Keras + SP Reguler + bukan Wajib Resep.
+      // Non-OWA (wajib resep penuh) lebih ketat daripada OWA, sehingga OWA hanya
+      // dipertahankan bila kedua sisi sama-sama menandai OWA dengan batas > 0.
+      final bothOwa =
+          (local['is_owa'] as int?) == 1 && (remote['is_owa'] as int?) == 1;
+      if (bothOwa) {
         final bA = local['batas_maks_owa'] as int?;
         final bB = remote['batas_maks_owa'] as int?;
         final pos = <int>[
           if (bA != null && bA > 0) bA,
           if (bB != null && bB > 0) bB,
         ];
-        if (pos.isEmpty) {
-          mergedIsOwa = 0;
-          mergedBatasOwa = null;
-        } else {
+        if (pos.isNotEmpty) {
           pos.sort();
+          mergedIsOwa = 1;
           mergedBatasOwa = pos.first;
         }
       }
@@ -3640,6 +4009,17 @@ class SyncRepository {
   ) async {
     final rows = await executor.rawQuery(
       'SELECT COALESCE(SUM(efek_stok_aktif), 0) AS saldo FROM mutasi_stok WHERE batch_id = ?',
+      <Object?>[batchId],
+    );
+    return rows.first['saldo'] as int;
+  }
+
+  Future<int> _getSaldoKarantinaBatch(
+    DatabaseExecutor executor,
+    String batchId,
+  ) async {
+    final rows = await executor.rawQuery(
+      'SELECT COALESCE(SUM(efek_stok_karantina), 0) AS saldo FROM mutasi_stok WHERE batch_id = ?',
       <Object?>[batchId],
     );
     return rows.first['saldo'] as int;

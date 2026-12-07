@@ -121,6 +121,15 @@ class _FakeSyncClient implements SyncApiClient {
 void main() {
   sqfliteFfiInit();
 
+  // Database futures dari sqflite_ffi tidak dijamin selesai di dalam pumpAndSettle
+  // (fake async), jadi beri jeda async nyata sebelum settle setiap interaksi DB.
+  Future<void> settleDb(WidgetTester tester) async {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pumpAndSettle();
+  }
+
   group('Widget Test Fase 3 — SyncScreen, SyncReconciliationScreen & Banner Konflik', () {
     late AppDatabase appDb;
     late ObatRepository obatRepo;
@@ -218,9 +227,15 @@ void main() {
             home: SyncScreen(syncRepository: syncRepo),
           ),
         );
-        await tester.pumpAndSettle();
+        await settleDb(tester);
 
         expect(find.text('Sinkronisasi 2 Perangkat'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('Bootstrap Perangkat Utama'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
         expect(find.text('Bootstrap Perangkat Utama'), findsOneWidget);
         expect(find.text('Klaim Sebagai Pendamping'), findsOneWidget);
 

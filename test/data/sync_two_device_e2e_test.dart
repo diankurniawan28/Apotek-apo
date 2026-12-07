@@ -535,9 +535,9 @@ void main() {
           ],
         );
 
-        // SP terkirim vs draft di A.
+        // SP terkirim vs draft di A. Posting faktur telah membuat arsip SP Reguler otomatis.
         final spNoA = await devA.pembelianRepo.generateNextNomorSp(JenisSp.reguler);
-        expect(spNoA, 'SP-REG-A-20261206-0001');
+        expect(spNoA, 'SP-REG-A-20261206-0002');
         final spDraftA = await devA.pembelianRepo.saveDraftSuratPesanan(
           nomorSp: spNoA,
           jenisSp: JenisSp.reguler,
@@ -722,6 +722,8 @@ void main() {
             CartItemRequest(obat: obatOot, satuan: satOot, qtyInput: 4),
           ],
           infoFarmasi: const InfoFarmasiInput(
+            namaPasien: 'Pembeli Uji',
+            verifikasiIdentitas18: 'KTP-DUMMY-001',
             konfirmasiUsia18Wajar: true,
           ),
           metodeBayar: MetodeBayar.tunai,
@@ -733,6 +735,8 @@ void main() {
             CartItemRequest(obat: obatOot, satuan: satOot, qtyInput: 3),
           ],
           infoFarmasi: const InfoFarmasiInput(
+            namaPasien: 'Pembeli Uji',
+            verifikasiIdentitas18: 'KTP-DUMMY-002',
             konfirmasiUsia18Wajar: true,
           ),
           metodeBayar: MetodeBayar.tunai,
@@ -1210,8 +1214,12 @@ void main() {
             ],
             infoFarmasi: const InfoFarmasiInput(
               noResep: 'RSP-001',
+              tanggalResep: '2026-12-06',
               namaPasien: 'Pasien Dummy',
+              alamatPasien: 'Jl. Uji No. 1',
               namaDokter: 'dr. Dummy',
+              sipDokter: 'SIP-DUMMY-001',
+              itemJumlahSesuaiResep: true,
               verifikasiResepAsli: true,
             ),
             metodeBayar: MetodeBayar.tunai,
@@ -1275,8 +1283,12 @@ void main() {
           ],
           infoFarmasi: const InfoFarmasiInput(
             noResep: 'RSP-002',
+            tanggalResep: '2026-12-06',
             namaPasien: 'Pasien Dummy',
+            alamatPasien: 'Jl. Uji No. 1',
             namaDokter: 'dr. Dummy',
+            sipDokter: 'SIP-DUMMY-001',
+            itemJumlahSesuaiResep: true,
             verifikasiResepAsli: true,
           ),
           metodeBayar: MetodeBayar.tunai,

@@ -663,7 +663,6 @@ class StokOpnameRepository {
       var totalNilaiKeluar = 0;
       final createdMutasiMaps = <Map<String, Object?>>[];
       final touchedBatches = <String, Map<String, Object?>>{};
-      final quarantinedBatchIds = <String>[];
       String? lastHlc;
 
       for (final item in detail.items) {
@@ -1036,7 +1035,6 @@ class StokOpnameRepository {
                 .toList(),
             'batches': touchedBatches.values.toList(),
             'mutasi_list': createdMutasiMaps,
-            'quarantined_batch_ids': quarantinedBatchIds,
           },
           now: now,
           uuid: _uuid,

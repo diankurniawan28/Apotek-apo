@@ -2957,16 +2957,6 @@ class SyncRepository {
       );
     }
 
-    final rawQIds = (payload['quarantined_batch_ids'] as List<Object?>?) ??
-        const <Object?>[];
-    for (final q in rawQIds.whereType<String>()) {
-      final cId = await _resolveCanonicalId(txn, 'batch_obat', q);
-      await txn.rawUpdate(
-        "UPDATE batch_obat SET status_batch = 'karantina' WHERE id = ? AND status_batch = 'aktif'",
-        <Object?>[cId],
-      );
-    }
-
     final existing = await txn.query(
       'stok_opname',
       columns: <String>['status_opname'],
@@ -3311,6 +3301,8 @@ class SyncRepository {
     return switch (value) {
       'karantina' => StatusBatch.karantinaLot.dbValue,
       'dimusnahkan' => StatusBatch.dimusnahkanLot.dbValue,
+      'karantina_lot' => StatusBatch.karantinaLot.dbValue,
+      'dimusnahkan_lot' => StatusBatch.dimusnahkanLot.dbValue,
       _ => value,
     };
   }

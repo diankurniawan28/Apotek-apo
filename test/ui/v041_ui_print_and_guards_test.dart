@@ -14,6 +14,7 @@ import 'package:apotek_app/domain/enums/kasir_enums.dart';
 import 'package:apotek_app/domain/enums/opname_enums.dart';
 import 'package:apotek_app/domain/enums/pembelian_enums.dart';
 import 'package:apotek_app/domain/enums/sync_enums.dart';
+import 'package:apotek_app/domain/models/batch_obat.dart';
 import 'package:apotek_app/domain/models/obat.dart';
 import 'package:apotek_app/domain/models/pengaturan_apotek.dart';
 import 'package:apotek_app/domain/models/supplier.dart';
@@ -73,6 +74,7 @@ class _DelayedTransaksiRepository extends TransaksiRepository {
     required InfoFarmasiInput infoFarmasi,
     required MetodeBayar metodeBayar,
     int diskonNota = 0,
+    int pajakNominal = 0,
     int? nominalDiterima,
     String? referensiPembayaran,
     String? namaKasir,
@@ -87,6 +89,7 @@ class _DelayedTransaksiRepository extends TransaksiRepository {
       infoFarmasi: infoFarmasi,
       metodeBayar: metodeBayar,
       diskonNota: diskonNota,
+      pajakNominal: pajakNominal,
       nominalDiterima: nominalDiterima,
       referensiPembayaran: referensiPembayaran,
       namaKasir: namaKasir,
@@ -112,6 +115,7 @@ class _DelayedStokRepository extends StokRepository {
     required SatuanObat satuan,
     required int qtyInput,
     required int hargaBeliSatuanInput,
+    String? jenisRef,
     String? noDokumenRef,
     String? sumberAtauTujuan,
     String petugas = 'Owner',
@@ -129,6 +133,7 @@ class _DelayedStokRepository extends StokRepository {
       satuan: satuan,
       qtyInput: qtyInput,
       hargaBeliSatuanInput: hargaBeliSatuanInput,
+      jenisRef: jenisRef,
       noDokumenRef: noDokumenRef,
       sumberAtauTujuan: sumberAtauTujuan,
       petugas: petugas,
@@ -621,12 +626,12 @@ void main() {
       // Sisipkan konflik void vs retur terbuka untuk trx1 agar muncul di Riwayat & Detail.
       await appDb.db.insert('sync_konflik', <String, Object?>{
         'id': 'k-vr-ui-1',
-        'tipe_konflik': TipeKonflikSync.konflikVoidVsRetur.dbValue,
-        'tingkat': TingkatKonflikSync.peringatan.dbValue,
+        'tipe_konflik': TipeKonflikSync.konflikStatusBatch.dbValue,
+        'tingkat': TingkatKonflikSync.sedang.dbValue,
         'status': StatusKonflikSync.terbuka.dbValue,
-        'transaksi_id': trx1.transaksi.id,
+        'entitas_id': trx1.transaksi.id,
         'is_obat_terkendali': 0,
-        'ringkasan': 'Konflik void vs retur uji UI',
+        'ringkasan': 'Konflik Void vs Retur offline serentak uji UI',
         'created_at': fixedNow.toIso8601String(),
       });
 

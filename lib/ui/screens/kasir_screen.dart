@@ -11,7 +11,6 @@ import '../../domain/enums/farmasi_enums.dart';
 import '../../domain/models/batch_obat.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/obat.dart';
-import '../../domain/models/pengaturan_apotek.dart';
 import '../../domain/models/transaksi.dart';
 import '../../domain/utils/fefo_allocator.dart';
 import '../../domain/utils/kepatuhan_evaluator.dart';

@@ -986,8 +986,8 @@ void main() {
       await utama.appDb.db.insert('sync_konflik', <String, Object?>{
         'id': 'k-rec-u',
         'nomor_rekonsiliasi': 'REC-A-20261207-0077',
-        'tipe_konflik': TipeKonflikSync.atributMasterBerbenturan.dbValue,
-        'tingkat': TingkatKonflikSync.peringatan.dbValue,
+        'tipe_konflik': TipeKonflikSync.konflikAtributObat.dbValue,
+        'tingkat': TingkatKonflikSync.sedang.dbValue,
         'status': StatusKonflikSync.selesai.dbValue,
         'is_obat_terkendali': 0,
         'ringkasan': 'Konflik U',
@@ -995,8 +995,8 @@ void main() {
       });
       await pendamping.appDb.db.insert('sync_konflik', <String, Object?>{
         'id': 'k-rec-p',
-        'tipe_konflik': TipeKonflikSync.atributMasterBerbenturan.dbValue,
-        'tingkat': TingkatKonflikSync.peringatan.dbValue,
+        'tipe_konflik': TipeKonflikSync.konflikAtributObat.dbValue,
+        'tingkat': TingkatKonflikSync.sedang.dbValue,
         'status': StatusKonflikSync.terbuka.dbValue,
         'is_obat_terkendali': 0,
         'ringkasan': 'Konflik P',
@@ -1015,8 +1015,8 @@ void main() {
             'konflik': <String, Object?>{
               'id': 'k-rec-p',
               'nomor_rekonsiliasi': 'REC-A-20261207-0077',
-              'tipe_konflik': TipeKonflikSync.atributMasterBerbenturan.dbValue,
-              'tingkat': TingkatKonflikSync.peringatan.dbValue,
+              'tipe_konflik': TipeKonflikSync.konflikAtributObat.dbValue,
+              'tingkat': TingkatKonflikSync.sedang.dbValue,
               'status': StatusKonflikSync.selesai.dbValue,
               'is_obat_terkendali': 0,
               'ringkasan': 'Konflik P selesai',

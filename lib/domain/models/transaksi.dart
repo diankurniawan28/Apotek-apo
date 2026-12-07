@@ -12,6 +12,7 @@ class Transaksi {
     this.diskonNota = 0,
     this.pajakNominal = 0,
     this.pembulatanNominal = 0,
+    this.tuslahEmbalase = 0,
     required this.totalBayar,
     required this.metodeBayar,
     required this.nominalDiterima,
@@ -22,6 +23,9 @@ class Transaksi {
     this.dibatalkanPada,
     this.alasanBatal,
     this.dibatalkanOleh,
+    this.shiftId,
+    this.petugasId,
+    this.resepId,
     this.sourceDeviceId,
     this.syncedAt,
     required this.createdAt,
@@ -35,6 +39,7 @@ class Transaksi {
   final int diskonNota;
   final int pajakNominal;
   final int pembulatanNominal;
+  final int tuslahEmbalase;
   final int totalBayar;
   final MetodeBayar metodeBayar;
   final int nominalDiterima;
@@ -45,11 +50,17 @@ class Transaksi {
   final String? dibatalkanPada;
   final String? alasanBatal;
   final String? dibatalkanOleh;
+  final String? shiftId;
+  final String? petugasId;
+  final String? resepId;
   final String? sourceDeviceId;
   final String? syncedAt;
   final String createdAt;
 
-  Map<String, Object?> toDbMap({bool includeV5 = true}) {
+  Map<String, Object?> toDbMap({
+    bool includeV5 = true,
+    bool includeV7 = true,
+  }) {
     return <String, Object?>{
       'id': id,
       'nomor_nota': nomorNota,
@@ -59,6 +70,7 @@ class Transaksi {
       'diskon_nota': diskonNota,
       'pajak_nominal': pajakNominal,
       'pembulatan_nominal': pembulatanNominal,
+      if (includeV7) 'tuslah_embalase': tuslahEmbalase,
       'total_bayar': totalBayar,
       'metode_bayar': metodeBayar.dbValue,
       'nominal_diterima': nominalDiterima,
@@ -69,6 +81,9 @@ class Transaksi {
       'dibatalkan_pada': _trimOrNull(dibatalkanPada),
       'alasan_batal': _trimOrNull(alasanBatal),
       'dibatalkan_oleh': _trimOrNull(dibatalkanOleh),
+      if (includeV7) 'shift_id': _trimOrNull(shiftId),
+      if (includeV7) 'petugas_id': _trimOrNull(petugasId),
+      if (includeV7) 'resep_id': _trimOrNull(resepId),
       if (includeV5) 'source_device_id': _trimOrNull(sourceDeviceId),
       if (includeV5) 'synced_at': _trimOrNull(syncedAt),
       'created_at': createdAt,
@@ -86,6 +101,7 @@ class Transaksi {
       diskonNota: map['diskon_nota'] as int,
       pajakNominal: map['pajak_nominal'] as int,
       pembulatanNominal: map['pembulatan_nominal'] as int,
+      tuslahEmbalase: (map['tuslah_embalase'] as int?) ?? 0,
       totalBayar: map['total_bayar'] as int,
       metodeBayar: MetodeBayar.fromDb(map['metode_bayar'] as String),
       nominalDiterima: map['nominal_diterima'] as int,
@@ -96,6 +112,9 @@ class Transaksi {
       dibatalkanPada: map['dibatalkan_pada'] as String?,
       alasanBatal: map['alasan_batal'] as String?,
       dibatalkanOleh: map['dibatalkan_oleh'] as String?,
+      shiftId: map['shift_id'] as String?,
+      petugasId: map['petugas_id'] as String?,
+      resepId: map['resep_id'] as String?,
       sourceDeviceId: map['source_device_id'] as String?,
       syncedAt: map['synced_at'] as String?,
       createdAt: map['created_at'] as String,

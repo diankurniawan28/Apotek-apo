@@ -180,6 +180,10 @@ class ReceiptPdfLayout {
         DocumentPrintLine(text: 'Diskon Nota: -${formatRupiah(trx.diskonNota)}'),
       if (trx.pajakNominal > 0)
         DocumentPrintLine(text: 'PPN: ${formatRupiah(trx.pajakNominal)}'),
+      if (trx.tuslahEmbalase > 0)
+        DocumentPrintLine(
+          text: 'Tuslah / Embalase: ${formatRupiah(trx.tuslahEmbalase)}',
+        ),
       if (trx.pembulatanNominal != 0)
         DocumentPrintLine(
           text: 'Pembulatan: ${trx.pembulatanNominal > 0 ? '+' : '-'}${formatRupiah(trx.pembulatanNominal.abs())}',

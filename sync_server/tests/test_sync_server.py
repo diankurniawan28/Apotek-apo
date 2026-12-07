@@ -4,6 +4,7 @@ import json
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -443,6 +444,23 @@ class SyncServerHttpTest(unittest.TestCase):
             self.assertEqual(store.get_health()["latest_server_seq"], 50)
         finally:
             store.close()
+
+    def test_retry_after_header_matches_dynamic_remaining_seconds(self) -> None:
+        with mock.patch.object(self.httpd.rate_limiter, "hit", return_value=17):
+            req = Request(
+                f"{self.base_url}/v1/pairing/bootstrap",
+                data=b'{"bootstrap_secret":"x","device_id":"d","device_name":"n"}',
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urlopen(req, timeout=5) as response:
+                    self.fail(f"Expected 429, got {response.status}")
+            except HTTPError as err:
+                self.assertEqual(err.code, 429)
+                self.assertEqual(err.headers.get("Retry-After"), "17")
+                body = json.loads(err.read().decode("utf-8"))
+                self.assertIn("17 detik", body["message"])
 
 
 if __name__ == "__main__":  # pragma: no cover

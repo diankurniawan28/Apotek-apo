@@ -9,8 +9,8 @@ String sanitizeReceiptAscii(String input) {
       .replaceAll('\r\n', '\n')
       .replaceAll('\r', '\n')
       .replaceAll(RegExp(r'[\u00B5\u03BC][gG]\b'), 'mcg')
-      .replaceAll('\u00B5', 'mcg')
-      .replaceAll('\u03BC', 'mcg')
+      .replaceAll('\u00B5', 'u')
+      .replaceAll('\u03BC', 'u')
       .replaceAll('\u00BD', '1/2')
       .replaceAll('\u00BC', '1/4')
       .replaceAll('\u00BE', '3/4')
@@ -236,6 +236,9 @@ List<String> formatReceiptLines({
   }
   if (trx.pajakNominal > 0) {
     lines.addAll(lr('PPN', formatRupiah(trx.pajakNominal)));
+  }
+  if (trx.tuslahEmbalase > 0) {
+    lines.addAll(lr('Tuslah/Embalase', formatRupiah(trx.tuslahEmbalase)));
   }
   if (trx.pembulatanNominal != 0) {
     final sign = trx.pembulatanNominal > 0 ? '+' : '-';

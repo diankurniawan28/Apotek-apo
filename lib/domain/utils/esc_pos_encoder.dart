@@ -54,7 +54,9 @@ class EscPosEncoder {
     }
 
     builder.add(<int>[0x0A, 0x0A, 0x0A, 0x0A]);
-    builder.add(_cmdPartialCut);
+    if (pengaturan.autoCutThermal) {
+      builder.add(_cmdPartialCut);
+    }
     return builder.toBytes();
   }
 
@@ -98,7 +100,9 @@ class EscPosEncoder {
     }
     builder.add(_cmdAlignLeft);
     builder.add(<int>[0x0A, 0x0A, 0x0A, 0x0A]);
-    builder.add(_cmdPartialCut);
+    if (pengaturan.autoCutThermal) {
+      builder.add(_cmdPartialCut);
+    }
     return builder.toBytes();
   }
 }

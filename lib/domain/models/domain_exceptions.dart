@@ -33,3 +33,7 @@ class BatchStatusException implements Exception {
   @override
   String toString() => message;
 }
+
+class AuthorizationException extends DomainValidationException {
+  const AuthorizationException(super.message);
+}

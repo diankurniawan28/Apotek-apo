@@ -56,7 +56,7 @@ class SupplierRepository {
       normalizedCdobDate = parseTanggalEd(supplier.tglBerlakuCdob!.trim());
     }
 
-    final nowIso = _clock().toIso8601String();
+    final nowIso = _clock().toUtc().toIso8601String();
     final toSave = supplier.copyWith(
       tglBerlakuCdob: normalizedCdobDate ?? supplier.tglBerlakuCdob,
       updatedAt: nowIso,
@@ -99,7 +99,7 @@ class SupplierRepository {
   }
 
   Future<void> arsipkanSupplier(String supplierId) async {
-    final nowIso = _clock().toIso8601String();
+    final nowIso = _clock().toUtc().toIso8601String();
     await _db.transaction((txn) async {
       final updated = await txn.update(
         'supplier',
@@ -118,7 +118,7 @@ class SupplierRepository {
   }
 
   Future<void> aktifkanKembaliSupplier(String supplierId) async {
-    final nowIso = _clock().toIso8601String();
+    final nowIso = _clock().toUtc().toIso8601String();
     await _db.transaction((txn) async {
       final updated = await txn.update(
         'supplier',

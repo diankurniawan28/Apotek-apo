@@ -5,6 +5,9 @@ import '../../data/repositories/transaksi_repository.dart';
 import '../../domain/enums/kasir_enums.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/pengaturan_apotek.dart';
+import '../../domain/models/pengguna.dart';
+import '../../domain/models/resep.dart';
+import '../../domain/models/shift_kasir.dart';
 import '../../domain/models/transaksi.dart';
 import '../../domain/utils/kepatuhan_evaluator.dart';
 import '../../domain/utils/pembayaran_calculator.dart';
@@ -27,6 +30,9 @@ class KasirCheckoutScreen extends StatefulWidget {
     required this.pengaturanRepository,
     required this.thermalPrinterService,
     this.documentPrinterService,
+    this.resepDetail,
+    this.activeShift,
+    this.activePetugas,
     this.clock,
   });
 
@@ -37,6 +43,9 @@ class KasirCheckoutScreen extends StatefulWidget {
   final PengaturanRepository pengaturanRepository;
   final ThermalPrinterService thermalPrinterService;
   final DocumentPrinterService? documentPrinterService;
+  final ResepDetail? resepDetail;
+  final ShiftKasir? activeShift;
+  final Pengguna? activePetugas;
   final DateTime Function()? clock;
 
   @override
@@ -47,6 +56,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
   final _scrollController = ScrollController();
 
   late final TextEditingController _diskonNotaController;
+  late final TextEditingController _tuslahController;
   late final TextEditingController _nominalDiterimaController;
   late final TextEditingController _refBayarController;
   late final TextEditingController _kasirController;
@@ -85,27 +95,55 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
   @override
   void initState() {
     super.initState();
+    final resep = widget.resepDetail?.resep;
     _diskonNotaController = TextEditingController(text: '0');
+    _tuslahController = TextEditingController(
+      text: '${resep?.tuslahEmbalase ?? 0}',
+    );
     _refBayarController = TextEditingController();
-    _kasirController =
-        TextEditingController(text: widget.pengaturan.namaKasirDefault);
+    _kasirController = TextEditingController(
+      text: widget.activePetugas?.nama ?? widget.pengaturan.namaKasirDefault,
+    );
     _catatanController = TextEditingController();
 
-    _noResepController = TextEditingController();
+    _noResepController = TextEditingController(text: resep?.nomorResep ?? '');
     _tanggalResepController = TextEditingController(
-      text: widget.evaluasi.requiresResep ? formatIsoDate(_now()) : '',
+      text: resep?.tanggalResep ?? '',
     );
-    _namaDokterController = TextEditingController();
-    _sipDokterController = TextEditingController();
-    _dokterKontakController = TextEditingController();
-    _namaPasienController = TextEditingController();
-    _pasienIdentitasRingkasController = TextEditingController();
-    _alamatPasienController = TextEditingController();
-    _noHpPasienController = TextEditingController();
-    _usiaPasienController = TextEditingController();
+    _namaDokterController = TextEditingController(text: resep?.namaDokter ?? '');
+    _sipDokterController = TextEditingController(text: resep?.sipDokter ?? '');
+    _dokterKontakController = TextEditingController(
+      text: resep?.telpDokter ?? resep?.alamatDokter ?? '',
+    );
+    _namaPasienController = TextEditingController(text: resep?.namaPasien ?? '');
+    _pasienIdentitasRingkasController = TextEditingController(
+      text: resep != null
+          ? <String>[
+              if (resep.usiaTahun != null) '${resep.usiaTahun} th',
+              if ((resep.jenisKelamin ?? '').isNotEmpty) resep.jenisKelamin!,
+              if (resep.beratBadanGram != null) '${resep.beratBadanGram} g',
+            ].join(' / ')
+          : '',
+    );
+    _alamatPasienController = TextEditingController(
+      text: resep?.alamatPasien ?? '',
+    );
+    _noHpPasienController = TextEditingController(
+      text: resep?.noHpPasien ?? '',
+    );
+    _usiaPasienController = TextEditingController(
+      text: resep?.usiaTahun != null ? '${resep!.usiaTahun} th' : '',
+    );
     _noIdentitasController = TextEditingController();
     _verifikasiIdentitas18Controller = TextEditingController();
-    _catatanPenyerahanController = TextEditingController();
+    _catatanPenyerahanController = TextEditingController(
+      text: resep?.catatan ?? '',
+    );
+
+    if (resep != null) {
+      _verifikasiResepAsli = resep.resepAsliTersimpan;
+      _itemJumlahSesuaiResep = true;
+    }
 
     final bill = _computeBillSummary();
     _nominalDiterimaController =
@@ -116,6 +154,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
   void dispose() {
     _scrollController.dispose();
     _diskonNotaController.dispose();
+    _tuslahController.dispose();
     _nominalDiterimaController.dispose();
     _refBayarController.dispose();
     _kasirController.dispose();
@@ -143,9 +182,13 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         _diskonNotaController.text,
         fieldName: 'Diskon nota',
       );
+      final tuslah = parseRupiahInput(
+        _tuslahController.text,
+        fieldName: 'Tuslah/embalase',
+      );
       final subtotal = _subtotalItems.fold<int>(0, (s, v) => s + v);
       if (diskon > subtotal) return null;
-      final sebelumBulat = subtotal - diskon;
+      final sebelumBulat = subtotal - diskon + tuslah;
       final pembulatan = hitungPembulatanTunai(
         totalSebelumBulat: sebelumBulat,
         metodeBayar: _metodeBayar,
@@ -156,6 +199,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         subtotal: subtotal,
         diskonNota: diskon,
         pajakNominal: 0,
+        tuslahEmbalase: tuslah,
         pembulatanNominal: pembulatan,
         totalBayar: totalBayar,
         nominalDiterima: totalBayar,
@@ -210,6 +254,10 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         _diskonNotaController.text,
         fieldName: 'Diskon nota',
       );
+      final tuslahEmbalase = parseRupiahInput(
+        _tuslahController.text,
+        fieldName: 'Tuslah/embalase',
+      );
       final bill = _computeBillSummary();
       final totalBayarExpected = bill?.totalBayar ?? 0;
       final int? nominalDiterima = _metodeBayar == MetodeBayar.tunai
@@ -251,10 +299,14 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         infoFarmasi: infoInput,
         metodeBayar: _metodeBayar,
         diskonNota: diskonNota,
+        tuslahEmbalase: tuslahEmbalase,
         nominalDiterima: nominalDiterima,
         referensiPembayaran: _refBayarController.text,
         namaKasir: _kasirController.text,
         catatan: _catatanController.text,
+        shiftId: widget.activeShift?.id,
+        petugasId: widget.activePetugas?.id,
+        resepId: widget.resepDetail?.resep.id,
       );
       _transactionCommitted = true;
       PengaturanApotek latestPengaturan = widget.pengaturan;
@@ -807,11 +859,28 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                 prefixText: 'Rp ',
               ),
             ),
+            if (widget.evaluasi.requiresResep || widget.resepDetail != null) ...<Widget>[
+              const SizedBox(height: 10),
+              TextField(
+                controller: _tuslahController,
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'Tuslah / Embalase (Rp, transparan di struk)',
+                  prefixText: 'Rp ',
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             if (bill != null) ...<Widget>[
               _PayRow('Subtotal', formatRupiah(bill.subtotal)),
               if (bill.diskonNota > 0)
                 _PayRow('Diskon Nota', '-${formatRupiah(bill.diskonNota)}'),
+              if (bill.tuslahEmbalase > 0)
+                _PayRow(
+                  'Tuslah / Embalase',
+                  formatRupiah(bill.tuslahEmbalase),
+                ),
               if (bill.pembulatanNominal != 0)
                 _PayRow(
                   'Pembulatan Tunai',

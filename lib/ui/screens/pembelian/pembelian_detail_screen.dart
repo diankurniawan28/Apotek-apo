@@ -53,6 +53,7 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
   }
 
   Future<void> _loadData() async {
+    if (!mounted) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -97,6 +98,7 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
         ),
       ),
     );
+    if (!mounted) return;
     if (updated == true) {
       _mutated = true;
       await _loadData();
@@ -110,6 +112,7 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
     try {
       await widget.pembelianRepository.postingPembelian(d.pembelian.id);
       _mutated = true;
+      if (!mounted) return;
       await _loadData();
     } on DomainValidationException catch (e) {
       if (!mounted) return;
@@ -256,6 +259,7 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
         catatanPelunasan: result.catatan,
       );
       _mutated = true;
+      if (!mounted) return;
       await _loadData();
     } on DomainValidationException catch (e) {
       if (!mounted) return;
@@ -337,6 +341,7 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
         alasanBatal: reason,
       );
       _mutated = true;
+      if (!mounted) return;
       await _loadData();
     } on DomainValidationException catch (e) {
       if (!mounted) return;

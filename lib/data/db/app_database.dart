@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 6;
+  static const int schemaVersion = 7;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -103,6 +103,9 @@ class AppDatabase {
     if (version >= 6) {
       await applyV6Schema(db);
     }
+    if (version >= 7) {
+      await applyV7Schema(db);
+    }
   }
 
   static Future<void> _onUpgrade(
@@ -124,6 +127,9 @@ class AppDatabase {
     }
     if (oldVersion < 6 && newVersion >= 6) {
       await applyV6Schema(db);
+    }
+    if (oldVersion < 7 && newVersion >= 7) {
+      await applyV7Schema(db);
     }
   }
 
@@ -395,6 +401,117 @@ class AppDatabase {
       for (final triggerSql in kSchemaV6RecreateTriggersStatements) {
         await db.execute(triggerSql);
       }
+    }
+  }
+
+  static Future<void> applyV7Schema(DatabaseExecutor db) async {
+    // 1. Pastikan CHECK jenis_mutasi pada mutasi_stok mendukung 'pembatalan_racikan'.
+    final mutasiMaster = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'mutasi_stok'",
+    );
+    final mutasiSql = mutasiMaster.isNotEmpty
+        ? ((mutasiMaster.first['sql'] as String?) ?? '')
+        : '';
+    if (mutasiSql.isNotEmpty && !mutasiSql.contains("'pembatalan_racikan'")) {
+      for (final stmt in kSchemaV7MutasiRebuildStatements) {
+        await db.execute(stmt);
+      }
+    }
+
+    // 2. Pastikan CHECK tipe_konflik pada sync_konflik mendukung tipe konflik Fase 4.
+    final konflikMaster = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sync_konflik'",
+    );
+    final konflikSql = konflikMaster.isNotEmpty
+        ? ((konflikMaster.first['sql'] as String?) ?? '')
+        : '';
+    if (konflikSql.isNotEmpty &&
+        !konflikSql.contains("'konflik_shift_ganda'")) {
+      for (final stmt in kSchemaV7SyncKonflikRebuildStatements) {
+        await db.execute(stmt);
+      }
+    }
+
+    // 3. Buat 12 tabel baru Fase 4 + indeks + trigger append-only/immutable secara idempoten.
+    for (final stmt in kSchemaV7TablesStatements) {
+      await db.execute(stmt);
+    }
+
+    // 4. Tambah kolom v7 pada pengaturan_apotek dan transaksi secara idempoten.
+    await _addColumnIfMissing(
+      db,
+      table: 'pengaturan_apotek',
+      column: 'auto_cut_thermal',
+      alterSql:
+          'ALTER TABLE pengaturan_apotek ADD COLUMN auto_cut_thermal INTEGER NOT NULL DEFAULT 1 CHECK (auto_cut_thermal IN (0, 1))',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'pengaturan_apotek',
+      column: 'wajib_pin_shift',
+      alterSql:
+          'ALTER TABLE pengaturan_apotek ADD COLUMN wajib_pin_shift INTEGER NOT NULL DEFAULT 0 CHECK (wajib_pin_shift IN (0, 1))',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'pengaturan_apotek',
+      column: 'wajib_apj_aksi_sensitif',
+      alterSql:
+          'ALTER TABLE pengaturan_apotek ADD COLUMN wajib_apj_aksi_sensitif INTEGER NOT NULL DEFAULT 1 CHECK (wajib_apj_aksi_sensitif IN (0, 1))',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'pengaturan_apotek',
+      column: 'jam_operasional',
+      alterSql:
+          'ALTER TABLE pengaturan_apotek ADD COLUMN jam_operasional TEXT',
+    );
+
+    await _addColumnIfMissing(
+      db,
+      table: 'transaksi',
+      column: 'shift_id',
+      alterSql:
+          'ALTER TABLE transaksi ADD COLUMN shift_id TEXT REFERENCES shift_kasir(id)',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'transaksi',
+      column: 'petugas_id',
+      alterSql:
+          'ALTER TABLE transaksi ADD COLUMN petugas_id TEXT REFERENCES pengguna(id)',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'transaksi',
+      column: 'resep_id',
+      alterSql:
+          'ALTER TABLE transaksi ADD COLUMN resep_id TEXT REFERENCES resep(id)',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'transaksi',
+      column: 'tuslah_embalase',
+      alterSql:
+          'ALTER TABLE transaksi ADD COLUMN tuslah_embalase INTEGER NOT NULL DEFAULT 0 CHECK (tuslah_embalase >= 0)',
+    );
+
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_transaksi_shift ON transaksi(shift_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_transaksi_resep ON transaksi(resep_id)',
+    );
+
+    // 5. Perbarui trigger immutable transaksi agar juga mengunci kolom v7.
+    await db.execute('DROP TRIGGER IF EXISTS trg_transaksi_immutable_fields');
+    await db.execute(kTriggerTransaksiImmutableFieldsV7);
+
+    final fkViolations = await db.rawQuery('PRAGMA foreign_key_check');
+    if (fkViolations.isNotEmpty) {
+      throw StateError(
+        'Migrasi skema v7 menemukan pelanggaran foreign_key_check: $fkViolations',
+      );
     }
   }
 

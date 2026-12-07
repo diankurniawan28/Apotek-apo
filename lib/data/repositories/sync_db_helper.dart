@@ -14,6 +14,7 @@ const List<String> kBatchHoldConflictTypes = <String>[
   'konflik_batch_identik',
   'duplikat_faktur_pbf',
   'konflik_status_batch',
+  'konflik_over_retur',
 ];
 
 bool isObatTerkendali({
@@ -30,6 +31,13 @@ bool isObatTerkendali({
 Future<bool> hasV5SyncSchema(DatabaseExecutor executor) async {
   final rows = await executor.rawQuery(
     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_state' LIMIT 1",
+  );
+  return rows.isNotEmpty;
+}
+
+Future<bool> hasV7Fase4Schema(DatabaseExecutor executor) async {
+  final rows = await executor.rawQuery(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pengguna' LIMIT 1",
   );
   return rows.isNotEmpty;
 }

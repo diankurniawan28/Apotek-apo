@@ -7,6 +7,7 @@ class RingkasanPembayaran {
     required this.subtotal,
     required this.diskonNota,
     required this.pajakNominal,
+    this.tuslahEmbalase = 0,
     required this.pembulatanNominal,
     required this.totalBayar,
     required this.nominalDiterima,
@@ -16,6 +17,7 @@ class RingkasanPembayaran {
   final int subtotal;
   final int diskonNota;
   final int pajakNominal;
+  final int tuslahEmbalase;
   final int pembulatanNominal;
   final int totalBayar;
   final int nominalDiterima;
@@ -56,6 +58,7 @@ RingkasanPembayaran hitungRingkasanPembayaran({
   int? nominalDiterima,
   int kelipatanPembulatanTunai = 0,
   int pajakNominal = 0,
+  int tuslahEmbalase = 0,
 }) {
   if (subtotalItems.isEmpty) {
     throw const DomainValidationException('Keranjang penjualan tidak boleh kosong.');
@@ -72,8 +75,9 @@ RingkasanPembayaran hitungRingkasanPembayaran({
     );
   }
   validateRupiah(pajakNominal, fieldName: 'Nominal pajak');
+  validateRupiah(tuslahEmbalase, fieldName: 'Tuslah / embalase');
 
-  final sebelumBulat = subtotal - diskonNota + pajakNominal;
+  final sebelumBulat = subtotal - diskonNota + pajakNominal + tuslahEmbalase;
   final pembulatan = hitungPembulatanTunai(
     totalSebelumBulat: sebelumBulat,
     metodeBayar: metodeBayar,
@@ -122,6 +126,7 @@ RingkasanPembayaran hitungRingkasanPembayaran({
     subtotal: subtotal,
     diskonNota: diskonNota,
     pajakNominal: pajakNominal,
+    tuslahEmbalase: tuslahEmbalase,
     pembulatanNominal: pembulatan,
     totalBayar: totalBayar,
     nominalDiterima: diterimaFinal,

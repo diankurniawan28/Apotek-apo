@@ -104,6 +104,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
   }
 
   Future<void> _loadData() async {
+    if (!mounted) return;
     final seq = ++_loadSeq;
     final now = _now();
     final todayIso = formatIsoDate(now);
@@ -175,6 +176,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
         ),
       ),
     );
+    if (!mounted) return;
     await _loadData();
     if (mutated == true) {
       widget.onDataMutated?.call();
@@ -308,6 +310,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
         ),
       ),
     );
+    if (!mounted) return;
     await _loadData();
     widget.onDataMutated?.call();
   }

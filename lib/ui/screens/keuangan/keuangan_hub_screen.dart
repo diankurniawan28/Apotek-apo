@@ -1,0 +1,1108 @@
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../data/repositories/keuangan_repository.dart';
+import '../../../data/repositories/transaksi_repository.dart';
+import '../../../domain/enums/fase4_enums.dart';
+import '../../../domain/enums/kasir_enums.dart';
+import '../../../domain/models/domain_exceptions.dart';
+import '../../../domain/models/keuangan.dart';
+import '../../../domain/models/transaksi.dart';
+import '../../../domain/utils/rupiah.dart';
+import '../../theme/app_theme.dart';
+
+class KeuanganHubScreen extends StatefulWidget {
+  const KeuanganHubScreen({
+    super.key,
+    required this.keuanganRepository,
+    required this.transaksiRepository,
+    this.clock,
+    this.refreshSignal,
+    this.onDataMutated,
+  });
+
+  final KeuanganRepository keuanganRepository;
+  final TransaksiRepository transaksiRepository;
+  final DateTime Function()? clock;
+  final ValueListenable<int>? refreshSignal;
+  final VoidCallback? onDataMutated;
+
+  @override
+  State<KeuanganHubScreen> createState() => _KeuanganHubScreenState();
+}
+
+class _KeuanganHubScreenState extends State<KeuanganHubScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabController;
+
+  bool _loading = true;
+  String? _error;
+  bool _hanyaBelumLunas = true;
+  StatusPiutang? _statusPiutangFilter;
+  String _statusPiutangValue = '';
+  List<UtangPbfSummary> _utang = const <UtangPbfSummary>[];
+  List<PiutangDetail> _piutang = const <PiutangDetail>[];
+
+  DateTime _now() => (widget.clock ?? DateTime.now)();
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 2, vsync: this);
+    _tabController.addListener(() {
+      if (!_tabController.indexIsChanging) setState(() {});
+    });
+    widget.refreshSignal?.addListener(_loadData);
+    _loadData();
+  }
+
+  @override
+  void didUpdateWidget(covariant KeuanganHubScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshSignal != widget.refreshSignal) {
+      oldWidget.refreshSignal?.removeListener(_loadData);
+      widget.refreshSignal?.addListener(_loadData);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.refreshSignal?.removeListener(_loadData);
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadData() async {
+    if (!mounted) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final utang = await widget.keuanganRepository.listUtangPbf(
+        tanggalAcuan: _now(),
+        hanyaBelumLunas: _hanyaBelumLunas,
+      );
+      final piutang = await widget.keuanganRepository.listPiutang(
+        statusFilter: _statusPiutangFilter,
+      );
+      if (!mounted) return;
+      setState(() {
+        _utang = utang;
+        _piutang = piutang;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Gagal memuat buku besar keuangan: $e';
+        _loading = false;
+      });
+    }
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  String _formatWaktu(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return '-';
+    final dt = DateTime.tryParse(raw);
+    if (dt == null) return raw;
+    final local = dt.isUtc ? dt.toLocal() : dt;
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(local.day)}/${two(local.month)}/${local.year}';
+  }
+
+  Future<void> _openUtangDetail(UtangPbfSummary summary) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Utang ${summary.pembelian.nomorFaktur}'),
+        content: SizedBox(
+          width: 560,
+          child: SingleChildScrollView(
+            child: _UtangDetailView(summary: summary),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Tutup'),
+          ),
+          if (!summary.isLunas)
+            OutlinedButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _openPotonganReturDialog(summary);
+              },
+              child: const Text('Potongan Retur'),
+            ),
+          if (!summary.isLunas)
+            FilledButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _openPembayaranUtangDialog(summary);
+              },
+              child: const Text('Pembayaran'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openPembayaranUtangDialog(UtangPbfSummary summary) async {
+    final nominalCtrl = TextEditingController();
+    final referensiCtrl = TextEditingController();
+    final apjCtrl = TextEditingController();
+    final catatanCtrl = TextEditingController();
+    var metode = MetodeBayar.tunai;
+    var submitting = false;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => PopScope<bool>(
+          canPop: !submitting,
+          child: AlertDialog(
+            title: Text('Pembayaran Utang ${summary.pembelian.nomorFaktur}'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Text(
+                    'Sisa utang saat ini: ${formatRupiah(summary.sisaUtang)}. '
+                    'Pembayaran hanya menambah baris baru; nominal faktur tidak diubah.',
+                    style: TextStyle(color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: nominalCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Nominal cicilan (Rupiah)',
+                      prefixText: 'Rp ',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<MetodeBayar>(
+                    initialValue: metode,
+                    decoration: const InputDecoration(labelText: 'Metode'),
+                    items: MetodeBayar.values
+                        .map(
+                          (m) => DropdownMenuItem<MetodeBayar>(
+                            value: m,
+                            child: Text(m.label),
+                          ),
+                        )
+                        .toList(growable: false),
+                    onChanged: submitting
+                        ? null
+                        : (v) {
+                            if (v == null) return;
+                            setDlgState(() => metode = v);
+                          },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: referensiCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nomor referensi transfer/QRIS (opsional)',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: apjCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nama APJ pencatat',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: catatanCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Catatan (opsional)',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: submitting ? null : () => Navigator.of(ctx).pop(false),
+                child: const Text('Batal'),
+              ),
+              FilledButton(
+                onPressed: submitting
+                    ? null
+                    : () async {
+                        setDlgState(() => submitting = true);
+                        try {
+                          final nominal = parseRupiahInput(
+                            nominalCtrl.text,
+                            fieldName: 'Nominal pembayaran',
+                          );
+                          final namaApj = apjCtrl.text.trim();
+                          if (namaApj.isEmpty) {
+                            throw const DomainValidationException(
+                              'Nama APJ wajib dicatat pada pembayaran utang PBF.',
+                            );
+                          }
+                          if (nominal > summary.sisaUtang) {
+                            throw DomainValidationException(
+                              'Nominal melebihi sisa utang ${formatRupiah(summary.sisaUtang)}.',
+                            );
+                          }
+                          await widget.keuanganRepository.catatPembayaranUtangPbf(
+                            pembelianId: summary.pembelian.id,
+                            tanggalInput: _formatDateOnly(_now()),
+                            nominal: nominal,
+                            metode: metode,
+                            nomorReferensi: referensiCtrl.text.trim().isEmpty
+                                ? null
+                                : referensiCtrl.text.trim(),
+                            catatan: catatanCtrl.text.trim().isEmpty
+                                ? null
+                                : catatanCtrl.text.trim(),
+                            namaApjManual: namaApj,
+                          );
+                          if (!ctx.mounted) return;
+                          Navigator.of(ctx).pop(true);
+                        } catch (e) {
+                          if (!ctx.mounted) return;
+                          setDlgState(() => submitting = false);
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(content: Text(e.toString())),
+                          );
+                        }
+                      },
+                child: const Text('Simpan Pembayaran'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    nominalCtrl.dispose();
+    referensiCtrl.dispose();
+    apjCtrl.dispose();
+    catatanCtrl.dispose();
+    if (saved == true) {
+      await _loadData();
+      widget.onDataMutated?.call();
+      _showSnack('Pembayaran utang PBF tersimpan.');
+    }
+  }
+
+  Future<void> _openPotonganReturDialog(UtangPbfSummary summary) async {
+    final nominalCtrl = TextEditingController();
+    final baCtrl = TextEditingController();
+    final apjCtrl = TextEditingController();
+    final catatanCtrl = TextEditingController();
+    var submitting = false;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => PopScope<bool>(
+          canPop: !submitting,
+          child: AlertDialog(
+            title: Text('Potongan Retur ${summary.pembelian.nomorFaktur}'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Text(
+                    'Potongan retur mengurangi sisa utang tanpa mengedit nominal faktur. '
+                    'Nomor BA retur dan nama APJ wajib diisi.',
+                    style: TextStyle(color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: nominalCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Nilai retur (Rupiah)',
+                      prefixText: 'Rp ',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: baCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nomor BA retur / dokumen serah terima',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: apjCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nama APJ',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: catatanCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Catatan (opsional)',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: submitting ? null : () => Navigator.of(ctx).pop(false),
+                child: const Text('Batal'),
+              ),
+              FilledButton(
+                onPressed: submitting
+                    ? null
+                    : () async {
+                        setDlgState(() => submitting = true);
+                        try {
+                          final nominal = parseRupiahInput(
+                            nominalCtrl.text,
+                            fieldName: 'Nilai retur',
+                          );
+                          if (nominal > summary.sisaUtang) {
+                            throw DomainValidationException(
+                              'Nilai retur melebihi sisa utang ${formatRupiah(summary.sisaUtang)}.',
+                            );
+                          }
+                          await widget.keuanganRepository
+                              .catatPotonganReturUtangPbf(
+                            pembelianId: summary.pembelian.id,
+                            tanggalInput: _formatDateOnly(_now()),
+                            nominal: nominal,
+                            nomorBaRetur: baCtrl.text.trim(),
+                            namaApj: apjCtrl.text.trim(),
+                            catatan: catatanCtrl.text.trim().isEmpty
+                                ? null
+                                : catatanCtrl.text.trim(),
+                          );
+                          if (!ctx.mounted) return;
+                          Navigator.of(ctx).pop(true);
+                        } catch (e) {
+                          if (!ctx.mounted) return;
+                          setDlgState(() => submitting = false);
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(content: Text(e.toString())),
+                          );
+                        }
+                      },
+                child: const Text('Simpan Potongan'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    nominalCtrl.dispose();
+    baCtrl.dispose();
+    apjCtrl.dispose();
+    catatanCtrl.dispose();
+    if (saved == true) {
+      await _loadData();
+      widget.onDataMutated?.call();
+      _showSnack('Potongan retur PBF tersimpan.');
+    }
+  }
+
+  Future<void> _openBuatPiutangDialog() async {
+    List<TransaksiSummary> transaksi;
+    try {
+      transaksi = await widget.transaksiRepository.listTransaksiSummaries(
+        statusFilter: StatusTransaksi.selesai,
+      );
+    } catch (e) {
+      _showSnack('Gagal memuat transaksi: $e');
+      return;
+    }
+    if (!mounted) return;
+    if (transaksi.isEmpty) {
+      _showSnack('Belum ada transaksi selesai yang dapat dijadikan piutang.');
+      return;
+    }
+
+    String selectedId = transaksi.first.transaksi.id;
+    final namaCtrl = TextEditingController();
+    final hpCtrl = TextEditingController();
+    final alamatCtrl = TextEditingController();
+    final jatuhTempoCtrl = TextEditingController(
+      text: _formatDateOnly(_now().add(const Duration(days: 30))),
+    );
+    final catatanCtrl = TextEditingController();
+    var submitting = false;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => PopScope<bool>(
+          canPop: !submitting,
+          child: AlertDialog(
+            title: const Text('Catat Piutang Pasien'),
+            content: SizedBox(
+              width: 560,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    const Text(
+                      'Piutang hanya untuk pasien. Identitas dan jatuh tempo wajib diisi; '
+                      'syarat penyerahan obat keras tetap berlaku saat transaksi.',
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      initialValue: selectedId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Transaksi selesai',
+                      ),
+                      items: transaksi
+                          .take(80)
+                          .map(
+                            (t) => DropdownMenuItem<String>(
+                              value: t.transaksi.id,
+                              child: Text(
+                                '${t.transaksi.nomorNota} · '
+                                '${formatRupiah(t.transaksi.totalBayar)} · '
+                                '${_formatWaktu(t.transaksi.waktuTransaksi)}'
+                                '${t.namaPasien == null ? '' : ' · ${t.namaPasien}'}',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          )
+                          .toList(growable: false),
+                      onChanged: submitting
+                          ? null
+                          : (v) {
+                              if (v == null) return;
+                              setDlgState(() => selectedId = v);
+                            },
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: namaCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nama pasien debitur',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: hpCtrl,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(labelText: 'No. HP'),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: alamatCtrl,
+                      maxLines: 2,
+                      decoration: const InputDecoration(labelText: 'Alamat'),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: jatuhTempoCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Jatuh tempo (YYYY-MM-DD)',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: catatanCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Catatan (opsional)',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: submitting ? null : () => Navigator.of(ctx).pop(false),
+                child: const Text('Batal'),
+              ),
+              FilledButton(
+                onPressed: submitting
+                    ? null
+                    : () async {
+                        setDlgState(() => submitting = true);
+                        try {
+                          await widget.keuanganRepository.buatPiutangDariTransaksi(
+                            transaksiId: selectedId,
+                            namaDebitur: namaCtrl.text,
+                            noHpDebitur: hpCtrl.text,
+                            alamatDebitur: alamatCtrl.text,
+                            jatuhTempoInput: jatuhTempoCtrl.text,
+                            catatan: catatanCtrl.text.trim().isEmpty
+                                ? null
+                                : catatanCtrl.text.trim(),
+                          );
+                          if (!ctx.mounted) return;
+                          Navigator.of(ctx).pop(true);
+                        } catch (e) {
+                          if (!ctx.mounted) return;
+                          setDlgState(() => submitting = false);
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(content: Text(e.toString())),
+                          );
+                        }
+                      },
+                child: const Text('Simpan Piutang'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    namaCtrl.dispose();
+    hpCtrl.dispose();
+    alamatCtrl.dispose();
+    jatuhTempoCtrl.dispose();
+    catatanCtrl.dispose();
+    if (saved == true) {
+      await _loadData();
+      widget.onDataMutated?.call();
+      _showSnack('Piutang pasien tercatat.');
+    }
+  }
+
+  Future<void> _openPembayaranPiutangDialog(PiutangDetail detail) async {
+    final nominalCtrl = TextEditingController();
+    final referensiCtrl = TextEditingController();
+    final catatanCtrl = TextEditingController();
+    var metode = MetodeBayar.tunai;
+    var submitting = false;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => PopScope<bool>(
+          canPop: !submitting,
+          child: AlertDialog(
+            title: Text('Pembayaran Piutang ${detail.piutang.nomorPiutang}'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Text(
+                    'Sisa piutang: ${formatRupiah(detail.piutang.sisaPiutang)}. '
+                    'Pembayaran sebagian dicatat append-only; kelebihan bayar ditolak.',
+                    style: TextStyle(color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: nominalCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Nominal pembayaran (Rupiah)',
+                      prefixText: 'Rp ',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<MetodeBayar>(
+                    initialValue: metode,
+                    decoration: const InputDecoration(labelText: 'Metode'),
+                    items: MetodeBayar.values
+                        .map(
+                          (m) => DropdownMenuItem<MetodeBayar>(
+                            value: m,
+                            child: Text(m.label),
+                          ),
+                        )
+                        .toList(growable: false),
+                    onChanged: submitting
+                        ? null
+                        : (v) {
+                            if (v == null) return;
+                            setDlgState(() => metode = v);
+                          },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: referensiCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nomor referensi (opsional)',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: catatanCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Catatan (opsional)',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: submitting ? null : () => Navigator.of(ctx).pop(false),
+                child: const Text('Batal'),
+              ),
+              FilledButton(
+                onPressed: submitting
+                    ? null
+                    : () async {
+                        setDlgState(() => submitting = true);
+                        try {
+                          final nominal = parseRupiahInput(
+                            nominalCtrl.text,
+                            fieldName: 'Nominal pembayaran piutang',
+                          );
+                          await widget.keuanganRepository.catatPembayaranPiutang(
+                            piutangId: detail.piutang.id,
+                            tanggalInput: _formatDateOnly(_now()),
+                            nominal: nominal,
+                            metode: metode,
+                            nomorReferensi: referensiCtrl.text.trim().isEmpty
+                                ? null
+                                : referensiCtrl.text.trim(),
+                            catatan: catatanCtrl.text.trim().isEmpty
+                                ? null
+                                : catatanCtrl.text.trim(),
+                          );
+                          if (!ctx.mounted) return;
+                          Navigator.of(ctx).pop(true);
+                        } catch (e) {
+                          if (!ctx.mounted) return;
+                          setDlgState(() => submitting = false);
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(content: Text(e.toString())),
+                          );
+                        }
+                      },
+                child: const Text('Simpan Pembayaran'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    nominalCtrl.dispose();
+    referensiCtrl.dispose();
+    catatanCtrl.dispose();
+    if (saved == true) {
+      await _loadData();
+      widget.onDataMutated?.call();
+      _showSnack('Pembayaran piutang tersimpan.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tabIdx = _tabController.index;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Keuangan'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'Muat ulang',
+            onPressed: _loadData,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+        bottom: TabBar(
+          controller: _tabController,
+          tabs: const <Tab>[
+            Tab(text: 'Utang PBF'),
+            Tab(text: 'Piutang Pelanggan'),
+          ],
+        ),
+      ),
+      floatingActionButton: tabIdx == 1
+          ? FloatingActionButton.extended(
+              heroTag: 'fab_keuangan_hub',
+              onPressed: _openBuatPiutangDialog,
+              icon: const Icon(Icons.add),
+              label: const Text('Catat Piutang'),
+            )
+          : null,
+      body: Column(
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+            child: tabIdx == 0
+                ? SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Hanya faktur belum lunas'),
+                    value: _hanyaBelumLunas,
+                    onChanged: (v) {
+                      setState(() => _hanyaBelumLunas = v);
+                      _loadData();
+                    },
+                  )
+                : DropdownButtonFormField<String>(
+                    key: ValueKey<String>(_statusPiutangValue),
+                    initialValue: _statusPiutangValue,
+                    decoration: const InputDecoration(
+                      labelText: 'Filter status piutang',
+                    ),
+                    items: <DropdownMenuItem<String>>[
+                      const DropdownMenuItem<String>(
+                        value: '',
+                        child: Text('Semua status'),
+                      ),
+                      ...StatusPiutang.values.map(
+                        (s) => DropdownMenuItem<String>(
+                          value: s.dbValue,
+                          child: Text(s.label),
+                        ),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      setState(() {
+                        _statusPiutangValue = v ?? '';
+                        _statusPiutangFilter = v == null || v.isEmpty
+                            ? null
+                            : StatusPiutang.fromDb(v!);
+                      });
+                      _loadData();
+                    },
+                  ),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _error != null
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text(_error!, textAlign: TextAlign.center),
+                            const SizedBox(height: 10),
+                            ElevatedButton(
+                              onPressed: _loadData,
+                              child: const Text('Coba Lagi'),
+                            ),
+                          ],
+                        ),
+                      )
+                    : TabBarView(
+                        controller: _tabController,
+                        children: <Widget>[
+                          _buildUtangTab(),
+                          _buildPiutangTab(),
+                        ],
+                      ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildUtangTab() {
+    if (_utang.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'Tidak ada utang PBF tempo. Faktur tempo yang sudah diposting akan muncul di sini.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      itemCount: _utang.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final u = _utang[index];
+        final pb = u.pembelian;
+        return Card(
+          child: ListTile(
+            title: Text('${pb.nomorFaktur} · ${u.namaSupplier}'),
+            subtitle: Text(
+              'Terima ${_formatWaktu(pb.tanggalTerima)} · '
+              'Jatuh tempo ${_formatWaktu(pb.tanggalJatuhTempo)}\n'
+              'Total ${formatRupiah(pb.totalFaktur)} · '
+              'Dibayar ${formatRupiah(u.totalDibayar)} · '
+              'Potongan ${formatRupiah(u.totalPotonganRetur)}',
+            ),
+            isThreeLine: true,
+            trailing: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Text(
+                  formatRupiah(u.sisaUtang),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                Chip(
+                  label: Text(
+                    u.isLunas ? 'Lunas' : u.agingBucket.label,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  backgroundColor: u.agingBucket == AgingBucketUtang.lebihDari90Hari
+                      ? AppTheme.warningBg
+                      : null,
+                ),
+              ],
+            ),
+            onTap: () => _openUtangDetail(u),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPiutangTab() {
+    if (_piutang.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'Belum ada piutang pelanggan. Buat piutang dari transaksi selesai dengan '
+            'identitas pasien yang lengkap.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+      itemCount: _piutang.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final d = _piutang[index];
+        final p = d.piutang;
+        return Card(
+          child: ListTile(
+            title: Text('${p.nomorPiutang} · ${p.namaDebitur}'),
+            subtitle: Text(
+              'Nota ${d.nomorNota} · Jatuh tempo ${_formatWaktu(p.jatuhTempo)}\n'
+              'Total ${formatRupiah(p.totalPiutang)} · '
+              'Dibayar ${formatRupiah(d.totalDibayar)} · '
+              'No. HP ${p.noHpDebitur}',
+            ),
+            isThreeLine: true,
+            trailing: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: <Widget>[
+                Chip(
+                  label: Text(p.status.label),
+                  visualDensity: VisualDensity.compact,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  formatRupiah(p.sisaPiutang),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+            onTap: () => _openPiutangDetail(d),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _openPiutangDetail(PiutangDetail detail) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Piutang ${detail.piutang.nomorPiutang}'),
+        content: SizedBox(
+          width: 520,
+          child: SingleChildScrollView(
+            child: _PiutangDetailView(detail: detail),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Tutup'),
+          ),
+          if (detail.piutang.status == StatusPiutang.aktif)
+            FilledButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _openPembayaranPiutangDialog(detail);
+              },
+              child: const Text('Pembayaran'),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+String _formatDateOnly(DateTime d) {
+  final y = d.year.toString().padLeft(4, '0');
+  final m = d.month.toString().padLeft(2, '0');
+  final day = d.day.toString().padLeft(2, '0');
+  return '$y-$m-$day';
+}
+
+class _UtangDetailView extends StatelessWidget {
+  const _UtangDetailView({required this.summary});
+
+  final UtangPbfSummary summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final pb = summary.pembelian;
+    Widget row(String label, String value, {bool bold = false}) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(
+              flex: 3,
+              child: Text(
+                label,
+                style: TextStyle(color: AppTheme.textSecondary),
+              ),
+            ),
+            Expanded(
+              flex: 4,
+              child: Text(
+                value,
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        row('Supplier', summary.namaSupplier),
+        if (summary.nomorSp != null) row('Nomor SP', summary.nomorSp!),
+        row('Nomor penerimaan', pb.nomorPenerimaan),
+        row('Tanggal terima', pb.tanggalTerima),
+        row('Jatuh tempo', pb.tanggalJatuhTempo ?? '-'),
+        const Divider(height: 16),
+        row('Total faktur', formatRupiah(pb.totalFaktur)),
+        row('Total dibayar', formatRupiah(summary.totalDibayar)),
+        row('Potongan retur', formatRupiah(summary.totalPotonganRetur)),
+        row('Sisa utang', formatRupiah(summary.sisaUtang), bold: true),
+        row('Umur', '${summary.umurHari} hari (${summary.agingBucket.label})'),
+        const SizedBox(height: 12),
+        Text('Riwayat', style: Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height: 4),
+        if (summary.riwayat.isEmpty)
+          const Text('Belum ada pembayaran atau potongan retur.')
+        else
+          ...summary.riwayat.map(
+            (r) => ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                r.jenisEntri == JenisEntriUtangPbf.potonganRetur
+                    ? Icons.assignment_return_outlined
+                    : Icons.payments_outlined,
+              ),
+              title: Text(
+                '${r.jenisEntri.label} · ${formatRupiah(r.nominal)}',
+              ),
+              subtitle: Text(
+                '${r.tanggal} · ${r.metode.label}'
+                '${r.nomorReferensi == null ? '' : ' · ${r.nomorReferensi}'}'
+                '${r.nomorBaRetur == null ? '' : ' · BA ${r.nomorBaRetur}'}'
+                '${r.namaApjSnapshot == null ? '' : ' · APJ ${r.namaApjSnapshot}'}',
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _PiutangDetailView extends StatelessWidget {
+  const _PiutangDetailView({required this.detail});
+
+  final PiutangDetail detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = detail.piutang;
+    Widget row(String label, String value, {bool bold = false}) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(
+              flex: 3,
+              child: Text(
+                label,
+                style: TextStyle(color: AppTheme.textSecondary),
+              ),
+            ),
+            Expanded(
+              flex: 4,
+              child: Text(
+                value,
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        row('Debitur', p.namaDebitur),
+        row('No. HP', p.noHpDebitur),
+        row('Alamat', p.alamatDebitur),
+        row('Nota', detail.nomorNota),
+        row('Tanggal piutang', p.tanggalPiutang),
+        row('Jatuh tempo', p.jatuhTempo),
+        row('Status', p.status.label),
+        const Divider(height: 16),
+        row('Total piutang', formatRupiah(p.totalPiutang)),
+        row('Total dibayar', formatRupiah(detail.totalDibayar)),
+        row('Sisa', formatRupiah(p.sisaPiutang), bold: true),
+        const SizedBox(height: 12),
+        Text('Riwayat Pembayaran', style: Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height: 4),
+        if (detail.riwayat.isEmpty)
+          const Text('Belum ada pembayaran.')
+        else
+          ...detail.riwayat.map(
+            (r) => ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.payments_outlined),
+              title: Text(formatRupiah(r.nominal)),
+              subtitle: Text(
+                '${r.tanggal} · ${r.metode.label}'
+                '${r.nomorReferensi == null ? '' : ' · ${r.nomorReferensi}'}',
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}

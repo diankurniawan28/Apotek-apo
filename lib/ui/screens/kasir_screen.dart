@@ -5,12 +5,21 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/obat_repository.dart';
 import '../../data/repositories/pengaturan_repository.dart';
+import '../../data/repositories/pengguna_repository.dart';
+import '../../data/repositories/resep_repository.dart';
+import '../../data/repositories/shift_repository.dart';
 import '../../data/repositories/stok_repository.dart';
+import '../../data/repositories/sync_repository.dart';
 import '../../data/repositories/transaksi_repository.dart';
 import '../../domain/enums/farmasi_enums.dart';
+import '../../domain/enums/fase4_enums.dart';
+import '../../domain/enums/sync_enums.dart';
 import '../../domain/models/batch_obat.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/obat.dart';
+import '../../domain/models/pengguna.dart';
+import '../../domain/models/resep.dart';
+import '../../domain/models/shift_kasir.dart';
 import '../../domain/models/transaksi.dart';
 import '../../domain/utils/fefo_allocator.dart';
 import '../../domain/utils/kepatuhan_evaluator.dart';
@@ -67,6 +76,11 @@ class KasirScreen extends StatefulWidget {
     required this.transaksiRepository,
     required this.pengaturanRepository,
     required this.thermalPrinterService,
+    this.syncRepository,
+    this.penggunaRepository,
+    this.shiftRepository,
+    this.resepRepository,
+    this.pendingResepIdNotifier,
     this.documentPrinterService,
     this.barcodeScanner,
     this.clock,
@@ -79,6 +93,11 @@ class KasirScreen extends StatefulWidget {
   final TransaksiRepository transaksiRepository;
   final PengaturanRepository pengaturanRepository;
   final ThermalPrinterService thermalPrinterService;
+  final SyncRepository? syncRepository;
+  final PenggunaRepository? penggunaRepository;
+  final ShiftRepository? shiftRepository;
+  final ResepRepository? resepRepository;
+  final ValueNotifier<String?>? pendingResepIdNotifier;
   final DocumentPrinterService? documentPrinterService;
   final BarcodeScanLauncher? barcodeScanner;
   final DateTime Function()? clock;
@@ -105,13 +124,37 @@ class _KasirScreenState extends State<KasirScreen> {
   String? _scanInfoBanner;
   int _lineCounter = 0;
 
+  bool _companionLocked = false;
+  bool _hasActiveUsers = false;
+  ShiftKasir? _activeShift;
+  Pengguna? _activePetugas;
+  Pengguna? _activeApotekerJaga;
+  ResepDetail? _attachedResep;
+
+  bool get _shiftHasActiveApoteker {
+    if (!_hasActiveUsers) return true;
+    final today = _now();
+    bool isLicensedApoteker(Pengguna? p) =>
+        p != null &&
+        p.isAktif &&
+        p.peran.isApoteker &&
+        p.hasValidSipaOn(today);
+    return isLicensedApoteker(_activePetugas) ||
+        isLicensedApoteker(_activeApotekerJaga);
+  }
+
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
   @override
   void initState() {
     super.initState();
     widget.refreshSignal?.addListener(_onExternalRefresh);
+    widget.pendingResepIdNotifier?.addListener(_onPendingResepChanged);
     _loadCatalog();
+    final initialResepId = widget.pendingResepIdNotifier?.value;
+    if (initialResepId != null && initialResepId.isNotEmpty) {
+      _loadPendingResep(initialResepId);
+    }
   }
 
   @override
@@ -121,14 +164,101 @@ class _KasirScreenState extends State<KasirScreen> {
       oldWidget.refreshSignal?.removeListener(_onExternalRefresh);
       widget.refreshSignal?.addListener(_onExternalRefresh);
     }
+    if (oldWidget.pendingResepIdNotifier != widget.pendingResepIdNotifier) {
+      oldWidget.pendingResepIdNotifier?.removeListener(_onPendingResepChanged);
+      widget.pendingResepIdNotifier?.addListener(_onPendingResepChanged);
+    }
   }
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
     widget.refreshSignal?.removeListener(_onExternalRefresh);
+    widget.pendingResepIdNotifier?.removeListener(_onPendingResepChanged);
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _onPendingResepChanged() {
+    final resepId = widget.pendingResepIdNotifier?.value;
+    if (resepId != null && resepId.isNotEmpty) {
+      _loadPendingResep(resepId);
+    }
+  }
+
+  Future<void> _loadPendingResep(String resepId) async {
+    final resepRepo = widget.resepRepository;
+    if (resepRepo == null) return;
+    widget.pendingResepIdNotifier?.value = null;
+    try {
+      final detail = await resepRepo.validasiSiapSerahKeKasir(resepId);
+      final newLines = <_KasirCartLine>[];
+      final today = _now();
+      for (final itemDetail in detail.items) {
+        final obatWithSatuan = await widget.obatRepository.getObatWithSatuan(
+          itemDetail.item.obatId,
+        );
+        if (obatWithSatuan == null || obatWithSatuan.satuanList.isEmpty) {
+          continue;
+        }
+        final satuan = obatWithSatuan.satuanList.firstWhere(
+          (s) => s.id == itemDetail.item.satuanId,
+          orElse: () => obatWithSatuan.satuanList.first,
+        );
+        final batches = await widget.stokRepository.listBatchSummaries(
+          obatWithSatuan.obat.id,
+          hariIni: today,
+        );
+        _batchesByObat[obatWithSatuan.obat.id] = batches;
+        newLines.add(
+          _KasirCartLine(
+            lineKey: 'line_${++_lineCounter}',
+            obat: obatWithSatuan.obat,
+            satuanList: obatWithSatuan.satuanList,
+            satuan: satuan,
+            qtyInput: itemDetail.item.qtyInput,
+          ),
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _attachedResep = detail;
+        _cart
+          ..clear()
+          ..addAll(newLines);
+        _deduplicateCartInPlace();
+        _scanInfoBanner =
+            'Resep ${detail.resep.nomorResep} (Pasien: ${detail.resep.namaPasien}) dimuat ke Kasir.';
+      });
+    } on DomainValidationException catch (e) {
+      if (!mounted) return;
+      _showSnack(e.message);
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack('Gagal memuat resep ke Kasir: $e');
+    }
+  }
+
+  void _deduplicateCartInPlace() {
+    final merged = <_KasirCartLine>[];
+    for (final line in _cart) {
+      final idx = merged.indexWhere(
+        (m) => m.obat.id == line.obat.id && m.satuan.id == line.satuan.id,
+      );
+      if (idx >= 0) {
+        final target = merged[idx];
+        target.qtyInput += line.qtyInput;
+        target.diskonItem += line.diskonItem;
+        if (target.diskonItem > target.gross) {
+          target.diskonItem = target.gross;
+        }
+      } else {
+        merged.add(line);
+      }
+    }
+    _cart
+      ..clear()
+      ..addAll(merged);
   }
 
   void _onExternalRefresh() {
@@ -141,6 +271,7 @@ class _KasirScreenState extends State<KasirScreen> {
   }
 
   Future<void> _loadCatalog() async {
+    if (!mounted) return;
     final seq = ++_loadSeq;
     setState(() {
       _isLoading = true;
@@ -153,6 +284,36 @@ class _KasirScreenState extends State<KasirScreen> {
         hariIni: today,
         query: _searchController.text,
       );
+      var companionLocked = false;
+      final syncRepo = widget.syncRepository;
+      if (syncRepo != null) {
+        final syncState = await syncRepo.getSyncState();
+        companionLocked = syncState.deviceRole == DeviceRole.pendamping &&
+            syncState.batasiTerkendaliUtama;
+      }
+      var hasActiveUsers = false;
+      ShiftKasir? activeShift;
+      Pengguna? activePetugas;
+      Pengguna? activeApotekerJaga;
+      final penggunaRepo = widget.penggunaRepository;
+      final shiftRepo = widget.shiftRepository;
+      if (penggunaRepo != null) {
+        final activeUsers = await penggunaRepo.listPengguna(hanyaAktif: true);
+        hasActiveUsers = activeUsers.isNotEmpty;
+      }
+      if (shiftRepo != null) {
+        activeShift = await shiftRepo.getShiftAktif();
+        if (activeShift != null && penggunaRepo != null) {
+          activePetugas = await penggunaRepo.getPenggunaById(
+            activeShift.penggunaId,
+          );
+          if (activeShift.apotekerJagaId != null) {
+            activeApotekerJaga = await penggunaRepo.getPenggunaById(
+              activeShift.apotekerJagaId!,
+            );
+          }
+        }
+      }
       if (!mounted || seq != _loadSeq) return;
 
       // Invalidate seluruh cache batch lama agar restock/void/SO langsung terbaca.
@@ -210,6 +371,12 @@ class _KasirScreenState extends State<KasirScreen> {
           _scanInfoBanner =
               'Item dikeluarkan dari keranjang karena diarsipkan/tidak dijual: ${removedObatNames.join(', ')}.';
         }
+        _deduplicateCartInPlace();
+        _companionLocked = companionLocked;
+        _hasActiveUsers = hasActiveUsers;
+        _activeShift = activeShift;
+        _activePetugas = activePetugas;
+        _activeApotekerJaga = activeApotekerJaga;
         _catalog = res.items;
         _isLoading = false;
       });
@@ -266,6 +433,33 @@ class _KasirScreenState extends State<KasirScreen> {
     if (summary.satuanList.isEmpty) {
       _showSnack('Obat "${obat.namaObat}" belum memiliki satuan jual.');
       return;
+    }
+    if (_companionLocked && obat.isObatTerkendali) {
+      _showSnack(
+        'Obat terkendali "${obat.namaObat}" (NPP/OOT/Prekursor) dikunci di Perangkat Pendamping. Proses di Perangkat Utama atau minta APJ membuka kunci sementara di menu Sinkronisasi.',
+      );
+      return;
+    }
+    final isObatResepKetat = obat.wajibResep && !obat.isOwa;
+    if (_hasActiveUsers && isObatResepKetat) {
+      if (_activePetugas?.peran == PeranPengguna.kasir) {
+        _showSnack(
+          'Peran Kasir tidak berwenang memilih atau menyerahkan obat keras/resep. Wewenang ada pada APJ atau Apoteker Pendamping ber-SIPA aktif.',
+        );
+        return;
+      }
+      if (!_shiftHasActiveApoteker) {
+        _showSnack(
+          'Shift aktif tidak memiliki Apoteker ber-SIPA. Obat keras/NPP/psikotropika/OOT keras diblokir; hanya Obat Bebas dan OBT yang diizinkan.',
+        );
+        return;
+      }
+      if (_attachedResep == null) {
+        _showSnack(
+          'Obat keras/NPP/psikotropika/OOT keras hanya dapat diserahkan melalui Resep terskrin. Buka tab Resep lalu pilih "Serahkan ke Kasir".',
+        );
+        return;
+      }
     }
 
     final candidateSatuan = preferredSatuan ??
@@ -575,9 +769,32 @@ class _KasirScreenState extends State<KasirScreen> {
 
   Future<void> _lanjutCheckout() async {
     if (_checkoutOpening || _cart.isEmpty) return;
+    if (_hasActiveUsers && _activeShift == null) {
+      _showSnack(
+        'Belum ada shift kasir yang dibuka. Buka shift terlebih dahulu di tab Shift & Pengguna sebelum mencatat penjualan.',
+      );
+      return;
+    }
     setState(() => _checkoutOpening = true);
     final requests = _cart.map((l) => l.toRequest()).toList();
     final evaluasi = evaluasiKepatuhanKeranjang(requests);
+    if (_hasActiveUsers &&
+        (evaluasi.requiresResep || evaluasi.requiresNppOotKerasCheck)) {
+      if (!_shiftHasActiveApoteker) {
+        setState(() => _checkoutOpening = false);
+        _showSnack(
+          'Penyerahan obat keras/NPP/psikotropika/OOT keras ditolak karena tidak ada Apoteker ber-SIPA pada shift aktif.',
+        );
+        return;
+      }
+      if (_attachedResep == null) {
+        setState(() => _checkoutOpening = false);
+        _showSnack(
+          'Penjualan obat keras/NPP/psikotropika/OOT keras wajib melalui Resep terskrin di tab Resep.',
+        );
+        return;
+      }
+    }
     bool? completed;
     try {
       final pengaturan = await widget.pengaturanRepository.getPengaturan();
@@ -592,6 +809,9 @@ class _KasirScreenState extends State<KasirScreen> {
             pengaturanRepository: widget.pengaturanRepository,
             thermalPrinterService: widget.thermalPrinterService,
             documentPrinterService: widget.documentPrinterService,
+            resepDetail: _attachedResep,
+            activeShift: _activeShift,
+            activePetugas: _activePetugas,
             clock: widget.clock,
           ),
         ),
@@ -612,6 +832,7 @@ class _KasirScreenState extends State<KasirScreen> {
     if (completed == true) {
       setState(() {
         _cart.clear();
+        _attachedResep = null;
         _scanInfoBanner = null;
       });
       await _loadCatalog();
@@ -701,6 +922,73 @@ class _KasirScreenState extends State<KasirScreen> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
         children: <Widget>[
+          if (_companionLocked) ...<Widget>[
+            const InfoBannerBox(
+              key: ValueKey<String>('kasir_companion_lock_banner'),
+              isWarning: true,
+              icon: Icons.lock_outline,
+              text:
+                  'Kunci Perangkat Pendamping aktif: penjualan offline obat terkendali (NPP/OOT/Prekursor) dibatasi ke Perangkat Utama. Obat Bebas dan OBT non-terkendali tetap dapat dilayani.',
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (_hasActiveUsers) ...<Widget>[
+            if (_activeShift == null)
+              const InfoBannerBox(
+                key: ValueKey<String>('kasir_no_shift_banner'),
+                isWarning: true,
+                icon: Icons.schedule_outlined,
+                text:
+                    'Belum ada shift kasir aktif. Buka shift terlebih dahulu di tab Shift & Pengguna sebelum mencatat transaksi.',
+              )
+            else
+              InfoBannerBox(
+                key: const ValueKey<String>('kasir_active_shift_banner'),
+                isWarning: !_shiftHasActiveApoteker,
+                icon: _shiftHasActiveApoteker
+                    ? Icons.verified_user_outlined
+                    : Icons.warning_amber_rounded,
+                text:
+                    'Shift Aktif: ${_activeShift!.nomorShift} | Petugas: ${_activePetugas?.nama ?? '-'} (${_activePetugas?.peran.label ?? '-'})'
+                    '${_activeApotekerJaga != null ? ' | Apoteker Jaga: ${_activeApotekerJaga!.nama}' : ''}'
+                    '${!_shiftHasActiveApoteker ? '\nTanpa Apoteker ber-SIPA: obat keras/NPP/psikotropika/OOT keras diblokir (OBT & Bebas tetap diizinkan).' : ''}',
+              ),
+            const SizedBox(height: 10),
+          ],
+          if (_attachedResep != null) ...<Widget>[
+            Card(
+              color: const Color(0xFFEFF6FF),
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Row(
+                  children: <Widget>[
+                    const Icon(
+                      Icons.medical_information_outlined,
+                      color: AppTheme.brandBlue,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Resep Terskrin: ${_attachedResep!.resep.nomorResep} | Pasien: ${_attachedResep!.resep.namaPasien} | Dokter: ${_attachedResep!.resep.namaDokter}',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() {
+                        _attachedResep = null;
+                        _cart.clear();
+                      }),
+                      child: const Text('Lepas'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           Row(
             children: <Widget>[
               Expanded(
@@ -953,9 +1241,25 @@ class _KasirScreenState extends State<KasirScreen> {
                                 return;
                               }
                               setState(() {
-                                line.satuan = picked;
-                                if (line.diskonItem > line.gross) {
-                                  line.diskonItem = line.gross;
+                                final duplicateIdx = _cart.indexWhere(
+                                  (c) =>
+                                      !identical(c, line) &&
+                                      c.obat.id == obat.id &&
+                                      c.satuan.id == picked.id,
+                                );
+                                if (duplicateIdx >= 0) {
+                                  final target = _cart[duplicateIdx];
+                                  target.qtyInput += line.qtyInput;
+                                  target.diskonItem += line.diskonItem;
+                                  if (target.diskonItem > target.gross) {
+                                    target.diskonItem = target.gross;
+                                  }
+                                  _cart.remove(line);
+                                } else {
+                                  line.satuan = picked;
+                                  if (line.diskonItem > line.gross) {
+                                    line.diskonItem = line.gross;
+                                  }
                                 }
                               });
                             },
@@ -1025,10 +1329,23 @@ class _KasirScreenState extends State<KasirScreen> {
 
   Widget _buildCatalogCard(ObatSummary summary) {
     final obat = summary.obat;
+    final blockedCompanion = _companionLocked && obat.isObatTerkendali;
+    final blockedResepKetat = _hasActiveUsers &&
+        obat.wajibResep &&
+        !obat.isOwa &&
+        _attachedResep == null;
+    final blockedByRoleOrShift = _hasActiveUsers &&
+        obat.wajibResep &&
+        !obat.isOwa &&
+        (_activePetugas?.peran == PeranPengguna.kasir ||
+            !_shiftHasActiveApoteker);
     final canSell = obat.isAktif &&
         obat.statusDijual &&
         summary.totalStokLayakJual > 0 &&
-        summary.satuanList.isNotEmpty;
+        summary.satuanList.isNotEmpty &&
+        !blockedCompanion &&
+        !blockedResepKetat &&
+        !blockedByRoleOrShift;
     final defaultSatuan = summary.satuanList.isNotEmpty
         ? summary.satuanList.firstWhere(
             (s) => s.isSatuanJualDefault,
@@ -1090,6 +1407,16 @@ class _KasirScreenState extends State<KasirScreen> {
                           const StatusPill(
                             text: 'Tidak Dijual',
                             color: Color(0xFF9A3412),
+                          ),
+                        if (blockedCompanion)
+                          const StatusPill(
+                            text: 'Dikunci (Pendamping)',
+                            color: AppTheme.dangerRed,
+                          ),
+                        if (blockedResepKetat || blockedByRoleOrShift)
+                          const StatusPill(
+                            text: 'Lewat Tab Resep',
+                            color: AppTheme.dangerRed,
                           ),
                         if (summary.edTerdekatIso != null &&
                             summary.statusEdTerdekat != null)

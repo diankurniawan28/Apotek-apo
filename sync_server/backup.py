@@ -105,7 +105,7 @@ def verify_sqlite_backup(backup_db_path: str | os.PathLike[str]) -> BackupVerify
     path = Path(backup_db_path)
     if not path.is_file():
         raise FileNotFoundError(f"File backup tidak ditemukan: {path}")
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
     try:
         integrity_rows = conn.execute("PRAGMA integrity_check").fetchall()
         integrity = str(integrity_rows[0][0]) if integrity_rows else ""
@@ -175,11 +175,24 @@ def rotate_backups(
     entries.sort(key=lambda pair: pair[0], reverse=True)
     keep: set[Path] = set()
 
-    for _, path in entries[: max(0, retention_daily)]:
-        keep.add(path)
+    # Retensi harian berdasarkan tanggal kalender UTC unik (bukan jumlah file mentah)
+    # agar beberapa backup pada hari yang sama tidak menggusur backup hari sebelumnya.
+    daily_dates: set[tuple[int, int, int]] = set()
+    for dt, path in entries:
+        if len(daily_dates) >= max(0, retention_daily):
+            break
+        day_key = (dt.year, dt.month, dt.day)
+        if day_key not in daily_dates:
+            daily_dates.add(day_key)
+            keep.add(path)
 
     weekly_seen: set[tuple[int, int]] = set()
-    for dt, path in entries[max(0, retention_daily) :]:
+    for dt, path in entries:
+        if path in keep:
+            continue
+        day_key = (dt.year, dt.month, dt.day)
+        if day_key in daily_dates:
+            continue
         if len(weekly_seen) >= max(0, retention_weekly):
             break
         iso_cal = dt.isocalendar()
@@ -273,8 +286,16 @@ def create_backup(
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Apotek Pribadi Sync Server SQLite Backup")
-    parser.add_argument("--db", default="sync_data/apotek_sync.db", help="Path database sumber")
-    parser.add_argument("--backup-dir", default="sync_backups", help="Direktori tujuan backup")
+    parser.add_argument(
+        "--db",
+        default=os.environ.get("APOTEK_SYNC_DB", "sync_data/apotek_sync.db"),
+        help="Path database sumber (default dari APOTEK_SYNC_DB)",
+    )
+    parser.add_argument(
+        "--backup-dir",
+        default=os.environ.get("APOTEK_SYNC_BACKUP_DIR", "sync_backups"),
+        help="Direktori tujuan backup (default dari APOTEK_SYNC_BACKUP_DIR)",
+    )
     parser.add_argument("--retention-daily", type=int, default=7)
     parser.add_argument("--retention-weekly", type=int, default=4)
     parser.add_argument(

@@ -12,6 +12,7 @@ Direktori ini berisi template unit `systemd` dan konfigurasi Tailscale Serve tai
 APOTEK_SYNC_HOST=127.0.0.1
 APOTEK_SYNC_PORT=8787
 APOTEK_SYNC_DB=/var/lib/apotek-sync/apotek_sync.db
+APOTEK_SYNC_BACKUP_DIR=/var/lib/apotek-sync/backups
 APOTEK_SYNC_BOOTSTRAP_SECRET=<isi-secret-acak-minimal-32-karakter>
 # Opsional untuk enkripsi backup harian:
 # APOTEK_SYNC_BACKUP_PASSPHRASE=<passphrase-kuat>

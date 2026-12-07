@@ -105,6 +105,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
   }
 
   Future<void> _loadData() async {
+    if (!mounted) return;
     final reqSeq = ++_loadRequestSeq;
     setState(() {
       _isLoading = true;
@@ -186,11 +187,13 @@ class _BerandaScreenState extends State<BerandaScreen> {
         builder: (_) => StokOpnameListScreen(
           stokOpnameRepository: repo,
           obatRepository: widget.obatRepository,
+          syncRepository: widget.syncRepository,
           documentPrinterService: widget.documentPrinterService,
           clock: widget.clock,
         ),
       ),
     );
+    if (!mounted) return;
     await _loadData();
     if (mutated == true) {
       widget.onDataMutated?.call();
@@ -207,6 +210,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
         ),
       ),
     );
+    if (!mounted) return;
     if (saved == true) {
       await _loadData();
       widget.onDataMutated?.call();
@@ -225,6 +229,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
         ),
       ),
     );
+    if (!mounted) return;
     await _loadData();
     widget.onDataMutated?.call();
   }
@@ -349,6 +354,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
         ),
       ),
     );
+    if (!mounted) return;
     await _loadData();
     widget.onDataMutated?.call();
   }

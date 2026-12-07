@@ -4,8 +4,10 @@ import '../../../data/repositories/obat_repository.dart';
 import '../../../data/repositories/pembelian_repository.dart';
 import '../../../data/repositories/pengaturan_repository.dart';
 import '../../../data/repositories/supplier_repository.dart';
+import '../../../data/repositories/sync_repository.dart';
 import '../../../domain/enums/farmasi_enums.dart';
 import '../../../domain/enums/pembelian_enums.dart';
+import '../../../domain/enums/sync_enums.dart';
 import '../../../domain/models/domain_exceptions.dart';
 import '../../../domain/models/surat_pesanan.dart';
 import '../../../domain/utils/tanggal_ed_parser.dart';
@@ -24,6 +26,7 @@ class SuratPesananDetailScreen extends StatefulWidget {
     required this.supplierRepository,
     required this.obatRepository,
     required this.pengaturanRepository,
+    this.syncRepository,
     this.documentPrinterService,
     this.clock,
   });
@@ -33,6 +36,7 @@ class SuratPesananDetailScreen extends StatefulWidget {
   final SupplierRepository supplierRepository;
   final ObatRepository obatRepository;
   final PengaturanRepository pengaturanRepository;
+  final SyncRepository? syncRepository;
   final DocumentPrinterService? documentPrinterService;
   final DateTime Function()? clock;
 
@@ -45,6 +49,7 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
   bool _loading = true;
   bool _submitting = false;
   bool _mutated = false;
+  bool _companionLocked = false;
   String? _error;
   String? _printError;
   String? _printStatus;
@@ -58,6 +63,7 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
   }
 
   Future<void> _loadData() async {
+    if (!mounted) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -66,9 +72,17 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
       final d = await widget.pembelianRepository.getSuratPesananDetail(
         widget.suratPesananId,
       );
+      var companionLocked = false;
+      final syncRepo = widget.syncRepository;
+      if (syncRepo != null) {
+        final syncState = await syncRepo.getSyncState();
+        companionLocked = syncState.deviceRole == DeviceRole.pendamping &&
+            syncState.batasiTerkendaliUtama;
+      }
       if (!mounted) return;
       setState(() {
         _detail = d;
+        _companionLocked = companionLocked;
         _loading = false;
       });
     } catch (e) {
@@ -158,6 +172,7 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
     try {
       await widget.pembelianRepository.kirimSuratPesanan(d.suratPesanan.id);
       _mutated = true;
+      if (!mounted) return;
       await _loadData();
     } on DomainValidationException catch (e) {
       if (!mounted) return;
@@ -184,11 +199,13 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
           supplierRepository: widget.supplierRepository,
           obatRepository: widget.obatRepository,
           pengaturanRepository: widget.pengaturanRepository,
+          syncRepository: widget.syncRepository,
           existing: d,
           clock: widget.clock,
         ),
       ),
     );
+    if (!mounted) return;
     if (updated == true) {
       _mutated = true;
       await _loadData();
@@ -210,6 +227,7 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
         ),
       ),
     );
+    if (!mounted) return;
     if (saved == true) {
       _mutated = true;
       await _loadData();
@@ -284,6 +302,7 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
         );
       }
       _mutated = true;
+      if (!mounted) return;
       await _loadData();
     } on DomainValidationException catch (e) {
       if (!mounted) return;
@@ -428,6 +447,16 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
             label: Text(_printing ? 'Membuka dialog cetak...' : 'Cetak Dokumen A4'),
           ),
         const SizedBox(height: 12),
+        if (_companionLocked && sp.jenisSp != JenisSp.reguler) ...<Widget>[
+          const InfoBannerBox(
+            key: ValueKey<String>('sp_detail_companion_lock_banner'),
+            isWarning: true,
+            icon: Icons.lock_outline,
+            text:
+                'Kunci Perangkat Pendamping aktif: pengiriman SP Terkendali diblokir di perangkat ini. Kirim melalui Perangkat Utama atau minta APJ membuka kunci sementara di menu Sinkronisasi.',
+          ),
+          const SizedBox(height: 10),
+        ],
         if (sp.statusSp == StatusSp.draft) ...<Widget>[
           Row(
             children: <Widget>[
@@ -443,7 +472,10 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppTheme.submitTeal,
                   ),
-                  onPressed: _submitting ? null : _kirimSp,
+                  onPressed: (_submitting ||
+                          (_companionLocked && sp.jenisSp != JenisSp.reguler))
+                      ? null
+                      : _kirimSp,
                   child: const Text('Kirim SP'),
                 ),
               ),

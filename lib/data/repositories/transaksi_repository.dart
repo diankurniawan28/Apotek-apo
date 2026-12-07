@@ -2,21 +2,27 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/enums/farmasi_enums.dart';
+import '../../domain/enums/fase4_enums.dart';
 import '../../domain/enums/kasir_enums.dart';
 import '../../domain/models/batch_obat.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/mutasi_stok.dart';
 import '../../domain/models/obat.dart';
+import '../../domain/models/pengguna.dart';
+import '../../domain/models/resep.dart';
+import '../../domain/models/shift_kasir.dart';
 import '../../domain/models/transaksi.dart';
 import '../../domain/utils/alert_evaluator.dart';
 import '../../domain/utils/fefo_allocator.dart';
 import '../../domain/utils/kepatuhan_evaluator.dart';
 import '../../domain/utils/pembayaran_calculator.dart';
+import '../../domain/utils/rbac_evaluator.dart';
 import '../../domain/utils/retur_calculator.dart';
 import '../../domain/utils/rupiah.dart';
 import '../../domain/utils/satuan_converter.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
+import 'fase4_db_helper.dart';
 import 'pengaturan_repository.dart';
 import 'sync_db_helper.dart';
 
@@ -48,6 +54,10 @@ class TransaksiRepository {
     String? namaKasir,
     String? catatan,
     int pajakNominal = 0,
+    int tuslahEmbalase = 0,
+    String? shiftId,
+    String? petugasId,
+    String? resepId,
     DateTime? waktuTransaksiOverride,
   }) async {
     if (items.isEmpty) {
@@ -56,7 +66,7 @@ class TransaksiRepository {
 
     final now = waktuTransaksiOverride ?? _clock();
     final waktuStr = formatWaktuMutasi(now);
-    final nowIso = now.toIso8601String();
+    final nowIso = now.toUtc().toIso8601String();
 
     return _runSaleWithUniqueRetry(
       items: items,
@@ -68,6 +78,10 @@ class TransaksiRepository {
       namaKasir: namaKasir,
       catatan: catatan,
       pajakNominal: pajakNominal,
+      tuslahEmbalase: tuslahEmbalase,
+      shiftId: shiftId,
+      petugasId: petugasId,
+      resepId: resepId,
       now: now,
       waktuStr: waktuStr,
       nowIso: nowIso,
@@ -84,6 +98,10 @@ class TransaksiRepository {
     required String? namaKasir,
     required String? catatan,
     required int pajakNominal,
+    required int tuslahEmbalase,
+    required String? shiftId,
+    required String? petugasId,
+    required String? resepId,
     required DateTime now,
     required String waktuStr,
     required String nowIso,
@@ -93,9 +111,50 @@ class TransaksiRepository {
         return await _db.transaction((txn) async {
       final pengaturan =
           await _pengaturanRepository.getPengaturanInExecutor(txn);
+      final hasV7 = await hasV7Fase4Schema(txn);
+      final rbacActive = await hasActivePenggunaInExecutor(txn);
+
+      Pengguna? petugas;
+      if (petugasId != null && petugasId.trim().isNotEmpty) {
+        petugas = await loadPenggunaInExecutor(txn, petugasId);
+        if (petugas == null) {
+          throw const AuthorizationException('Petugas kasir tidak ditemukan.');
+        }
+      }
+
+      ShiftKasir? activeShift;
+      if (shiftId != null && shiftId.trim().isNotEmpty) {
+        final shiftRows = await txn.query(
+          'shift_kasir',
+          where: 'id = ?',
+          whereArgs: <Object?>[shiftId],
+          limit: 1,
+        );
+        if (shiftRows.isEmpty) {
+          throw const DomainValidationException('Shift kasir tidak ditemukan.');
+        }
+        activeShift = ShiftKasir.fromDbMap(shiftRows.first);
+        if (activeShift.status != StatusShift.buka) {
+          throw DomainValidationException(
+            'Shift ${activeShift.nomorShift} sudah ditutup. Buka shift baru sebelum mencatat transaksi.',
+          );
+        }
+        petugas ??= await loadPenggunaInExecutor(txn, activeShift.penggunaId);
+      } else if (rbacActive) {
+        throw const DomainValidationException(
+          'Pilih dan buka shift kasir aktif terlebih dahulu sebelum mencatat transaksi.',
+        );
+      }
+
+      if (rbacActive && petugas == null) {
+        throw const AuthorizationException(
+          'Petugas kasir wajib ditentukan saat sistem pengguna/RBAC aktif.',
+        );
+      }
+
       final kasirFinal = (namaKasir ?? '').trim().isNotEmpty
           ? namaKasir!.trim()
-          : pengaturan.namaKasirDefault;
+          : (petugas?.nama ?? pengaturan.namaKasirDefault);
 
       // Muat ulang master obat & satuan dari SQLite agar harga/status selalu otoritatif.
       final verifiedItems = <CartItemRequest>[];
@@ -166,9 +225,132 @@ class TransaksiRepository {
       }
 
       final evaluasi = evaluasiKepatuhanKeranjang(verifiedItems);
+
+      final effectiveResepId = (resepId ?? infoFarmasi.resepId)?.trim();
+      final hasObatKerasAtauNpp = verifiedItems.any(
+        (req) => RbacEvaluator.requiresPharmacistAndPrescription(
+          golonganObat: req.obat.golonganObat,
+          jenisSp: req.obat.jenisSp,
+          wajibResep: req.obat.wajibResep,
+          isOwa: req.obat.isOwa,
+        ),
+      );
+
+      if (rbacActive || petugas != null || activeShift != null) {
+        if (petugas != null) {
+          RbacEvaluator.assertAllowed(
+            aktor: petugas,
+            aksi: hasObatKerasAtauNpp
+                ? AksiRbac.skriningDanSerahObatKeras
+                : AksiRbac.jualObtBebasDanBayar,
+            now: now,
+          );
+        }
+        if (activeShift != null && hasObatKerasAtauNpp) {
+          final shiftOwner =
+              await loadPenggunaInExecutor(txn, activeShift.penggunaId);
+          final apotekerJaga = activeShift.apotekerJagaId == null
+              ? null
+              : await loadPenggunaInExecutor(txn, activeShift.apotekerJagaId!);
+          final adaApoteker = shiftOwner != null &&
+              RbacEvaluator.shiftHasAuthorizedPharmacist(
+                shiftOwner: shiftOwner,
+                apotekerJaga: apotekerJaga,
+                now: now,
+              );
+          if (!adaApoteker) {
+            throw const AuthorizationException(
+              'Ditolak: Shift berjalan tanpa Apoteker ber-SIPA aktif. Penyerahan obat keras/NPP/psikotropika diblokir (UU 17/2023 & Permenkes 5/2026); penjualan OBT/obat bebas tetap diperbolehkan.',
+            );
+          }
+        }
+        if (hasObatKerasAtauNpp &&
+            (effectiveResepId == null || effectiveResepId.isEmpty)) {
+          throw const DomainValidationException(
+            'Ditolak: Penjualan obat keras/NPP/psikotropika/OOT keras hanya boleh melalui Resep berstatus Terskrin.',
+          );
+        }
+      }
+
+      Resep? linkedResep;
+      if (effectiveResepId != null && effectiveResepId.isNotEmpty && hasV7) {
+        final resepRows = await txn.query(
+          'resep',
+          where: 'id = ?',
+          whereArgs: <Object?>[effectiveResepId],
+          limit: 1,
+        );
+        if (resepRows.isEmpty) {
+          throw const DomainValidationException(
+            'Resep yang ditautkan ke transaksi tidak ditemukan.',
+          );
+        }
+        linkedResep = Resep.fromDbMap(resepRows.first);
+        if (linkedResep.status != StatusResep.terskrin) {
+          throw DomainValidationException(
+            'Resep ${linkedResep.nomorResep} berstatus ${linkedResep.status.label}. Hanya resep berstatus Terskrin yang dapat diserahkan.',
+          );
+        }
+        final racRows = await txn.rawQuery('''
+          SELECT rc.*
+          FROM racikan rc
+          JOIN resep_item ri ON ri.id = rc.resep_item_id
+          WHERE ri.resep_id = ? AND rc.status_racikan = 'selesai'
+        ''', <Object?>[linkedResep.id]);
+        for (final rRow in racRows) {
+          final rac = Racikan.fromDbMap(rRow);
+          if (rac.isBudExpiredOn(now)) {
+            throw DomainValidationException(
+              'Racikan pada resep ${linkedResep.nomorResep} telah melewati BUD (${rac.budTanggal}) sehingga tidak boleh diserahkan. Pindahkan ke karantina/pemusnahan.',
+            );
+          }
+        }
+      }
+
+      final effectiveInfoFarmasi = linkedResep != null
+          ? InfoFarmasiInput(
+              resepId: linkedResep.id,
+              noResep: (infoFarmasi.noResep ?? '').trim().isNotEmpty
+                  ? infoFarmasi.noResep
+                  : linkedResep.nomorResep,
+              tanggalResep: (infoFarmasi.tanggalResep ?? '').trim().isNotEmpty
+                  ? infoFarmasi.tanggalResep
+                  : linkedResep.tanggalResep,
+              namaDokter: (infoFarmasi.namaDokter ?? '').trim().isNotEmpty
+                  ? infoFarmasi.namaDokter
+                  : linkedResep.namaDokter,
+              sipDokter: (infoFarmasi.sipDokter ?? '').trim().isNotEmpty
+                  ? infoFarmasi.sipDokter
+                  : linkedResep.sipDokter,
+              dokterKontak: (infoFarmasi.dokterKontak ?? '').trim().isNotEmpty
+                  ? infoFarmasi.dokterKontak
+                  : linkedResep.telpDokter,
+              namaPasien: (infoFarmasi.namaPasien ?? '').trim().isNotEmpty
+                  ? infoFarmasi.namaPasien
+                  : linkedResep.namaPasien,
+              pasienIdentitasRingkas: infoFarmasi.pasienIdentitasRingkas,
+              alamatPasien: (infoFarmasi.alamatPasien ?? '').trim().isNotEmpty
+                  ? infoFarmasi.alamatPasien
+                  : linkedResep.alamatPasien,
+              noHpPasien: (infoFarmasi.noHpPasien ?? '').trim().isNotEmpty
+                  ? infoFarmasi.noHpPasien
+                  : linkedResep.noHpPasien,
+              usiaPasien: infoFarmasi.usiaPasien ?? linkedResep.usiaTahun,
+              noIdentitasPembeli: infoFarmasi.noIdentitasPembeli,
+              verifikasiIdentitas18: infoFarmasi.verifikasiIdentitas18,
+              verifikasiResepAsli:
+                  infoFarmasi.verifikasiResepAsli || linkedResep.resepAsliTersimpan,
+              konfirmasiUsia18Wajar: infoFarmasi.konfirmasiUsia18Wajar,
+              konfirmasiEdukasiOwa: infoFarmasi.konfirmasiEdukasiOwa,
+              konfirmasiCekLasa: infoFarmasi.konfirmasiCekLasa,
+              catatanPenyerahan: infoFarmasi.catatanPenyerahan,
+              itemJumlahSesuaiResep: true,
+            )
+          : infoFarmasi;
+
       validateInfoFarmasi(
         evaluasi: evaluasi,
-        input: infoFarmasi,
+        input: effectiveInfoFarmasi,
         hariIni: now,
       );
 
@@ -180,6 +362,7 @@ class TransaksiRepository {
         nominalDiterima: nominalDiterima,
         kelipatanPembulatanTunai: pengaturan.pembulatanTunaiKelipatan,
         pajakNominal: effectivePajak,
+        tuslahEmbalase: tuslahEmbalase,
       );
 
       // Siapkan batch & validasi agregasi stok layak jual per obat_id sebelum alokasi FEFO.
@@ -241,6 +424,7 @@ class TransaksiRepository {
         diskonNota: paymentSummary.diskonNota,
         pajakNominal: paymentSummary.pajakNominal,
         pembulatanNominal: paymentSummary.pembulatanNominal,
+        tuslahEmbalase: paymentSummary.tuslahEmbalase,
         totalBayar: paymentSummary.totalBayar,
         metodeBayar: metodeBayar,
         nominalDiterima: paymentSummary.nominalDiterima,
@@ -248,46 +432,54 @@ class TransaksiRepository {
         referensiPembayaran: referensiPembayaran,
         namaKasir: kasirFinal,
         catatan: catatan,
+        shiftId: activeShift?.id,
+        petugasId: petugas?.id,
+        resepId: linkedResep?.id,
         sourceDeviceId: syncState?.deviceId,
         createdAt: nowIso,
       );
-      await txn.insert('transaksi', transaksi.toDbMap(includeV5: hasV5));
+      await txn.insert(
+        'transaksi',
+        transaksi.toDbMap(includeV5: hasV5, includeV7: hasV7),
+      );
 
-      final hasResepFields = evaluasi.requiresResep;
+      final hasResepFields = evaluasi.requiresResep || linkedResep != null;
       final effectiveVerifId18 =
-          (infoFarmasi.verifikasiIdentitas18 ?? '').trim().isNotEmpty
-              ? infoFarmasi.verifikasiIdentitas18
+          (effectiveInfoFarmasi.verifikasiIdentitas18 ?? '').trim().isNotEmpty
+              ? effectiveInfoFarmasi.verifikasiIdentitas18
               : (evaluasi.requiresPrekursorOotBtCheck
-                  ? infoFarmasi.noIdentitasPembeli
+                  ? effectiveInfoFarmasi.noIdentitasPembeli
                   : null);
       final infoRow = TransaksiInfoFarmasi(
         id: _uuid.v4(),
         transaksiId: transaksiId,
-        resepId: hasResepFields ? infoFarmasi.resepId : null,
+        resepId: hasResepFields ? effectiveInfoFarmasi.resepId : null,
         kategoriKepatuhan: evaluasi.kategori,
-        noResep: hasResepFields ? infoFarmasi.noResep : null,
-        tanggalResep: hasResepFields ? infoFarmasi.tanggalResep : null,
-        namaDokter: hasResepFields ? infoFarmasi.namaDokter : null,
-        sipDokter: hasResepFields ? infoFarmasi.sipDokter : null,
-        dokterKontak: hasResepFields ? infoFarmasi.dokterKontak : null,
-        namaPasien: infoFarmasi.namaPasien,
-        pasienIdentitasRingkas: infoFarmasi.pasienIdentitasRingkas,
-        alamatPasien: infoFarmasi.alamatPasien,
-        noHpPasien: infoFarmasi.noHpPasien,
-        usiaPasien: infoFarmasi.usiaPasien,
-        noIdentitasPembeli: infoFarmasi.noIdentitasPembeli,
+        noResep: hasResepFields ? effectiveInfoFarmasi.noResep : null,
+        tanggalResep: hasResepFields ? effectiveInfoFarmasi.tanggalResep : null,
+        namaDokter: hasResepFields ? effectiveInfoFarmasi.namaDokter : null,
+        sipDokter: hasResepFields ? effectiveInfoFarmasi.sipDokter : null,
+        dokterKontak: hasResepFields ? effectiveInfoFarmasi.dokterKontak : null,
+        namaPasien: effectiveInfoFarmasi.namaPasien,
+        pasienIdentitasRingkas: effectiveInfoFarmasi.pasienIdentitasRingkas,
+        alamatPasien: effectiveInfoFarmasi.alamatPasien,
+        noHpPasien: effectiveInfoFarmasi.noHpPasien,
+        usiaPasien: effectiveInfoFarmasi.usiaPasien,
+        noIdentitasPembeli: effectiveInfoFarmasi.noIdentitasPembeli,
         verifikasiIdentitas18:
             evaluasi.requiresPrekursorOotBtCheck ? effectiveVerifId18 : null,
-        verifikasiResepAsli: hasResepFields && infoFarmasi.verifikasiResepAsli,
+        verifikasiResepAsli:
+            hasResepFields && effectiveInfoFarmasi.verifikasiResepAsli,
         konfirmasiUsia18Wajar: evaluasi.requiresPrekursorOotBtCheck &&
-            infoFarmasi.konfirmasiUsia18Wajar,
+            effectiveInfoFarmasi.konfirmasiUsia18Wajar,
         konfirmasiEdukasiOwa:
-            evaluasi.requiresOwaCheck && infoFarmasi.konfirmasiEdukasiOwa,
-        konfirmasiCekLasa: evaluasi.hasLasa && infoFarmasi.konfirmasiCekLasa,
+            evaluasi.requiresOwaCheck && effectiveInfoFarmasi.konfirmasiEdukasiOwa,
+        konfirmasiCekLasa:
+            evaluasi.hasLasa && effectiveInfoFarmasi.konfirmasiCekLasa,
         peringatanRantaiDinginTampil: evaluasi.hasColdChain,
-        catatanPenyerahan: infoFarmasi.catatanPenyerahan,
+        catatanPenyerahan: effectiveInfoFarmasi.catatanPenyerahan,
         itemJumlahSesuaiResep:
-            hasResepFields && infoFarmasi.itemJumlahSesuaiResep,
+            hasResepFields && effectiveInfoFarmasi.itemJumlahSesuaiResep,
         createdAt: nowIso,
       );
       await txn.insert('transaksi_info_farmasi', infoRow.toDbMap());
@@ -443,6 +635,69 @@ class TransaksiRepository {
         );
       }
 
+      if (linkedResep != null && hasV7) {
+        await txn.update(
+          'resep',
+          <String, Object?>{
+            'status': StatusResep.diserahkan.dbValue,
+            'updated_at': nowIso,
+          },
+          where: 'id = ?',
+          whereArgs: <Object?>[linkedResep.id],
+        );
+        await txn.rawUpdate(
+          'UPDATE resep_item SET qty_diserahkan_dasar = qty_dasar WHERE resep_id = ?',
+          <Object?>[linkedResep.id],
+        );
+        await insertAuditApotekInTxn(
+          txn,
+          now: now,
+          aksi: 'penyerahan_resep',
+          entitas: 'resep',
+          entitasId: linkedResep.id,
+          aktor: petugas,
+          detail: <String, Object?>{
+            'nomor_resep': linkedResep.nomorResep,
+            'nomor_nota': nomorNota,
+            'transaksi_id': transaksiId,
+          },
+          uuid: _uuid,
+        );
+        if (hasV5) {
+          final updatedResep = (await txn.query(
+            'resep',
+            where: 'id = ?',
+            whereArgs: <Object?>[linkedResep.id],
+            limit: 1,
+          ))
+              .single;
+          final rItems = await txn.query(
+            'resep_item',
+            where: 'resep_id = ?',
+            whereArgs: <Object?>[linkedResep.id],
+            orderBy: 'urutan_baris ASC',
+          );
+          final rKom = await txn.query(
+            'resep_komunikasi',
+            where: 'resep_id = ?',
+            whereArgs: <Object?>[linkedResep.id],
+          );
+          await enqueueOutboxEvent(
+            txn,
+            aggregateType: 'resep',
+            aggregateId: linkedResep.id,
+            eventType: 'resep_synced',
+            payload: <String, Object?>{
+              'resep': Map<String, Object?>.from(updatedResep),
+              'items': rItems.map(Map<String, Object?>.from).toList(),
+              'komunikasi_list': rKom.map(Map<String, Object?>.from).toList(),
+            },
+            now: now,
+            uuid: _uuid,
+          );
+        }
+      }
+
       if (hasV5) {
         await enqueueOutboxEvent(
           txn,
@@ -451,7 +706,7 @@ class TransaksiRepository {
           eventType: 'transaksi_created',
           hlcOverride: lastHlc,
           payload: <String, Object?>{
-            'transaksi': transaksi.toDbMap(includeV5: true),
+            'transaksi': transaksi.toDbMap(includeV5: true, includeV7: hasV7),
             'info_farmasi': infoRow.toDbMap(),
             'items': itemDetails
                 .map((d) => d.item.toDbMap(includeV5: true))
@@ -493,6 +748,7 @@ class TransaksiRepository {
     required String alasanBatal,
     required bool konfirmasiFisikBelumKeluar,
     String petugas = 'Owner',
+    String? aktorId,
     DateTime? waktuBatalOverride,
   }) async {
     final cleanAlasan = alasanBatal.trim();
@@ -522,6 +778,48 @@ class TransaksiRepository {
       if (detail.hasRetur) {
         throw const DomainValidationException(
           'Transaksi yang sudah memiliki retur tidak dapat di-void.',
+        );
+      }
+
+      final hasTerkendali = detail.items.any(
+        (d) => isObatTerkendali(
+          golonganObat: d.item.golonganObatSnapshot,
+          jenisSp: d.item.jenisSpSnapshot,
+        ),
+      );
+      final rbacActive = await hasActivePenggunaInExecutor(txn);
+      Pengguna? aktor;
+      if (aktorId != null && aktorId.trim().isNotEmpty) {
+        aktor = await loadPenggunaInExecutor(txn, aktorId);
+        if (aktor == null) {
+          throw const AuthorizationException('Petugas otorisasi void tidak ditemukan.');
+        }
+      }
+      if (hasTerkendali && (aktor != null || rbacActive)) {
+        if (aktor == null) {
+          throw const AuthorizationException(
+            'Void transaksi obat terkendali wajib diotorisasi oleh APJ (Apoteker Penanggung Jawab).',
+          );
+        }
+        RbacEvaluator.assertAllowed(
+          aktor: aktor,
+          aksi: AksiRbac.finalisasiSelisihAtauVoidTerkendali,
+          now: now,
+        );
+      }
+      if (aktor != null) {
+        await insertAuditApotekInTxn(
+          txn,
+          now: now,
+          aksi: hasTerkendali ? 'void_transaksi_terkendali' : 'void_transaksi',
+          entitas: 'transaksi',
+          entitasId: transaksiId,
+          aktor: aktor,
+          detail: <String, Object?>{
+            'nomor_nota': detail.transaksi.nomorNota,
+            'alasan': cleanAlasan,
+          },
+          uuid: _uuid,
         );
       }
 

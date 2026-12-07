@@ -1,0 +1,361 @@
+import 'package:apotek_app/data/db/app_database.dart';
+import 'package:apotek_app/data/repositories/obat_repository.dart';
+import 'package:apotek_app/data/repositories/pengguna_repository.dart';
+import 'package:apotek_app/data/repositories/resep_repository.dart';
+import 'package:apotek_app/data/repositories/stok_repository.dart';
+import 'package:apotek_app/domain/enums/farmasi_enums.dart';
+import 'package:apotek_app/domain/enums/fase4_enums.dart';
+import 'package:apotek_app/domain/models/domain_exceptions.dart';
+import 'package:apotek_app/domain/models/obat.dart';
+import 'package:apotek_app/domain/models/pengguna.dart';
+import 'package:apotek_app/domain/models/resep.dart';
+import 'package:apotek_app/domain/utils/bud_calculator.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+void main() {
+  late AppDatabase appDb;
+  late ObatRepository obatRepo;
+  late StokRepository stokRepo;
+  late PenggunaRepository penggunaRepo;
+  late ResepRepository resepRepo;
+  final now = DateTime(2026, 12, 6, 10, 0);
+
+  setUp(() async {
+    appDb = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    obatRepo = ObatRepository(appDb, clock: () => now);
+    stokRepo = StokRepository(appDb, clock: () => now);
+    penggunaRepo = PenggunaRepository(appDb, clock: () => now);
+    resepRepo = ResepRepository(appDb, clock: () => now);
+  });
+
+  tearDown(() async {
+    await appDb.close();
+  });
+
+  group('Kalkulator BUD racikan', () {
+    final tanggalRacik = DateTime(2026, 12, 6);
+
+    test('Batasan praktik per bentuk sediaan dan flag etiket', () {
+      final puyer = BudCalculator.hitung(
+        bentuk: BentukRacikan.puyer,
+        tanggalRacik: tanggalRacik,
+      );
+      expect(puyer.budHari, 180);
+      expect(
+        puyer.budTanggalIso,
+        '2027-06-04',
+      );
+      expect(puyer.warnaEtiketOtomatis, WarnaEtiket.putih);
+      expect(puyer.kocokDahuluOtomatis, isFalse);
+
+      final salep = BudCalculator.hitung(
+        bentuk: BentukRacikan.salep,
+        tanggalRacik: tanggalRacik,
+      );
+      expect(salep.budHari, 30);
+      expect(salep.warnaEtiketOtomatis, WarnaEtiket.biru);
+
+      final air = BudCalculator.hitung(
+        bentuk: BentukRacikan.sirup,
+        subtipeCairan: SubtipeCairanRacikan.airTanpaPengawet,
+        tanggalRacik: tanggalRacik,
+      );
+      expect(air.budHari, 7);
+
+      final suspensi = BudCalculator.hitung(
+        bentuk: BentukRacikan.sirup,
+        subtipeCairan: SubtipeCairanRacikan.suspensi,
+        tanggalRacik: tanggalRacik,
+      );
+      expect(suspensi.budHari, 35);
+      expect(suspensi.kocokDahuluOtomatis, isTrue);
+    });
+
+    test('Batas produksi awal dan ED terpendek memotong BUD', () {
+      final produksi = BudCalculator.hitung(
+        bentuk: BentukRacikan.kapsul,
+        tanggalRacik: tanggalRacik,
+        batasProduksiAwalHari: 30,
+      );
+      expect(produksi.budHari, 30);
+
+      final ed = BudCalculator.hitung(
+        bentuk: BentukRacikan.puyer,
+        tanggalRacik: tanggalRacik,
+        earliestBatchEd: DateTime(2027, 1, 1),
+      );
+      expect(ed.budHari, 26);
+      expect(ed.budTanggalIso, '2027-01-01');
+      expect(ed.earliestBatchEdIso, '2027-01-01');
+    });
+
+    test('Sediaan steril ditolak dan ED hari ini ditolak', () {
+      expect(
+        () => BudCalculator.hitung(
+          bentuk: BentukRacikan.steril,
+          tanggalRacik: tanggalRacik,
+        ),
+        throwsA(isA<DomainValidationException>()),
+      );
+      expect(
+        () => BudCalculator.hitung(
+          bentuk: BentukRacikan.puyer,
+          tanggalRacik: tanggalRacik,
+          earliestBatchEd: tanggalRacik,
+        ),
+        throwsA(isA<DomainValidationException>()),
+      );
+    });
+  });
+
+  group('Alur resep, skrining, dan peracikan', () {
+    late Pengguna apj;
+    late ObatWithSatuan obat;
+
+    setUp(() async {
+      apj = await penggunaRepo.buatPengguna(
+        nama: 'Apt. Nadia',
+        peran: PeranPengguna.apj,
+        pin: '123456',
+        nomorSipa: 'SIPA-RSP-1',
+        sipaKadaluarsa: '2028-12-31',
+        pinIterationsOverride: 1000,
+      );
+
+      const data = Obat(
+        id: 'obat-racik-1',
+        kodeSku: 'OBT-RACIK-1',
+        namaObat: 'Amoxicillin Racikan (Uji)',
+        golonganObat: GolonganObat.keras,
+        jenisSp: JenisSp.reguler,
+        wajibResep: true,
+        lemariKhususNpp: false,
+        satuanDasar: 'Tablet',
+        hargaJualDasar: 1200,
+        hargaBeliReferensi: 700,
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      );
+      const satuan = SatuanObat(
+        id: 'obat-racik-1-s1',
+        obatId: 'obat-racik-1',
+        namaSatuan: 'Tablet',
+        faktorKeDasar: 1,
+        isSatuanDasar: true,
+        hargaJual: 1200,
+        isSatuanJualDefault: true,
+      );
+      await obatRepo.saveObat(obat: data, satuanList: const <SatuanObat>[satuan]);
+      obat = (await obatRepo.getObatWithSatuan(data.id))!;
+
+      await stokRepo.catatStokMasuk(
+        obatId: data.id,
+        jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'B-RACIK-1',
+        tanggalEdInput: '06/2027',
+        satuan: satuan,
+        qtyInput: 20,
+        hargaBeliSatuanInput: 700,
+      );
+    });
+
+    test('Draft resep, skrining APJ, dan peracikan FEFO', () async {
+      final draft = await resepRepo.simpanDraftResep(
+        tanggalResepInput: '2026-12-05',
+        jenisResep: JenisResep.racikan,
+        namaPasien: 'Pasien Racikan',
+        usiaTahun: 30,
+        jenisKelamin: 'P',
+        namaDokter: 'dr. Uji',
+        items: <ResepItemInput>[
+          ResepItemInput(
+            obatId: obat.obat.id,
+            satuanId: obat.satuanList.first.id,
+            qtyInput: 6,
+            aturanPakai: '3x sehari 1 bungkus',
+            signa: '3x1',
+            isRacikan: true,
+          ),
+        ],
+        aktorId: apj.id,
+      );
+
+      expect(draft.resep.nomorResep, startsWith('RSP'));
+      expect(draft.resep.status, StatusResep.draft);
+      expect(draft.items, hasLength(1));
+      expect(draft.items.first.item.qtyDasar, 6);
+
+      final terskrin = await resepRepo.simpanSkriningResep(
+        resepId: draft.resep.id,
+        administratif: StatusSkrining.sesuai,
+        farmasetik: StatusSkrining.sesuai,
+        klinis: StatusSkrining.sesuai,
+        statusTujuan: StatusResep.terskrin,
+        apotekerId: apj.id,
+      );
+      expect(terskrin.resep.status, StatusResep.terskrin);
+      expect(terskrin.resep.apotekerSkriningId, apj.id);
+
+      final racikan = await resepRepo.catatPeracikan(
+        resepId: draft.resep.id,
+        resepItemId: draft.items.first.item.id,
+        bentuk: BentukRacikan.puyer,
+        jumlahSediaan: 10,
+        satuanSediaan: 'Bungkus',
+        aturanPakai: '3x sehari 1 bungkus',
+        bahanInputs: <RacikanBahanInput>[
+          RacikanBahanInput(obatId: obat.obat.id, qtyDasar: 6),
+        ],
+        aktorId: apj.id,
+      );
+
+      expect(racikan.bentuk, BentukRacikan.puyer);
+      expect(racikan.warnaEtiket, WarnaEtiket.putih);
+      expect(racikan.budHari, lessThanOrEqualTo(180));
+      expect(racikan.budTanggal, '2027-06-04');
+
+      final saldoRows = await appDb.db.rawQuery(
+        'SELECT COALESCE(SUM(efek_stok_aktif), 0) AS s '
+        'FROM mutasi_stok WHERE obat_id = ?',
+        <Object?>[obat.obat.id],
+      );
+      expect(saldoRows.first['s'], 14);
+
+      final detail = await resepRepo.getResepDetail(draft.resep.id);
+      expect(detail!.items.first.racikan, isNotNull);
+      expect(detail.items.first.bahanList.single.qtyDasar, 6);
+    });
+
+    test('Skrining tidak sesuai wajib catatan dan log komunikasi dokter',
+        () async {
+      final draft = await resepRepo.simpanDraftResep(
+        tanggalResepInput: '2026-12-05',
+        jenisResep: JenisResep.racikan,
+        namaPasien: 'Pasien Dua',
+        namaDokter: 'dr. Uji',
+        items: <ResepItemInput>[
+          ResepItemInput(
+            obatId: obat.obat.id,
+            satuanId: obat.satuanList.first.id,
+            qtyInput: 2,
+            isRacikan: true,
+          ),
+        ],
+        aktorId: apj.id,
+      );
+
+      await expectLater(
+        resepRepo.simpanSkriningResep(
+          resepId: draft.resep.id,
+          administratif: StatusSkrining.tidakSesuai,
+          farmasetik: StatusSkrining.sesuai,
+          klinis: StatusSkrining.sesuai,
+          catatanAdministratif: 'Nama pasien tidak lengkap',
+          statusTujuan: StatusResep.terskrin,
+          apotekerId: apj.id,
+        ),
+        throwsA(
+          isA<DomainValidationException>().having(
+            (e) => e.message,
+            'pesan',
+            contains('Log Komunikasi'),
+          ),
+        ),
+      );
+
+      await resepRepo.catatKomunikasiDokter(
+        resepId: draft.resep.id,
+        kanal: KanalKomunikasiDokter.telepon,
+        lawanBicara: 'dr. Uji',
+        hasil: 'Dokter mengonfirmasi identitas pasien dan dosis.',
+        apotekerId: apj.id,
+      );
+
+      await resepRepo.simpanSkriningResep(
+        resepId: draft.resep.id,
+        administratif: StatusSkrining.tidakSesuai,
+        farmasetik: StatusSkrining.sesuai,
+        klinis: StatusSkrining.sesuai,
+        catatanAdministratif: 'Nama pasien tidak lengkap, dikonfirmasi dokter',
+        statusTujuan: StatusResep.terskrin,
+        apotekerId: apj.id,
+      );
+
+      await expectLater(
+        resepRepo.catatPeracikan(
+          resepId: draft.resep.id,
+          resepItemId: draft.items.first.item.id,
+          bentuk: BentukRacikan.puyer,
+          jumlahSediaan: 5,
+          satuanSediaan: 'Bungkus',
+          aturanPakai: '2x sehari 1 bungkus',
+          bahanInputs: <RacikanBahanInput>[
+            RacikanBahanInput(obatId: obat.obat.id, qtyDasar: 99),
+          ],
+          aktorId: apj.id,
+        ),
+        throwsA(isA<InsufficientStockException>()),
+      );
+    });
+
+    test('Salinan resep hanya oleh APJ dan bernomor SLR', () async {
+      final pendamping = await penggunaRepo.buatPengguna(
+        nama: 'Apt. Pendamping',
+        peran: PeranPengguna.apotekerPendamping,
+        pin: '123456',
+        nomorSipa: 'SIPA-RSP-2',
+        sipaKadaluarsa: '2028-12-31',
+        aktorId: apj.id,
+        pinIterationsOverride: 1000,
+      );
+
+      final draft = await resepRepo.simpanDraftResep(
+        tanggalResepInput: '2026-12-05',
+        jenisResep: JenisResep.biasa,
+        namaPasien: 'Pasien Salinan',
+        namaDokter: 'dr. Uji',
+        items: <ResepItemInput>[
+          ResepItemInput(
+            obatId: obat.obat.id,
+            satuanId: obat.satuanList.first.id,
+            qtyInput: 3,
+            aturanPakai: '3x sehari 1 tablet',
+          ),
+        ],
+        aktorId: apj.id,
+      );
+
+      await resepRepo.simpanSkriningResep(
+        resepId: draft.resep.id,
+        administratif: StatusSkrining.sesuai,
+        farmasetik: StatusSkrining.sesuai,
+        klinis: StatusSkrining.sesuai,
+        statusTujuan: StatusResep.terskrin,
+        apotekerId: apj.id,
+      );
+
+      await expectLater(
+        resepRepo.buatSalinanResep(
+          resepId: draft.resep.id,
+          jenis: JenisSalinanResep.salinan,
+          statusPenyerahan: StatusPenyerahanSalinan.det,
+          apotekerId: pendamping.id,
+        ),
+        throwsA(isA<DomainValidationException>()),
+      );
+
+      final salinan = await resepRepo.buatSalinanResep(
+        resepId: draft.resep.id,
+        jenis: JenisSalinanResep.salinan,
+        statusPenyerahan: StatusPenyerahanSalinan.det,
+        apotekerId: apj.id,
+      );
+      expect(salinan.nomorSalinan, startsWith('SLR'));
+      expect(salinan.jenis, JenisSalinanResep.salinan);
+      expect(salinan.apotekerId, apj.id);
+    });
+  });
+}

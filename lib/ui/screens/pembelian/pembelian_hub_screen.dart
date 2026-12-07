@@ -7,8 +7,10 @@ import '../../../data/repositories/obat_repository.dart';
 import '../../../data/repositories/pembelian_repository.dart';
 import '../../../data/repositories/pengaturan_repository.dart';
 import '../../../data/repositories/supplier_repository.dart';
+import '../../../data/repositories/sync_repository.dart';
 import '../../../domain/enums/farmasi_enums.dart';
 import '../../../domain/enums/pembelian_enums.dart';
+import '../../../domain/enums/sync_enums.dart';
 import '../../../domain/models/pembelian.dart';
 import '../../../domain/models/supplier.dart';
 import '../../../domain/models/surat_pesanan.dart';
@@ -30,6 +32,7 @@ class PembelianHubScreen extends StatefulWidget {
     required this.supplierRepository,
     required this.obatRepository,
     required this.pengaturanRepository,
+    this.syncRepository,
     this.documentPrinterService,
     this.clock,
     this.refreshSignal,
@@ -40,6 +43,7 @@ class PembelianHubScreen extends StatefulWidget {
   final SupplierRepository supplierRepository;
   final ObatRepository obatRepository;
   final PengaturanRepository pengaturanRepository;
+  final SyncRepository? syncRepository;
   final DocumentPrinterService? documentPrinterService;
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
@@ -57,6 +61,7 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
   int _loadSeq = 0;
 
   bool _loading = true;
+  bool _companionLocked = false;
   String? _error;
 
   StatusFaktur? _fakturStatusFilter;
@@ -109,6 +114,7 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
   }
 
   Future<void> _loadData() async {
+    if (!mounted) return;
     final seq = ++_loadSeq;
     setState(() {
       _loading = true;
@@ -132,11 +138,19 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
       final fakturs = await fakturFuture;
       final sps = await spFuture;
       final sups = await supFuture;
+      var companionLocked = false;
+      final syncRepo = widget.syncRepository;
+      if (syncRepo != null) {
+        final syncState = await syncRepo.getSyncState();
+        companionLocked = syncState.deviceRole == DeviceRole.pendamping &&
+            syncState.batasiTerkendaliUtama;
+      }
       if (!mounted || seq != _loadSeq) return;
       setState(() {
         _fakturList = fakturs;
         _spList = sps;
         _supplierList = sups;
+        _companionLocked = companionLocked;
         _loading = false;
       });
     } catch (e) {
@@ -160,6 +174,7 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
         ),
       ),
     );
+    if (!mounted) return;
     if (saved == true) {
       await _loadData();
       widget.onDataMutated?.call();
@@ -174,10 +189,12 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
           supplierRepository: widget.supplierRepository,
           obatRepository: widget.obatRepository,
           pengaturanRepository: widget.pengaturanRepository,
+          syncRepository: widget.syncRepository,
           clock: widget.clock,
         ),
       ),
     );
+    if (!mounted) return;
     if (saved == true) {
       await _loadData();
       widget.onDataMutated?.call();
@@ -194,6 +211,7 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
         ),
       ),
     );
+    if (!mounted) return;
     if (saved == true) {
       await _loadData();
       widget.onDataMutated?.call();
@@ -347,6 +365,7 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
                         ),
                       ),
                     );
+                    if (!mounted) return;
                     if (mutated == true) {
                       await _loadData();
                       widget.onDataMutated?.call();
@@ -379,6 +398,16 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
       children: <Widget>[
+        if (_companionLocked) ...<Widget>[
+          const InfoBannerBox(
+            key: ValueKey<String>('sp_hub_companion_lock_banner'),
+            isWarning: true,
+            icon: Icons.lock_outline,
+            text:
+                'Kunci Perangkat Pendamping aktif: penerbitan/pengiriman SP Terkendali (Narkotika, Psikotropika, Prekursor, OOT) dibatasi hanya di Perangkat Utama. SP Reguler tetap dapat dibuat.',
+          ),
+          const SizedBox(height: 8),
+        ],
         Wrap(
           spacing: 6,
           runSpacing: 4,
@@ -455,11 +484,13 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
                           supplierRepository: widget.supplierRepository,
                           obatRepository: widget.obatRepository,
                           pengaturanRepository: widget.pengaturanRepository,
+                          syncRepository: widget.syncRepository,
                           documentPrinterService: widget.documentPrinterService,
                           clock: widget.clock,
                         ),
                       ),
                     );
+                    if (!mounted) return;
                     if (mutated == true) {
                       await _loadData();
                       widget.onDataMutated?.call();

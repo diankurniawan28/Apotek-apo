@@ -89,7 +89,7 @@ void main() {
           dbPath,
           factory: databaseFactoryFfiNoIsolate,
         );
-        expect(AppDatabase.schemaVersion, 6);
+        expect(AppDatabase.schemaVersion, 7);
 
         // PRAGMA foreign_keys wajib ON pasca-open dan foreign_key_check wajib 0 pelanggaran.
         final fkOn = await v5Db.db.rawQuery('PRAGMA foreign_keys');

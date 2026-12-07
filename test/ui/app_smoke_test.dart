@@ -75,7 +75,7 @@ void main() {
           thermalPrinterService: printerService,
           barcodeScanner: fakeScanner,
           clock: () => fixedToday,
-          initialTabIndex: 1, // Mulai dari tab Stok & Obat
+          initialTabIndex: 2, // Mulai dari tab Stok & Obat
         ),
       );
       await tester.pumpAndSettle();

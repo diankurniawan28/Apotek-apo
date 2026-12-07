@@ -4,7 +4,9 @@ import '../../../data/repositories/obat_repository.dart';
 import '../../../data/repositories/pembelian_repository.dart';
 import '../../../data/repositories/pengaturan_repository.dart';
 import '../../../data/repositories/supplier_repository.dart';
+import '../../../data/repositories/sync_repository.dart';
 import '../../../domain/enums/farmasi_enums.dart';
+import '../../../domain/enums/sync_enums.dart';
 import '../../../domain/models/domain_exceptions.dart';
 import '../../../domain/models/obat.dart';
 import '../../../domain/models/supplier.dart';
@@ -22,6 +24,7 @@ class SuratPesananFormScreen extends StatefulWidget {
     required this.supplierRepository,
     required this.obatRepository,
     required this.pengaturanRepository,
+    this.syncRepository,
     this.existing,
     this.clock,
   });
@@ -30,6 +33,7 @@ class SuratPesananFormScreen extends StatefulWidget {
   final SupplierRepository supplierRepository;
   final ObatRepository obatRepository;
   final PengaturanRepository pengaturanRepository;
+  final SyncRepository? syncRepository;
   final SuratPesananDetail? existing;
   final DateTime Function()? clock;
 
@@ -54,6 +58,7 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
   bool _loading = true;
   bool _saving = false;
   bool _savedAnyDraft = false;
+  bool _companionLocked = false;
   String? _error;
   String? _draftId;
 
@@ -81,6 +86,13 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
         hariIni: _now(),
       );
       final pengaturan = await widget.pengaturanRepository.getPengaturan();
+      var companionLocked = false;
+      final syncRepo = widget.syncRepository;
+      if (syncRepo != null) {
+        final syncState = await syncRepo.getSyncState();
+        companionLocked = syncState.deviceRole == DeviceRole.pendamping &&
+            syncState.batasiTerkendaliUtama;
+      }
 
       if (widget.existing == null) {
         final nextNo = await widget.pembelianRepository.generateNextNomorSp(
@@ -122,6 +134,7 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
       setState(() {
         _suppliers = suppliers;
         _obatSummaries = obats.items;
+        _companionLocked = companionLocked;
         if (_selectedSupplier == null && suppliers.isNotEmpty) {
           _selectedSupplier = suppliers.first;
         }
@@ -504,8 +517,11 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppTheme.submitTeal,
                         ),
-                        onPressed:
-                            _saving ? null : () => _submit(kirimLangsung: true),
+                        onPressed: (_saving ||
+                                (_companionLocked &&
+                                    _jenisSp != JenisSp.reguler))
+                            ? null
+                            : () => _submit(kirimLangsung: true),
                         child: const Text('Simpan & Kirim SP'),
                       ),
                     ),
@@ -519,6 +535,16 @@ class _SuratPesananFormScreenState extends State<SuratPesananFormScreen> {
               controller: _scrollController,
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
               children: <Widget>[
+                if (_companionLocked && _jenisSp != JenisSp.reguler) ...<Widget>[
+                  const InfoBannerBox(
+                    key: ValueKey<String>('sp_form_companion_lock_banner'),
+                    isWarning: true,
+                    icon: Icons.lock_outline,
+                    text:
+                        'Kunci Perangkat Pendamping aktif: penerbitan/pengiriman SP Terkendali (Narkotika, Psikotropika, Prekursor, OOT) diblokir di perangkat ini. Buat dan kirim di Perangkat Utama atau minta APJ membuka kunci sementara di menu Sinkronisasi.',
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 if (_error != null) ...<Widget>[
                   InfoBannerBox(
                     isWarning: true,

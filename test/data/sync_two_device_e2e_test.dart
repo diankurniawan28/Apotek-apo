@@ -1619,7 +1619,7 @@ void main() {
         expect(sumB.ditahanRekonsiliasi, isTrue);
 
         final openKonflikA = (await devA.syncRepo.listConflicts(
-          status: StatusKonflikSync.terbuka,
+          statusFilter: StatusKonflikSync.terbuka,
         ))
             .firstWhere(
           (c) =>
@@ -1834,7 +1834,7 @@ void main() {
         final logsB = await devB.syncRepo.listAuditLogs();
         expect(logsB.any((l) => l.aksi == 'konflik_void_vs_retur'), isTrue);
         final conflictsB = await devB.syncRepo.listConflicts(
-          status: StatusKonflikSync.terbuka,
+          statusFilter: StatusKonflikSync.terbuka,
         );
         expect(
           conflictsB.any((c) => c.entitasId == trx.transaksi.id),

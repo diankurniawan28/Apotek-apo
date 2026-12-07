@@ -1154,64 +1154,80 @@ class SyncRepository {
       // 2. Pull paginasi hingga has_more == false.
       var cursorSeq = startState.lastPulledSeq;
       final pullTouchedBatches = <String, String>{};
-      while (true) {
-        final pullRes = await _client.pullEvents(
-          serverUrl: serverUrl,
-          authToken: authToken,
-          sinceSeq: cursorSeq,
-          limit: 100,
-        );
-        latestServerSeq = pullRes.latestServerSeq;
+      final snapshotTouchedBatchIds = <String>{};
+      var pullCompleted = false;
+      try {
+        while (true) {
+          final pullRes = await _client.pullEvents(
+            serverUrl: serverUrl,
+            authToken: authToken,
+            sinceSeq: cursorSeq,
+            limit: 100,
+          );
+          latestServerSeq = pullRes.latestServerSeq;
 
-        if (pullRes.events.isNotEmpty) {
-          for (final event in pullRes.events) {
-            pulledCount++;
-            final outcome = await _applyRemoteEventInTransaction(
-              event,
-              deferNegativeCheck: true,
-              touchedBatchesOut: pullTouchedBatches,
-            );
-            if (outcome == 'applied') {
-              appliedCount++;
-            } else {
-              skippedCount++;
+          if (pullRes.events.isNotEmpty) {
+            for (final event in pullRes.events) {
+              pulledCount++;
+              final eventTouched = <String, String>{};
+              final outcome = await _applyRemoteEventInTransaction(
+                event,
+                deferNegativeCheck: true,
+                touchedBatchesOut: eventTouched,
+              );
+              if (outcome == 'applied') {
+                appliedCount++;
+                if (eventTouched.isNotEmpty) {
+                  pullTouchedBatches.addAll(eventTouched);
+                  if (event.eventId.startsWith('init-')) {
+                    snapshotTouchedBatchIds.addAll(eventTouched.keys);
+                  }
+                }
+              } else {
+                skippedCount++;
+              }
             }
           }
-        }
 
-        final nextSeq = pullRes.nextSeq > cursorSeq
-            ? pullRes.nextSeq
-            : cursorSeq;
-        await _db.update(
-          'sync_state',
-          <String, Object?>{
-            'last_pulled_seq': nextSeq,
-            'updated_at': _clock().toIso8601String(),
-          },
-          where: 'id = ?',
-          whereArgs: const <Object?>['default'],
-        );
-        cursorSeq = nextSeq;
-        if (!pullRes.hasMore || pullRes.events.isEmpty) break;
-      }
-
-      if (pullTouchedBatches.isNotEmpty) {
-        final checkNowIso = _clock().toIso8601String();
-        await _db.transaction((txn) async {
-          for (final entry in pullTouchedBatches.entries) {
-            await _checkNegativeBatchBalance(
-              txn,
-              batchId: entry.key,
-              sourceDeviceId: entry.value,
-              nowIso: checkNowIso,
-            );
-          }
-          await _closeResolvedNegativeBalanceTickets(
-            txn,
-            touchedBatchIds: pullTouchedBatches.keys.toSet(),
-            nowIso: checkNowIso,
+          final nextSeq = pullRes.nextSeq > cursorSeq
+              ? pullRes.nextSeq
+              : cursorSeq;
+          await _db.update(
+            'sync_state',
+            <String, Object?>{
+              'last_pulled_seq': nextSeq,
+              'updated_at': _clock().toIso8601String(),
+            },
+            where: 'id = ?',
+            whereArgs: const <Object?>['default'],
           );
-        });
+          cursorSeq = nextSeq;
+          if (!pullRes.hasMore || pullRes.events.isEmpty) break;
+        }
+        pullCompleted = true;
+      } finally {
+        if (pullTouchedBatches.isNotEmpty || pullCompleted) {
+          final checkNowIso = _clock().toIso8601String();
+          await _db.transaction((txn) async {
+            for (final entry in pullTouchedBatches.entries) {
+              await _checkNegativeBatchBalance(
+                txn,
+                batchId: entry.key,
+                sourceDeviceId: entry.value,
+                nowIso: checkNowIso,
+                provisionalInterruptedPull:
+                    !pullCompleted && snapshotTouchedBatchIds.contains(entry.key),
+              );
+            }
+            if (pullCompleted) {
+              await _finalizeProvisionalNegativeBalanceTickets(
+                txn,
+                snapshotTouchedBatchIds: snapshotTouchedBatchIds,
+                nowIso: checkNowIso,
+              );
+            }
+          });
+        }
       }
 
       final openCount = await countOpenConflicts();
@@ -1771,11 +1787,13 @@ class SyncRepository {
             nowIso: nowIso,
           );
         }
-        await _closeResolvedNegativeBalanceTickets(
-          txn,
-          touchedBatchIds: touchedBatchIds,
-          nowIso: nowIso,
-        );
+        if (event.eventId.startsWith('init-') && touchedBatchIds.isNotEmpty) {
+          await _finalizeProvisionalNegativeBalanceTickets(
+            txn,
+            snapshotTouchedBatchIds: touchedBatchIds,
+            nowIso: nowIso,
+          );
+        }
       }
 
       await txn.insert(
@@ -3785,35 +3803,93 @@ class SyncRepository {
     }
   }
 
-  Future<void> _closeResolvedNegativeBalanceTickets(
+  Map<String, Object?> _decodeDetailJsonMap(String? rawJson) {
+    if (rawJson == null || rawJson.trim().isEmpty) {
+      return <String, Object?>{};
+    }
+    try {
+      final decoded = jsonDecode(rawJson);
+      if (decoded is Map) {
+        return decoded.map(
+          (Object? key, Object? value) => MapEntry(key.toString(), value),
+        );
+      }
+    } catch (_) {
+      // Abaikan detail JSON yang tidak valid agar evaluasi konflik tidak gagal.
+    }
+    return <String, Object?>{};
+  }
+
+  /// Hanya menutup tiket sementara (`provisional_interrupted_pull == true`) pada
+  /// obat non-terkendali yang benar-benar dipulihkan oleh event snapshot `init-...`.
+  /// Tiket konflik oversell riil atau obat terkendali TIDAK PERNAH ditutup otomatis
+  /// dan tetap mewajibkan BA Rekonsiliasi APJ.
+  Future<void> _finalizeProvisionalNegativeBalanceTickets(
     Transaction txn, {
-    required Set<String> touchedBatchIds,
+    required Set<String> snapshotTouchedBatchIds,
     required String nowIso,
   }) async {
-    for (final batchId in touchedBatchIds) {
-      final saldo = await txn.rawQuery(
-        '''
-        SELECT COALESCE(SUM(efek_stok_aktif), 0) AS saldo_aktif,
-               COALESCE(SUM(efek_stok_karantina), 0) AS saldo_karantina
-        FROM mutasi_stok WHERE batch_id = ?
-        ''',
-        <Object?>[batchId],
-      );
-      final aktif = (saldo.first['saldo_aktif'] as int?) ?? 0;
-      final karantina = (saldo.first['saldo_karantina'] as int?) ?? 0;
-      if (aktif < 0 || karantina < 0) continue;
-      await txn.update(
-        'sync_konflik',
-        <String, Object?>{
-          'status': StatusKonflikSync.selesai.dbValue,
-          'alasan_rekonsiliasi':
-              'Konflik sementara snapshot tertutup otomatis setelah semua event siklus diterapkan; saldo akhir non-negatif.',
-          'diselesaikan_oleh': 'Sync',
-          'diselesaikan_pada': nowIso,
-        },
-        where: "status = 'terbuka' AND tipe_konflik = 'stok_negatif_gabungan' AND batch_id = ?",
-        whereArgs: <Object?>[batchId],
-      );
+    final openRows = await txn.query(
+      'sync_konflik',
+      columns: <String>[
+        'id',
+        'batch_id',
+        'is_obat_terkendali',
+        'detail_json',
+      ],
+      where: "status = 'terbuka' AND tipe_konflik = 'stok_negatif_gabungan'",
+    );
+    for (final row in openRows) {
+      final id = row['id'] as String;
+      final batchId = row['batch_id'] as String?;
+      final isTerkendali = ((row['is_obat_terkendali'] as int?) ?? 0) == 1;
+      final detailMap = _decodeDetailJsonMap(row['detail_json'] as String?);
+      if (detailMap['provisional_interrupted_pull'] != true) continue;
+
+      var canAutoClose = false;
+      if (!isTerkendali &&
+          batchId != null &&
+          snapshotTouchedBatchIds.contains(batchId)) {
+        final saldo = await txn.rawQuery(
+          '''
+          SELECT COALESCE(SUM(efek_stok_aktif), 0) AS saldo_aktif,
+                 COALESCE(SUM(efek_stok_karantina), 0) AS saldo_karantina
+          FROM mutasi_stok WHERE batch_id = ?
+          ''',
+          <Object?>[batchId],
+        );
+        final aktif = (saldo.first['saldo_aktif'] as int?) ?? 0;
+        final karantina = (saldo.first['saldo_karantina'] as int?) ?? 0;
+        if (aktif >= 0 && karantina >= 0) {
+          canAutoClose = true;
+        }
+      }
+
+      detailMap['provisional_interrupted_pull'] = false;
+      if (canAutoClose) {
+        await txn.update(
+          'sync_konflik',
+          <String, Object?>{
+            'status': StatusKonflikSync.selesai.dbValue,
+            'alasan_rekonsiliasi':
+                'Konflik sementara snapshot dari pull terputus tertutup otomatis setelah event snapshot selesai diterapkan; saldo akhir non-negatif.',
+            'diselesaikan_oleh': 'Sync',
+            'diselesaikan_pada': nowIso,
+            'detail_json': jsonEncode(detailMap),
+          },
+          where: 'id = ?',
+          whereArgs: <Object?>[id],
+        );
+      } else {
+        await txn.update(
+          'sync_konflik',
+          <String, Object?>{
+            'detail_json': jsonEncode(detailMap),
+          },
+          where: 'id = ?',
+          whereArgs: <Object?>[id],
+        );
+      }
     }
   }
 
@@ -3822,6 +3898,7 @@ class SyncRepository {
     required String batchId,
     required String sourceDeviceId,
     required String nowIso,
+    bool provisionalInterruptedPull = false,
   }) async {
     final saldoRows = await txn.rawQuery(
       '''
@@ -3884,13 +3961,23 @@ class SyncRepository {
         : (isKarantinaNeg
             ? 'Saldo karantina gabungan batch $nomorBatch ($obatName) menjadi $saldoKarantina setelah sinkronisasi offline serentak. Batch ditahan hingga rekonsiliasi APJ.'
             : 'Saldo gabungan batch $nomorBatch ($obatName) menjadi $saldoAktif setelah sinkronisasi offline serentak. Batch ditahan dari FEFO hingga rekonsiliasi APJ.');
+    final existingDetail = existingOpen.isNotEmpty
+        ? _decodeDetailJsonMap(existingOpen.first['detail_json'] as String?)
+        : const <String, Object?>{};
+    final isProvisional = !isTerkendali &&
+        (existingOpen.isNotEmpty
+            ? (provisionalInterruptedPull &&
+                existingDetail['provisional_interrupted_pull'] == true)
+            : provisionalInterruptedPull);
     final detailMap = <String, Object?>{
+      ...existingDetail,
       'batch_id': batchId,
       'nomor_batch': nomorBatch,
       'saldo_gabungan': reportedSaldo,
       'saldo_aktif': saldoAktif,
       'saldo_karantina': saldoKarantina,
       'target_saldo': targetSaldo,
+      'provisional_interrupted_pull': isProvisional,
     };
     if (existingOpen.isNotEmpty) {
       await txn.update(

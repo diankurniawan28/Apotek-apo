@@ -12,7 +12,7 @@ Aplikasi operasional apotek pribadi **offline-first** berbasis **Flutter** dan *
 | **Hotfix Stabilitas** | `v0.3.1` | Selesai | Perbaikan stabilitas pasca-Fase 2. |
 | **Gelombang Stabilisasi Audit** | `v0.3.2+5` | Selesai | Skema SQLite `v5`, temuan audit P0/P1/P2, hardening kasir/opname/pembelian, dan signing Android. Dirilis sebagai `v0.3.2` pada `main` commit `998c974`. |
 | **Fase 3 — Sinkronisasi 2 Perangkat** | `v0.4.0+6` | Selesai | Sync idempoten dua perangkat, rekonsiliasi stok gabungan, pembatasan perangkat pendamping, server privat, dan layar pengaturan/rekonsiliasi. |
-| **Hotfix & Audit Keandalan + Cetak Dokumen** | `v0.4.1+7` | Siap Audit QA | Perbaikan 8 temuan audit (F1-F4, B5-B8) & 4 carryover: snapshot sync kausal tanpa FK/konflik palsu, tahan batch negatif tanpa merusak batch sehat, hardening keamanan `sync_server/`, anti double-tap form/kasir, barcode GTIN-14/EAN-13 dua arah & QR BPOM, cetak dokumen PDF Android System Print (Nota 80 mm & A4 untuk printer Wi-Fi seperti HP DeskJet 2775), serta pembersihan izin Bluetooth Android 12+. |
+| **Hotfix & Audit Keandalan + Cetak Dokumen** | `v0.4.1+7` | Selesai | Perbaikan 8 temuan audit (F1-F4, B5-B8) & 4 carryover: snapshot sync kausal tanpa FK/konflik palsu, tahan batch negatif tanpa merusak batch sehat, hardening keamanan `sync_server/`, anti double-tap form/kasir, barcode GTIN-14/EAN-13 dua arah & QR BPOM, cetak dokumen PDF Android System Print (Nota 80 mm & A4 untuk printer Wi-Fi seperti HP DeskJet 2775), serta pembersihan izin Bluetooth Android 12+. |
 
 ## Arsitektur & Invarian Inti
 

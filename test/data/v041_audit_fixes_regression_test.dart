@@ -183,6 +183,8 @@ class _HubClient implements SyncApiClient {
   Completer<void>? pushGate;
   Completer<void>? pushEntered;
   bool failNextPull = false;
+  int? pullPageLimit;
+  int? failOnPullCallNumber;
 
   @override
   Future<SyncHealthResponse> checkHealth(String serverUrl) async =>
@@ -237,11 +239,18 @@ class _HubClient implements SyncApiClient {
     int limit = 100,
   }) async {
     pullCalls++;
-    if (failNextPull) {
+    if (failNextPull ||
+        (failOnPullCallNumber != null && pullCalls == failOnPullCallNumber)) {
       failNextPull = false;
+      if (failOnPullCallNumber == pullCalls) {
+        failOnPullCallNumber = null;
+      }
       throw const SyncClientException('Simulasi gagal pull jaringan.');
     }
-    return hub.pullEvents(sinceSeq: sinceSeq, limit: limit);
+    return hub.pullEvents(
+      sinceSeq: sinceSeq,
+      limit: pullPageLimit ?? limit,
+    );
   }
 
   @override
@@ -1549,6 +1558,416 @@ void main() {
 
       final afterRetry = await env.syncRepo.syncNow();
       expect(afterRetry.latestServerSeq, greaterThanOrEqualTo(0));
+    });
+
+    test('QA R1 #1: Kegagalan jaringan di halaman pull ke-2 tetap membuka tiket stok_negatif_gabungan untuk batch dari halaman ke-1 yang sudah ter-commit', () async {
+      final hub = _InMemorySyncHub();
+      final utamaClient = hub.createClient();
+      final pendampingClient = hub.createClient();
+      var now = DateTime(2026, 12, 7, 14, 0);
+
+      final utama = _Env(
+        appDb: await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate),
+        clock: () => now,
+        syncClient: utamaClient,
+      );
+      final pendamping = _Env(
+        appDb: await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate),
+        clock: () => now,
+        syncClient: pendampingClient,
+      );
+      addTearDown(utama.close);
+      addTearDown(pendamping.close);
+
+      await _pairDevices(utama, pendamping);
+
+      final obat = _makeObat(id: 'o-qa1', sku: 'OBT-QA1-01', nama: 'Paracetamol QA1');
+      final sat = _makeSatuan(id: 's-qa1', obatId: obat.id);
+      await utama.obatRepo.saveObat(obat: obat, satuanList: <SatuanObat>[sat]);
+      final batch = await utama.stokRepo.catatStokMasuk(
+        obatId: obat.id,
+        jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'B-QA1-01',
+        tanggalEdInput: '12/2028',
+        satuan: sat,
+        qtyInput: 2,
+        hargaBeliSatuanInput: 6000,
+      );
+
+      await utama.syncRepo.syncNow();
+      await pendamping.syncRepo.syncNow();
+      final seqBeforePull = (await pendamping.syncRepo.getSyncState()).lastPulledSeq;
+
+      // Offline serentak: kedua perangkat menghabiskan 2 tablet dari batch yang sama (-> saldo gabungan -2).
+      // Utama juga menghasilkan event ke-2 yang tidak terkait agar pull terpecah 2 halaman (limit = 1).
+      now = now.add(const Duration(minutes: 1));
+      await utama.trxRepo.simpanPenjualan(
+        items: <CartItemRequest>[CartItemRequest(obat: obat, satuan: sat, qtyInput: 2)],
+        infoFarmasi: const InfoFarmasiInput(),
+        metodeBayar: MetodeBayar.tunai,
+        nominalDiterima: 20000,
+      );
+      now = now.add(const Duration(minutes: 1));
+      final obatLain = _makeObat(id: 'o-qa1-extra', sku: 'OBT-QA1-02', nama: 'Vitamin C QA1');
+      await utama.obatRepo.saveObat(
+        obat: obatLain,
+        satuanList: <SatuanObat>[_makeSatuan(id: 's-qa1-extra', obatId: obatLain.id)],
+      );
+
+      await pendamping.trxRepo.simpanPenjualan(
+        items: <CartItemRequest>[CartItemRequest(obat: obat, satuan: sat, qtyInput: 2)],
+        infoFarmasi: const InfoFarmasiInput(),
+        metodeBayar: MetodeBayar.tunai,
+        nominalDiterima: 20000,
+      );
+
+      await utama.syncRepo.syncNow();
+
+      // Paksa pull paginasi 1 event per halaman: halaman 1 menerapkan penjualan Utama dan memajukan
+      // last_pulled_seq, lalu halaman 2 gagal jaringan.
+      pendampingClient.pullPageLimit = 1;
+      pendampingClient.failOnPullCallNumber = pendampingClient.pullCalls + 2;
+
+      await expectLater(
+        pendamping.syncRepo.syncNow(),
+        throwsA(isA<SyncClientException>()),
+      );
+
+      // Halaman 1 sudah ter-commit (last_pulled_seq maju), dan tiket konflik WAJIB sudah terbuka!
+      final stateAfterFail = await pendamping.syncRepo.getSyncState();
+      expect(stateAfterFail.lastPulledSeq, greaterThan(seqBeforePull));
+      expect(stateAfterFail.lastSyncStatus, SyncStatus.gagal);
+
+      final conflictsAfterFail = await pendamping.syncRepo.listConflicts(
+        statusFilter: StatusKonflikSync.terbuka,
+      );
+      expect(conflictsAfterFail, hasLength(1));
+      expect(conflictsAfterFail.single.tipeKonflik, TipeKonflikSync.stokNegatifGabungan);
+      expect(conflictsAfterFail.single.batchId, batch.batch.id);
+      expect(conflictsAfterFail.single.saldoGabungan, -2);
+      expect(await pendamping.soRepo.countHeldOrNegativeBatches(), 1);
+
+      // Sync berikutnya menuntaskan halaman 2: konflik TIDAK boleh hilang dan status sync harus peringatanKonflik.
+      pendampingClient.pullPageLimit = null;
+      final retryRes = await pendamping.syncRepo.syncNow();
+      expect(retryRes.openConflictCount, 1);
+      final stateAfterRetry = await pendamping.syncRepo.getSyncState();
+      expect(stateAfterRetry.lastSyncStatus, SyncStatus.peringatanKonflik);
+
+      final conflictsAfterRetry = await pendamping.syncRepo.listConflicts(
+        statusFilter: StatusKonflikSync.terbuka,
+      );
+      expect(conflictsAfterRetry, hasLength(1));
+      expect(conflictsAfterRetry.single.batchId, batch.batch.id);
+      expect(conflictsAfterRetry.single.status, StatusKonflikSync.terbuka);
+    });
+
+    test('QA R1 #2: Tiket konflik oversell riil (obat terkendali OOT & reguler) TIDAK pernah tertutup otomatis oleh stok masuk / pembelian PBF baru tanpa BA APJ', () async {
+      final hub = _InMemorySyncHub();
+      var now = DateTime(2026, 12, 7, 15, 0);
+
+      final utama = _Env(
+        appDb: await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate),
+        clock: () => now,
+        syncClient: hub.createClient(),
+      );
+      final pendamping = _Env(
+        appDb: await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate),
+        clock: () => now,
+        syncClient: hub.createClient(),
+      );
+      addTearDown(utama.close);
+      addTearDown(pendamping.close);
+
+      await _pairDevices(utama, pendamping);
+
+      final supplier = _makeSupplier(id: 'sup-qa2', kode: 'SUP-QA2', nama: 'PBF QA2');
+      await utama.supplierRepo.saveSupplier(supplier);
+
+      final obatOot = _makeObat(
+        id: 'o-qa2-oot',
+        sku: 'OBT-QA2-OOT',
+        nama: 'Dextromethorphan QA2 OOT',
+        golongan: GolonganObat.bebasTerbatas,
+        jenisSp: JenisSp.oot,
+      );
+      final satOot = _makeSatuan(id: 's-qa2-oot', obatId: obatOot.id);
+      await utama.obatRepo.saveObat(obat: obatOot, satuanList: <SatuanObat>[satOot]);
+
+      final obatReg = _makeObat(
+        id: 'o-qa2-reg',
+        sku: 'OBT-QA2-REG',
+        nama: 'Paracetamol QA2 Reg',
+      );
+      final satReg = _makeSatuan(id: 's-qa2-reg', obatId: obatReg.id);
+      await utama.obatRepo.saveObat(obat: obatReg, satuanList: <SatuanObat>[satReg]);
+
+      final batchOot = await utama.stokRepo.catatStokMasuk(
+        obatId: obatOot.id,
+        jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'B-QA2-OOT',
+        tanggalEdInput: '12/2028',
+        satuan: satOot,
+        qtyInput: 2,
+        hargaBeliSatuanInput: 6000,
+      );
+      final batchReg = await utama.stokRepo.catatStokMasuk(
+        obatId: obatReg.id,
+        jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'B-QA2-REG',
+        tanggalEdInput: '12/2028',
+        satuan: satReg,
+        qtyInput: 2,
+        hargaBeliSatuanInput: 6000,
+      );
+
+      await utama.syncRepo.syncNow();
+      await pendamping.syncRepo.syncNow();
+
+      // Buka kunci APJ sementara pada Pendamping agar oversell offline obat terkendali (OOT) dapat disimulasikan.
+      await pendamping.syncRepo.setBatasiTerkendaliUtama(
+        batasi: false,
+        namaApoteker: 'apt. Dian, S.Farm',
+        nomorSipa: 'SIPA-QA2-001',
+        alasan: 'Uji regresi konflik oversell obat terkendali',
+      );
+
+      // Siklus 1: Oversell offline serentak pada batch OOT dan batch reguler (saldo gabungan masing-masing -2).
+      now = now.add(const Duration(minutes: 1));
+      await utama.trxRepo.simpanPenjualan(
+        items: <CartItemRequest>[
+          CartItemRequest(obat: obatOot, satuan: satOot, qtyInput: 2),
+          CartItemRequest(obat: obatReg, satuan: satReg, qtyInput: 2),
+        ],
+        infoFarmasi: const InfoFarmasiInput(
+          namaPasien: 'Pasien Uji Utama',
+          verifikasiIdentitas18: 'KTP-DUMMY-QA2-A',
+          konfirmasiUsia18Wajar: true,
+        ),
+        metodeBayar: MetodeBayar.tunai,
+        nominalDiterima: 40000,
+      );
+      await pendamping.trxRepo.simpanPenjualan(
+        items: <CartItemRequest>[
+          CartItemRequest(obat: obatOot, satuan: satOot, qtyInput: 2),
+          CartItemRequest(obat: obatReg, satuan: satReg, qtyInput: 2),
+        ],
+        infoFarmasi: const InfoFarmasiInput(
+          namaPasien: 'Pasien Uji Pendamping',
+          verifikasiIdentitas18: 'KTP-DUMMY-QA2-B',
+          konfirmasiUsia18Wajar: true,
+        ),
+        metodeBayar: MetodeBayar.tunai,
+        nominalDiterima: 40000,
+      );
+
+      await utama.syncRepo.syncNow();
+      await pendamping.syncRepo.syncNow();
+      await utama.syncRepo.syncNow();
+
+      expect(await utama.syncRepo.countOpenConflicts(), 2);
+      expect(await pendamping.syncRepo.countOpenConflicts(), 2);
+
+      // Siklus 2: Sebelum BA Rekonsiliasi APJ dilakukan, Utama menambahkan stok baru ke batch yang sama
+      // (catatStokMasuk untuk OOT, postingPembelian PBF untuk reguler) sehingga saldo gabungan >= 0 (+3).
+      now = now.add(const Duration(minutes: 2));
+      await utama.stokRepo.catatStokMasuk(
+        obatId: obatOot.id,
+        jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'B-QA2-OOT',
+        tanggalEdInput: '12/2028',
+        satuan: satOot,
+        qtyInput: 5,
+        hargaBeliSatuanInput: 6000,
+      );
+      final pbfDraft = await utama.pembelianRepo.saveDraftPembelian(
+        nomorPenerimaan: await utama.pembelianRepo.generateNextNomorPenerimaan(),
+        nomorFaktur: 'FKT-QA2-001',
+        supplierId: supplier.id,
+        tanggalFakturInput: '2026-12-07',
+        tanggalTerimaInput: '2026-12-07',
+        metodePembayaran: MetodePembayaranPembelian.tunai,
+        verifikasiFisikSesuai: true,
+        items: <PembelianItemInput>[
+          PembelianItemInput(
+            obat: obatReg,
+            satuan: satReg,
+            nomorBatch: 'B-QA2-REG',
+            tanggalEdInput: '12/2028',
+            qtyBeliInput: 5,
+            hargaBeliSatuan: 6000,
+          ),
+        ],
+      );
+      await utama.pembelianRepo.postingPembelian(pbfDraft.pembelian.id);
+
+      await utama.syncRepo.syncNow();
+      final pendampingRes = await pendamping.syncRepo.syncNow();
+
+      // Pastikan stok masuk & faktur PBF benar-benar tiba di Pendamping (saldo aktif +3).
+      final compOotBatch = (await pendamping.stokRepo.listBatchSummaries(obatOot.id))
+          .firstWhere((b) => b.batch.id == batchOot.batch.id);
+      final compRegBatch = (await pendamping.stokRepo.listBatchSummaries(obatReg.id))
+          .firstWhere((b) => b.batch.id == batchReg.batch.id);
+      expect(compOotBatch.saldoAktif, 3);
+      expect(compRegBatch.saldoAktif, 3);
+
+      // KEDUA perangkat wajib tetap mempertahankan tiket konflik dalam status terbuka
+      // tanpa auto-close sepihak dan tanpa mem-bypass BA APJ + SIPA!
+      final openUtama = await utama.syncRepo.listConflicts(
+        statusFilter: StatusKonflikSync.terbuka,
+      );
+      final openPendamping = await pendamping.syncRepo.listConflicts(
+        statusFilter: StatusKonflikSync.terbuka,
+      );
+      expect(openUtama, hasLength(2));
+      expect(openPendamping, hasLength(2));
+      expect(pendampingRes.openConflictCount, 2);
+      expect(pendampingRes.openCriticalConflictCount, 1);
+
+      for (final c in <SyncKonflik>[...openUtama, ...openPendamping]) {
+        expect(c.tipeKonflik, TipeKonflikSync.stokNegatifGabungan);
+        expect(c.status, StatusKonflikSync.terbuka);
+        expect(c.diselesaikanOleh, isNull);
+        expect(c.diselesaikanPada, isNull);
+      }
+
+      expect(
+        (await utama.syncRepo.getSyncState()).lastSyncStatus,
+        SyncStatus.peringatanKonflik,
+      );
+      expect(
+        (await pendamping.syncRepo.getSyncState()).lastSyncStatus,
+        SyncStatus.peringatanKonflik,
+      );
+      expect(await pendamping.soRepo.countHeldOrNegativeBatches(), 2);
+
+      // Batch tetap ditahan dari FEFO hingga rekonsiliasi APJ resmi diselesaikan.
+      await expectLater(
+        pendamping.trxRepo.simpanPenjualan(
+          items: <CartItemRequest>[CartItemRequest(obat: obatReg, satuan: satReg, qtyInput: 1)],
+          infoFarmasi: const InfoFarmasiInput(),
+          metodeBayar: MetodeBayar.tunai,
+          nominalDiterima: 10000,
+        ),
+        throwsA(isA<InsufficientStockException>()),
+      );
+    });
+
+    test('QA R1 #2b: Tiket provisional dari pull snapshot init-... terputus pada obat non-terkendali tertutup otomatis hanya saat snapshot selesai', () async {
+      final hub = _InMemorySyncHub();
+      final pendampingClient = hub.createClient();
+      final now = DateTime(2026, 12, 7, 16, 0);
+
+      final utama = _Env(
+        appDb: await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate),
+        clock: () => now,
+        syncClient: hub.createClient(),
+      );
+      final pendamping = _Env(
+        appDb: await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate),
+        clock: () => now,
+        syncClient: pendampingClient,
+      );
+      addTearDown(utama.close);
+      addTearDown(pendamping.close);
+
+      await _pairDevices(utama, pendamping);
+      final utamaDeviceId = (await utama.syncRepo.getSyncState()).deviceId;
+
+      final obat = _makeObat(id: 'o-qa2b', sku: 'OBT-QA2B', nama: 'Antasida QA2B');
+      final sat = _makeSatuan(id: 's-qa2b', obatId: obat.id);
+      await utama.obatRepo.saveObat(obat: obat, satuanList: <SatuanObat>[sat]);
+      final batch = await utama.stokRepo.catatStokMasuk(
+        obatId: obat.id,
+        jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'B-QA2B-01',
+        tanggalEdInput: '12/2028',
+        satuan: sat,
+        qtyInput: 5,
+        hargaBeliSatuanInput: 6000,
+      );
+      await utama.trxRepo.simpanPenjualan(
+        items: <CartItemRequest>[CartItemRequest(obat: obat, satuan: sat, qtyInput: 2)],
+        infoFarmasi: const InfoFarmasiInput(),
+        metodeBayar: MetodeBayar.tunai,
+        nominalDiterima: 20000,
+      );
+
+      // Sinkronkan master obat & header batch terlebih dahulu ke Pendamping tanpa mutasi.
+      final mutRows = await utama.appDb.db.query(
+        'mutasi_stok',
+        where: 'batch_id = ?',
+        whereArgs: <Object?>[batch.batch.id],
+      );
+      final inflowMut = Map<String, Object?>.from(
+        mutRows.firstWhere((r) => (r['efek_stok_aktif'] as int) > 0),
+      );
+      final outflowMut = Map<String, Object?>.from(
+        mutRows.firstWhere((r) => (r['efek_stok_aktif'] as int) < 0),
+      );
+      final batchRow = Map<String, Object?>.from(
+        (await utama.appDb.db.query(
+          'batch_obat',
+          where: 'id = ?',
+          whereArgs: <Object?>[batch.batch.id],
+        ))
+            .single,
+      );
+
+      // Kosongkan outbox otomatis Utama lalu dorong 2 event snapshot init-... terbalik (outflow dulu, inflow menyusul).
+      await utama.appDb.db.delete('sync_outbox');
+      await pendamping.obatRepo.saveObat(obat: obat, satuanList: <SatuanObat>[sat]);
+      await pendamping.appDb.db.delete('sync_outbox');
+
+      hub.pushEvents(<Map<String, Object?>>[
+        <String, Object?>{
+          'event_id': 'init-$utamaDeviceId-batch-hdr-${batch.batch.id}',
+          'source_device_id': utamaDeviceId,
+          'aggregate_type': 'batch_obat',
+          'aggregate_id': batch.batch.id,
+          'event_type': 'stok_mutasi_spesifik_recorded',
+          'hlc_timestamp': '1765120000001-0001-A',
+          'payload': <String, Object?>{
+            'batch': batchRow,
+            'mutasi_list': <Map<String, Object?>>[outflowMut],
+          },
+        },
+        <String, Object?>{
+          'event_id': 'init-$utamaDeviceId-batch-in-${batch.batch.id}',
+          'source_device_id': utamaDeviceId,
+          'aggregate_type': 'batch_obat',
+          'aggregate_id': batch.batch.id,
+          'event_type': 'stok_masuk_recorded',
+          'hlc_timestamp': '1765120000002-0001-A',
+          'payload': <String, Object?>{
+            'batch': batchRow,
+            'mutasi': inflowMut,
+          },
+        },
+      ]);
+
+      // Halaman 1 (init-... outflow) sukses -> saldo -2 -> gagal jaringan sebelum halaman 2 (init-... inflow).
+      pendampingClient.pullPageLimit = 1;
+      pendampingClient.failOnPullCallNumber = pendampingClient.pullCalls + 2;
+      await expectLater(
+        pendamping.syncRepo.syncNow(),
+        throwsA(isA<SyncClientException>()),
+      );
+      expect(await pendamping.syncRepo.countOpenConflicts(), 1);
+
+      // Halaman 2 (init-... inflow) selesai -> saldo +3 -> tiket provisional snapshot tertutup otomatis.
+      pendampingClient.pullPageLimit = null;
+      final res2 = await pendamping.syncRepo.syncNow();
+      expect(res2.openConflictCount, 0);
+      expect(
+        (await pendamping.syncRepo.getSyncState()).lastSyncStatus,
+        SyncStatus.sukses,
+      );
+      final allConflicts = await pendamping.syncRepo.listConflicts();
+      expect(allConflicts, hasLength(1));
+      expect(allConflicts.single.status, StatusKonflikSync.selesai);
+      expect(allConflicts.single.diselesaikanOleh, 'Sync');
     });
   });
 }

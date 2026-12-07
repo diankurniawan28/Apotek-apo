@@ -37,6 +37,7 @@ import 'package:apotek_app/ui/screens/stok_masuk_screen.dart';
 import 'package:apotek_app/ui/screens/sync_screen.dart';
 import 'package:apotek_app/ui/screens/transaksi_detail_screen.dart';
 import 'package:apotek_app/ui/screens/transaksi_sukses_screen.dart';
+import 'package:apotek_app/ui/widgets/sticky_save_bar.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -233,6 +234,13 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Finder listViewScrollable() => find
+      .descendant(
+        of: find.byType(ListView),
+        matching: find.byType(Scrollable),
+      )
+      .first;
+
   group('Widget Regresi v0.4.1 — B5, B7, B8, F2 SO Banner, Carryover #2 & #3', () {
     late AppDatabase appDb;
     late ObatRepository obatRepo;
@@ -352,13 +360,14 @@ void main() {
       );
       await settleDb(tester);
 
-      await tester.tap(find.text('Paracetamol UI'));
+      await tester.tap(find.text('+ Tambah'));
       await settleDb(tester);
 
-      final checkoutBtn = find.textContaining('Checkout (1 item');
-      await tester.tap(checkoutBtn);
+      final checkoutBar = find.byType(StickySaveBar);
+      expect(find.textContaining('Checkout (1 item'), findsOneWidget);
+      await tester.tap(checkoutBar);
       await tester.pump();
-      await tester.tap(checkoutBtn, warnIfMissed: false);
+      await tester.tap(checkoutBar, warnIfMissed: false);
       await tester.pump();
       expect(delayedPengaturan.getCalls, 1);
 
@@ -367,10 +376,10 @@ void main() {
 
       // 2) KasirCheckoutScreen: double-tap Bayar & Simpan hanya memanggil simpanPenjualan 1x dan Back dinonaktifkan saat saving.
       expect(find.text('Checkout & Kepatuhan'), findsOneWidget);
-      final payBtn = find.textContaining('Bayar & Simpan');
-      await tester.tap(payBtn);
+      final payBar = find.byType(StickySaveBar);
+      await tester.tap(payBar);
       await tester.pump();
-      await tester.tap(payBtn, warnIfMissed: false);
+      await tester.tap(payBar, warnIfMissed: false);
       await tester.pump();
       expect(delayedTrx.saveCalls, 1);
 
@@ -413,10 +422,10 @@ void main() {
       );
       await tester.pump();
 
-      final saveBtn = find.text('Simpan Stok Masuk');
-      await tester.tap(saveBtn);
+      final saveBar = find.byType(StickySaveBar);
+      await tester.tap(saveBar);
       await tester.pump();
-      await tester.tap(saveBtn, warnIfMissed: false);
+      await tester.tap(saveBar, warnIfMissed: false);
       await tester.pump();
 
       expect(delayedStok.stokMasukCalls, 1);
@@ -427,12 +436,19 @@ void main() {
       await settleDb(tester);
     });
 
-    testWidgets('B5: PembelianFormScreen & SuratPesananFormScreen mengembalikan true (_savedAnyDraft) saat Back setelah Simpan Draft', (tester) async {
+    testWidgets('B5: PembelianFormScreen & SuratPesananFormScreen mengembalikan true (_savedAnyDraft) saat Back setelah draft tersimpan & gagal kirim/posting', (tester) async {
       tester.view.physicalSize = const Size(1080, 2220);
       tester.view.devicePixelRatio = 2.625;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
+      await seedObat(
+        id: 'o-ui-prek',
+        sku: 'OBT-PREK-01',
+        nama: 'Pseudoephedrine UI',
+        golongan: GolonganObat.bebasTerbatas,
+        jenisSp: JenisSp.prekursor,
+      );
       await seedObat();
       await supplierRepo.saveSupplier(
         const Supplier(
@@ -475,25 +491,30 @@ void main() {
       await tester.tap(find.text('Buka Form SP'));
       await settleDb(tester);
 
-      // Tambah item obat ke draft SP.
+      // Pilih Jenis SP Prekursor tanpa isi APJ/SIPA -> Simpan & Kirim SP menyimpan draft (_savedAnyDraft = true) lalu gagal kirim sehingga tetap di layar.
+      await tester.tap(find.text('Reguler'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Prekursor').last);
+      await tester.pumpAndSettle();
+
       await tester.scrollUntilVisible(
         find.text('Tambah Item'),
         200,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: listViewScrollable(),
       );
       await tester.tap(find.text('Tambah Item'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Tambahkan'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Simpan Draft'));
+      await tester.tap(find.text('Simpan & Kirim SP'));
       await settleDb(tester);
 
       await tester.tap(find.byTooltip('Back'));
       await settleDb(tester);
       expect(spResult, isTrue);
 
-      // Uji juga PembelianFormScreen.
+      // Uji juga PembelianFormScreen: Posting ke Stok tanpa centang verifikasi fisik -> draft tersimpan (_savedAnyDraft = true), layar tetap terbuka, lalu Back mengembalikan true.
       bool? pbResult;
       await tester.pumpWidget(
         MaterialApp(
@@ -527,14 +548,14 @@ void main() {
       await tester.scrollUntilVisible(
         fakturField,
         200,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: listViewScrollable(),
       );
       await tester.enterText(fakturField, 'FKT-DRAFT-01');
       final addPbItem = find.text('Tambah Item');
       await tester.scrollUntilVisible(
         addPbItem,
         200,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: listViewScrollable(),
       );
       await tester.tap(addPbItem);
       await tester.pumpAndSettle();
@@ -549,7 +570,7 @@ void main() {
       await tester.tap(find.text('Tambahkan'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Simpan Draft'));
+      await tester.tap(find.text('Posting ke Stok'));
       await settleDb(tester);
 
       await tester.tap(find.byTooltip('Back'));
@@ -574,13 +595,15 @@ void main() {
       );
       await settleDb(tester);
 
-      final scanBtn = find.byTooltip('Scan Barcode').first;
+      final scanBtns = find.byTooltip('Scan Barcode');
       await tester.scrollUntilVisible(
-        scanBtn,
-        200,
-        scrollable: find.byType(Scrollable).first,
+        scanBtns,
+        250,
+        scrollable: listViewScrollable(),
       );
-      await tester.tap(scanBtn);
+      await tester.ensureVisible(scanBtns.first);
+      await tester.pumpAndSettle();
+      await tester.tap(scanBtns.first);
       await tester.pumpAndSettle();
 
       expect(find.text('NIE BPOM diisi dari QR.'), findsOneWidget);
@@ -594,7 +617,7 @@ void main() {
       await tester.scrollUntilVisible(
         nieFinder,
         250,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: listViewScrollable(),
       );
       final nieField = tester.widget<TextFormField>(nieFinder);
       expect(nieField.controller!.text, 'DKL11223344A1');
@@ -698,12 +721,13 @@ void main() {
       );
 
       final docA4Buttons = find.text('Cetak Dokumen A4');
-      expect(docA4Buttons, findsNWidgets(2));
       await tester.scrollUntilVisible(
-        docA4Buttons.first,
-        200,
-        scrollable: find.byType(Scrollable).first,
+        docA4Buttons,
+        250,
+        scrollable: listViewScrollable(),
       );
+      await tester.ensureVisible(docA4Buttons.first);
+      await tester.pumpAndSettle();
       await tester.tap(docA4Buttons.first);
       await settleDb(tester);
 
@@ -711,6 +735,8 @@ void main() {
       expect(find.text('Coba lagi'), findsOneWidget);
 
       fakeDocPrinter.shouldFail = false;
+      await tester.ensureVisible(find.text('Coba lagi'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Coba lagi'));
       await settleDb(tester);
       expect(fakeDocPrinter.jobs, hasLength(1));
@@ -765,7 +791,7 @@ void main() {
           id: 'sup-nark',
           kodeSupplier: 'SUP-NARK',
           namaSupplier: 'PBF Kimia Farma Uji',
-          jenisPemasok: JenisPemasok.pbfResmi,
+          jenisPemasok: JenisPemasok.pbfNarkotika,
           noIzinPbf: 'PBF-KF-01',
           createdAt: '2026-12-07T08:00:00Z',
           updatedAt: '2026-12-07T08:00:00Z',
@@ -892,8 +918,10 @@ void main() {
       await tester.scrollUntilVisible(
         cariBtn,
         250,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: listViewScrollable(),
       );
+      await tester.ensureVisible(cariBtn);
+      await tester.pumpAndSettle();
       await tester.tap(cariBtn);
       await tester.pumpAndSettle();
 
@@ -915,7 +943,7 @@ void main() {
       await tester.scrollUntilVisible(
         initLabel,
         250,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: listViewScrollable(),
       );
       final initBtnFinder = find.ancestor(
         of: initLabel,

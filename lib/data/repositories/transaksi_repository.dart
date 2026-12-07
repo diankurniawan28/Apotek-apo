@@ -217,8 +217,8 @@ class TransaksiRepository {
             'Stok layak jual "${req.obat.namaObat}" tidak cukup (tersedia ${precheck.totalTersediaLayakJual} ${req.obat.satuanDasar}, diminta $totalRequired ${req.obat.satuanDasar}).',
           );
         }
-        // F2: saldo acuan obat hanya dari batch layak jual.
-        runningObatSaldo[obatId] = precheck.totalTersediaLayakJual;
+        // F2: baca saldo obat aktual (termasuk batch ED non-negatif) lalu clamp >= 0 saat insert mutasi.
+        runningObatSaldo[obatId] = await _getSaldoAktifObat(txn, obatId);
       }
 
       final hasV5 = await hasV5SyncSchema(txn);
@@ -369,7 +369,7 @@ class TransaksiRepository {
           final alloc = preview.items[bIdx];
           final take = alloc.qtyDasarDiambil;
           final nextObatSaldo = runningObatSaldo[obat.id]! - take;
-          if (nextObatSaldo < 0 || alloc.saldoSesudah < 0) {
+          if (alloc.saldoSesudah < 0) {
             throw const InsufficientStockException(
               'Stok tidak mencukupi dan ditolak agar tidak negatif.',
             );
@@ -402,8 +402,8 @@ class TransaksiRepository {
             qtyInput: rowQtyInput,
             faktorKonversiInput: rowFaktor,
             hargaSatuanDasar: hargaDasarEff,
-            saldoAkhirBatch: alloc.saldoSesudah,
-            saldoAkhirObat: nextObatSaldo,
+            saldoAkhirBatch: alloc.saldoSesudah < 0 ? 0 : alloc.saldoSesudah,
+            saldoAkhirObat: nextObatSaldo < 0 ? 0 : nextObatSaldo,
             jenisRef: 'transaksi',
             noDokumenRef: nomorNota,
             sumberAtauTujuan: infoFarmasi.namaPasien,
@@ -476,11 +476,13 @@ class TransaksiRepository {
       );
         });
       } on DatabaseException catch (e) {
-        final message = e.toString();
-        final isNotaUnique = message.contains('UNIQUE constraint failed') &&
+        final message = e.toString().toLowerCase();
+        final isNotaUnique = message.contains('unique constraint failed') &&
             message.contains('transaksi.nomor_nota');
-        if (!isNotaUnique || attempt == 3) rethrow;
-        await Future<void>.delayed(Duration(milliseconds: 15 * (attempt + 1)));
+        final isBusyLock = message.contains('database is locked') ||
+            message.contains('sqlite_busy');
+        if ((!isNotaUnique && !isBusyLock) || attempt == 3) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 20 * (attempt + 1)));
       }
     }
     throw StateError('Retry nomor nota tidak menghasilkan transaksi.');

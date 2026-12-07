@@ -342,16 +342,16 @@ class StokRepository {
       }
 
       final hasV5 = await hasV5SyncSchema(txn);
-      // F2: saldo acuan hanya dari batch layak jual (bukan batch yang ditahan
-      // rekonsiliasi/negatif) agar batch sehat lain tetap bisa dikeluarkan.
-      var runningObatSaldo = preview.totalTersediaLayakJual;
+      // F2: mulai dari total saldo obat aktual; cek negatif hanya pada batch
+      // target, dan clamp saldo_akhir_obat >= 0 jika ada batch lain yang negatif.
+      var runningObatSaldo = await _getSaldoAktifObat(txn, obatId);
       final created = <MutasiStok>[];
       String? lastHlc;
 
       for (final item in preview.items) {
         final take = item.qtyDasarDiambil;
         runningObatSaldo -= take;
-        if (runningObatSaldo < 0 || item.saldoSesudah < 0) {
+        if (item.saldoSesudah < 0) {
           throw const InsufficientStockException(
             'Stok tidak mencukupi dan ditolak agar tidak menjadi negatif.',
           );

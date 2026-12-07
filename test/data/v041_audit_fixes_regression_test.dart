@@ -404,7 +404,6 @@ void main() {
         jenisMutasi: JenisMutasi.pemusnahan,
         satuan: sat,
         qtyInput: 1,
-        dariKarantina: true,
         noDokumenRef: 'BAP-F1-001',
         catatan: 'Dimusnahkan 1 tab',
       );
@@ -688,7 +687,6 @@ void main() {
         jenisMutasi: JenisMutasi.pemusnahan,
         satuan: sat,
         qtyInput: 3,
-        dariKarantina: true,
         noDokumenRef: 'BAP-F3-001',
         catatan: 'Musnah sesuai BAP',
       );
@@ -1098,15 +1096,34 @@ void main() {
         catatan: 'Karantina awal',
       );
 
-      // Siapkan juga faktur PBF OOT di Utama untuk menguji blokir batalkanPembelian di Pendamping.
+      // Siapkan SP OOT resmi dan faktur PBF OOT di Utama untuk menguji blokir di Pendamping.
+      final spOotDraft = await utama.pembelianRepo.saveDraftSuratPesanan(
+        nomorSp: await utama.pembelianRepo.generateNextNomorSp(JenisSp.oot),
+        jenisSp: JenisSp.oot,
+        supplierId: supplier.id,
+        tanggalSpInput: '2026-12-07',
+        namaApoteker: 'apt. Dian',
+        nomorSipa: 'SIPA-B6-01',
+        items: <SuratPesananItemInput>[
+          SuratPesananItemInput(obat: obatOot, satuan: satOot, qtyPesanInput: 10),
+        ],
+      );
+      await utama.pembelianRepo.kirimSuratPesanan(
+        spOotDraft.suratPesanan.id,
+        namaApoteker: 'apt. Dian',
+        nomorSipa: 'SIPA-B6-01',
+      );
       final pbfOotDraft = await utama.pembelianRepo.saveDraftPembelian(
         nomorPenerimaan: await utama.pembelianRepo.generateNextNomorPenerimaan(),
         nomorFaktur: 'FKT-OOT-01',
         supplierId: supplier.id,
+        suratPesananId: spOotDraft.suratPesanan.id,
         tanggalFakturInput: '2026-12-07',
         tanggalTerimaInput: '2026-12-07',
         metodePembayaran: MetodePembayaranPembelian.tunai,
         verifikasiFisikSesuai: true,
+        namaApotekerVerifikator: 'apt. Dian',
+        nomorSipaVerifikator: 'SIPA-B6-01',
         items: <PembelianItemInput>[
           PembelianItemInput(
             obat: obatOot,
@@ -1145,7 +1162,6 @@ void main() {
           jenisMutasi: JenisMutasi.pemusnahan,
           satuan: satOot,
           qtyInput: 1,
-          dariKarantina: true,
           noDokumenRef: 'BAP-BLK',
           catatan: 'Harus ditolak',
         ),
@@ -1165,10 +1181,13 @@ void main() {
         nomorPenerimaan: await pendamping.pembelianRepo.generateNextNomorPenerimaan(),
         nomorFaktur: 'FKT-COMP-OOT',
         supplierId: supplier.id,
+        suratPesananId: spOotDraft.suratPesanan.id,
         tanggalFakturInput: '2026-12-07',
         tanggalTerimaInput: '2026-12-07',
         metodePembayaran: MetodePembayaranPembelian.tunai,
         verifikasiFisikSesuai: true,
+        namaApotekerVerifikator: 'apt. Dian',
+        nomorSipaVerifikator: 'SIPA-B6-01',
         items: <PembelianItemInput>[
           PembelianItemInput(
             obat: obatOot,
@@ -1334,11 +1353,11 @@ void main() {
       final now = DateTime(2026, 12, 7, 12, 0);
       final db1 = await AppDatabase.openAtPath(
         dbPath,
-        factory: databaseFactoryFfiNoIsolate,
+        factory: databaseFactoryFfi,
       );
       final db2 = await AppDatabase.openAtPath(
         dbPath,
-        factory: databaseFactoryFfiNoIsolate,
+        factory: databaseFactoryFfi,
       );
       addTearDown(db1.close);
       addTearDown(db2.close);

@@ -548,7 +548,7 @@ void main() {
       await tester.tap(find.text('Buka Form Faktur'));
       await settleDb(tester);
 
-      final fakturField = find.widgetWithText(TextFormField, 'Nomor Faktur PBF *');
+      final fakturField = find.widgetWithText(TextField, 'Nomor Faktur PBF *');
       await tester.scrollUntilVisible(
         fakturField,
         200,
@@ -564,11 +564,11 @@ void main() {
       await tester.tap(addPbItem);
       await tester.pumpAndSettle();
       await tester.enterText(
-        find.widgetWithText(TextFormField, 'No. Batch *'),
+        find.widgetWithText(TextField, 'No. Batch *'),
         'B-DRF-01',
       );
       await tester.enterText(
-        find.widgetWithText(TextFormField, 'ED (MM/YYYY / ISO) *'),
+        find.widgetWithText(TextField, 'ED (MM/YYYY / ISO) *'),
         '12/2028',
       );
       await tester.tap(find.text('Tambahkan'));
@@ -684,7 +684,7 @@ void main() {
       expect(fakeDocPrinter.jobs.first.pageWidthMm, 80);
       expect(find.textContaining('Dialog cetak dibuka.'), findsOneWidget);
 
-      await tester.tap(find.text('A4'));
+      await tester.tap(find.widgetWithText(ChoiceChip, 'A4'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Cetak Dokumen A4'));
       await tester.pumpAndSettle();

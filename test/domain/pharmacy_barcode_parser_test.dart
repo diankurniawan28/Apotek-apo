@@ -52,17 +52,35 @@ void main() {
       final qrBpomParen = parsePharmacyBarcode('(90)DBL 123-456-01 A1');
       expect(qrBpomParen.kind, BarcodeKind.bpomQr);
       expect(qrBpomParen.nieBpom, 'DBL12345601A1');
+      expect(qrBpomParen.isQrBpomWithNie, isTrue);
 
       final qrBpomRaw = parsePharmacyBarcode(']Q390DKL-987654-32A1\x1D10B9');
       expect(qrBpomRaw.kind, BarcodeKind.bpomQr);
       expect(qrBpomRaw.nieBpom, 'DKL98765432A1');
       expect(qrBpomRaw.batchNumber, 'B9');
+      expect(qrBpomRaw.isQrBpomWithNie, isTrue);
 
-      // 5. Barcode 1D biasa termasuk EAN-13 berawalan 90 tidak salah dideteksi sebagai AI (90).
+      // 5. Barcode 1D biasa termasuk EAN-13 berawalan 90 tidak salah dideteksi sebagai AI (90),
+      // dan menghasilkan kandidat dua arah EAN-13 <-> GTIN-14 berawalan 0.
       final plainEan = parsePharmacyBarcode('9000123456789');
       expect(plainEan.kind, BarcodeKind.plain1dOrSku);
-      expect(plainEan.barcodeCandidates, <String>['9000123456789']);
+      expect(
+        plainEan.barcodeCandidates,
+        <String>['9000123456789', '09000123456789'],
+      );
       expect(plainEan.nieBpom, isNull);
+      expect(plainEan.isQrBpomWithNie, isFalse);
+
+      // 6. Barcode 1D GTIN-14 berawalan 0 juga menghasilkan kandidat EAN-13,
+      // sedangkan awalan != 0 tidak di-strip.
+      final plainGtinZero = parsePharmacyBarcode('08991234567890');
+      expect(plainGtinZero.kind, BarcodeKind.plain1dOrSku);
+      expect(
+        plainGtinZero.barcodeCandidates,
+        <String>['08991234567890', '8991234567890'],
+      );
+      final plainGtinOne = parsePharmacyBarcode('18991234567897');
+      expect(plainGtinOne.barcodeCandidates, <String>['18991234567897']);
     });
 
     test('ObatRepository.findObatByScannedBarcode menyelesaikan exact GTIN-14, EAN-13 leading 0, QR BPOM, dan fallback SKU', () async {
@@ -144,6 +162,58 @@ void main() {
       expect(resSku, isNotNull);
       expect(resSku!.obatSummary.obat.id, 'o-scan-1');
       expect(resSku.matchedSatuan!.id, 's-scan-1');
+
+      // Dua arah GTIN-14 <-> EAN-13: simpan GTIN-14 berawalan 0 di master, scan EAN-13 13 digit.
+      const obatGtin = Obat(
+        id: 'o-scan-gtin',
+        kodeSku: 'OBT-0078',
+        namaObat: 'Vitamin C 500 mg',
+        golonganObat: GolonganObat.bebas,
+        jenisSp: JenisSp.reguler,
+        wajibResep: false,
+        lemariKhususNpp: false,
+        satuanDasar: 'Strip',
+        hargaJualDasar: 5000,
+        createdAt: '2026-12-06T00:00:00Z',
+        updatedAt: '2026-12-06T00:00:00Z',
+      );
+      await obatRepo.saveObat(
+        obat: obatGtin,
+        satuanList: const <SatuanObat>[
+          SatuanObat(
+            id: 's-scan-gtin-1',
+            obatId: 'o-scan-gtin',
+            namaSatuan: 'Strip',
+            faktorKeDasar: 1,
+            isSatuanDasar: true,
+            hargaJual: 5000,
+            barcode: '08995555444433',
+            isSatuanJualDefault: true,
+          ),
+        ],
+      );
+
+      final resReverseEan13 =
+          await obatRepo.findObatByScannedBarcode('8995555444433');
+      expect(resReverseEan13, isNotNull);
+      expect(resReverseEan13!.obatSummary.obat.id, 'o-scan-gtin');
+      expect(resReverseEan13.matchedSatuan!.id, 's-scan-gtin-1');
+
+      // Pencarian katalog dengan EAN-13 menemukan master ber-GTIN-14 dan sebaliknya.
+      final searchByEan13 = await obatRepo.listObatSummaries(
+        query: '8995555444433',
+      );
+      expect(
+        searchByEan13.items.map((e) => e.obat.id),
+        contains('o-scan-gtin'),
+      );
+      final searchByGtin14 = await obatRepo.listObatSummaries(
+        query: '08991234567890',
+      );
+      expect(
+        searchByGtin14.items.map((e) => e.obat.id),
+        contains('o-scan-1'),
+      );
     });
   });
 }

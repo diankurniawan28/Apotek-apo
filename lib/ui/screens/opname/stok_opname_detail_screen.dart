@@ -5,6 +5,7 @@ import '../../../domain/enums/opname_enums.dart';
 import '../../../domain/models/stok_opname.dart';
 import '../../../domain/utils/rupiah.dart';
 import '../../../domain/utils/tanggal_ed_parser.dart';
+import '../../../services/document_printer_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/farmasi_badges.dart';
 
@@ -13,10 +14,12 @@ class StokOpnameDetailScreen extends StatefulWidget {
     super.key,
     required this.stokOpnameId,
     required this.stokOpnameRepository,
+    this.documentPrinterService,
   });
 
   final String stokOpnameId;
   final StokOpnameRepository stokOpnameRepository;
+  final DocumentPrinterService? documentPrinterService;
 
   @override
   State<StokOpnameDetailScreen> createState() => _StokOpnameDetailScreenState();
@@ -24,7 +27,10 @@ class StokOpnameDetailScreen extends StatefulWidget {
 
 class _StokOpnameDetailScreenState extends State<StokOpnameDetailScreen> {
   bool _loading = true;
+  bool _printing = false;
   String? _error;
+  String? _printError;
+  String? _printStatus;
   StokOpnameDetail? _detail;
 
   @override
@@ -53,6 +59,85 @@ class _StokOpnameDetailScreenState extends State<StokOpnameDetailScreen> {
         _error = 'Gagal memuat Berita Acara Stok Opname: $e';
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _printBa() async {
+    if (_printing) return;
+    final d = _detail;
+    if (d == null) return;
+    setState(() {
+      _printing = true;
+      _printError = null;
+      _printStatus = null;
+    });
+    final o = d.opname;
+    final lines = <DocumentPrintLine>[
+      const DocumentPrintLine(text: 'BERITA ACARA STOK OPNAME', bold: true, sizeSp: 18, align: 'center'),
+      DocumentPrintLine(text: 'Nomor: ${o.nomorBa}', bold: true),
+      DocumentPrintLine(text: 'Cakupan: ${o.cakupanLabel}'),
+      DocumentPrintLine(text: 'Tanggal mulai: ${formatTanggalId(o.tanggalMulai)}'),
+      if (o.tanggalFinalisasi != null) DocumentPrintLine(text: 'Difinalisasi: ${o.tanggalFinalisasi}'),
+      DocumentPrintLine(text: 'Petugas: ${o.petugas}'),
+      DocumentPrintLine(text: 'Apoteker: ${o.namaApoteker ?? '-'}  SIPA: ${o.nomorSipa ?? '-'}'),
+      const DocumentPrintLine(text: '', divider: true),
+      DocumentPrintLine(text: 'Total batch dihitung: ${o.totalItemDihitung}'),
+      DocumentPrintLine(text: 'Total item selisih: ${o.totalItemSelisih}'),
+      DocumentPrintLine(text: 'Nilai selisih masuk: ${formatRupiah(o.totalNilaiSelisihMasuk)}'),
+      DocumentPrintLine(text: 'Nilai selisih keluar: ${formatRupiah(o.totalNilaiSelisihKeluar)}'),
+      if (o.adaSelisihTerkendali) ...<DocumentPrintLine>[
+        const DocumentPrintLine(text: '', divider: true),
+        const DocumentPrintLine(
+          text: 'PERHATIAN: terdapat selisih stok NPP/OOT/Prekursor. Wajib diinvestigasi dan disimpan minimal 5 tahun. Bila mengindikasikan kehilangan atau pencurian, laporkan ke BPOM/Balai POM, Dinas Kesehatan, dan Kepolisian.',
+          bold: true,
+        ),
+      ],
+      const DocumentPrintLine(text: '', divider: true),
+    ];
+    for (final item in d.items) {
+      final sistemQty = item.stokSistemFinal ?? item.stokSistemAwal;
+      lines.add(DocumentPrintLine(
+        text: '${item.namaObatSnapshot} | Batch ${item.nomorBatchSnapshot} ED ${formatTanggalId(item.tanggalEdSnapshot)}',
+        bold: true,
+      ));
+      lines.add(DocumentPrintLine(
+        text: item.isCekKarantina
+            ? 'Sistem Karantina: $sistemQty | Fisik Karantina: ${item.qtyFisikRusakEd} | Selisih: ${item.selisihQty >= 0 ? '+${item.selisihQty}' : item.selisihQty} (${item.satuanDasarSnapshot})'
+            : 'Sistem: $sistemQty | Layak: ${item.qtyFisikLayak} | Rusak/ED: ${item.qtyFisikRusakEd} | Selisih: ${item.selisihQty >= 0 ? '+${item.selisihQty}' : item.selisihQty} (${item.satuanDasarSnapshot})',
+      ));
+      if (item.selisihQty != 0) lines.add(DocumentPrintLine(text: 'Nilai selisih: ${formatRupiah(item.nilaiSelisih)}'));
+      if ((item.alasanSelisih ?? '').isNotEmpty) lines.add(DocumentPrintLine(text: 'Alasan: ${item.alasanSelisih}'));
+      if ((item.hasilInvestigasi ?? '').isNotEmpty) lines.add(DocumentPrintLine(text: 'Investigasi: ${item.hasilInvestigasi}'));
+    }
+    if ((o.catatanBeritaAcara ?? '').isNotEmpty) {
+      lines.add(const DocumentPrintLine(text: '', divider: true));
+      lines.add(DocumentPrintLine(text: 'Catatan BA: ${o.catatanBeritaAcara}'));
+    }
+    lines.addAll(<DocumentPrintLine>[
+      const DocumentPrintLine(text: '', divider: true),
+      DocumentPrintLine(text: 'Petugas: ${o.petugas}          Apoteker: ${o.namaApoteker ?? '-'}'),
+      const DocumentPrintLine(text: 'Tanda tangan: ____________________   ____________________'),
+    ]);
+    try {
+      final status = await (widget.documentPrinterService ??
+              MethodChannelDocumentPrinterService())
+          .printDocument(
+        jobName: 'Berita Acara ${o.nomorBa}',
+        pageWidthMm: 210,
+        pageHeightMm: 297,
+        lines: lines,
+      );
+      if (mounted) {
+        setState(() {
+          _printStatus = status == 'dialog_dibuka'
+              ? 'Dialog cetak dibuka. Pilih printer dan konfirmasi cetak.'
+              : 'Status cetak: $status';
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _printError = 'Gagal membuka dialog cetak: $e');
+    } finally {
+      if (mounted) setState(() => _printing = false);
     }
   }
 
@@ -92,6 +177,22 @@ class _StokOpnameDetailScreenState extends State<StokOpnameDetailScreen> {
           ),
           const SizedBox(height: 12),
         ],
+        if (_printStatus != null) ...<Widget>[
+          InfoBannerBox(icon: Icons.print_outlined, text: _printStatus!),
+          const SizedBox(height: 8),
+        ],
+        if (_printError != null) ...<Widget>[
+          InfoBannerBox(isWarning: true, icon: Icons.print_disabled_outlined, text: _printError!),
+          TextButton(onPressed: _printing ? null : _printBa, child: const Text('Coba lagi')),
+          const SizedBox(height: 8),
+        ],
+        if (o.statusOpname == StatusOpname.finalized)
+          OutlinedButton.icon(
+            onPressed: _printing ? null : _printBa,
+            icon: const Icon(Icons.description_outlined),
+            label: Text(_printing ? 'Membuka dialog cetak...' : 'Cetak Dokumen A4'),
+          ),
+        const SizedBox(height: 12),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(14),

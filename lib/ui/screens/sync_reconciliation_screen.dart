@@ -350,6 +350,7 @@ class _ReconcileStockDialog extends StatefulWidget {
 class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
   final _formKey = GlobalKey<FormState>();
   final _qtyCtrl = TextEditingController(text: '0');
+  final _qtyKarantinaCtrl = TextEditingController();
   final _alasanCtrl = TextEditingController();
   final _investigasiCtrl = TextEditingController();
   final _apjCtrl = TextEditingController();
@@ -358,11 +359,42 @@ class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
 
   KategoriTemuanSync _kategori = KategoriTemuanSync.selisihAdministratifSync;
   bool _isSaving = false;
+  bool _qtyEditedByUser = false;
+  bool _karantinaEditedByUser = false;
+  ({int saldoAktif, int saldoKarantina})? _currentBalances;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCurrentBalances();
+  }
+
+  Future<void> _loadCurrentBalances() async {
+    final batchId = widget.konflik.batchId;
+    if (batchId == null || batchId.isEmpty) return;
+    try {
+      final balances =
+          await widget.syncRepository.getBatchCurrentBalances(batchId);
+      if (!mounted || balances == null) return;
+      setState(() {
+        _currentBalances = balances;
+        if (!_qtyEditedByUser && balances.saldoAktif > 0) {
+          _qtyCtrl.text = '${balances.saldoAktif}';
+        }
+        if (!_karantinaEditedByUser && balances.saldoKarantina < 0) {
+          _qtyKarantinaCtrl.text = '0';
+        }
+      });
+    } catch (_) {
+      // Tetap izinkan input manual bila pembacaan saldo gagal.
+    }
+  }
 
   @override
   void dispose() {
     _qtyCtrl.dispose();
+    _qtyKarantinaCtrl.dispose();
     _alasanCtrl.dispose();
     _investigasiCtrl.dispose();
     _apjCtrl.dispose();
@@ -372,8 +404,13 @@ class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
   }
 
   Future<void> _submit() async {
+    if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
     final qty = int.parse(_qtyCtrl.text.trim());
+    final qtyKarantinaText = _qtyKarantinaCtrl.text.trim();
+    final qtyKarantina = qtyKarantinaText.isEmpty
+        ? null
+        : int.parse(qtyKarantinaText);
     setState(() {
       _isSaving = true;
       _error = null;
@@ -382,6 +419,7 @@ class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
       await widget.syncRepository.selesaikanRekonsiliasiStok(
         konflikId: widget.konflik.id,
         qtyFisikAktual: qty,
+        qtyKarantinaAktual: qtyKarantina,
         kategoriTemuan: _kategori,
         alasanRekonsiliasi: _alasanCtrl.text,
         hasilInvestigasi: _investigasiCtrl.text,
@@ -413,7 +451,7 @@ class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
         _kategori == KategoriTemuanSync.kehilanganFisikTerkonfirmasi &&
             isTerkendali;
 
-    return AlertDialog(
+    final dialog = AlertDialog(
       title: const Text('Berita Acara Rekonsiliasi Sync'),
       content: SizedBox(
         width: 460,
@@ -428,10 +466,20 @@ class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
                   widget.konflik.ringkasan,
                   style: const TextStyle(fontSize: 13),
                 ),
+                if (_currentBalances != null) ...<Widget>[
+                  const SizedBox(height: 8),
+                  InfoBannerBox(
+                    icon: Icons.inventory_2_outlined,
+                    text:
+                        'Saldo tercatat saat ini: Aktif ${_currentBalances!.saldoAktif}, Karantina ${_currentBalances!.saldoKarantina} satuan dasar.',
+                  ),
+                ],
                 const SizedBox(height: 12),
                 TextFormField(
+                  key: const Key('reconcile_qty_aktif'),
                   controller: _qtyCtrl,
                   keyboardType: TextInputType.number,
+                  onChanged: (_) => _qtyEditedByUser = true,
                   decoration: const InputDecoration(
                     labelText: 'Qty Fisik Aktual (Satuan Dasar) *',
                   ),
@@ -439,6 +487,27 @@ class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
                     final parsed = int.tryParse((val ?? '').trim());
                     if (parsed == null || parsed < 0) {
                       return 'Masukkan angka bulat >= 0.';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const Key('reconcile_qty_karantina'),
+                  controller: _qtyKarantinaCtrl,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => _karantinaEditedByUser = true,
+                  decoration: const InputDecoration(
+                    labelText: 'Qty Karantina Aktual (opsional)',
+                    helperText:
+                        'Isi bila saldo karantina batch ikut dikoreksi pada BA ini.',
+                  ),
+                  validator: (val) {
+                    final raw = (val ?? '').trim();
+                    if (raw.isEmpty) return null;
+                    final parsed = int.tryParse(raw);
+                    if (parsed == null || parsed < 0) {
+                      return 'Masukkan angka bulat >= 0 atau kosongkan.';
                     }
                     return null;
                   },
@@ -489,6 +558,7 @@ class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
                   ),
                 const SizedBox(height: 10),
                 TextFormField(
+                  key: const Key('reconcile_alasan'),
                   controller: _alasanCtrl,
                   maxLines: 2,
                   decoration: const InputDecoration(
@@ -500,6 +570,7 @@ class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
+                  key: const Key('reconcile_investigasi'),
                   controller: _investigasiCtrl,
                   maxLines: 2,
                   decoration: InputDecoration(
@@ -515,6 +586,7 @@ class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
+                  key: const Key('reconcile_apj'),
                   controller: _apjCtrl,
                   decoration: InputDecoration(
                     labelText: isTerkendali
@@ -529,6 +601,7 @@ class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
+                  key: const Key('reconcile_sipa'),
                   controller: _sipaCtrl,
                   decoration: InputDecoration(
                     labelText: isTerkendali
@@ -543,6 +616,7 @@ class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
+                  key: const Key('reconcile_petugas'),
                   controller: _petugasCtrl,
                   decoration: const InputDecoration(labelText: 'Petugas'),
                 ),
@@ -570,6 +644,7 @@ class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
         ),
       ],
     );
+    return PopScope(canPop: !_isSaving, child: dialog);
   }
 }
 
@@ -606,6 +681,7 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
   }
 
   Future<void> _submit() async {
+    if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
     setState(() {
       _isSaving = true;
@@ -639,8 +715,10 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
   @override
   Widget build(BuildContext context) {
     final isTerkendali = widget.konflik.isObatTerkendali;
-    return AlertDialog(
-      title: const Text('Selesaikan Konflik Atribut'),
+    return PopScope(
+      canPop: !_isSaving,
+      child: AlertDialog(
+        title: const Text('Selesaikan Konflik Atribut'),
       content: SizedBox(
         width: 440,
         child: SingleChildScrollView(
@@ -718,6 +796,7 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
           child: Text(_isSaving ? 'Menyimpan...' : 'Tandai Selesai'),
         ),
       ],
+      ),
     );
   }
 }

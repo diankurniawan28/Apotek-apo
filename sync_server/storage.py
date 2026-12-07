@@ -136,14 +136,11 @@ class SyncStorage:
                 "latest_server_seq": int(row["latest_seq"]),
             }
 
-    def bootstrap_primary(
+    def verify_bootstrap_secret(
         self,
-        *,
         bootstrap_secret: str,
         expected_secret: str,
-        device_id: str,
-        device_name: str,
-    ) -> dict[str, Any]:
+    ) -> None:
         if not expected_secret:
             raise StorageError(
                 503,
@@ -152,6 +149,16 @@ class SyncStorage:
             )
         if not hmac.compare_digest(bootstrap_secret.strip(), expected_secret):
             raise StorageError(403, "invalid_secret", "Bootstrap secret salah.")
+
+    def bootstrap_primary(
+        self,
+        *,
+        bootstrap_secret: str,
+        expected_secret: str,
+        device_id: str,
+        device_name: str,
+    ) -> dict[str, Any]:
+        self.verify_bootstrap_secret(bootstrap_secret, expected_secret)
 
         clean_id = device_id.strip()
         clean_name = device_name.strip() or "Perangkat Utama"
@@ -176,21 +183,11 @@ class SyncStorage:
                 ).fetchone()
 
                 if existing_primary is not None:
-                    if existing_primary["device_id"] != clean_id:
-                        raise StorageError(
-                            409,
-                            "primary_already_exists",
-                            "Perangkat Utama aktif sudah terdaftar di server ini.",
-                        )
-                    cur.execute(
-                        """
-                        UPDATE devices
-                        SET device_name = ?, token_hash = ?, last_seen_at = ?
-                        WHERE device_id = ?
-                        """,
-                        (clean_name, token_hash, now_iso, clean_id),
+                    raise StorageError(
+                        409,
+                        "primary_already_exists",
+                        "Perangkat Utama aktif sudah terdaftar di server ini.",
                     )
-                    device_code = str(existing_primary["device_code"])
                 else:
                     existing_same = cur.execute(
                         "SELECT device_id FROM devices WHERE device_id = ?",

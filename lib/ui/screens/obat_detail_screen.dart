@@ -822,6 +822,7 @@ class _BatchActionDialogState extends State<_BatchActionDialog> {
   }
 
   Future<void> _submit() async {
+    if (_submitting) return;
     setState(() => _error = null);
     final qty = int.tryParse(_qtyController.text.trim()) ?? 0;
     if (qty <= 0) {

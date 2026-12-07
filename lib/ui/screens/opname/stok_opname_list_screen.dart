@@ -6,6 +6,7 @@ import '../../../domain/enums/opname_enums.dart';
 import '../../../domain/models/domain_exceptions.dart';
 import '../../../domain/models/stok_opname.dart';
 import '../../../domain/utils/tanggal_ed_parser.dart';
+import '../../../services/document_printer_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/farmasi_badges.dart';
 import 'stok_opname_detail_screen.dart';
@@ -16,11 +17,13 @@ class StokOpnameListScreen extends StatefulWidget {
     super.key,
     required this.stokOpnameRepository,
     required this.obatRepository,
+    this.documentPrinterService,
     this.clock,
   });
 
   final StokOpnameRepository stokOpnameRepository;
   final ObatRepository obatRepository;
+  final DocumentPrinterService? documentPrinterService;
   final DateTime Function()? clock;
 
   @override
@@ -31,6 +34,7 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
   bool _loading = true;
   String? _error;
   List<StokOpnameSummary> _items = <StokOpnameSummary>[];
+  int _heldOrNegativeBatchCount = 0;
   bool _mutated = false;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
@@ -48,9 +52,12 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
     });
     try {
       final list = await widget.stokOpnameRepository.listStokOpname();
+      final heldCount =
+          await widget.stokOpnameRepository.countHeldOrNegativeBatches();
       if (!mounted) return;
       setState(() {
         _items = list;
+        _heldOrNegativeBatchCount = heldCount;
         _loading = false;
       });
     } catch (e) {
@@ -92,6 +99,15 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
+                if (_heldOrNegativeBatchCount > 0) ...<Widget>[
+                  InfoBannerBox(
+                    isWarning: true,
+                    icon: Icons.warning_amber_rounded,
+                    text:
+                        'Ada $_heldOrNegativeBatchCount batch bertanda tahan sync atau bersaldo negatif. Batch tersebut dikecualikan dari draft SO sampai direkonsiliasi di menu Sinkronisasi.',
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 if (dlgErr != null) ...<Widget>[
                   InfoBannerBox(isWarning: true, text: dlgErr!),
                   const SizedBox(height: 8),
@@ -288,6 +304,7 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
             stokOpnameId: created.opname.id,
             stokOpnameRepository: widget.stokOpnameRepository,
             obatRepository: widget.obatRepository,
+            documentPrinterService: widget.documentPrinterService,
             clock: widget.clock,
           ),
         ),
@@ -349,15 +366,27 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
     }
 
     if (_items.isEmpty) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text(
-            'Belum ada sesi Stok Opname.\nTekan "Mulai Opname" untuk SO Bulanan NPP, OOT/Prekursor, SO Penuh, Per Rak, Pilih Obat, atau Cek Karantina.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: AppTheme.textSecondary),
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+        children: <Widget>[
+          if (_heldOrNegativeBatchCount > 0) ...<Widget>[
+            InfoBannerBox(
+              isWarning: true,
+              icon: Icons.warning_amber_rounded,
+              text:
+                  'Ada $_heldOrNegativeBatchCount batch bertanda tahan sync atau bersaldo negatif. Batch tersebut dikecualikan dari draft Stok Opname sampai direkonsiliasi oleh APJ di menu Sinkronisasi.',
+            ),
+            const SizedBox(height: 16),
+          ],
+          const Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'Belum ada sesi Stok Opname.\nTekan "Mulai Opname" untuk SO Bulanan NPP, OOT/Prekursor, SO Penuh, Per Rak, Pilih Obat, atau Cek Karantina.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppTheme.textSecondary),
+            ),
           ),
-        ),
+        ],
       );
     }
 
@@ -365,56 +394,71 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
       onRefresh: _loadData,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-        children: _items.map((s) {
-          final o = s.opname;
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Card(
-              child: ListTile(
-                onTap: () async {
-                  if (o.statusOpname == StatusOpname.draft) {
-                    await Navigator.of(context).push<void>(
-                      MaterialPageRoute<void>(
-                        builder: (_) => StokOpnameFormScreen(
-                          stokOpnameId: o.id,
-                          stokOpnameRepository: widget.stokOpnameRepository,
-                          obatRepository: widget.obatRepository,
-                          clock: widget.clock,
+        children: <Widget>[
+          if (_heldOrNegativeBatchCount > 0) ...<Widget>[
+            InfoBannerBox(
+              isWarning: true,
+              icon: Icons.warning_amber_rounded,
+              text:
+                  'Ada $_heldOrNegativeBatchCount batch bertanda tahan sync atau bersaldo negatif. Batch tersebut dikecualikan dari draft Stok Opname sampai direkonsiliasi oleh APJ di menu Sinkronisasi.',
+            ),
+            const SizedBox(height: 12),
+          ],
+          ..._items.map((s) {
+            final o = s.opname;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Card(
+                child: ListTile(
+                  onTap: () async {
+                    if (o.statusOpname == StatusOpname.draft) {
+                      await Navigator.of(context).push<void>(
+                        MaterialPageRoute<void>(
+                          builder: (_) => StokOpnameFormScreen(
+                            stokOpnameId: o.id,
+                            stokOpnameRepository: widget.stokOpnameRepository,
+                            obatRepository: widget.obatRepository,
+                            documentPrinterService:
+                                widget.documentPrinterService,
+                            clock: widget.clock,
+                          ),
                         ),
-                      ),
-                    );
-                    _mutated = true;
-                  } else {
-                    await Navigator.of(context).push<void>(
-                      MaterialPageRoute<void>(
-                        builder: (_) => StokOpnameDetailScreen(
-                          stokOpnameId: o.id,
-                          stokOpnameRepository: widget.stokOpnameRepository,
+                      );
+                      _mutated = true;
+                    } else {
+                      await Navigator.of(context).push<void>(
+                        MaterialPageRoute<void>(
+                          builder: (_) => StokOpnameDetailScreen(
+                            stokOpnameId: o.id,
+                            stokOpnameRepository: widget.stokOpnameRepository,
+                            documentPrinterService:
+                                widget.documentPrinterService,
+                          ),
                         ),
-                      ),
-                    );
-                  }
-                  await _loadData();
-                },
-                title: Text(
-                  o.nomorBa,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                subtitle: Text(
-                  '${o.cakupanLabel}\n${formatTanggalId(o.tanggalMulai)} | ${s.jumlahBaris} batch | ${o.totalItemSelisih} selisih',
-                ),
-                trailing: StatusPill(
-                  text: o.statusOpname.label,
-                  color: o.statusOpname == StatusOpname.finalized
-                      ? const Color(0xFF1B7F3A)
-                      : (o.statusOpname == StatusOpname.dibatalkan
-                          ? AppTheme.dangerRed
-                          : AppTheme.brandBlue),
+                      );
+                    }
+                    await _loadData();
+                  },
+                  title: Text(
+                    o.nomorBa,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    '${o.cakupanLabel}\n${formatTanggalId(o.tanggalMulai)} | ${s.jumlahBaris} batch | ${o.totalItemSelisih} selisih',
+                  ),
+                  trailing: StatusPill(
+                    text: o.statusOpname.label,
+                    color: o.statusOpname == StatusOpname.finalized
+                        ? const Color(0xFF1B7F3A)
+                        : (o.statusOpname == StatusOpname.dibatalkan
+                            ? AppTheme.dangerRed
+                            : AppTheme.brandBlue),
+                  ),
                 ),
               ),
-            ),
-          );
-        }).toList(),
+            );
+          }),
+        ],
       ),
     );
   }

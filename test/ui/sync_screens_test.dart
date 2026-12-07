@@ -351,16 +351,24 @@ void main() {
           findsOneWidget,
         );
 
-        // Isi seluruh field wajib lalu simpan.
-        final dialogFields = find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.byType(TextFormField),
+        // Isi seluruh field wajib lalu simpan (gunakan Key agar stabil terhadap field opsional karantina).
+        await tester.enterText(find.byKey(const Key('reconcile_qty_aktif')), '0');
+        await tester.enterText(
+          find.byKey(const Key('reconcile_alasan')),
+          'Rak OOT kosong saat hitung ulang',
         );
-        await tester.enterText(dialogFields.at(0), '0');
-        await tester.enterText(dialogFields.at(1), 'Rak OOT kosong saat hitung ulang');
-        await tester.enterText(dialogFields.at(2), 'Investigasi & CAPA disiapkan oleh APJ');
-        await tester.enterText(dialogFields.at(3), 'apt. Dian, S.Farm');
-        await tester.enterText(dialogFields.at(4), 'SIPA-001/2026');
+        await tester.enterText(
+          find.byKey(const Key('reconcile_investigasi')),
+          'Investigasi & CAPA disiapkan oleh APJ',
+        );
+        await tester.enterText(
+          find.byKey(const Key('reconcile_apj')),
+          'apt. Dian, S.Farm',
+        );
+        await tester.enterText(
+          find.byKey(const Key('reconcile_sipa')),
+          'SIPA-001/2026',
+        );
 
         await tester.tap(find.text('Simpan Berita Acara'));
         await tester.pumpAndSettle();

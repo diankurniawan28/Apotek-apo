@@ -58,7 +58,39 @@ class TransaksiRepository {
     final waktuStr = formatWaktuMutasi(now);
     final nowIso = now.toIso8601String();
 
-    return _db.transaction((txn) async {
+    return _runSaleWithUniqueRetry(
+      items: items,
+      infoFarmasi: infoFarmasi,
+      metodeBayar: metodeBayar,
+      diskonNota: diskonNota,
+      nominalDiterima: nominalDiterima,
+      referensiPembayaran: referensiPembayaran,
+      namaKasir: namaKasir,
+      catatan: catatan,
+      pajakNominal: pajakNominal,
+      now: now,
+      waktuStr: waktuStr,
+      nowIso: nowIso,
+    );
+  }
+
+  Future<TransaksiDetail> _runSaleWithUniqueRetry({
+    required List<CartItemRequest> items,
+    required InfoFarmasiInput infoFarmasi,
+    required MetodeBayar metodeBayar,
+    required int diskonNota,
+    required int? nominalDiterima,
+    required String? referensiPembayaran,
+    required String? namaKasir,
+    required String? catatan,
+    required int pajakNominal,
+    required DateTime now,
+    required String waktuStr,
+    required String nowIso,
+  }) async {
+    for (var attempt = 0; attempt <= 3; attempt++) {
+      try {
+        return await _db.transaction((txn) async {
       final pengaturan =
           await _pengaturanRepository.getPengaturanInExecutor(txn);
       final kasirFinal = (namaKasir ?? '').trim().isNotEmpty
@@ -161,7 +193,6 @@ class TransaksiRepository {
         obatById[obatId] = req.obat;
         final batches = await _fetchBatchSummaries(txn, req.obat, now);
         batchesByObat[obatId] = batches;
-        runningObatSaldo[obatId] = await _getSaldoAktifObat(txn, obatId);
 
         final totalRequired = evaluasi.totalQtyDasarPerObat[obatId] ?? 0;
         final precheck = previewFefoAllocation(
@@ -186,6 +217,8 @@ class TransaksiRepository {
             'Stok layak jual "${req.obat.namaObat}" tidak cukup (tersedia ${precheck.totalTersediaLayakJual} ${req.obat.satuanDasar}, diminta $totalRequired ${req.obat.satuanDasar}).',
           );
         }
+        // F2: baca saldo obat aktual (termasuk batch ED non-negatif) lalu clamp >= 0 saat insert mutasi.
+        runningObatSaldo[obatId] = await _getSaldoAktifObat(txn, obatId);
       }
 
       final hasV5 = await hasV5SyncSchema(txn);
@@ -336,7 +369,7 @@ class TransaksiRepository {
           final alloc = preview.items[bIdx];
           final take = alloc.qtyDasarDiambil;
           final nextObatSaldo = runningObatSaldo[obat.id]! - take;
-          if (nextObatSaldo < 0 || alloc.saldoSesudah < 0) {
+          if (alloc.saldoSesudah < 0) {
             throw const InsufficientStockException(
               'Stok tidak mencukupi dan ditolak agar tidak negatif.',
             );
@@ -369,8 +402,8 @@ class TransaksiRepository {
             qtyInput: rowQtyInput,
             faktorKonversiInput: rowFaktor,
             hargaSatuanDasar: hargaDasarEff,
-            saldoAkhirBatch: alloc.saldoSesudah,
-            saldoAkhirObat: nextObatSaldo,
+            saldoAkhirBatch: alloc.saldoSesudah < 0 ? 0 : alloc.saldoSesudah,
+            saldoAkhirObat: nextObatSaldo < 0 ? 0 : nextObatSaldo,
             jenisRef: 'transaksi',
             noDokumenRef: nomorNota,
             sumberAtauTujuan: infoFarmasi.namaPasien,
@@ -441,7 +474,18 @@ class TransaksiRepository {
         items: itemDetails,
         returList: const <ReturPenjualanDetail>[],
       );
-    });
+        });
+      } on DatabaseException catch (e) {
+        final message = e.toString().toLowerCase();
+        final isNotaUnique = message.contains('unique constraint failed') &&
+            message.contains('transaksi.nomor_nota');
+        final isBusyLock = message.contains('database is locked') ||
+            message.contains('sqlite_busy');
+        if ((!isNotaUnique && !isBusyLock) || attempt == 3) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 20 * (attempt + 1)));
+      }
+    }
+    throw StateError('Retry nomor nota tidak menghasilkan transaksi.');
   }
 
   Future<TransaksiDetail> batalkanTransaksi({
@@ -547,8 +591,8 @@ class TransaksiRepository {
             qtyInput: mutasiQtyInput,
             faktorKonversiInput: mutasiFaktor,
             hargaSatuanDasar: item.subtotalItem ~/ item.qtyDasar,
-            saldoAkhirBatch: saldoBatchSebelum + take,
-            saldoAkhirObat: saldoObatSebelum + take,
+            saldoAkhirBatch: (saldoBatchSebelum + take) < 0 ? 0 : (saldoBatchSebelum + take),
+            saldoAkhirObat: (saldoObatSebelum + take) < 0 ? 0 : (saldoObatSebelum + take),
             jenisRef: 'void_transaksi',
             noDokumenRef: detail.transaksi.nomorNota,
             sumberAtauTujuan: detail.infoFarmasi.namaPasien,
@@ -791,8 +835,8 @@ class TransaksiRepository {
           qtyInput: line.qtyDasar,
           faktorKonversiInput: 1,
           hargaSatuanDasar: line.batch.hargaBeliSatuanDasar,
-          saldoAkhirBatch: saldoAktifBatch,
-          saldoAkhirObat: saldoAktifObat,
+          saldoAkhirBatch: saldoAktifBatch < 0 ? 0 : saldoAktifBatch,
+          saldoAkhirObat: saldoAktifObat < 0 ? 0 : saldoAktifObat,
           jenisRef: 'retur_penjualan',
           noDokumenRef: nomorRetur,
           sumberAtauTujuan: detail.infoFarmasi.namaPasien,
@@ -905,6 +949,11 @@ class TransaksiRepository {
       ORDER BY t.waktu_transaksi DESC, t.created_at DESC, t.id DESC
     ''', args);
 
+    final hasV5 = await hasV5SyncSchema(_db);
+    final voidVsReturIds = hasV5
+        ? await _listOpenVoidVsReturTransaksiIds(_db)
+        : const <String>{};
+
     final normalizedQuery = query.trim().toLowerCase();
     final results = <TransaksiSummary>[];
 
@@ -931,6 +980,7 @@ class TransaksiRepository {
           hasColdChain:
               ((row['peringatan_rantai_dingin_tampil'] as int?) ?? 0) == 1,
           namaPasien: namaPasien,
+          hasKonflikVoidVsRetur: voidVsReturIds.contains(trx.id),
         ),
       );
     }
@@ -939,6 +989,10 @@ class TransaksiRepository {
 
   Future<RingkasanHarian> getRingkasanHarian({DateTime? tanggal}) async {
     final targetDate = formatIsoDate(tanggal ?? _clock());
+    final hasV5 = await hasV5SyncSchema(_db);
+    final openVoidVsReturIds = hasV5
+        ? await _listOpenVoidVsReturTransaksiIds(_db)
+        : const <String>{};
     final rows = await _db.query(
       'transaksi',
       where: 'substr(waktu_transaksi, 1, 10) = ?',
@@ -947,7 +1001,9 @@ class TransaksiRepository {
     final returRows = await _db.rawQuery(
       '''
       SELECT
+        rp.transaksi_id,
         rp.total_nilai_retur,
+        t.status_transaksi,
         substr(t.waktu_transaksi, 1, 10) AS tanggal_transaksi_asal,
         COALESCE(rp.metode_refund, t.metode_bayar) AS metode_refund_efektif
       FROM retur_penjualan rp
@@ -964,6 +1020,7 @@ class TransaksiRepository {
       whereArgs: <Object?>[targetDate, targetDate],
     );
 
+    final konflikTrxIdsHariIni = <String>{};
     var selesaiCount = 0;
     var batalCount = 0;
     var totalKotor = 0;
@@ -972,6 +1029,9 @@ class TransaksiRepository {
 
     for (final row in rows) {
       final trx = Transaksi.fromDbMap(row);
+      if (openVoidVsReturIds.contains(trx.id)) {
+        konflikTrxIdsHariIni.add(trx.id);
+      }
       final voidDateIso = (trx.dibatalkanPada ?? '').length >= 10
           ? trx.dibatalkanPada!.substring(0, 10)
           : null;
@@ -997,6 +1057,9 @@ class TransaksiRepository {
     var totalVoidNonTunaiLintasHari = 0;
     for (final row in crossDayVoidRows) {
       final trx = Transaksi.fromDbMap(row);
+      if (openVoidVsReturIds.contains(trx.id)) {
+        konflikTrxIdsHariIni.add(trx.id);
+      }
       voidLintasHariCount++;
       batalCount++;
       totalVoidLintasHari += trx.totalBayar;
@@ -1014,6 +1077,16 @@ class TransaksiRepository {
     var totalRefundNonTunai = 0;
 
     for (final r in returRows) {
+      final trxId = r['transaksi_id'] as String?;
+      final statusTrx = r['status_transaksi'] as String?;
+      if (trxId != null && openVoidVsReturIds.contains(trxId)) {
+        konflikTrxIdsHariIni.add(trxId);
+      }
+      // Hindari pengurangan ganda bila transaksi sudah dibatalkan (void) pada konflik Void vs Retur.
+      if (statusTrx == StatusTransaksi.dibatalkan.dbValue) {
+        if (trxId != null) konflikTrxIdsHariIni.add(trxId);
+        continue;
+      }
       returCount++;
       final nilai = (r['total_nilai_retur'] as int?) ?? 0;
       totalReturHariIni += nilai;
@@ -1053,7 +1126,26 @@ class TransaksiRepository {
       totalRefundNonTunai: totalRefundNonTunai,
       totalVoidNonTunaiLintasHari: totalVoidNonTunaiLintasHari,
       totalNonTunai: nonTunaiBersih,
+      jumlahKonflikVoidVsRetur: konflikTrxIdsHariIni.length,
     );
+  }
+
+  Future<Set<String>> _listOpenVoidVsReturTransaksiIds(
+    DatabaseExecutor executor,
+  ) async {
+    final rows = await executor.rawQuery(
+      '''
+      SELECT DISTINCT entitas_id
+      FROM sync_konflik
+      WHERE status = 'terbuka'
+        AND entitas_id IS NOT NULL
+        AND ringkasan LIKE 'Konflik Void vs Retur%'
+      ''',
+    );
+    return rows
+        .map((r) => r['entitas_id'] as String?)
+        .whereType<String>()
+        .toSet();
   }
 
   Future<TransaksiDetail?> _getTransaksiDetailInExecutor(
@@ -1141,11 +1233,28 @@ class TransaksiRepository {
       );
     }
 
+    var hasKonflikVoidVsRetur = false;
+    if (hasV5) {
+      final conflictRows = await executor.rawQuery(
+        '''
+        SELECT 1
+        FROM sync_konflik
+        WHERE status = 'terbuka'
+          AND entitas_id = ?
+          AND ringkasan LIKE 'Konflik Void vs Retur%'
+        LIMIT 1
+        ''',
+        <Object?>[transaksiId],
+      );
+      hasKonflikVoidVsRetur = conflictRows.isNotEmpty;
+    }
+
     return TransaksiDetail(
       transaksi: transaksi,
       infoFarmasi: infoFarmasi,
       items: itemDetails,
       returList: returDetails,
+      hasKonflikVoidVsRetur: hasKonflikVoidVsRetur,
     );
   }
 

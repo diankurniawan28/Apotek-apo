@@ -137,7 +137,8 @@ class HlcClock {
       final ms = subRaw == null
           ? 0
           : int.parse(subRaw.padRight(3, '0').substring(0, 3));
-      return DateTime.utc(year, month, day, hour, minute, second, ms)
+      return DateTime(year, month, day, hour, minute, second, ms)
+          .toUtc()
           .millisecondsSinceEpoch;
     }
     final parsed = DateTime.tryParse(trimmed);

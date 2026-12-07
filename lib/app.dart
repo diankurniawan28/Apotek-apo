@@ -9,6 +9,7 @@ import 'data/repositories/supplier_repository.dart';
 import 'data/repositories/sync_repository.dart';
 import 'data/repositories/transaksi_repository.dart';
 import 'services/barcode_scanner_service.dart';
+import 'services/document_printer_service.dart';
 import 'services/thermal_printer_service.dart';
 import 'ui/screens/home_shell_screen.dart';
 import 'ui/theme/app_theme.dart';
@@ -25,6 +26,7 @@ class ApotekApp extends StatelessWidget {
     required this.stokOpnameRepository,
     this.syncRepository,
     this.thermalPrinterService,
+    this.documentPrinterService,
     this.barcodeScanner,
     this.clock,
     this.initialTabIndex = 0,
@@ -39,6 +41,7 @@ class ApotekApp extends StatelessWidget {
   final StokOpnameRepository stokOpnameRepository;
   final SyncRepository? syncRepository;
   final ThermalPrinterService? thermalPrinterService;
+  final DocumentPrinterService? documentPrinterService;
   final BarcodeScanLauncher? barcodeScanner;
   final DateTime Function()? clock;
   final int initialTabIndex;
@@ -59,6 +62,7 @@ class ApotekApp extends StatelessWidget {
         stokOpnameRepository: stokOpnameRepository,
         syncRepository: syncRepository,
         thermalPrinterService: thermalPrinterService,
+        documentPrinterService: documentPrinterService,
         barcodeScanner: barcodeScanner,
         clock: clock,
         initialTabIndex: initialTabIndex,

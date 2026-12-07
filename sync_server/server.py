@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import threading
+import time
+from collections import deque
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -18,10 +22,43 @@ class ServerConfig:
     db_path: str = "sync_data/apotek_sync.db"
     bootstrap_secret: str = ""
     quiet: bool = False
+    socket_timeout: float = 15.0
+    rate_limit_attempts: int = 5
+    rate_limit_window_seconds: float = 60.0
+
+
+class _RateLimiter:
+    def __init__(self, *, max_attempts: int, window_seconds: float) -> None:
+        self._max_attempts = max(1, int(max_attempts))
+        self._window_seconds = max(1.0, float(window_seconds))
+        self._hits: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def hit(self, key: str, *, now: float | None = None) -> int | None:
+        current = time.monotonic() if now is None else now
+        cutoff = current - self._window_seconds
+        with self._lock:
+            hits = self._hits.setdefault(key, deque())
+            while hits and hits[0] <= cutoff:
+                hits.popleft()
+            if len(hits) >= self._max_attempts:
+                retry_after = max(1, math.ceil(hits[0] + self._window_seconds - current))
+                return retry_after
+            hits.append(current)
+            if len(self._hits) > 4096:
+                self._prune(cutoff)
+            return None
+
+    def _prune(self, cutoff: float) -> None:
+        stale = [key for key, hits in self._hits.items() if not hits or hits[-1] <= cutoff]
+        for key in stale:
+            self._hits.pop(key, None)
 
 
 class _SyncHttpServer(ThreadingHTTPServer):
     allow_reuse_address = True
+    daemon_threads = True
+    block_on_close = False
 
     def __init__(
         self,
@@ -32,11 +69,20 @@ class _SyncHttpServer(ThreadingHTTPServer):
     ) -> None:
         self.storage = storage
         self.config = config
+        self.rate_limiter = _RateLimiter(
+            max_attempts=config.rate_limit_attempts,
+            window_seconds=config.rate_limit_window_seconds,
+        )
         super().__init__(server_address, handler_cls)
 
 
 class SyncRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 15.0
+
+    def setup(self) -> None:
+        self.timeout = self.config.socket_timeout
+        super().setup()
 
     @property
     def storage(self) -> SyncStorage:
@@ -92,7 +138,7 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
         except StorageError as exc:
             self._send_error_json(exc.status_code, exc.error, exc.message)
         except Exception as exc:  # pragma: no cover - safeguard
-            self._send_error_json(500, "internal_error", str(exc))
+            self._handle_internal_error(exc)
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
@@ -100,14 +146,34 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
 
         try:
             if path == "/v1/pairing/bootstrap":
-                body = self._read_json_body()
-                secret = str(
-                    self.headers.get("X-Bootstrap-Secret")
-                    or body.get("bootstrap_secret")
-                    or ""
+                self._enforce_rate_limit("bootstrap:ip", self._client_ip())
+                secret_header = self.headers.get("X-Bootstrap-Secret")
+                body_length = self._validated_content_length()
+                body: dict[str, Any] | None = None
+                if not secret_header:
+                    if body_length is None:
+                        raise StorageError(400, "empty_body", "Body JSON wajib disertakan.")
+                    if body_length == 0:
+                        raise StorageError(400, "empty_body", "Body JSON tidak boleh kosong.")
+                    raw_body = self.rfile.read(body_length)
+                    try:
+                        candidate = json.loads(raw_body.decode("utf-8"))
+                    except Exception:
+                        raise StorageError(400, "invalid_json", "Body bukan JSON UTF-8 yang valid.")
+                    if not isinstance(candidate, dict):
+                        raise StorageError(400, "invalid_json", "Root JSON harus berupa object.")
+                    body = candidate
+                    supplied_secret = str(body.get("bootstrap_secret") or "")
+                else:
+                    supplied_secret = secret_header
+                self.storage.verify_bootstrap_secret(
+                    supplied_secret,
+                    self.config.bootstrap_secret,
                 )
+                if body is None:
+                    body = self._read_json_body()
                 data = self.storage.bootstrap_primary(
-                    bootstrap_secret=secret,
+                    bootstrap_secret=supplied_secret,
                     expected_secret=self.config.bootstrap_secret,
                     device_id=str(body.get("device_id") or ""),
                     device_name=str(body.get("device_name") or ""),
@@ -116,16 +182,19 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/v1/pairing/create":
-                token = self._extract_bearer_token()
+                token = self._require_authenticated()
                 self._read_json_body(allow_empty=True)
                 data = self.storage.create_pairing_code(actor_token=token)
                 self._send_json(200, data)
                 return
 
             if path == "/v1/pairing/claim":
+                self._enforce_rate_limit("claim:ip", self._client_ip())
                 body = self._read_json_body()
+                pairing_code = str(body.get("pairing_code") or "").strip().upper()
+                self._enforce_rate_limit("claim:code", pairing_code or "<empty>")
                 data = self.storage.claim_pairing_code(
-                    pairing_code=str(body.get("pairing_code") or ""),
+                    pairing_code=pairing_code,
                     device_id=str(body.get("device_id") or ""),
                     device_name=str(body.get("device_name") or ""),
                 )
@@ -133,7 +202,7 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/v1/sync/push":
-                token = self._extract_bearer_token()
+                token = self._require_authenticated()
                 body = self._read_json_body()
                 events = body.get("events")
                 if not isinstance(events, list):
@@ -147,7 +216,7 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path.startswith("/v1/devices/") and path.endswith("/revoke"):
-                token = self._extract_bearer_token()
+                token = self._require_authenticated()
                 self._read_json_body(allow_empty=True)
                 inner = path[len("/v1/devices/") : -len("/revoke")]
                 target_id = unquote(inner).strip("/")
@@ -162,7 +231,32 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
         except StorageError as exc:
             self._send_error_json(exc.status_code, exc.error, exc.message)
         except Exception as exc:  # pragma: no cover - safeguard
-            self._send_error_json(500, "internal_error", str(exc))
+            self._handle_internal_error(exc)
+
+    def _client_ip(self) -> str:
+        return str(self.client_address[0])
+
+    def _enforce_rate_limit(self, scope: str, key: str) -> None:
+        retry_after = self.server.rate_limiter.hit(f"{scope}:{key}")  # type: ignore[attr-defined]
+        if retry_after is not None:
+            raise StorageError(
+                429,
+                "rate_limited",
+                f"Terlalu banyak percobaan. Coba lagi dalam {retry_after} detik.",
+            )
+
+    def _handle_internal_error(self, exc: Exception) -> None:
+        self.log_error("internal_error: %s", exc)
+        self._send_error_json(
+            500,
+            "internal_error",
+            "Terjadi kesalahan internal pada server.",
+        )
+
+    def _require_authenticated(self) -> str:
+        token = self._extract_bearer_token()
+        self.storage.authenticate_device(token)
+        return token
 
     def _extract_bearer_token(self) -> str:
         header = self.headers.get("Authorization") or ""
@@ -175,18 +269,26 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
             )
         return parts[1].strip()
 
-    def _read_json_body(self, *, allow_empty: bool = False) -> dict[str, Any]:
+    def _validated_content_length(self) -> int | None:
         length_hdr = self.headers.get("Content-Length")
         if length_hdr is None:
-            if allow_empty:
-                return {}
-            raise StorageError(400, "empty_body", "Body JSON wajib disertakan.")
+            return None
         try:
             length = int(length_hdr)
         except ValueError:
             raise StorageError(400, "invalid_content_length", "Content-Length tidak valid.")
-        if length < 0 or length > 8 * 1024 * 1024:
+        if length < 0:
+            raise StorageError(400, "invalid_content_length", "Content-Length tidak valid.")
+        if length > 8 * 1024 * 1024:
             raise StorageError(413, "payload_too_large", "Ukuran payload melebihi batas 8 MiB.")
+        return length
+
+    def _read_json_body(self, *, allow_empty: bool = False) -> dict[str, Any]:
+        length = self._validated_content_length()
+        if length is None:
+            if allow_empty:
+                return {}
+            raise StorageError(400, "empty_body", "Body JSON wajib disertakan.")
         if length == 0:
             if allow_empty:
                 return {}
@@ -202,10 +304,16 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
 
     def _send_json(self, status_code: int, payload: dict[str, Any]) -> None:
         encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        if status_code >= 400:
+            self.close_connection = True
         self.send_response(status_code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(encoded)))
         self.send_header("Cache-Control", "no-store")
+        if status_code == 429:
+            self.send_header("Retry-After", str(int(self.config.rate_limit_window_seconds)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(encoded)
 

@@ -108,6 +108,7 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
   }
 
   Future<void> _simpan() async {
+    if (_isSaving) return;
     setState(() => _errorMessage = null);
     if (!_formKey.currentState!.validate()) return;
 
@@ -160,14 +161,23 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
         .where((j) => j.isManualStokMasukAllowed)
         .toList();
 
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(title: const Text('Catat Stok Masuk')),
-      bottomNavigationBar: StickySaveBar(
-        label: 'Simpan Stok Masuk',
-        isSaving: _isSaving,
-        onPressed: _simpan,
-      ),
+    return PopScope(
+      canPop: !_isSaving,
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        appBar: AppBar(
+          title: const Text('Catat Stok Masuk'),
+          leading: IconButton(
+            tooltip: 'Back',
+            icon: const Icon(Icons.arrow_back),
+            onPressed: _isSaving ? null : () => Navigator.of(context).maybePop(),
+          ),
+        ),
+        bottomNavigationBar: StickySaveBar(
+          label: 'Simpan Stok Masuk',
+          isSaving: _isSaving,
+          onPressed: _simpan,
+        ),
       body: Form(
         key: _formKey,
         child: ListView(
@@ -334,6 +344,7 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

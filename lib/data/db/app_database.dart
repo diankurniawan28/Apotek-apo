@@ -81,6 +81,7 @@ class AppDatabase {
 
   static Future<void> _onOpen(Database db) async {
     await db.execute('PRAGMA foreign_keys = ON');
+    await db.rawQuery('PRAGMA busy_timeout = 5000');
   }
 
   static Future<void> _onCreate(Database db, int version) async {

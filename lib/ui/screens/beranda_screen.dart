@@ -14,6 +14,7 @@ import '../../domain/utils/pharmacy_barcode_parser.dart';
 import '../../domain/utils/rupiah.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../../services/barcode_scanner_service.dart';
+import '../../services/document_printer_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
 import 'obat_detail_screen.dart';
@@ -28,6 +29,7 @@ class BerandaScreen extends StatefulWidget {
     required this.stokRepository,
     this.stokOpnameRepository,
     this.syncRepository,
+    this.documentPrinterService,
     this.clock,
     this.barcodeScanner,
     this.refreshSignal,
@@ -39,6 +41,7 @@ class BerandaScreen extends StatefulWidget {
   final StokRepository stokRepository;
   final StokOpnameRepository? stokOpnameRepository;
   final SyncRepository? syncRepository;
+  final DocumentPrinterService? documentPrinterService;
   final DateTime Function()? clock;
   final BarcodeScanLauncher? barcodeScanner;
   final ValueListenable<int>? refreshSignal;
@@ -183,6 +186,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
         builder: (_) => StokOpnameListScreen(
           stokOpnameRepository: repo,
           obatRepository: widget.obatRepository,
+          documentPrinterService: widget.documentPrinterService,
           clock: widget.clock,
         ),
       ),

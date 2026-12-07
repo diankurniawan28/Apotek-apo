@@ -18,6 +18,7 @@ import '../../domain/utils/rupiah.dart';
 import '../../domain/utils/satuan_converter.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../../services/barcode_scanner_service.dart';
+import '../../services/document_printer_service.dart';
 import '../../services/thermal_printer_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
@@ -66,6 +67,7 @@ class KasirScreen extends StatefulWidget {
     required this.transaksiRepository,
     required this.pengaturanRepository,
     required this.thermalPrinterService,
+    this.documentPrinterService,
     this.barcodeScanner,
     this.clock,
     this.refreshSignal,
@@ -77,6 +79,7 @@ class KasirScreen extends StatefulWidget {
   final TransaksiRepository transaksiRepository;
   final PengaturanRepository pengaturanRepository;
   final ThermalPrinterService thermalPrinterService;
+  final DocumentPrinterService? documentPrinterService;
   final BarcodeScanLauncher? barcodeScanner;
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
@@ -568,26 +571,43 @@ class _KasirScreenState extends State<KasirScreen> {
     return true;
   }
 
+  bool _checkoutOpening = false;
+
   Future<void> _lanjutCheckout() async {
-    if (_cart.isEmpty) return;
+    if (_checkoutOpening || _cart.isEmpty) return;
+    setState(() => _checkoutOpening = true);
     final requests = _cart.map((l) => l.toRequest()).toList();
     final evaluasi = evaluasiKepatuhanKeranjang(requests);
-    final pengaturan = await widget.pengaturanRepository.getPengaturan();
-    if (!mounted) return;
-
-    final completed = await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
-        builder: (_) => KasirCheckoutScreen(
-          items: requests,
-          evaluasi: evaluasi,
-          pengaturan: pengaturan,
-          transaksiRepository: widget.transaksiRepository,
-          pengaturanRepository: widget.pengaturanRepository,
-          thermalPrinterService: widget.thermalPrinterService,
-          clock: widget.clock,
+    bool? completed;
+    try {
+      final pengaturan = await widget.pengaturanRepository.getPengaturan();
+      if (!mounted) return;
+      completed = await Navigator.of(context).push<bool>(
+        MaterialPageRoute<bool>(
+          builder: (_) => KasirCheckoutScreen(
+            items: requests,
+            evaluasi: evaluasi,
+            pengaturan: pengaturan,
+            transaksiRepository: widget.transaksiRepository,
+            pengaturanRepository: widget.pengaturanRepository,
+            thermalPrinterService: widget.thermalPrinterService,
+            documentPrinterService: widget.documentPrinterService,
+            clock: widget.clock,
+          ),
         ),
-      ),
-    );
+      );
+    } catch (e) {
+      if (mounted) {
+        _showSnack('Gagal membuka layar checkout: $e');
+      }
+      return;
+    } finally {
+      if (mounted) {
+        setState(() => _checkoutOpening = false);
+      } else {
+        _checkoutOpening = false;
+      }
+    }
     if (!mounted) return;
     if (completed == true) {
       setState(() {
@@ -637,8 +657,9 @@ class _KasirScreenState extends State<KasirScreen> {
         label: _cart.isEmpty
             ? 'Keranjang Kosong'
             : 'Checkout ($totalQtyInput item | ${formatRupiah(subtotal)})',
-        enabled: canCheckout,
-        onPressed: canCheckout ? _lanjutCheckout : null,
+        enabled: canCheckout && !_checkoutOpening,
+        isSaving: _checkoutOpening,
+        onPressed: canCheckout && !_checkoutOpening ? _lanjutCheckout : null,
       ),
       body: _buildBody(evaluasi),
     );

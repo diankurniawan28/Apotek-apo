@@ -8,6 +8,7 @@ import '../../../domain/models/obat.dart';
 import '../../../domain/models/stok_opname.dart';
 import '../../../domain/utils/rupiah.dart';
 import '../../../domain/utils/tanggal_ed_parser.dart';
+import '../../../services/document_printer_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/farmasi_badges.dart';
 import 'stok_opname_detail_screen.dart';
@@ -18,12 +19,14 @@ class StokOpnameFormScreen extends StatefulWidget {
     required this.stokOpnameId,
     required this.stokOpnameRepository,
     required this.obatRepository,
+    this.documentPrinterService,
     this.clock,
   });
 
   final String stokOpnameId;
   final StokOpnameRepository stokOpnameRepository;
   final ObatRepository obatRepository;
+  final DocumentPrinterService? documentPrinterService;
   final DateTime Function()? clock;
 
   @override
@@ -471,6 +474,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
           builder: (_) => StokOpnameDetailScreen(
             stokOpnameId: finalized.opname.id,
             stokOpnameRepository: widget.stokOpnameRepository,
+            documentPrinterService: widget.documentPrinterService,
           ),
         ),
       );
@@ -560,19 +564,26 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
           (i.lokasiRakSnapshot ?? '').toLowerCase().contains(query);
     }).toList();
 
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        title: Text(d?.opname.nomorBa ?? 'Draft Stok Opname'),
-        actions: <Widget>[
-          if (d != null && d.opname.statusOpname == StatusOpname.draft)
-            IconButton(
-              tooltip: 'Batalkan Draft',
-              onPressed: _saving ? null : _batalkanDraft,
-              icon: const Icon(Icons.delete_sweep_outlined),
-            ),
-        ],
-      ),
+    return PopScope(
+      canPop: !_saving,
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        appBar: AppBar(
+          title: Text(d?.opname.nomorBa ?? 'Draft Stok Opname'),
+          leading: IconButton(
+            tooltip: 'Back',
+            icon: const Icon(Icons.arrow_back),
+            onPressed: _saving ? null : () => Navigator.of(context).maybePop(),
+          ),
+          actions: <Widget>[
+            if (d != null && d.opname.statusOpname == StatusOpname.draft)
+              IconButton(
+                tooltip: 'Batalkan Draft',
+                onPressed: _saving ? null : _batalkanDraft,
+                icon: const Icon(Icons.delete_sweep_outlined),
+              ),
+          ],
+        ),
       bottomNavigationBar: _loading || d == null
           ? null
           : Container(
@@ -827,6 +838,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
                     ),
                   ],
                 ),
+      ),
     );
   }
 }

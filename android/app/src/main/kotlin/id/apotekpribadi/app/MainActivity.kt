@@ -6,7 +6,21 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import android.os.CancellationSignal
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
+import android.provider.Settings
+import android.os.ParcelFileDescriptor
+import java.io.FileOutputStream
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -26,8 +40,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 class MainActivity : FlutterActivity() {
     companion object {
         private const val PRINTER_CHANNEL = "id.apotekpribadi.app/thermal_printer"
+        private const val DOCUMENT_PRINT_CHANNEL = "id.apotekpribadi.app/print_document"
         private const val REQ_BLUETOOTH_PERMISSIONS = 4102
         private const val CONNECT_TIMEOUT_MS = 10_000L
+        private const val POINTS_PER_INCH = 72f
+        private const val MM_TO_MILS = 1000f / 25.4f
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
     }
 
@@ -65,17 +82,376 @@ class MainActivity : FlutterActivity() {
                         printBytes(address, bytes, result)
                     }
                 }
+                "openAppSettings" -> {
+                    openAppSettings(result)
+                }
+                else -> result.notImplemented()
+            }
+        }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            DOCUMENT_PRINT_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "printDocument" -> {
+                    val jobName = call.argument<String>("jobName")?.trim().orEmpty()
+                    val pageWidthMm = call.argument<Int>("pageWidthMm") ?: 0
+                    val pageHeightMm = call.argument<Int>("pageHeightMm") ?: 0
+                    val rawLines = call.argument<List<Map<String, Any?>>>("lines")
+                    if (jobName.isEmpty() || pageWidthMm <= 0 || pageHeightMm <= 0 || rawLines.isNullOrEmpty()) {
+                        result.error("INVALID_ARGUMENT", "Nama dokumen, ukuran halaman, dan baris cetak wajib diisi.", null)
+                        return@setMethodCallHandler
+                    }
+                    val lines = rawLines.mapNotNull { raw ->
+                        val divider = raw["divider"] as? Boolean ?: false
+                        val text = raw["text"] as? String
+                        if (!divider && text == null) return@mapNotNull null
+                        DocumentLine(
+                            text = text.orEmpty(),
+                            bold = raw["bold"] as? Boolean ?: false,
+                            sizeSp = (raw["sizeSp"] as? Number)?.toFloat() ?: 11f,
+                            align = raw["align"] as? String ?: "left",
+                            divider = divider,
+                        )
+                    }
+                    if (lines.isEmpty()) {
+                        result.error("INVALID_ARGUMENT", "Baris cetak tidak valid.", null)
+                        return@setMethodCallHandler
+                    }
+                    printDocument(jobName, pageWidthMm, pageHeightMm, lines, result)
+                }
                 else -> result.notImplemented()
             }
         }
     }
 
+    private data class DocumentLine(
+        val text: String,
+        val bold: Boolean,
+        val sizeSp: Float,
+        val align: String,
+        val divider: Boolean,
+    )
+
+    private data class VisualLine(
+        val text: String?,
+        val bold: Boolean,
+        val sizePt: Float,
+        val align: String,
+        val divider: Boolean,
+        val height: Float,
+    )
+
+    private fun printDocument(
+        jobName: String,
+        pageWidthMm: Int,
+        pageHeightMm: Int,
+        lines: List<DocumentLine>,
+        result: MethodChannel.Result,
+    ) {
+        try {
+            val printManager = getSystemService(Context.PRINT_SERVICE) as? PrintManager
+            if (printManager == null) {
+                result.error("PRINT_UNAVAILABLE", "Layanan cetak Android tidak tersedia di perangkat ini.", null)
+                return
+            }
+            val requestedWidthMils = (pageWidthMm * MM_TO_MILS).toInt().coerceAtLeast(1000)
+            val requestedHeightMils = (pageHeightMm * MM_TO_MILS).toInt().coerceAtLeast(1000)
+            val defaultMediaSize = if (pageWidthMm == 210 && pageHeightMm == 297) {
+                PrintAttributes.MediaSize.ISO_A4
+            } else {
+                PrintAttributes.MediaSize(
+                    "APOTEK_NOTA_${pageWidthMm}X$pageHeightMm",
+                    "Nota ${pageWidthMm}mm",
+                    requestedWidthMils,
+                    requestedHeightMils,
+                )
+            }
+            val attributes = PrintAttributes.Builder()
+                .setMediaSize(defaultMediaSize)
+                .setResolution(PrintAttributes.Resolution("apotek", "Apotek", 300, 300))
+                .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                .build()
+            val monospace = pageWidthMm <= 120
+            val defaultMarginPt = if (monospace) mmToPoints(4f) else mmToPoints(10f)
+            val adapter = object : PrintDocumentAdapter() {
+                private var pages: List<IntRange> = emptyList()
+                private var visual: List<VisualLine> = emptyList()
+                private var pageWidthPt = mmToPoints(pageWidthMm.toFloat())
+                private var pageHeightPt = mmToPoints(pageHeightMm.toFloat())
+                private var leftMarginPt = defaultMarginPt
+                private var topMarginPt = defaultMarginPt
+                private var contentWidthPt = (pageWidthPt - 2f * defaultMarginPt).coerceAtLeast(24f)
+
+                override fun onLayout(
+                    oldAttributes: PrintAttributes?,
+                    newAttributes: PrintAttributes,
+                    cancellationSignal: CancellationSignal,
+                    callback: LayoutResultCallback,
+                    extras: android.os.Bundle?,
+                ) {
+                    if (cancellationSignal.isCanceled) {
+                        callback.onLayoutCancelled()
+                        return
+                    }
+                    val media = newAttributes.mediaSize ?: defaultMediaSize
+                    pageWidthPt = milsToPoints(media.widthMils).coerceAtLeast(72f)
+                    pageHeightPt = milsToPoints(media.heightMils).coerceAtLeast(72f)
+                    val minMargins = newAttributes.minMargins
+                    leftMarginPt = maxOf(milsToPoints(minMargins?.leftMils ?: 0), defaultMarginPt)
+                    val rightMarginPt = maxOf(milsToPoints(minMargins?.rightMils ?: 0), defaultMarginPt)
+                    topMarginPt = maxOf(milsToPoints(minMargins?.topMils ?: 0), defaultMarginPt)
+                    val bottomMarginPt = maxOf(milsToPoints(minMargins?.bottomMils ?: 0), defaultMarginPt)
+                    val availWidth = (pageWidthPt - leftMarginPt - rightMarginPt).coerceAtLeast(24f)
+                    // Saat Nota 80 mm dicetak ke kertas A4 (mis. HP DeskJet 2775), pertahankan lebar kolom 80 mm agar proporsional.
+                    contentWidthPt = if (monospace) {
+                        val targetReceiptWidth = (mmToPoints(pageWidthMm.toFloat()) - 2f * mmToPoints(4f)).coerceAtLeast(24f)
+                        minOf(availWidth, targetReceiptWidth)
+                    } else {
+                        availWidth
+                    }
+                    val contentHeight = (pageHeightPt - topMarginPt - bottomMarginPt).coerceAtLeast(24f)
+                    visual = buildVisualLines(lines, contentWidthPt, monospace)
+                    pages = paginate(visual, contentHeight)
+                    if (cancellationSignal.isCanceled) {
+                        callback.onLayoutCancelled()
+                        return
+                    }
+                    val info = PrintDocumentInfo.Builder("$jobName.pdf")
+                        .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                        .setPageCount(pages.size.coerceAtLeast(1))
+                        .build()
+                    callback.onLayoutFinished(info, true)
+                }
+
+                override fun onWrite(
+                    writtenPages: Array<out PageRange>,
+                    destination: ParcelFileDescriptor,
+                    cancellationSignal: CancellationSignal,
+                    callback: WriteResultCallback,
+                ) {
+                    if (cancellationSignal.isCanceled) {
+                        callback.onWriteCancelled()
+                        return
+                    }
+                    if (pages.isEmpty()) {
+                        callback.onWriteFailed("Dokumen tidak memiliki baris yang dapat dicetak.")
+                        return
+                    }
+                    val pdf = PdfDocument()
+                    try {
+                        val allPages = writtenPages.isEmpty() ||
+                            writtenPages.any { it.start == 0 && it.end == Int.MAX_VALUE }
+                        val selected = if (allPages) {
+                            pages.indices.toList()
+                        } else {
+                            writtenPages.flatMap { range ->
+                                if (range.start > range.end) {
+                                    emptyList()
+                                } else {
+                                    val from = range.start.coerceIn(0, pages.size - 1)
+                                    val to = range.end.coerceIn(from, pages.size - 1)
+                                    (from..to).toList()
+                                }
+                            }.distinct().sorted()
+                        }
+                        if (selected.isEmpty()) {
+                            callback.onWriteFinished(emptyArray())
+                            return
+                        }
+                        for (index in selected) {
+                            if (cancellationSignal.isCanceled) {
+                                callback.onWriteCancelled()
+                                return
+                            }
+                            val pageInfo = PdfDocument.PageInfo.Builder(
+                                pageWidthPt.toInt().coerceAtLeast(1),
+                                pageHeightPt.toInt().coerceAtLeast(1),
+                                index + 1,
+                            ).create()
+                            val page = pdf.startPage(pageInfo)
+                            drawPage(
+                                canvas = page.canvas,
+                                visual = visual,
+                                range = pages[index],
+                                contentLeft = leftMarginPt,
+                                contentWidth = contentWidthPt,
+                                topMargin = topMarginPt,
+                                monospace = monospace,
+                            )
+                            pdf.finishPage(page)
+                        }
+                        if (cancellationSignal.isCanceled) {
+                            callback.onWriteCancelled()
+                            return
+                        }
+                        FileOutputStream(destination.fileDescriptor).use { output ->
+                            pdf.writeTo(output)
+                            output.flush()
+                        }
+                        callback.onWriteFinished(selected.map { PageRange(it, it) }.toTypedArray())
+                    } catch (e: Exception) {
+                        callback.onWriteFailed(e.message ?: "Gagal membuat PDF.")
+                    } finally {
+                        pdf.close()
+                    }
+                }
+            }
+            printManager.print(jobName, adapter, attributes)
+            result.success("dialog_dibuka")
+        } catch (e: Exception) {
+            result.error("PRINT_FAILED", e.message ?: "Dialog cetak gagal dibuka.", null)
+        }
+    }
+
+    private fun textPaint(sizePt: Float, bold: Boolean, monospace: Boolean, align: String): Paint {
+        return Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.BLACK
+            textSize = sizePt.coerceAtLeast(6f)
+            val base = if (monospace) Typeface.MONOSPACE else Typeface.DEFAULT
+            typeface = if (bold) Typeface.create(base, Typeface.BOLD) else base
+            textAlign = when (align) {
+                "center" -> Paint.Align.CENTER
+                "right" -> Paint.Align.RIGHT
+                else -> Paint.Align.LEFT
+            }
+        }
+    }
+
+    private fun buildVisualLines(
+        lines: List<DocumentLine>,
+        maxWidth: Float,
+        monospace: Boolean,
+    ): List<VisualLine> {
+        val out = mutableListOf<VisualLine>()
+        for (line in lines) {
+            val size = line.sizeSp.coerceAtLeast(6f)
+            if (line.divider) {
+                out.add(VisualLine(null, false, size, line.align, true, size * 1.2f))
+                continue
+            }
+            val paint = textPaint(size, line.bold, monospace, line.align)
+            for (paragraph in line.text.split(Regex("\\r?\\n"))) {
+                for (segment in wrapText(paragraph, paint, maxWidth)) {
+                    out.add(VisualLine(segment, line.bold, size, line.align, false, size * 1.35f))
+                }
+            }
+        }
+        return out
+    }
+
+    private fun wrapText(text: String, paint: Paint, maxWidth: Float): List<String> {
+        if (text.isEmpty()) return listOf("")
+        if (paint.measureText(text) <= maxWidth) return listOf(text)
+        val out = mutableListOf<String>()
+        var current = StringBuilder()
+        fun flush() {
+            if (current.isNotEmpty()) {
+                out.add(current.toString())
+                current = StringBuilder()
+            }
+        }
+        for (word in text.split(' ')) {
+            val candidate = if (current.isEmpty()) word else "$current $word"
+            if (paint.measureText(candidate) <= maxWidth) {
+                current = StringBuilder(candidate)
+                continue
+            }
+            flush()
+            if (paint.measureText(word) <= maxWidth) {
+                current = StringBuilder(word)
+                continue
+            }
+            var rest = word
+            while (rest.isNotEmpty()) {
+                val count = paint.breakText(rest, true, maxWidth, null)
+                if (count <= 0) {
+                    out.add(rest)
+                    break
+                }
+                out.add(rest.substring(0, count))
+                rest = rest.substring(count)
+            }
+        }
+        flush()
+        return out.ifEmpty { listOf("") }
+    }
+
+    private fun paginate(visual: List<VisualLine>, contentHeight: Float): List<IntRange> {
+        if (visual.isEmpty()) return emptyList()
+        val pages = mutableListOf<IntRange>()
+        var start = 0
+        var used = 0f
+        visual.forEachIndexed { index, line ->
+            if (used + line.height > contentHeight && index > start) {
+                pages.add(start until index)
+                start = index
+                used = 0f
+            }
+            used += line.height
+        }
+        pages.add(start until visual.size)
+        return pages
+    }
+
+    private fun drawPage(
+        canvas: android.graphics.Canvas,
+        visual: List<VisualLine>,
+        range: IntRange,
+        contentLeft: Float,
+        contentWidth: Float,
+        topMargin: Float,
+        monospace: Boolean,
+    ) {
+        var y = topMargin
+        for (index in range) {
+            val line = visual[index]
+            if (line.divider) {
+                val paint = Paint().apply {
+                    color = android.graphics.Color.BLACK
+                    strokeWidth = 0.6f
+                }
+                val lineY = y + line.height / 2f
+                canvas.drawLine(contentLeft, lineY, contentLeft + contentWidth, lineY, paint)
+            } else {
+                val paint = textPaint(line.sizePt, line.bold, monospace, line.align)
+                val x = when (line.align) {
+                    "center" -> contentLeft + contentWidth / 2f
+                    "right" -> contentLeft + contentWidth
+                    else -> contentLeft
+                }
+                canvas.drawText(line.text.orEmpty(), x, y + line.sizePt * 1.05f, paint)
+            }
+            y += line.height
+        }
+    }
+
+    private fun mmToPoints(mm: Float): Float = mm * POINTS_PER_INCH / 25.4f
+
+    private fun milsToPoints(mils: Int): Float = mils / 1000f * POINTS_PER_INCH
+
+    private fun openAppSettings(result: MethodChannel.Result) {
+        try {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null),
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            result.success(true)
+        } catch (e: Exception) {
+            result.error(
+                "OPEN_SETTINGS_FAILED",
+                "Tidak dapat membuka Setelan Aplikasi: ${e.message ?: e::class.java.simpleName}",
+                null,
+            )
+        }
+    }
+
     private fun requiredBluetoothPermissions(): List<String> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            return listOf(
-                Manifest.permission.BLUETOOTH_CONNECT,
-                Manifest.permission.BLUETOOTH_SCAN,
-            )
+            return listOf(Manifest.permission.BLUETOOTH_CONNECT)
         }
         return emptyList()
     }

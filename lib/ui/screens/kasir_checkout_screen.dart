@@ -10,6 +10,7 @@ import '../../domain/utils/kepatuhan_evaluator.dart';
 import '../../domain/utils/pembayaran_calculator.dart';
 import '../../domain/utils/rupiah.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
+import '../../services/document_printer_service.dart';
 import '../../services/thermal_printer_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
@@ -25,6 +26,7 @@ class KasirCheckoutScreen extends StatefulWidget {
     required this.transaksiRepository,
     required this.pengaturanRepository,
     required this.thermalPrinterService,
+    this.documentPrinterService,
     this.clock,
   });
 
@@ -34,6 +36,7 @@ class KasirCheckoutScreen extends StatefulWidget {
   final TransaksiRepository transaksiRepository;
   final PengaturanRepository pengaturanRepository;
   final ThermalPrinterService thermalPrinterService;
+  final DocumentPrinterService? documentPrinterService;
   final DateTime Function()? clock;
 
   @override
@@ -200,7 +203,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
   }
 
   Future<void> _simpanTransaksi() async {
-    if (_isSaving) return;
+    if (_isSaving || _transactionCommitted) return;
     setState(() => _errorMessage = null);
     try {
       final diskonNota = parseRupiahInput(
@@ -254,8 +257,12 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         catatan: _catatanController.text,
       );
       _transactionCommitted = true;
-      final latestPengaturan =
-          await widget.pengaturanRepository.getPengaturan();
+      PengaturanApotek latestPengaturan = widget.pengaturan;
+      try {
+        latestPengaturan = await widget.pengaturanRepository.getPengaturan();
+      } catch (_) {
+        // Fallback ke pengaturan awal bila baca ulang gagal setelah transaksi commit.
+      }
       if (!mounted) return;
 
       await Navigator.of(context).push<void>(
@@ -264,6 +271,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
             detail: detail,
             pengaturan: latestPengaturan,
             thermalPrinterService: widget.thermalPrinterService,
+            documentPrinterService: widget.documentPrinterService,
           ),
         ),
       );
@@ -302,7 +310,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) {
+        if (!didPop && !_isSaving) {
           Navigator.of(context).pop(_transactionCommitted);
         }
       },
@@ -313,7 +321,9 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
           leading: IconButton(
             tooltip: 'Back',
             icon: const Icon(Icons.arrow_back),
-            onPressed: () => Navigator.of(context).pop(_transactionCommitted),
+            onPressed: _isSaving
+                ? null
+                : () => Navigator.of(context).pop(_transactionCommitted),
           ),
         ),
         bottomNavigationBar: StickySaveBar(

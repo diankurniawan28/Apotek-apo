@@ -221,7 +221,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
   }
 
   Future<void> _simpanPengaturan() async {
-    if (_current == null) return;
+    if (_isSaving || _current == null) return;
     if (!_formKey.currentState!.validate()) return;
     setState(() {
       _isSaving = true;
@@ -254,7 +254,43 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
     }
   }
 
+  Future<void> _showBluetoothPermissionDialog(String detailMessage) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Izin Perangkat Terdekat (Bluetooth)'),
+        content: Text(
+          '$detailMessage\n\nAktifkan izin "Perangkat Terdekat (Bluetooth)" di Setelan Aplikasi agar aplikasi dapat membaca printer thermal paired dan mengirim struk Bluetooth. Cetak Dokumen Nota 80 mm atau A4 ke printer Wi-Fi tidak memerlukan izin Bluetooth.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Tutup'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              final opened = await widget.thermalPrinterService.openAppSettings();
+              if (!opened && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Buka Setelan Android > Aplikasi > Apotek Pribadi > Izin > Perangkat Terdekat (Bluetooth).',
+                    ),
+                  ),
+                );
+              }
+            },
+            child: const Text('Buka Setelan Aplikasi'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _cariPrinterPaired() async {
+    if (_loadingPrinters) return;
     setState(() {
       _loadingPrinters = true;
       _printerStatusMessage = null;
@@ -279,6 +315,9 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
         _printerStatusWarning = true;
         _printerStatusMessage = e.message;
       });
+      if (e.code == 'PERMISSION_DENIED') {
+        await _showBluetoothPermissionDialog(e.message);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -339,6 +378,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
   }
 
   Future<void> _tesCetak() async {
+    if (_testingPrint) return;
     final current = _current;
     if (current == null) return;
     final mac = current.printerMacAddress;
@@ -373,6 +413,9 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
         _printerStatusWarning = true;
         _printerStatusMessage = 'Tes cetak gagal: ${e.message}';
       });
+      if (e.code == 'PERMISSION_DENIED') {
+        await _showBluetoothPermissionDialog(e.message);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -623,6 +666,15 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
                       color: AppTheme.brandBlue,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Struk Bluetooth ESC/POS memerlukan printer thermal paired dan alamat MAC di bawah ini. Cetak Dokumen Nota 80 mm atau A4 membuka dialog cetak Android (termasuk printer Wi-Fi seperti HP DeskJet) tanpa pengaturan MAC atau izin Bluetooth.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppTheme.textSecondary,
+                      height: 1.35,
                     ),
                   ),
                   const SizedBox(height: 8),

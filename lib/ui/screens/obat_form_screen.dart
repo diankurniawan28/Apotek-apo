@@ -338,15 +338,25 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
     final raw = await launcher(context, title: 'Pindai Barcode Satuan');
     if (!mounted || raw == null || raw.trim().isEmpty) return;
     final parsed = parsePharmacyBarcode(raw);
-    final extracted = parsed.barcodeCandidates.isNotEmpty
-        ? parsed.barcodeCandidates.first
-        : parsed.raw;
     setState(() {
-      row.barcodeController.text = extracted;
+      if (parsed.isQrBpomWithNie) {
+        _nieBpomController.text = parsed.nieBpom!;
+      } else {
+        final extracted = parsed.barcodeCandidates.isNotEmpty
+            ? parsed.barcodeCandidates.first
+            : parsed.raw;
+        row.barcodeController.text = extracted;
+      }
     });
+    if (parsed.isQrBpomWithNie && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('NIE BPOM diisi dari QR.')),
+      );
+    }
   }
 
   Future<void> _simpan() async {
+    if (_isSaving) return;
     setState(() => _formError = null);
     if (!_formKey.currentState!.validate()) {
       setState(() => _formError = 'Periksa kembali kolom yang bertanda merah.');
@@ -519,16 +529,23 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
       if (!kSatuanDasarStandar.contains(_satuanDasar)) _satuanDasar,
     ];
 
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        title: Text(_isEdit ? 'Edit Obat' : 'Tambah Obat'),
-      ),
-      bottomNavigationBar: StickySaveBar(
-        label: 'Simpan',
-        isSaving: _isSaving,
-        onPressed: _simpan,
-      ),
+    return PopScope(
+      canPop: !_isSaving,
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        appBar: AppBar(
+          title: Text(_isEdit ? 'Edit Obat' : 'Tambah Obat'),
+          leading: IconButton(
+            tooltip: 'Back',
+            icon: const Icon(Icons.arrow_back),
+            onPressed: _isSaving ? null : () => Navigator.of(context).maybePop(),
+          ),
+        ),
+        bottomNavigationBar: StickySaveBar(
+          label: 'Simpan',
+          isSaving: _isSaving,
+          onPressed: _simpan,
+        ),
       body: Form(
         key: _formKey,
         child: ListView(
@@ -990,6 +1007,7 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

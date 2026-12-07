@@ -407,8 +407,6 @@ void main() {
         noDokumenRef: 'BAP-F1-001',
         catatan: 'Dimusnahkan 1 tab',
       );
-      // Hapus outbox lama untuk menyimulasikan database pra-sync.
-      await oldDb.db.delete('sync_outbox');
       await oldDb.close();
 
       // Upgrade nyata ke v6.
@@ -689,6 +687,11 @@ void main() {
         qtyInput: 3,
         noDokumenRef: 'BAP-F3-001',
         catatan: 'Musnah sesuai BAP',
+      );
+      await utama.stokRepo.ubahStatusLotBatch(
+        obatId: obat.id,
+        batchId: bDestroy.batch.id,
+        statusBaru: StatusBatch.dimusnahkanLot,
       );
 
       // 2) Pembelian PBF -> jual sebagian -> SO + batch temuan.

@@ -384,7 +384,9 @@ void main() {
       expect(delayedTrx.saveCalls, 1);
 
       // Tombol Back di AppBar harus disabled selama _isSaving == true.
-      final backIconBtn = tester.widget<IconButton>(find.byTooltip('Back'));
+      final backIconBtn = tester.widget<IconButton>(
+        find.widgetWithIcon(IconButton, Icons.arrow_back),
+      );
       expect(backIconBtn.onPressed, isNull);
 
       delayedTrx.gate.complete();
@@ -429,7 +431,9 @@ void main() {
       await tester.pump();
 
       expect(delayedStok.stokMasukCalls, 1);
-      final backBtn = tester.widget<IconButton>(find.byTooltip('Back'));
+      final backBtn = tester.widget<IconButton>(
+        find.widgetWithIcon(IconButton, Icons.arrow_back),
+      );
       expect(backBtn.onPressed, isNull);
 
       delayedStok.gate.complete();
@@ -492,7 +496,7 @@ void main() {
       await settleDb(tester);
 
       // Pilih Jenis SP Prekursor tanpa isi APJ/SIPA -> Simpan & Kirim SP menyimpan draft (_savedAnyDraft = true) lalu gagal kirim sehingga tetap di layar.
-      await tester.tap(find.text('Reguler'));
+      await tester.tap(find.text('Reguler (Biasa)'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Prekursor').last);
       await tester.pumpAndSettle();

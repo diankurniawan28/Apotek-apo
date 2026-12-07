@@ -1926,7 +1926,7 @@ void main() {
           'source_device_id': utamaDeviceId,
           'aggregate_type': 'batch_obat',
           'aggregate_id': batch.batch.id,
-          'event_type': 'stok_mutasi_spesifik_recorded',
+          'event_type': 'batch_snapshot_synced',
           'hlc_timestamp': '1765120000001-0001-A',
           'payload': <String, Object?>{
             'batch': batchRow,

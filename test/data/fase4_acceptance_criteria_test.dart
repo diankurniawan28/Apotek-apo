@@ -1550,7 +1550,9 @@ void main() {
         tanggalResepInput: '2026-12-05',
         jenisResep: JenisResep.biasa,
         namaPasien: 'Pasien Tempo Terkendali',
+        alamatPasien: 'Jl. Pasien Tempo No. 13B',
         namaDokter: 'dr. Tempo',
+        sipDokter: 'SIP-TEMPO-13B',
         items: <ResepItemInput>[
           ResepItemInput(
             obatId: obat.obat.id,

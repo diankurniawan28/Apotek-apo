@@ -258,11 +258,11 @@ void main() {
         namaPasien: 'Pasien Tempo',
         createdAt: '2026-12-06T11:00:00Z',
       );
-      return TransaksiDetail(
+      return const TransaksiDetail(
         transaksi: trx,
         infoFarmasi: info,
-        items: const <TransaksiItemDetail>[],
-        returList: const <ReturPenjualanDetail>[],
+        items: <TransaksiItemDetail>[],
+        returList: <ReturPenjualanDetail>[],
       );
     }
 
@@ -307,8 +307,9 @@ void main() {
       );
       const detail = PiutangDetail(
         piutang: piutang,
-        nomorNota: 'TRX-20261206-0002',        totalDibayar: 5000,
-        riwayat: const <PiutangPembayaran>[],
+        nomorNota: 'TRX-20261206-0002',
+        totalDibayar: 5000,
+        riwayat: <PiutangPembayaran>[],
       );
       const pembayaran = PiutangPembayaran(
         id: 'pay-1',

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../models/keuangan.dart';
 import '../models/pengaturan_apotek.dart';
 import '../models/transaksi.dart';
 import 'receipt_formatter.dart';
@@ -54,7 +55,60 @@ class EscPosEncoder {
     }
 
     builder.add(<int>[0x0A, 0x0A, 0x0A, 0x0A]);
-    builder.add(_cmdPartialCut);
+    if (pengaturan.autoCutThermal) {
+      builder.add(_cmdPartialCut);
+    }
+    return builder.toBytes();
+  }
+
+  /// Kuitansi pelunasan piutang (struk thermal). Kepala apotek ditebalkan
+  /// seperti struk penjualan, sisanya dicetak biasa.
+  static Uint8List encodeKuitansiPiutang({
+    required PiutangDetail detail,
+    required PiutangPembayaran pembayaran,
+    required PengaturanApotek pengaturan,
+  }) {
+    final lines = formatKuitansiPiutangLines(
+      detail: detail,
+      pembayaran: pembayaran,
+      pengaturan: pengaturan,
+    );
+    final nameLinesCount = wrapReceiptLine(
+      pengaturan.namaApotek,
+      pengaturan.lebarKarakterStruk,
+    ).length.clamp(0, lines.length);
+    final builder = BytesBuilder(copy: false);
+    builder.add(_cmdInit);
+    builder.add(_cmdCharsetUsa);
+
+    if (nameLinesCount > 0) {
+      builder.add(_cmdAlignCenter);
+      builder.add(_cmdBoldOn);
+      builder.add(_cmdDoubleHeightOn);
+      for (var i = 0; i < nameLinesCount; i++) {
+        builder.add(ascii.encode('${lines[i].trim()}\n'));
+      }
+      builder.add(_cmdNormalSize);
+      builder.add(_cmdBoldOff);
+      builder.add(_cmdAlignLeft);
+    }
+
+    for (var i = nameLinesCount; i < lines.length; i++) {
+      final line = lines[i];
+      if (line.startsWith('Jumlah') ||
+          line.contains('KUITANSI PELUNASAN PIUTANG')) {
+        builder.add(_cmdBoldOn);
+        builder.add(ascii.encode('$line\n'));
+        builder.add(_cmdBoldOff);
+      } else {
+        builder.add(ascii.encode('$line\n'));
+      }
+    }
+
+    builder.add(<int>[0x0A, 0x0A, 0x0A, 0x0A]);
+    if (pengaturan.autoCutThermal) {
+      builder.add(_cmdPartialCut);
+    }
     return builder.toBytes();
   }
 
@@ -98,7 +152,9 @@ class EscPosEncoder {
     }
     builder.add(_cmdAlignLeft);
     builder.add(<int>[0x0A, 0x0A, 0x0A, 0x0A]);
-    builder.add(_cmdPartialCut);
+    if (pengaturan.autoCutThermal) {
+      builder.add(_cmdPartialCut);
+    }
     return builder.toBytes();
   }
 }

@@ -125,7 +125,7 @@ class _SupplierFormScreenState extends State<SupplierFormScreen> {
       return;
     }
 
-    final nowIso = _now().toIso8601String();
+    final nowIso = _now().toUtc().toIso8601String();
     final existing = widget.existing;
     final isPbf = _jenisPemasok.isPbf;
     final isPbfNarkotika = _jenisPemasok == JenisPemasok.pbfNarkotika;

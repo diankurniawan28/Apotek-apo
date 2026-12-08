@@ -9,6 +9,13 @@ class DocumentPrintLine {
     this.divider = false,
   });
 
+  const DocumentPrintLine.divider()
+      : text = '',
+        bold = false,
+        sizeSp = 11,
+        align = 'left',
+        divider = true;
+
   final String text;
   final bool bold;
   final int sizeSp;

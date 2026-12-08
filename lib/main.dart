@@ -2,9 +2,13 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app.dart';
 import 'data/db/app_database.dart';
+import 'data/repositories/keuangan_repository.dart';
 import 'data/repositories/obat_repository.dart';
 import 'data/repositories/pembelian_repository.dart';
 import 'data/repositories/pengaturan_repository.dart';
+import 'data/repositories/pengguna_repository.dart';
+import 'data/repositories/resep_repository.dart';
+import 'data/repositories/shift_repository.dart';
 import 'data/repositories/stok_opname_repository.dart';
 import 'data/repositories/stok_repository.dart';
 import 'data/repositories/supplier_repository.dart';
@@ -29,6 +33,13 @@ Future<void> main() async {
     pengaturanRepository: pengaturanRepository,
   );
   final syncRepository = SyncRepository(appDb);
+  final penggunaRepository = PenggunaRepository(appDb);
+  final shiftRepository = ShiftRepository(
+    appDb,
+    penggunaRepository: penggunaRepository,
+  );
+  final resepRepository = ResepRepository(appDb);
+  final keuanganRepository = KeuanganRepository(appDb);
   final thermalPrinterService = MethodChannelThermalPrinterService();
   runApp(
     ApotekApp(
@@ -39,6 +50,10 @@ Future<void> main() async {
       supplierRepository: supplierRepository,
       pembelianRepository: pembelianRepository,
       stokOpnameRepository: stokOpnameRepository,
+      penggunaRepository: penggunaRepository,
+      shiftRepository: shiftRepository,
+      resepRepository: resepRepository,
+      keuanganRepository: keuanganRepository,
       syncRepository: syncRepository,
       thermalPrinterService: thermalPrinterService,
     ),

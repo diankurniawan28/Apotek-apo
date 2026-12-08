@@ -2,14 +2,18 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/enums/farmasi_enums.dart';
+import '../../domain/enums/fase4_enums.dart';
 import '../../domain/enums/opname_enums.dart';
 import '../../domain/models/batch_obat.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/mutasi_stok.dart';
 import '../../domain/models/obat.dart';
+import '../../domain/models/pengguna.dart';
 import '../../domain/models/stok_opname.dart';
+import '../../domain/utils/rbac_evaluator.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
+import 'fase4_db_helper.dart';
 import 'pengaturan_repository.dart';
 import 'sync_db_helper.dart';
 
@@ -671,9 +675,10 @@ class StokOpnameRepository {
     String? namaApoteker,
     String? nomorSipa,
     String? catatanBeritaAcara,
+    String? aktorId,
   }) async {
     final now = _clock();
-    final nowIso = now.toIso8601String();
+    final nowIso = now.toUtc().toIso8601String();
     final todayUtc = DateTime.utc(now.year, now.month, now.day);
     final waktuStr = formatWaktuMutasi(now);
 
@@ -696,6 +701,20 @@ class StokOpnameRepository {
         );
       }
       await assertCompanionAllowedForSoFinalisasi(txn);
+
+      final rbacActive = await hasActivePenggunaInExecutor(txn);
+      Pengguna? aktor;
+      if (aktorId != null && aktorId.trim().isNotEmpty) {
+        aktor = await loadPenggunaInExecutor(txn, aktorId);
+        if (aktor == null) {
+          throw const AuthorizationException('Petugas finalisasi SO tidak ditemukan.');
+        }
+        RbacEvaluator.assertAllowed(
+          aktor: aktor,
+          aksi: AksiRbac.siapkanEtiketStokEntri,
+          now: now,
+        );
+      }
 
       final hasV5 = await hasV5SyncSchema(txn);
       final heldBatchIds = hasV5 ? await getHeldBatchIds(txn) : const <String>{};
@@ -1045,6 +1064,35 @@ class StokOpnameRepository {
       if (adaSelisihTerkendali && (apj.isEmpty || sipa.isEmpty)) {
         throw const DomainValidationException(
           'Berita Acara dengan selisih atau rusak/ED pada item NPP/OOT/Prekursor wajib mengisi Nama Apoteker dan Nomor SIPA.',
+        );
+      }
+      if (adaSelisihTerkendali && (aktor != null || rbacActive)) {
+        if (aktor == null) {
+          throw const AuthorizationException(
+            'Finalisasi selisih Stok Opname obat terkendali wajib diotorisasi oleh APJ.',
+          );
+        }
+        RbacEvaluator.assertAllowed(
+          aktor: aktor,
+          aksi: AksiRbac.finalisasiSelisihAtauVoidTerkendali,
+          now: now,
+        );
+      }
+      if (aktor != null) {
+        await insertAuditApotekInTxn(
+          txn,
+          now: now,
+          aksi: adaSelisihTerkendali
+              ? 'finalisasi_so_selisih_terkendali'
+              : 'finalisasi_so',
+          entitas: 'stok_opname',
+          entitasId: header.id,
+          aktor: aktor,
+          detail: <String, Object?>{
+            'nomor_ba': header.nomorBa,
+            'ada_selisih_terkendali': adaSelisihTerkendali,
+          },
+          uuid: _uuid,
         );
       }
 

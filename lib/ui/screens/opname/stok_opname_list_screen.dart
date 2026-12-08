@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../data/repositories/obat_repository.dart';
 import '../../../data/repositories/stok_opname_repository.dart';
+import '../../../data/repositories/sync_repository.dart';
 import '../../../domain/enums/opname_enums.dart';
+import '../../../domain/enums/sync_enums.dart';
 import '../../../domain/models/domain_exceptions.dart';
 import '../../../domain/models/stok_opname.dart';
 import '../../../domain/utils/tanggal_ed_parser.dart';
@@ -17,12 +19,14 @@ class StokOpnameListScreen extends StatefulWidget {
     super.key,
     required this.stokOpnameRepository,
     required this.obatRepository,
+    this.syncRepository,
     this.documentPrinterService,
     this.clock,
   });
 
   final StokOpnameRepository stokOpnameRepository;
   final ObatRepository obatRepository;
+  final SyncRepository? syncRepository;
   final DocumentPrinterService? documentPrinterService;
   final DateTime Function()? clock;
 
@@ -35,6 +39,7 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
   String? _error;
   List<StokOpnameSummary> _items = <StokOpnameSummary>[];
   int _heldOrNegativeBatchCount = 0;
+  bool _companionLocked = false;
   bool _mutated = false;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
@@ -46,6 +51,7 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
   }
 
   Future<void> _loadData() async {
+    if (!mounted) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -54,10 +60,18 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
       final list = await widget.stokOpnameRepository.listStokOpname();
       final heldCount =
           await widget.stokOpnameRepository.countHeldOrNegativeBatches();
+      var companionLocked = false;
+      final syncRepo = widget.syncRepository;
+      if (syncRepo != null) {
+        final syncState = await syncRepo.getSyncState();
+        companionLocked = syncState.deviceRole == DeviceRole.pendamping &&
+            syncState.batasiTerkendaliUtama;
+      }
       if (!mounted) return;
       setState(() {
         _items = list;
         _heldOrNegativeBatchCount = heldCount;
+        _companionLocked = companionLocked;
         _loading = false;
       });
     } catch (e) {
@@ -70,6 +84,16 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
   }
 
   Future<void> _openMulaiOpnameDialog() async {
+    if (_companionLocked) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Stok Opname dikunci di Perangkat Pendamping agar tidak menimbulkan draft lokal yang tidak dapat difinalisasi. Jalankan Stok Opname di Perangkat Utama atau minta APJ membuka kunci sementara di menu Sinkronisasi.',
+          ),
+        ),
+      );
+      return;
+    }
     var selectedMode = ModeOpname.parsialNpp;
     var sertakanSaldoNol = false;
     final rakList = await widget.stokOpnameRepository.listLokasiRakAktif();
@@ -304,11 +328,13 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
             stokOpnameId: created.opname.id,
             stokOpnameRepository: widget.stokOpnameRepository,
             obatRepository: widget.obatRepository,
+            syncRepository: widget.syncRepository,
             documentPrinterService: widget.documentPrinterService,
             clock: widget.clock,
           ),
         ),
       );
+      if (!mounted) return;
       await _loadData();
     }
   }
@@ -336,12 +362,14 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
             ),
           ],
         ),
-        floatingActionButton: FloatingActionButton.extended(
-          heroTag: 'fab_stok_opname_mulai',
-          onPressed: _openMulaiOpnameDialog,
-          icon: const Icon(Icons.fact_check_outlined),
-          label: const Text('Mulai Opname'),
-        ),
+        floatingActionButton: _companionLocked
+            ? null
+            : FloatingActionButton.extended(
+                heroTag: 'fab_stok_opname_mulai',
+                onPressed: _openMulaiOpnameDialog,
+                icon: const Icon(Icons.fact_check_outlined),
+                label: const Text('Mulai Opname'),
+              ),
         body: _buildBody(),
       ),
     );
@@ -369,6 +397,16 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
         children: <Widget>[
+          if (_companionLocked) ...<Widget>[
+            const InfoBannerBox(
+              key: ValueKey<String>('so_companion_lock_banner'),
+              isWarning: true,
+              icon: Icons.lock_outline,
+              text:
+                  'Kunci Perangkat Pendamping aktif: pembuatan dan finalisasi Stok Opname diblokir di perangkat ini untuk mencegah hitung SO draft lokal yang tidak dapat disinkronkan. Jalankan Stok Opname di Perangkat Utama atau minta APJ membuka kunci sementara di menu Sinkronisasi.',
+            ),
+            const SizedBox(height: 12),
+          ],
           if (_heldOrNegativeBatchCount > 0) ...<Widget>[
             InfoBannerBox(
               isWarning: true,
@@ -395,6 +433,16 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
         children: <Widget>[
+          if (_companionLocked) ...<Widget>[
+            const InfoBannerBox(
+              key: ValueKey<String>('so_companion_lock_banner'),
+              isWarning: true,
+              icon: Icons.lock_outline,
+              text:
+                  'Kunci Perangkat Pendamping aktif: pembuatan dan finalisasi Stok Opname diblokir di perangkat ini untuk mencegah hitung SO draft lokal yang tidak dapat disinkronkan. Jalankan Stok Opname di Perangkat Utama atau minta APJ membuka kunci sementara di menu Sinkronisasi.',
+            ),
+            const SizedBox(height: 12),
+          ],
           if (_heldOrNegativeBatchCount > 0) ...<Widget>[
             InfoBannerBox(
               isWarning: true,
@@ -418,6 +466,7 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
                             stokOpnameId: o.id,
                             stokOpnameRepository: widget.stokOpnameRepository,
                             obatRepository: widget.obatRepository,
+                            syncRepository: widget.syncRepository,
                             documentPrinterService:
                                 widget.documentPrinterService,
                             clock: widget.clock,
@@ -437,6 +486,7 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
                         ),
                       );
                     }
+                    if (!mounted) return;
                     await _loadData();
                   },
                   title: Text(

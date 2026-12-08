@@ -13,11 +13,19 @@ from typing import Any, Callable
 
 
 class StorageError(Exception):
-    def __init__(self, status_code: int, error: str, message: str) -> None:
+    def __init__(
+        self,
+        status_code: int,
+        error: str,
+        message: str,
+        *,
+        retry_after: int | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.error = error
         self.message = message
+        self.retry_after = retry_after
 
 
 def _utc_now(clock: Callable[[], datetime] | None = None) -> datetime:

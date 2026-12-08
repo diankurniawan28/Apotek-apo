@@ -410,7 +410,7 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
       }
 
       final obatId = widget.existing?.obat.id ?? _uuid.v4();
-      final nowIso = _now().toIso8601String();
+      final nowIso = _now().toUtc().toIso8601String();
       final createdAt = widget.existing?.obat.createdAt ?? nowIso;
 
       final satuanList = <SatuanObat>[];

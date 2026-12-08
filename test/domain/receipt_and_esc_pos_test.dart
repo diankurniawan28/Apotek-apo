@@ -1,11 +1,14 @@
 import 'dart:convert';
 
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
+import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/enums/kasir_enums.dart';
+import 'package:apotek_app/domain/models/keuangan.dart';
 import 'package:apotek_app/domain/models/pengaturan_apotek.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
 import 'package:apotek_app/domain/utils/esc_pos_encoder.dart';
 import 'package:apotek_app/domain/utils/receipt_formatter.dart';
+import 'package:apotek_app/services/receipt_pdf_layout.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -216,6 +219,144 @@ void main() {
       );
       expect(testPrintAscii, contains('Abadi Sejahtera'));
       expect(testPrintAscii, contains('Seri Terbaru'));
+    });
+  });
+
+  group('Nota Tempo & kuitansi pelunasan piutang', () {
+    const cfg = PengaturanApotek(
+      namaApotek: 'Apotek Pribadi Dian',
+      alamatApotek: 'Jl. Kesehatan No. 10',
+      teleponApotek: '08123456789',
+      footerStruk: 'Terima kasih',
+      lebarKertasMm: 58,
+      tampilkanBatchEdStruk: false,
+      modePkp: false,
+      updatedAt: '2026-12-06T00:00:00Z',
+    );
+
+    TransaksiDetail buildTempoDetail() {
+      const trx = Transaksi(
+        id: 'trx-tempo-1',
+        nomorNota: 'TRX-20261206-0002',
+        waktuTransaksi: '2026-12-06 11:00:00',
+        subtotal: 20000,
+        totalBayar: 20000,
+        metodeBayar: MetodeBayar.tempo,
+        nominalDiterima: 20000,
+        kembalian: 0,
+        statusBayar: StatusBayar.belumLunas,
+        totalTagihan: 20000,
+        dibayarDp: 5000,
+        sisaPiutang: 15000,
+        namaKasir: 'Dian',
+        createdAt: '2026-12-06T11:00:00Z',
+      );
+      const info = TransaksiInfoFarmasi(
+        id: 'info-tempo-1',
+        transaksiId: 'trx-tempo-1',
+        kategoriKepatuhan: KategoriKepatuhan.reguler,
+        namaPasien: 'Pasien Tempo',
+        createdAt: '2026-12-06T11:00:00Z',
+      );
+      return const TransaksiDetail(
+        transaksi: trx,
+        infoFarmasi: info,
+        items: <TransaksiItemDetail>[],
+        returList: <ReturPenjualanDetail>[],
+      );
+    }
+
+    test('Struk dan PDF Tempo menampilkan status piutang, DP, dan sisa', () {
+      final detail = buildTempoDetail();
+      final text = formatReceiptText(detail: detail, pengaturan: cfg);
+      expect(text, contains('Status bayar'));
+      expect(text, contains('Belum Lunas'));
+      expect(text, contains('DP'));
+      expect(text, contains('Rp 5.000'));
+      expect(text, contains('Sisa piutang'));
+      expect(text, contains('Rp 15.000'));
+      expect(text, contains('piutang pelanggan'));
+      expect(text, isNot(contains('Bayar (Tempo)')));
+      expect(text, isNot(contains('Kembalian')));
+
+      final pdfText = const ReceiptPdfLayout()
+          .nota80mm(detail: detail, pengaturan: cfg)
+          .map((l) => l.text)
+          .join('\n');
+      expect(pdfText, contains('Status bayar: Belum Lunas'));
+      expect(pdfText, contains('DP: Rp 5.000'));
+      expect(pdfText, contains('Sisa piutang: Rp 15.000'));
+    });
+
+    test('Kuitansi pelunasan memuat jumlah, metode, sisa, dan penerima', () {
+      const piutang = Piutang(
+        id: 'ptg-1',
+        nomorPiutang: 'PTG-A-20261206-0001',
+        transaksiId: 'trx-tempo-1',
+        namaDebitur: 'Budi Tempo',
+        noHpDebitur: '081234567890',
+        alamatDebitur: 'Jl. Tempo No. 1',
+        totalPiutang: 20000,
+        sisaPiutang: 15000,
+        tanggalPiutang: '2026-12-06',
+        jatuhTempo: '2026-12-31',
+        apotekerId: 'u-apj',
+        dibuatOleh: PeranPengguna.apj,
+        createdAt: '2026-12-06T11:00:00Z',
+        updatedAt: '2026-12-06T11:00:00Z',
+      );
+      const detail = PiutangDetail(
+        piutang: piutang,
+        nomorNota: 'TRX-20261206-0002',
+        totalDibayar: 5000,
+        riwayat: <PiutangPembayaran>[],
+      );
+      const pembayaran = PiutangPembayaran(
+        id: 'pay-1',
+        piutangId: 'ptg-1',
+        tanggal: '2026-12-06',
+        nominal: 5000,
+        metode: MetodeBayar.tunai,
+        nomorReferensi: 'KW-1',
+        kasirId: 'u-kasir',
+        diterimaOleh: PeranPengguna.kasir,
+        shiftId: 'sh-1',
+        createdAt: '2026-12-06T12:00:00Z',
+      );
+
+      final lines = formatKuitansiPiutangLines(
+        detail: detail,
+        pembayaran: pembayaran,
+        pengaturan: cfg,
+      );
+      final text = lines.join('\n');
+      expect(text, contains('KUITANSI PELUNASAN PIUTANG'));
+      expect(text, contains('PTG-A-20261206-0001'));
+      expect(text, contains('Budi Tempo'));
+      expect(text, contains('Jumlah'));
+      expect(text, contains('Rp 5.000'));
+      expect(text, contains('Tunai'));
+      expect(text, contains('KW-1'));
+      expect(text, contains('Kasir'));
+      expect(text, contains('Total dibayar'));
+      expect(text, contains('Sisa piutang'));
+      expect(text, contains('Rp 15.000'));
+      expect(text, contains('Aktif'));
+      for (final line in lines) {
+        expect(line.length, lessThanOrEqualTo(32));
+        expect(RegExp(r'^[\x20-\x7E]+$').hasMatch(line), isTrue);
+      }
+
+      final encoded = ascii.decode(
+        EscPosEncoder.encodeKuitansiPiutang(
+          detail: detail,
+          pembayaran: pembayaran,
+          pengaturan: cfg,
+        ),
+        allowInvalid: true,
+      );
+      expect(encoded, contains('KUITANSI PELUNASAN PIUTANG'));
+      expect(encoded, contains('Rp 5.000'));
     });
   });
 }

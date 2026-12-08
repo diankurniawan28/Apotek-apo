@@ -43,6 +43,9 @@ class MainActivity : FlutterActivity() {
         private const val DOCUMENT_PRINT_CHANNEL = "id.apotekpribadi.app/print_document"
         private const val REQ_BLUETOOTH_PERMISSIONS = 4102
         private const val CONNECT_TIMEOUT_MS = 10_000L
+        private const val WRITE_TIMEOUT_MS = 15_000L
+        private const val WRITE_CHUNK_SIZE = 256
+        private const val WRITE_CHUNK_DELAY_MS = 15L
         private const val POINTS_PER_INCH = 72f
         private const val MM_TO_MILS = 1000f / 25.4f
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
@@ -577,6 +580,7 @@ class MainActivity : FlutterActivity() {
 
         printExecutor.execute {
             var socket: BluetoothSocket? = null
+            var connectTimeoutTask: ScheduledFuture<*>? = null
             var timeoutTask: ScheduledFuture<*>? = null
             try {
                 val device = adapter.getRemoteDevice(address)
@@ -586,7 +590,7 @@ class MainActivity : FlutterActivity() {
                 }
                 socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
                 val activeSocket = socket
-                timeoutTask = timeoutExecutor.schedule(
+                connectTimeoutTask = timeoutExecutor.schedule(
                     {
                         timedOut.set(true)
                         try {
@@ -602,18 +606,43 @@ class MainActivity : FlutterActivity() {
                     TimeUnit.MILLISECONDS,
                 )
                 activeSocket.connect()
+                connectTimeoutTask.cancel(false)
                 if (timedOut.get()) {
                     return@execute
                 }
+                timeoutTask = timeoutExecutor.schedule(
+                    {
+                        timedOut.set(true)
+                        try {
+                            activeSocket.close()
+                        } catch (_: IOException) {
+                        }
+                        sendError(
+                            "PRINT_TIMEOUT",
+                            "Pengiriman data cetak ke printer Bluetooth melebihi batas waktu (15 detik). Periksa kertas dan koneksi printer.",
+                        )
+                    },
+                    WRITE_TIMEOUT_MS,
+                    TimeUnit.MILLISECONDS,
+                )
                 val out = activeSocket.outputStream
-                out.write(bytes)
-                out.flush()
+                var offset = 0
+                while (offset < bytes.size) {
+                    if (timedOut.get() || Thread.currentThread().isInterrupted) {
+                        return@execute
+                    }
+                    val chunkLen = minOf(WRITE_CHUNK_SIZE, bytes.size - offset)
+                    out.write(bytes, offset, chunkLen)
+                    out.flush()
+                    offset += chunkLen
+                    if (offset < bytes.size) {
+                        Thread.sleep(WRITE_CHUNK_DELAY_MS)
+                    }
+                }
                 timeoutTask.cancel(false)
                 if (timedOut.get()) {
                     return@execute
                 }
-                // Beri jeda singkat agar buffer SPP printer thermal selesai terkirim sebelum socket ditutup.
-                Thread.sleep(200)
                 sendSuccess()
             } catch (e: IllegalArgumentException) {
                 sendError(
@@ -635,7 +664,7 @@ class MainActivity : FlutterActivity() {
                 if (timedOut.get()) {
                     sendError(
                         "PRINT_TIMEOUT",
-                        "Koneksi atau pengiriman data ke printer Bluetooth melebihi batas waktu (10 detik). Pastikan printer menyala dan berada dalam jangkauan.",
+                        "Koneksi atau pengiriman data ke printer Bluetooth melebihi batas waktu. Pastikan printer menyala dan berada dalam jangkauan.",
                     )
                 } else {
                     sendError(
@@ -649,6 +678,7 @@ class MainActivity : FlutterActivity() {
                     "Terjadi kesalahan tak terduga saat mencetak ke printer ($address): ${e.message ?: e::class.java.simpleName}",
                 )
             } finally {
+                connectTimeoutTask?.cancel(false)
                 timeoutTask?.cancel(false)
                 try {
                     socket?.close()

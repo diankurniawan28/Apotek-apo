@@ -118,7 +118,12 @@ jobs:
           fi
 
       - name: Build release APK
-        run: flutter build apk --release
+        run: |
+          if [[ "${SIGNING_STATUS}" == "RELEASE_SIGNED" ]]; then
+            flutter build apk --release
+          else
+            ORG_GRADLE_PROJECT_allowCiPrDebugSigning=true flutter build apk --release
+          fi
 
       - name: Verify APK, signing, and checksums
         run: |

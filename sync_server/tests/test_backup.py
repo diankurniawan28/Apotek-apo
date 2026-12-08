@@ -239,6 +239,43 @@ class SyncBackupTest(unittest.TestCase):
         self.assertEqual(list(self.backup_dir.glob("*.enc")), [])
         self.assertEqual(list(self.backup_dir.glob(".apotek-backup-*")), [])
 
+    def test_daily_rotation_by_calendar_date_and_immutable_verify(self) -> None:
+        self.storage.bootstrap_primary(
+            bootstrap_secret="sec",
+            expected_secret="sec",
+            device_id="dev-a",
+            device_name="Utama",
+        )
+        # 2 backup pada tanggal 2026-12-07 tidak boleh menggusur backup 2026-12-06 saat retention_daily=2.
+        d1 = create_backup(
+            self.db_path,
+            self.backup_dir,
+            retention_daily=2,
+            retention_weekly=0,
+            now=datetime(2026, 12, 6, 8, 0, tzinfo=timezone.utc),
+        )
+        create_backup(
+            self.db_path,
+            self.backup_dir,
+            retention_daily=2,
+            retention_weekly=0,
+            now=datetime(2026, 12, 7, 8, 0, tzinfo=timezone.utc),
+        )
+        d2_late = create_backup(
+            self.db_path,
+            self.backup_dir,
+            retention_daily=2,
+            retention_weekly=0,
+            now=datetime(2026, 12, 7, 16, 0, tzinfo=timezone.utc),
+        )
+        remaining = sorted(p.name for p in self.backup_dir.glob("apotek-sync-*.db"))
+        self.assertEqual(len(remaining), 2)
+        self.assertIn(d1.backup_file.name, remaining)
+        self.assertIn(d2_late.backup_file.name, remaining)
+        # Verifikasi backup pada direktori read-only tetap sukses berkat immutable=1.
+        verified = verify_restore_artifact(d2_late.backup_file)
+        self.assertEqual(verified.integrity.lower(), "ok")
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

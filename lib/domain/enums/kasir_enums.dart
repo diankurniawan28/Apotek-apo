@@ -17,15 +17,59 @@ enum StatusTransaksi {
   }
 }
 
+enum StatusBayar {
+  belumLunas('belum_lunas', 'Belum Lunas'),
+  lunas('lunas', 'Lunas'),
+  voided('void', 'Void'),
+  returSebagian('retur_sebagian', 'Retur Sebagian');
+
+  const StatusBayar(this.dbValue, this.label);
+
+  final String dbValue;
+  final String label;
+
+  static StatusBayar fromDb(String value) {
+    return values.firstWhere(
+      (item) => item.dbValue == value,
+      orElse: () => throw ArgumentError('StatusBayar tidak dikenal: $value'),
+    );
+  }
+
+  /// Turunan tunggal status bayar dari status transaksi dan sisa tagihan, agar
+  /// perangkat lokal dan penerima sinkronisasi tidak pernah menulis nilai berbeda.
+  static StatusBayar hitung({
+    required StatusTransaksi statusTransaksi,
+    required MetodeBayar metodeBayar,
+    required int sisaPiutang,
+  }) {
+    if (statusTransaksi == StatusTransaksi.dibatalkan) return StatusBayar.voided;
+    if (metodeBayar != MetodeBayar.tempo) return StatusBayar.lunas;
+    if (sisaPiutang <= 0) return StatusBayar.lunas;
+    if (statusTransaksi == StatusTransaksi.returSebagian) {
+      return StatusBayar.returSebagian;
+    }
+    return StatusBayar.belumLunas;
+  }
+}
+
 enum MetodeBayar {
   tunai('tunai', 'Tunai'),
   transfer('transfer', 'Transfer'),
-  qris('qris', 'QRIS');
+  qris('qris', 'QRIS'),
+  tempo('tempo', 'Tempo (Piutang)');
 
   const MetodeBayar(this.dbValue, this.label);
 
   final String dbValue;
   final String label;
+
+  /// Metode penerimaan/pengembalian uang nyata; Tempo tidak termasuk karena
+  /// Tempo berarti tagihan menjadi piutang, bukan uang diterima.
+  static const List<MetodeBayar> metodeUangMasuk = <MetodeBayar>[
+    tunai,
+    transfer,
+    qris,
+  ];
 
   static MetodeBayar fromDb(String value) {
     return values.firstWhere(

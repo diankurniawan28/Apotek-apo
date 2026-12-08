@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 6;
+  static const int schemaVersion = 7;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -103,6 +103,9 @@ class AppDatabase {
     if (version >= 6) {
       await applyV6Schema(db);
     }
+    if (version >= 7) {
+      await applyV7Schema(db);
+    }
   }
 
   static Future<void> _onUpgrade(
@@ -124,6 +127,9 @@ class AppDatabase {
     }
     if (oldVersion < 6 && newVersion >= 6) {
       await applyV6Schema(db);
+    }
+    if (oldVersion < 7 && newVersion >= 7) {
+      await applyV7Schema(db);
     }
   }
 
@@ -398,7 +404,257 @@ class AppDatabase {
     }
   }
 
-  static Future<void> _addColumnIfMissing(
+  static Future<void> applyV7Schema(DatabaseExecutor db) async {
+    // 1. Pastikan CHECK jenis_mutasi pada mutasi_stok mendukung 'pembatalan_racikan'.
+    final mutasiMaster = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'mutasi_stok'",
+    );
+    final mutasiSql = mutasiMaster.isNotEmpty
+        ? ((mutasiMaster.first['sql'] as String?) ?? '')
+        : '';
+    if (mutasiSql.isNotEmpty && !mutasiSql.contains("'pembatalan_racikan'")) {
+      for (final stmt in kSchemaV7MutasiRebuildStatements) {
+        await db.execute(stmt);
+      }
+    }
+
+    // 2. Pastikan CHECK tipe_konflik pada sync_konflik mendukung tipe konflik Fase 4.
+    final konflikMaster = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sync_konflik'",
+    );
+    final konflikSql = konflikMaster.isNotEmpty
+        ? ((konflikMaster.first['sql'] as String?) ?? '')
+        : '';
+    if (konflikSql.isNotEmpty &&
+        !konflikSql.contains("'konflik_shift_ganda'")) {
+      for (final stmt in kSchemaV7SyncKonflikRebuildStatements) {
+        await db.execute(stmt);
+      }
+    }
+
+    // 3. Buat 12 tabel baru Fase 4 + indeks + trigger append-only/immutable secara idempoten.
+    for (final stmt in kSchemaV7TablesStatements) {
+      await db.execute(stmt);
+    }
+
+    // 4. Tambah kolom v7 pada pengaturan_apotek dan transaksi secara idempoten.
+    await _addColumnIfMissing(
+      db,
+      table: 'pengaturan_apotek',
+      column: 'auto_cut_thermal',
+      alterSql:
+          'ALTER TABLE pengaturan_apotek ADD COLUMN auto_cut_thermal INTEGER NOT NULL DEFAULT 1 CHECK (auto_cut_thermal IN (0, 1))',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'pengaturan_apotek',
+      column: 'wajib_pin_shift',
+      alterSql:
+          'ALTER TABLE pengaturan_apotek ADD COLUMN wajib_pin_shift INTEGER NOT NULL DEFAULT 0 CHECK (wajib_pin_shift IN (0, 1))',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'pengaturan_apotek',
+      column: 'wajib_apj_aksi_sensitif',
+      alterSql:
+          'ALTER TABLE pengaturan_apotek ADD COLUMN wajib_apj_aksi_sensitif INTEGER NOT NULL DEFAULT 1 CHECK (wajib_apj_aksi_sensitif IN (0, 1))',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'pengaturan_apotek',
+      column: 'jam_operasional',
+      alterSql:
+          'ALTER TABLE pengaturan_apotek ADD COLUMN jam_operasional TEXT',
+    );
+
+    await _addColumnIfMissing(
+      db,
+      table: 'transaksi',
+      column: 'shift_id',
+      alterSql:
+          'ALTER TABLE transaksi ADD COLUMN shift_id TEXT REFERENCES shift_kasir(id)',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'transaksi',
+      column: 'petugas_id',
+      alterSql:
+          'ALTER TABLE transaksi ADD COLUMN petugas_id TEXT REFERENCES pengguna(id)',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'transaksi',
+      column: 'resep_id',
+      alterSql:
+          'ALTER TABLE transaksi ADD COLUMN resep_id TEXT REFERENCES resep(id)',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'transaksi',
+      column: 'tuslah_embalase',
+      alterSql:
+          'ALTER TABLE transaksi ADD COLUMN tuslah_embalase INTEGER NOT NULL DEFAULT 0 CHECK (tuslah_embalase >= 0)',
+    );
+
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_transaksi_shift ON transaksi(shift_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_transaksi_resep ON transaksi(resep_id)',
+    );
+
+    // 4b. Pastikan CHECK metode_bayar pada transaksi mendukung 'tempo' (piutang pasien).
+    final transaksiMaster = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaksi'",
+    );
+    final transaksiSql = transaksiMaster.isNotEmpty
+        ? ((transaksiMaster.first['sql'] as String?) ?? '')
+        : '';
+    if (transaksiSql.isNotEmpty && !transaksiSql.contains("'tempo'")) {
+      for (final stmt in kSchemaV7TransaksiRebuildStatements) {
+        await db.execute(stmt);
+      }
+    }
+
+    // 4c. Jaring aman kolom pembayaran/piutang untuk basis data yang tidak
+    // melewati rebuild 4b (mis. sudah mendukung 'tempo' dari build awal fase 4).
+    final addedStatusBayar = await _addColumnIfMissing(
+      db,
+      table: 'transaksi',
+      column: 'status_bayar',
+      alterSql:
+          "ALTER TABLE transaksi ADD COLUMN status_bayar TEXT NOT NULL DEFAULT 'lunas' CHECK (status_bayar IN ('belum_lunas', 'lunas', 'void', 'retur_sebagian'))",
+    );
+    final addedTotalTagihan = await _addColumnIfMissing(
+      db,
+      table: 'transaksi',
+      column: 'total_tagihan',
+      alterSql:
+          'ALTER TABLE transaksi ADD COLUMN total_tagihan INTEGER NOT NULL DEFAULT 0 CHECK (total_tagihan >= 0)',
+    );
+    final addedDibayarDp = await _addColumnIfMissing(
+      db,
+      table: 'transaksi',
+      column: 'dibayar_dp',
+      alterSql:
+          'ALTER TABLE transaksi ADD COLUMN dibayar_dp INTEGER NOT NULL DEFAULT 0 CHECK (dibayar_dp >= 0)',
+    );
+    final addedSisaPiutang = await _addColumnIfMissing(
+      db,
+      table: 'transaksi',
+      column: 'sisa_piutang',
+      alterSql:
+          'ALTER TABLE transaksi ADD COLUMN sisa_piutang INTEGER NOT NULL DEFAULT 0 CHECK (sisa_piutang >= 0)',
+    );
+    if (addedStatusBayar) {
+      await db.rawUpdate('''
+        UPDATE transaksi
+        SET status_bayar = CASE
+          WHEN metode_bayar = 'tempo' THEN 'belum_lunas'
+          WHEN status_transaksi = 'dibatalkan' THEN 'void'
+          ELSE 'lunas'
+        END
+      ''');
+    }
+    if (addedTotalTagihan) {
+      await db.rawUpdate('UPDATE transaksi SET total_tagihan = total_bayar');
+    }
+    if (addedDibayarDp) {
+      await db.rawUpdate(
+        "UPDATE transaksi SET dibayar_dp = CASE WHEN metode_bayar = 'tempo' THEN 0 ELSE total_bayar END",
+      );
+    }
+    if (addedSisaPiutang) {
+      await db.rawUpdate(
+        "UPDATE transaksi SET sisa_piutang = CASE WHEN metode_bayar = 'tempo' THEN total_bayar ELSE 0 END",
+      );
+    }
+
+    // 4e. Pastikan CHECK status_bayar mendukung 'retur_sebagian' pada basis data
+    // v7 yang dibuat sebelum nilai ini ada. Nilai lama disalin apa adanya.
+    final transaksiBaru = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaksi'",
+    );
+    final statusBayarSql = transaksiBaru.isNotEmpty
+        ? ((transaksiBaru.first['sql'] as String?) ?? '')
+        : '';
+    if (statusBayarSql.isNotEmpty &&
+        !statusBayarSql.contains(
+          "status_bayar IN ('belum_lunas', 'lunas', 'void', 'retur_sebagian')",
+        )) {
+      for (final stmt in kSchemaV7StatusBayarRebuildStatements) {
+        await db.execute(stmt);
+      }
+    }
+
+    // 4f. Selaraskan status_bayar lama: Tempo yang pernah diretur sebagian dan
+    // masih bersisa tagihan ditandai retur_sebagian. Trigger immutable menolak
+    // UPDATE pada transaksi dibatalkan/retur_penuh, jadi keduanya tidak disentuh.
+    await db.rawUpdate('''
+      UPDATE transaksi
+      SET status_bayar = CASE
+        WHEN metode_bayar = 'tempo'
+          AND sisa_piutang > 0
+          AND status_transaksi = 'retur_sebagian' THEN 'retur_sebagian'
+        WHEN metode_bayar = 'tempo' AND sisa_piutang > 0 THEN 'belum_lunas'
+        ELSE 'lunas'
+      END
+      WHERE status_transaksi IN ('selesai', 'retur_sebagian')
+    ''');
+
+    // Retur pelanggan menyimpan bagian nilai retur yang memotong piutang Tempo;
+    // sisa nilainya adalah uang kembali (kas/transfer/QRIS).
+    await _addColumnIfMissing(
+      db,
+      table: 'retur_penjualan',
+      column: 'nilai_potong_piutang',
+      alterSql:
+          'ALTER TABLE retur_penjualan ADD COLUMN nilai_potong_piutang INTEGER NOT NULL DEFAULT 0 CHECK (nilai_potong_piutang >= 0)',
+    );
+
+    // 4d. Jaring aman kolom tambahan piutang/pembayaran untuk basis data v7 yang
+    // dibuat sebelum kolom peran pembuat/penerima dan waktu void ditambahkan.
+    await _addColumnIfMissing(
+      db,
+      table: 'piutang',
+      column: 'dibuat_oleh',
+      alterSql:
+          "ALTER TABLE piutang ADD COLUMN dibuat_oleh TEXT CHECK (dibuat_oleh IS NULL OR dibuat_oleh IN ('apj', 'apoteker_pendamping', 'ttk', 'kasir'))",
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'piutang',
+      column: 'voided_at',
+      alterSql: 'ALTER TABLE piutang ADD COLUMN voided_at TEXT',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'piutang',
+      column: 'retur_offset_awal',
+      alterSql:
+          'ALTER TABLE piutang ADD COLUMN retur_offset_awal INTEGER NOT NULL DEFAULT 0 CHECK (retur_offset_awal >= 0)',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'piutang_pembayaran',
+      column: 'diterima_oleh',
+      alterSql:
+          "ALTER TABLE piutang_pembayaran ADD COLUMN diterima_oleh TEXT CHECK (diterima_oleh IS NULL OR diterima_oleh IN ('apj', 'apoteker_pendamping', 'ttk', 'kasir'))",
+    );
+
+    // 5. Perbarui trigger immutable transaksi agar juga mengunci kolom v7.
+    await db.execute('DROP TRIGGER IF EXISTS trg_transaksi_immutable_fields');
+    await db.execute(kTriggerTransaksiImmutableFieldsV7);
+
+    final fkViolations = await db.rawQuery('PRAGMA foreign_key_check');
+    if (fkViolations.isNotEmpty) {
+      throw StateError(
+        'Migrasi skema v7 menemukan pelanggaran foreign_key_check: $fkViolations',
+      );
+    }
+  }
+
+  static Future<bool> _addColumnIfMissing(
     DatabaseExecutor db, {
     required String table,
     required String column,
@@ -408,7 +664,9 @@ class AppDatabase {
     final exists = cols.any((row) => row['name'] == column);
     if (!exists) {
       await db.execute(alterSql);
+      return true;
     }
+    return false;
   }
 
   Future<void> close() => db.close();

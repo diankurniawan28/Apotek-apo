@@ -56,6 +56,7 @@ class _SyncScreenState extends State<SyncScreen> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -113,6 +114,7 @@ class _SyncScreenState extends State<SyncScreen> {
         deviceName: _deviceNameCtrl.text,
         serverUrl: _serverUrlCtrl.text.trim(),
       );
+      if (!mounted) return;
       await _load();
       if (!mounted) return;
       setState(() {
@@ -257,6 +259,7 @@ class _SyncScreenState extends State<SyncScreen> {
     setState(() => _isBusy = true);
     try {
       await widget.syncRepository.revokeDevice(device.deviceId);
+      if (!mounted) return;
       await _load();
     } catch (e) {
       if (!mounted) return;
@@ -277,6 +280,7 @@ class _SyncScreenState extends State<SyncScreen> {
     setState(() => _isBusy = true);
     try {
       final added = await widget.syncRepository.enqueueInitialSnapshot();
+      if (!mounted) return;
       await _load();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -303,6 +307,7 @@ class _SyncScreenState extends State<SyncScreen> {
     setState(() => _isBusy = true);
     try {
       final res = await widget.syncRepository.syncNow();
+      if (!mounted) return;
       await _load();
       widget.onDataSynced?.call();
       if (!mounted) return;
@@ -314,6 +319,7 @@ class _SyncScreenState extends State<SyncScreen> {
         ),
       );
     } catch (e) {
+      if (!mounted) return;
       await _load();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -327,7 +333,7 @@ class _SyncScreenState extends State<SyncScreen> {
   Future<void> _toggleControlledLock() async {
     if (_isBusy) return;
     final state = _state;
-    if (state == null) return;
+    if (state == null || state.deviceRole == DeviceRole.utama) return;
     if (state.batasiTerkendaliUtama) {
       final unlocked = await showDialog<bool>(
         context: context,
@@ -342,6 +348,7 @@ class _SyncScreenState extends State<SyncScreen> {
       setState(() => _isBusy = true);
       try {
         await widget.syncRepository.setBatasiTerkendaliUtama(batasi: true);
+        if (!mounted) return;
         await _load();
         widget.onDataSynced?.call();
       } finally {
@@ -359,6 +366,7 @@ class _SyncScreenState extends State<SyncScreen> {
         ),
       ),
     );
+    if (!mounted) return;
     await _load();
     widget.onDataSynced?.call();
   }
@@ -732,6 +740,7 @@ class _SyncScreenState extends State<SyncScreen> {
   }
 
   Widget _buildControlledLockCard(SyncState state) {
+    final isUtama = state.deviceRole == DeviceRole.utama;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -748,26 +757,37 @@ class _SyncScreenState extends State<SyncScreen> {
             ),
             const SizedBox(height: 6),
             InfoBannerBox(
-              isWarning: !state.batasiTerkendaliUtama,
-              icon: state.batasiTerkendaliUtama
-                  ? Icons.lock_outline
-                  : Icons.lock_open,
-              text: state.batasiTerkendaliUtama
-                  ? 'Aktif (Disarankan): Penjualan offline obat NPP/OOT/Prekursor, penerbitan SP Terkendali, dan finalisasi Stok Opname dibatasi hanya di Perangkat Utama saat perangkat ini berperan sebagai Pendamping.'
-                  : 'Dibuka Sementara (Otorisasi APJ): Perangkat Pendamping diizinkan memproses obat terkendali & finalisasi SO. Pastikan selisih direkonsiliasi APJ.',
+              isWarning: !isUtama && !state.batasiTerkendaliUtama,
+              icon: isUtama
+                  ? Icons.verified_user_outlined
+                  : (state.batasiTerkendaliUtama
+                      ? Icons.lock_outline
+                      : Icons.lock_open),
+              text: isUtama
+                  ? 'Perangkat ini berstatus Perangkat Utama. Penerbitan SP Terkendali, finalisasi Stok Opname, dan penjualan obat terkendali diizinkan penuh. Tombol buka-kunci lokal hanya aktif di Perangkat Pendamping.'
+                  : (state.batasiTerkendaliUtama
+                      ? 'Aktif (Disarankan): Penjualan offline obat NPP/OOT/Prekursor, penerbitan SP Terkendali, dan finalisasi Stok Opname dibatasi hanya di Perangkat Utama saat perangkat ini berperan sebagai Pendamping.'
+                      : 'Dibuka Sementara (Otorisasi APJ): Perangkat Pendamping diizinkan memproses obat terkendali & finalisasi SO. Pastikan selisih direkonsiliasi APJ.'),
             ),
             const SizedBox(height: 10),
             SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(
-                onPressed: _isBusy ? null : _toggleControlledLock,
+                key: const Key('sync_toggle_controlled_lock_button'),
+                onPressed: (_isBusy || isUtama) ? null : _toggleControlledLock,
                 icon: Icon(
-                  state.batasiTerkendaliUtama ? Icons.lock_open : Icons.lock,
+                  isUtama
+                      ? Icons.verified_user_outlined
+                      : (state.batasiTerkendaliUtama
+                          ? Icons.lock_open
+                          : Icons.lock),
                 ),
                 label: Text(
-                  state.batasiTerkendaliUtama
-                      ? 'Buka-Kunci Kontrol APJ'
-                      : 'Aktifkan Kembali Kunci Perangkat Utama',
+                  isUtama
+                      ? 'Buka-Kunci Lokal Nonaktif (Perangkat Utama)'
+                      : (state.batasiTerkendaliUtama
+                          ? 'Buka-Kunci Kontrol APJ'
+                          : 'Aktifkan Kembali Kunci Perangkat Utama'),
                 ),
               ),
             ),

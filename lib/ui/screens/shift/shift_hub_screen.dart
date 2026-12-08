@@ -1,0 +1,1023 @@
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../data/repositories/pengguna_repository.dart';
+import '../../../data/repositories/shift_repository.dart';
+import '../../../domain/enums/fase4_enums.dart';
+import '../../../domain/models/domain_exceptions.dart';
+import '../../../domain/models/pengguna.dart';
+import '../../../domain/models/shift_kasir.dart';
+import '../../../domain/utils/rupiah.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/farmasi_badges.dart';
+
+class ShiftHubScreen extends StatefulWidget {
+  const ShiftHubScreen({
+    super.key,
+    required this.shiftRepository,
+    required this.penggunaRepository,
+    this.clock,
+    this.refreshSignal,
+    this.onDataMutated,
+  });
+
+  final ShiftRepository shiftRepository;
+  final PenggunaRepository penggunaRepository;
+  final DateTime Function()? clock;
+  final ValueListenable<int>? refreshSignal;
+  final VoidCallback? onDataMutated;
+
+  @override
+  State<ShiftHubScreen> createState() => _ShiftHubScreenState();
+}
+
+class _ShiftHubScreenState extends State<ShiftHubScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabController;
+
+  bool _loading = true;
+  String? _error;
+  ShiftKasir? _activeShift;
+  ShiftRingkasan? _activeRingkasan;
+  List<ShiftKasir> _shifts = const <ShiftKasir>[];
+  List<Pengguna> _users = const <Pengguna>[];
+  List<AuditApotekEntry> _audits = const <AuditApotekEntry>[];
+
+  DateTime _now() => (widget.clock ?? DateTime.now)();
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 3, vsync: this);
+    _tabController.addListener(() {
+      if (!_tabController.indexIsChanging) setState(() {});
+    });
+    widget.refreshSignal?.addListener(_loadData);
+    _loadData();
+  }
+
+  @override
+  void didUpdateWidget(covariant ShiftHubScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshSignal != widget.refreshSignal) {
+      oldWidget.refreshSignal?.removeListener(_loadData);
+      widget.refreshSignal?.addListener(_loadData);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.refreshSignal?.removeListener(_loadData);
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadData() async {
+    if (!mounted) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final shiftRepo = widget.shiftRepository;
+      final penggunaRepo = widget.penggunaRepository;
+      final active = await shiftRepo.getShiftAktif();
+      final shifts = await shiftRepo.listShifts(limit: 60);
+      final users = await penggunaRepo.listPengguna();
+      final audits = await penggunaRepo.listAuditLogs(limit: 120);
+      ShiftRingkasan? ringkasan;
+      if (active != null) {
+        ringkasan = await shiftRepo.hitungRingkasanShift(active.id);
+      }
+      if (!mounted) return;
+      setState(() {
+        _activeShift = active;
+        _activeRingkasan = ringkasan;
+        _shifts = shifts;
+        _users = users;
+        _audits = audits;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Gagal memuat data shift & pengguna: $e';
+        _loading = false;
+      });
+    }
+  }
+
+  List<Pengguna> get _activeUsers =>
+      _users.where((u) => u.isAktif).toList(growable: false);
+
+  List<Pengguna> get _apotekerUsers => _activeUsers
+      .where(
+        (u) =>
+            u.peran.isApoteker &&
+            (u.peran == PeranPengguna.apj || u.hasValidSipaOn(_now())),
+      )
+      .toList(growable: false);
+
+  String _namaPengguna(String? id) {
+    if (id == null) return '-';
+    for (final u in _users) {
+      if (u.id == id) return u.nama;
+    }
+    return id;
+  }
+
+  String _formatWaktu(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return '-';
+    final dt = DateTime.tryParse(raw);
+    if (dt == null) return raw;
+    final local = dt.isUtc ? dt.toLocal() : dt;
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(local.day)}/${two(local.month)}/${local.year} '
+        '${two(local.hour)}:${two(local.minute)}';
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _openBukaShift() async {
+    final kandidat = _activeUsers;
+    if (kandidat.isEmpty) {
+      _showSnack(
+        'Belum ada pengguna aktif. Tambahkan pengguna di tab Pengguna terlebih dahulu.',
+      );
+      return;
+    }
+    String selectedUserId = kandidat.first.id;
+    String apotekerJagaId = '';
+    final modalCtrl = TextEditingController(text: '0');
+    final pinCtrl = TextEditingController();
+    final catatanCtrl = TextEditingController();
+    var submitting = false;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: () {
+          modalCtrl.dispose();
+          pinCtrl.dispose();
+          catatanCtrl.dispose();
+        },
+        child: StatefulBuilder(
+        builder: (ctx, setDlgState) => PopScope<bool>(
+          canPop: !submitting,
+          child: AlertDialog(
+            title: const Text('Buka Shift Kasir'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedUserId,
+                    decoration: const InputDecoration(
+                      labelText: 'Kasir penanggung jawab shift',
+                    ),
+                    items: kandidat
+                        .map(
+                          (u) => DropdownMenuItem<String>(
+                            value: u.id,
+                            child: Text('${u.nama} (${u.peran.label})'),
+                          ),
+                        )
+                        .toList(growable: false),
+                    onChanged: submitting
+                        ? null
+                        : (v) {
+                            if (v == null) return;
+                            setDlgState(() => selectedUserId = v);
+                          },
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: apotekerJagaId,
+                    decoration: const InputDecoration(
+                      labelText: 'Apoteker jaga (opsional)',
+                    ),
+                    items: <DropdownMenuItem<String>>[
+                      const DropdownMenuItem<String>(
+                        value: '',
+                        child: Text('Tidak ada apoteker jaga'),
+                      ),
+                      ..._apotekerUsers.map(
+                        (u) => DropdownMenuItem<String>(
+                          value: u.id,
+                          child: Text('${u.nama} (${u.peran.label})'),
+                        ),
+                      ),
+                    ],
+                    onChanged: submitting
+                        ? null
+                        : (v) => setDlgState(() => apotekerJagaId = v ?? ''),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: modalCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Modal awal kas (Rupiah)',
+                      prefixText: 'Rp ',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: pinCtrl,
+                    obscureText: true,
+                    maxLength: 6,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'PIN 6 digit kasir',
+                      counterText: '',
+                    ),
+                  ),
+                  TextField(
+                    controller: catatanCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Catatan (opsional)',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: submitting ? null : () => Navigator.of(ctx).pop(false),
+                child: const Text('Batal'),
+              ),
+              FilledButton(
+                onPressed: submitting
+                    ? null
+                    : () async {
+                        setDlgState(() => submitting = true);
+                        try {
+                          final modal = parseRupiahInput(
+                            modalCtrl.text,
+                            fieldName: 'Modal awal',
+                          );
+                          await widget.shiftRepository.bukaShift(
+                            penggunaId: selectedUserId,
+                            modalAwal: modal,
+                            apotekerJagaId: apotekerJagaId.isEmpty ? null : apotekerJagaId,
+                            pinVerifikasi: pinCtrl.text.trim(),
+                            catatan: catatanCtrl.text.trim().isEmpty
+                                ? null
+                                : catatanCtrl.text.trim(),
+                          );
+                          if (!ctx.mounted) return;
+                          Navigator.of(ctx).pop(true);
+                        } catch (e) {
+                          if (!ctx.mounted) return;
+                          setDlgState(() => submitting = false);
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(content: Text(e.toString())),
+                          );
+                        }
+                      },
+                child: const Text('Buka Shift'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      ),
+    );
+
+    if (saved == true) {
+      await _loadData();
+      widget.onDataMutated?.call();
+      _showSnack('Shift berhasil dibuka.');
+    }
+  }
+
+  Future<void> _openTutupShift(ShiftRingkasan ringkasan) async {
+    final kasCtrl = TextEditingController(text: '${ringkasan.ekspektasiKas}');
+    final catatanCtrl = TextEditingController();
+    final pinCtrl = TextEditingController();
+    String apjPenutupId = '';
+    var submitting = false;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: () {
+          kasCtrl.dispose();
+          catatanCtrl.dispose();
+          pinCtrl.dispose();
+        },
+        child: StatefulBuilder(
+        builder: (ctx, setDlgState) => PopScope<bool>(
+          canPop: !submitting,
+          child: AlertDialog(
+            title: const Text('Tutup Shift & Berita Acara'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  _RingkasanShiftView(ringkasan: ringkasan),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: kasCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Kas fisik dihitung (Rupiah)',
+                      prefixText: 'Rp ',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: catatanCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Catatan (wajib bila selisih kas ≠ 0)',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  if (_activeShift?.penggunaId != null)
+                    DropdownButtonFormField<String>(
+                      initialValue: apjPenutupId,
+                      decoration: const InputDecoration(
+                        labelText: 'Otorisator APJ penutup (bila diperlukan)',
+                      ),
+                      items: <DropdownMenuItem<String>>[
+                        const DropdownMenuItem<String>(
+                          value: '',
+                          child: Text('Tidak ada / bukan APJ'),
+                        ),
+                        ..._activeUsers
+                            .where((u) => u.peran == PeranPengguna.apj)
+                            .map(
+                              (u) => DropdownMenuItem<String>(
+                                value: u.id,
+                                child: Text(u.nama),
+                              ),
+                            ),
+                      ],
+                      onChanged: submitting
+                          ? null
+                          : (v) => setDlgState(() => apjPenutupId = v ?? ''),
+                    ),
+                  if (apjPenutupId.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: pinCtrl,
+                      obscureText: true,
+                      maxLength: 6,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'PIN otorisator APJ',
+                        counterText: '',
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: submitting ? null : () => Navigator.of(ctx).pop(false),
+                child: const Text('Batal'),
+              ),
+              FilledButton(
+                onPressed: submitting
+                    ? null
+                    : () async {
+                        setDlgState(() => submitting = true);
+                        try {
+                          final kas =
+                              parseRupiahInput(kasCtrl.text, fieldName: 'Kas fisik');
+                          if (apjPenutupId.isNotEmpty) {
+                            await widget.penggunaRepository.verifikasiPin(
+                              penggunaId: apjPenutupId,
+                              pin: pinCtrl.text.trim(),
+                            );
+                          }
+                          await widget.shiftRepository.tutupShift(
+                            shiftId: ringkasan.shift.id,
+                            aktorId: ringkasan.shift.penggunaId,
+                            kasFisik: kas,
+                            catatan: catatanCtrl.text.trim().isEmpty
+                                ? null
+                                : catatanCtrl.text.trim(),
+                            apjPenutupId:
+                                apjPenutupId.isEmpty ? null : apjPenutupId,
+                          );
+                          if (!ctx.mounted) return;
+                          Navigator.of(ctx).pop(true);
+                        } catch (e) {
+                          if (!ctx.mounted) return;
+                          setDlgState(() => submitting = false);
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(content: Text(e.toString())),
+                          );
+                        }
+                      },
+                child: const Text('Tutup Shift'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      ),
+    );
+
+    if (saved == true) {
+      await _loadData();
+      widget.onDataMutated?.call();
+      _showSnack('Shift ditutup dan berita acara tersimpan.');
+    }
+  }
+
+  Future<void> _openPenggunaForm([Pengguna? existing]) async {
+    final namaCtrl = TextEditingController(text: existing?.nama ?? '');
+    final pinCtrl = TextEditingController();
+    final sipaCtrl = TextEditingController(text: existing?.nomorSipa ?? '');
+    final expCtrl = TextEditingController(text: existing?.sipaKadaluarsa ?? '');
+    var peran = existing?.peran ?? PeranPengguna.kasir;
+    var delegasi = existing?.delegasiTerimaNpp ?? false;
+    var aktif = existing?.isAktif ?? true;
+    String otorisatorId = '';
+    final otorisatorPinCtrl = TextEditingController();
+    var submitting = false;
+
+    final apjUsers =
+        _activeUsers.where((u) => u.peran == PeranPengguna.apj).toList(growable: false);
+    final butuhOtorisator = _users.isNotEmpty;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: () {
+          namaCtrl.dispose();
+          pinCtrl.dispose();
+          sipaCtrl.dispose();
+          expCtrl.dispose();
+          otorisatorPinCtrl.dispose();
+        },
+        child: StatefulBuilder(
+        builder: (ctx, setDlgState) => PopScope<bool>(
+          canPop: !submitting,
+          child: AlertDialog(
+            title: Text(existing == null ? 'Tambah Pengguna' : 'Ubah Pengguna'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  TextField(
+                    controller: namaCtrl,
+                    decoration: const InputDecoration(labelText: 'Nama lengkap'),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<PeranPengguna>(
+                    initialValue: peran,
+                    decoration: const InputDecoration(labelText: 'Peran'),
+                    items: PeranPengguna.values
+                        .map(
+                          (p) => DropdownMenuItem<PeranPengguna>(
+                            value: p,
+                            child: Text(p.label),
+                          ),
+                        )
+                        .toList(growable: false),
+                    onChanged: submitting
+                        ? null
+                        : (v) {
+                            if (v == null) return;
+                            setDlgState(() => peran = v);
+                          },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: pinCtrl,
+                    obscureText: true,
+                    maxLength: 6,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: existing == null
+                          ? 'PIN 6 digit'
+                          : 'PIN baru (kosongkan bila tidak diubah)',
+                      counterText: '',
+                    ),
+                  ),
+                  if (peran == PeranPengguna.apj ||
+                      peran == PeranPengguna.apotekerPendamping) ...<Widget>[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: sipaCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nomor SIPA (wajib untuk APJ)',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: expCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Masa berlaku SIPA (YYYY-MM-DD)',
+                      ),
+                    ),
+                  ],
+                  if (peran == PeranPengguna.apotekerPendamping) ...<Widget>[
+                    const SizedBox(height: 4),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Delegasi tertulis menerima NPP'),
+                      value: delegasi,
+                      onChanged: submitting
+                          ? null
+                          : (v) => setDlgState(() => delegasi = v),
+                    ),
+                  ],
+                  if (existing != null) ...<Widget>[
+                    const SizedBox(height: 4),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Akun aktif'),
+                      value: aktif,
+                      onChanged: submitting
+                          ? null
+                          : (v) => setDlgState(() => aktif = v),
+                    ),
+                  ],
+                  if (butuhOtorisator) ...<Widget>[
+                    const Divider(height: 24),
+                    DropdownButtonFormField<String>(
+                      initialValue: otorisatorId,
+                      decoration: const InputDecoration(
+                        labelText: 'Otorisator APJ',
+                      ),
+                      items: <DropdownMenuItem<String>>[
+                        const DropdownMenuItem<String>(
+                          value: '',
+                          child: Text('Pilih APJ'),
+                        ),
+                        ...apjUsers.map(
+                          (u) => DropdownMenuItem<String>(
+                            value: u.id,
+                            child: Text(u.nama),
+                          ),
+                        ),
+                      ],
+                      onChanged: submitting
+                          ? null
+                          : (v) => setDlgState(() => otorisatorId = v ?? ''),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: otorisatorPinCtrl,
+                      obscureText: true,
+                      maxLength: 6,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'PIN otorisator APJ',
+                        counterText: '',
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  const Text(
+                    'PIN disimpan sebagai hash PBKDF2-HMAC-SHA256 dengan salt acak; '
+                    'PIN polos tidak pernah disimpan maupun disinkronkan.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: submitting ? null : () => Navigator.of(ctx).pop(false),
+                child: const Text('Batal'),
+              ),
+              FilledButton(
+                onPressed: submitting
+                    ? null
+                    : () async {
+                        setDlgState(() => submitting = true);
+                        try {
+                          if (butuhOtorisator) {
+                            if (otorisatorId.isEmpty) {
+                              throw const DomainValidationException(
+                                'Pilih APJ sebagai otorisator perubahan pengguna.',
+                              );
+                            }
+                            await widget.penggunaRepository.verifikasiPin(
+                              penggunaId: otorisatorId,
+                              pin: otorisatorPinCtrl.text.trim(),
+                            );
+                          }
+                          final sipa = sipaCtrl.text.trim();
+                          final exp = expCtrl.text.trim();
+                          if (existing == null) {
+                            await widget.penggunaRepository.buatPengguna(
+                              nama: namaCtrl.text,
+                              peran: peran,
+                              pin: pinCtrl.text.trim(),
+                              nomorSipa: sipa.isEmpty ? null : sipa,
+                              sipaKadaluarsa: exp.isEmpty ? null : exp,
+                              delegasiTerimaNpp: delegasi,
+                              aktorId:
+                                  otorisatorId.isEmpty ? null : otorisatorId,
+                            );
+                          } else {
+                            await widget.penggunaRepository.ubahPengguna(
+                              penggunaId: existing.id,
+                              nama: namaCtrl.text,
+                              peran: peran,
+                              nomorSipa: sipa.isEmpty ? null : sipa,
+                              clearNomorSipa: sipa.isEmpty,
+                              sipaKadaluarsa: exp.isEmpty ? null : exp,
+                              clearSipaKadaluarsa: exp.isEmpty,
+                              delegasiTerimaNpp: delegasi,
+                              isAktif: aktif,
+                              pinBaru: pinCtrl.text.trim().isEmpty
+                                  ? null
+                                  : pinCtrl.text.trim(),
+                              aktorId:
+                                  otorisatorId.isEmpty ? null : otorisatorId,
+                            );
+                          }
+                          if (!ctx.mounted) return;
+                          Navigator.of(ctx).pop(true);
+                        } catch (e) {
+                          if (!ctx.mounted) return;
+                          setDlgState(() => submitting = false);
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(content: Text(e.toString())),
+                          );
+                        }
+                      },
+                child: Text(existing == null ? 'Simpan' : 'Simpan Perubahan'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      ),
+    );
+
+    if (saved == true) {
+      await _loadData();
+      widget.onDataMutated?.call();
+      _showSnack('Data pengguna tersimpan.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tabIdx = _tabController.index;
+    final fab = tabIdx == 0
+        ? (_activeShift == null ? 'Buka Shift' : 'Tutup Shift')
+        : (tabIdx == 1 ? 'Tambah Pengguna' : null);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Shift & Pengguna'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'Muat ulang',
+            onPressed: _loadData,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+        bottom: TabBar(
+          controller: _tabController,
+          tabs: const <Tab>[
+            Tab(text: 'Shift'),
+            Tab(text: 'Pengguna'),
+            Tab(text: 'Jejak Otorisasi'),
+          ],
+        ),
+      ),
+      floatingActionButton: fab == null
+          ? null
+          : FloatingActionButton.extended(
+              heroTag: 'fab_shift_hub',
+              onPressed: tabIdx == 0
+                  ? (_activeShift == null
+                      ? _openBukaShift
+                      : () => _openTutupShift(_activeRingkasan!))
+                  : () => _openPenggunaForm(),
+              icon: const Icon(Icons.add),
+              label: Text(fab),
+            ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(_error!, textAlign: TextAlign.center),
+                      const SizedBox(height: 10),
+                      ElevatedButton(
+                        onPressed: _loadData,
+                        child: const Text('Coba Lagi'),
+                      ),
+                    ],
+                  ),
+                )
+              : TabBarView(
+                  controller: _tabController,
+                  children: <Widget>[
+                    _buildShiftTab(),
+                    _buildPenggunaTab(),
+                    _buildAuditTab(),
+                  ],
+                ),
+    );
+  }
+
+  Widget _buildShiftTab() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+      children: <Widget>[
+        if (_activeShift != null && _activeRingkasan != null) ...<Widget>[
+          Card(
+            color: AppTheme.infoBg,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      const Icon(Icons.lock_clock, color: AppTheme.infoText),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Shift aktif ${_activeShift!.nomorShift}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.infoText,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  _RingkasanShiftView(ringkasan: _activeRingkasan!),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: () => _openTutupShift(_activeRingkasan!),
+            icon: const Icon(Icons.lock_outline),
+            label: const Text('Tutup Shift & Cetak Berita Acara'),
+          ),
+        ] else ...<Widget>[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    'Belum ada shift berjalan',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Buka shift sebelum transaksi di Kasir. Setiap perangkat hanya '
+                    'boleh memiliki satu shift berstatus buka.',
+                    style: TextStyle(color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    onPressed: _openBukaShift,
+                    icon: const Icon(Icons.lock_open),
+                    label: const Text('Buka Shift'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 20),
+        Text(
+          'Riwayat Shift',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 8),
+        if (_shifts.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 24),
+            child: Text('Belum ada riwayat shift.'),
+          )
+        else
+          ..._shifts.map(
+            (s) => Card(
+              child: ListTile(
+                leading: Icon(
+                  s.status == StatusShift.buka
+                      ? Icons.lock_open
+                      : Icons.check_circle_outline,
+                  color: s.status == StatusShift.buka
+                      ? AppTheme.brandBlue
+                      : AppTheme.submitTeal,
+                ),
+                title: Text(
+                  '${s.nomorShift} · ${_namaPengguna(s.penggunaId)}',
+                ),
+                subtitle: Text(
+                  'Buka ${_formatWaktu(s.waktuBuka)}'
+                  '${s.waktuTutup == null ? '' : ' · Tutup ${_formatWaktu(s.waktuTutup)}'}'
+                  ' · Modal ${formatRupiah(s.modalAwal)}'
+                  '${s.selisihKas == null ? '' : ' · Selisih ${formatRupiah(s.selisihKas!)}'}',
+                ),
+                trailing: Chip(
+                  label: Text(s.status.label),
+                  visualDensity: VisualDensity.compact,
+                ),
+                onTap: s.status == StatusShift.buka
+                    ? () async {
+                        final ringkasan =
+                            await widget.shiftRepository.hitungRingkasanShift(s.id);
+                        if (!mounted) return;
+                        await _openTutupShift(ringkasan);
+                      }
+                    : null,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildPenggunaTab() {
+    if (_users.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const Text(
+                'Belum ada pengguna. Tambahkan APJ terlebih dahulu sebagai pemilik '
+                'otorisasi, lalu apoteker pendamping, TTK, dan kasir.',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () => _openPenggunaForm(),
+                child: const Text('Tambah Pengguna Pertama'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+      itemCount: _users.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final u = _users[index];
+        final sipaInfo = (u.nomorSipa ?? '').trim().isEmpty
+            ? 'SIPA belum diisi'
+            : 'SIPA ${u.nomorSipa}'
+                '${(u.sipaKadaluarsa ?? '').trim().isEmpty ? '' : ' (s.d. ${u.sipaKadaluarsa})'}';
+        return Card(
+          child: ListTile(
+            leading: CircleAvatar(
+              backgroundColor:
+                  u.isAktif ? AppTheme.brandBlue : AppTheme.borderSubtle,
+              child: Text(
+                u.nama.trim().isEmpty ? '?' : u.nama.trim()[0].toUpperCase(),
+                style: const TextStyle(color: Colors.white),
+              ),
+            ),
+            title: Text('${u.nama} · ${u.peran.label}'),
+            subtitle: Text('$sipaInfo\nPIN PBKDF2 (${u.pinIterations} iterasi)'),
+            isThreeLine: true,
+            trailing: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Chip(
+                  label: Text(u.isAktif ? 'Aktif' : 'Nonaktif'),
+                  visualDensity: VisualDensity.compact,
+                ),
+                if (u.peran == PeranPengguna.apotekerPendamping &&
+                    u.delegasiTerimaNpp)
+                  const Text('Delegasi NPP', style: TextStyle(fontSize: 10)),
+              ],
+            ),
+            onTap: () => _openPenggunaForm(u),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildAuditTab() {
+    if (_audits.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text('Belum ada jejak otorisasi.'),
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      itemCount: _audits.length,
+      separatorBuilder: (_, _) => const Divider(height: 1),
+      itemBuilder: (context, index) {
+        final a = _audits[index];
+        return ListTile(
+          leading: const Icon(Icons.history),
+          title: Text(a.aksi.replaceAll('_', ' ')),
+          subtitle: Text(
+            '${a.aktorNama ?? a.aktorId ?? 'sistem'} · ${a.aktorPeran} · '
+            '${a.entitas}${a.entitasId == null ? '' : ' (${a.entitasId})'}\n'
+            '${_formatWaktu(a.waktu)}',
+          ),
+          isThreeLine: true,
+        );
+      },
+    );
+  }
+}
+
+class _RingkasanShiftView extends StatelessWidget {
+  const _RingkasanShiftView({required this.ringkasan});
+
+  final ShiftRingkasan ringkasan;
+
+  @override
+  Widget build(BuildContext context) {
+    final shift = ringkasan.shift;
+    Widget row(String label, String value, {bool bold = false}) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(
+              flex: 3,
+              child: Text(
+                label,
+                style: const TextStyle(color: AppTheme.textSecondary),
+              ),
+            ),
+            Expanded(
+              flex: 4,
+              child: Text(
+                value,
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        row('Kasir', '${ringkasan.namaKasir} (${ringkasan.peranKasir.label})'),
+        if (ringkasan.namaApotekerJaga != null)
+          row('Apoteker jaga', ringkasan.namaApotekerJaga!),
+        row('Jumlah transaksi', '${ringkasan.jumlahTransaksi}'),
+        row('Tunai', formatRupiah(ringkasan.totalTunai)),
+        row('Non-tunai', formatRupiah(ringkasan.totalNonTunai)),
+        row('Retur', formatRupiah(ringkasan.totalRetur)),
+        row('Void', formatRupiah(ringkasan.totalVoid)),
+        row('Pelunasan piutang', formatRupiah(ringkasan.totalPelunasanPiutang)),
+        const Divider(height: 16),
+        row('Modal awal', formatRupiah(shift.modalAwal)),
+        row('Ekspektasi kas', formatRupiah(ringkasan.ekspektasiKas), bold: true),
+        if (shift.kasFisik != null)
+          row('Kas fisik', formatRupiah(shift.kasFisik!)),
+        if (shift.selisihKas != null)
+          row('Selisih', formatRupiah(shift.selisihKas!), bold: true),
+        if (ringkasan.adaTransaksiTerkendali)
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text(
+              'Shift memuat transaksi obat terkendali: selisih kas wajib otorisasi APJ.',
+              style: TextStyle(fontSize: 12, color: AppTheme.dangerRed),
+            ),
+          ),
+      ],
+    );
+  }
+}

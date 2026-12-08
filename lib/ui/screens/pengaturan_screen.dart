@@ -47,6 +47,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
   final _sipaCtrl = TextEditingController();
   final _kasirCtrl = TextEditingController();
   final _footerCtrl = TextEditingController();
+  final _jamOperasionalCtrl = TextEditingController();
 
   bool _isLoading = true;
   bool _isSaving = false;
@@ -91,6 +92,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
     _sipaCtrl.dispose();
     _kasirCtrl.dispose();
     _footerCtrl.dispose();
+    _jamOperasionalCtrl.dispose();
     super.dispose();
   }
 
@@ -119,6 +121,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
   }
 
   Future<void> _loadPengaturan() async {
+    if (!mounted) return;
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -170,6 +173,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
         ),
       ),
     );
+    if (!mounted) return;
     await _loadPengaturan();
   }
 
@@ -186,6 +190,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
         ),
       ),
     );
+    if (!mounted) return;
     await _loadPengaturan();
   }
 
@@ -198,6 +203,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
     _sipaCtrl.text = cfg.nomorSipa ?? '';
     _kasirCtrl.text = cfg.namaKasirDefault;
     _footerCtrl.text = cfg.footerStruk;
+    _jamOperasionalCtrl.text = cfg.jamOperasional ?? '';
   }
 
   PengaturanApotek _buildModelFromForm() {
@@ -217,6 +223,8 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
       namaKasirDefault: _kasirCtrl.text.trim(),
       modePkp: false,
       footerStruk: _footerCtrl.text.trim(),
+      jamOperasional: _jamOperasionalCtrl.text.trim(),
+      clearJamOperasional: _jamOperasionalCtrl.text.trim().isEmpty,
     );
   }
 
@@ -606,6 +614,18 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                       'Default OFF agar struk ringkas; nyalakan bila ingin mencantumkan nomor batch & ED per item.',
                     ),
                   ),
+                  SwitchListTile(
+                    key: const Key('pengaturan_auto_cut_switch'),
+                    contentPadding: EdgeInsets.zero,
+                    value: current.autoCutThermal,
+                    onChanged: (v) => setState(
+                      () => _current = current.copyWith(autoCutThermal: v),
+                    ),
+                    title: const Text('Auto-Cut Kertas Thermal (ESC/POS)'),
+                    subtitle: const Text(
+                      'Matikan bila memakai printer 58 mm portabel tanpa pisau pemotong agar tidak mencetak karakter aneh.',
+                    ),
+                  ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<int>(
                     key: ValueKey<int>(current.pembulatanTunaiKelipatan),
@@ -765,6 +785,57 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                   const InfoBannerBox(
                     text:
                         'Panduan Pairing: 1) Nyalakan printer Bluetooth thermal. 2) Buka Pengaturan Bluetooth Android lalu Pair perangkat printer (PIN umumnya 0000 atau 1234). 3) Kembali ke layar ini dan ketuk Cari Printer Paired.',
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Text(
+                    'Kebijakan Pengguna, Shift, & Jam Operasional',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.brandBlue,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: current.wajibPinShift,
+                    onChanged: (v) => setState(
+                      () => _current = current.copyWith(wajibPinShift: v),
+                    ),
+                    title: const Text('Wajib PIN 6 Digit saat Buka/Tutup Shift'),
+                    subtitle: const Text(
+                      'PIN disimpan hanya sebagai hash PBKDF2-HMAC-SHA256 dengan salt acak (tidak pernah polos).',
+                    ),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: current.wajibApjAksiSensitif,
+                    onChanged: (v) => setState(
+                      () => _current =
+                          current.copyWith(wajibApjAksiSensitif: v),
+                    ),
+                    title: const Text('Wajib Otorisasi APJ untuk Aksi Sensitif'),
+                    subtitle: const Text(
+                      'Berlaku untuk void terkendali, selisih opname terkendali, salinan resep/iter, dan buka-kunci perangkat pendamping.',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    controller: _jamOperasionalCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Jam Operasional Apotek (Opsional)',
+                      hintText: 'Contoh: Senin-Sabtu 08.00-21.00',
+                    ),
                   ),
                 ],
               ),

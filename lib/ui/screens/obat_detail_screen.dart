@@ -56,6 +56,7 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
   }
 
   Future<void> _loadAll() async {
+    if (!mounted) return;
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -113,6 +114,7 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
         ),
       ),
     );
+    if (!mounted) return;
     if (saved == true) {
       await _loadAll();
     }
@@ -130,6 +132,7 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
         ),
       ),
     );
+    if (!mounted) return;
     if (saved == true) {
       await _loadAll();
     }
@@ -147,6 +150,7 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
         ),
       ),
     );
+    if (!mounted) return;
     if (saved == true) {
       await _loadAll();
     }
@@ -218,6 +222,7 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
         stokRepository: widget.stokRepository,
       ),
     );
+    if (!mounted) return;
     if (result == true) {
       await _loadAll();
     }

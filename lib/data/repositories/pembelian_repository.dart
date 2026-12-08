@@ -2,19 +2,23 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/enums/farmasi_enums.dart';
+import '../../domain/enums/fase4_enums.dart';
 import '../../domain/enums/pembelian_enums.dart';
 import '../../domain/models/batch_obat.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/mutasi_stok.dart';
 import '../../domain/models/obat.dart';
 import '../../domain/models/pembelian.dart';
+import '../../domain/models/pengguna.dart';
 import '../../domain/models/supplier.dart';
 import '../../domain/models/surat_pesanan.dart';
 import '../../domain/utils/pembelian_calculator.dart';
 import '../../domain/utils/pembelian_rules.dart';
+import '../../domain/utils/rbac_evaluator.dart';
 import '../../domain/utils/satuan_converter.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
+import 'fase4_db_helper.dart';
 import 'sync_db_helper.dart';
 
 class PembelianRepository {
@@ -224,9 +228,10 @@ class PembelianRepository {
     String suratPesananId, {
     String? namaApoteker,
     String? nomorSipa,
+    String? aktorId,
   }) async {
     final now = _clock();
-    final nowIso = now.toIso8601String();
+    final nowIso = now.toUtc().toIso8601String();
     await _db.transaction((txn) async {
       final detail = await _getSuratPesananDetailInExecutor(txn, suratPesananId);
       if (detail == null) {
@@ -236,6 +241,39 @@ class PembelianRepository {
       if (sp.statusSp != StatusSp.draft) {
         throw const DomainValidationException(
           'Hanya Surat Pesanan berstatus Draft yang dapat dikirim.',
+        );
+      }
+      final rbacActive = await hasActivePenggunaInExecutor(txn);
+      Pengguna? aktor;
+      if (aktorId != null && aktorId.trim().isNotEmpty) {
+        aktor = await loadPenggunaInExecutor(txn, aktorId);
+        if (aktor == null) {
+          throw const AuthorizationException('Akun penanda tangan SP tidak ditemukan.');
+        }
+      }
+      if (aktor != null || rbacActive) {
+        if (aktor == null) {
+          throw const AuthorizationException(
+            'Menandatangani dan mengirim Surat Pesanan wajib dilakukan oleh APJ.',
+          );
+        }
+        RbacEvaluator.assertAllowed(
+          aktor: aktor,
+          aksi: AksiRbac.tandaTanganSp,
+          now: now,
+        );
+        await insertAuditApotekInTxn(
+          txn,
+          now: now,
+          aksi: 'kirim_surat_pesanan',
+          entitas: 'surat_pesanan',
+          entitasId: sp.id,
+          aktor: aktor,
+          detail: <String, Object?>{
+            'nomor_sp': sp.nomorSp,
+            'jenis_sp': sp.jenisSp.dbValue,
+          },
+          uuid: _uuid,
         );
       }
       await assertCompanionAllowedForControlledSp(txn, jenisSp: sp.jenisSp);
@@ -845,9 +883,12 @@ class PembelianRepository {
     });
   }
 
-  Future<PembelianDetail> postingPembelian(String pembelianId) async {
+  Future<PembelianDetail> postingPembelian(
+    String pembelianId, {
+    String? aktorId,
+  }) async {
     final now = _clock();
-    final nowIso = now.toIso8601String();
+    final nowIso = now.toUtc().toIso8601String();
     final waktuMutasiStr = formatWaktuMutasi(now);
 
     await _db.transaction((txn) async {
@@ -885,12 +926,19 @@ class PembelianRepository {
       final tglTerimaDate = parseIsoDateUtc(header.tanggalTerima);
       final todayUtc = DateTime.utc(now.year, now.month, now.day);
       final obats = <Obat>[];
+      var hasNppItem = false;
       for (final item in items) {
         final obat = await _getObatOrThrow(txn, item.obatId);
         if (!obat.isAktif) {
           throw DomainValidationException(
             'Obat "${obat.namaObat}" sedang diarsipkan.',
           );
+        }
+        if (obat.golonganObat.isNpp ||
+            obat.jenisSp == JenisSp.narkotika ||
+            obat.jenisSp == JenisSp.psikotropika ||
+            obat.jenisSp == JenisSp.prekursor) {
+          hasNppItem = true;
         }
         validateSupplierUntukObat(supplier: supplier, obat: obat);
 
@@ -1124,6 +1172,44 @@ class PembelianRepository {
       }
 
       // Eksekusi posting stok append-only ke batch_obat & mutasi_stok.
+      final rbacActive = await hasActivePenggunaInExecutor(txn);
+      Pengguna? aktor;
+      if (aktorId != null && aktorId.trim().isNotEmpty) {
+        aktor = await loadPenggunaInExecutor(txn, aktorId);
+        if (aktor == null) {
+          throw const AuthorizationException('Petugas penerimaan faktur tidak ditemukan.');
+        }
+      }
+      if (aktor != null || rbacActive) {
+        if (aktor == null) {
+          throw AuthorizationException(
+            hasNppItem
+                ? 'Penerimaan NPP wajib diotorisasi oleh APJ atau Apoteker Pendamping dengan delegasi tertulis.'
+                : 'Pilih petugas kefarmasian aktif sebelum memposting faktur pembelian.',
+          );
+        }
+        RbacEvaluator.assertAllowed(
+          aktor: aktor,
+          aksi: hasNppItem
+              ? AksiRbac.terimaNpp
+              : AksiRbac.siapkanEtiketStokEntri,
+          now: now,
+        );
+        await insertAuditApotekInTxn(
+          txn,
+          now: now,
+          aksi: hasNppItem ? 'terima_faktur_npp' : 'posting_faktur_pbf',
+          entitas: 'pembelian',
+          entitasId: header.id,
+          aktor: aktor,
+          detail: <String, Object?>{
+            'nomor_faktur': header.nomorFaktur,
+            'has_npp': hasNppItem,
+          },
+          uuid: _uuid,
+        );
+      }
+
       final touchedBatches = <String, Map<String, Object?>>{};
       final createdMutasiMaps = <Map<String, Object?>>[];
       final updatedObatHpp = <Map<String, Object?>>[];

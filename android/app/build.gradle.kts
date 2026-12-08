@@ -33,6 +33,17 @@ if (keystorePropertiesFile.exists() && !hasReleaseKeystore) {
     )
 }
 
+val allowCiDebugSigningOptIn =
+    project.findProperty("allowCiPrDebugSigning")?.toString()?.equals("true", ignoreCase = true) == true
+val isReleaseBuildRequested =
+    gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+if (isReleaseBuildRequested && !hasReleaseKeystore && !allowCiDebugSigningOptIn) {
+    throw GradleException(
+        "Build release mewajibkan android/key.properties dan file keystore rilis yang valid. " +
+            "Silent debug signing fallback dinonaktifkan; hanya PR CI tanpa Secrets yang boleh meneruskan allowCiPrDebugSigning=true secara eksplisit.",
+    )
+}
+
 android {
     namespace = "id.apotekpribadi.app"
     compileSdk = flutter.compileSdkVersion
@@ -64,12 +75,19 @@ android {
 
     buildTypes {
         release {
-            // Gunakan release keystore jika tersedia; fallback ke debug signing saat CI PR sebelum Secrets diisi.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig =
                 if (hasReleaseKeystore) {
                     signingConfigs.getByName("release")
-                } else {
+                } else if (allowCiDebugSigningOptIn) {
                     signingConfigs.getByName("debug")
+                } else {
+                    null
                 }
         }
     }

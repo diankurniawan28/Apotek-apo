@@ -76,10 +76,14 @@ class _DelayedTransaksiRepository extends TransaksiRepository {
     required MetodeBayar metodeBayar,
     int diskonNota = 0,
     int pajakNominal = 0,
+    int tuslahEmbalase = 0,
     int? nominalDiterima,
     String? referensiPembayaran,
     String? namaKasir,
     String? catatan,
+    String? shiftId,
+    String? petugasId,
+    String? resepId,
     DateTime? waktuTransaksiOverride,
   }) async {
     saveCalls++;
@@ -91,10 +95,14 @@ class _DelayedTransaksiRepository extends TransaksiRepository {
       metodeBayar: metodeBayar,
       diskonNota: diskonNota,
       pajakNominal: pajakNominal,
+      tuslahEmbalase: tuslahEmbalase,
       nominalDiterima: nominalDiterima,
       referensiPembayaran: referensiPembayaran,
       namaKasir: namaKasir,
       catatan: catatan,
+      shiftId: shiftId,
+      petugasId: petugasId,
+      resepId: resepId,
       waktuTransaksiOverride: waktuTransaksiOverride,
     );
   }
@@ -192,8 +200,21 @@ class _NoopSyncClient implements SyncApiClient {
     required String serverUrl,
     required String authToken,
     required List<Map<String, Object?>> events,
-  }) async =>
-      const SyncPushResponse(results: <SyncPushItemResult>[], latestServerSeq: 0);
+  }) async {
+    var seq = 0;
+    return SyncPushResponse(
+      results: events
+          .map(
+            (e) => SyncPushItemResult(
+              eventId: e['event_id'] as String,
+              serverSeq: ++seq,
+              status: 'inserted',
+            ),
+          )
+          .toList(),
+      latestServerSeq: seq,
+    );
+  }
 
   @override
   Future<SyncPullResponse> pullEvents({

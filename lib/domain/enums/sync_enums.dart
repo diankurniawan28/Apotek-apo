@@ -41,7 +41,13 @@ enum TipeKonflikSync {
   konflikAtributObat('konflik_atribut_obat', 'Merge Konservatif Obat'),
   konflikBarcode('konflik_barcode', 'Bentrok Barcode'),
   konflikKodeUnik('konflik_kode_unik', 'Bentrok SKU / Kode Supplier'),
-  konflikStatusBatch('konflik_status_batch', 'Status Batch Ditahan');
+  konflikStatusBatch('konflik_status_batch', 'Status Batch Ditahan'),
+  konflikShiftGanda('konflik_shift_ganda', 'Shift Ganda Lintas Perangkat'),
+  konflikPembelianLunasVsBatal(
+    'konflik_pembelian_lunas_vs_batal',
+    'Faktur PBF Lunas vs Batal',
+  ),
+  konflikOverRetur('konflik_over_retur', 'Over-Retur Offline Lintas Perangkat');
 
   const TipeKonflikSync(this.dbValue, this.label);
 
@@ -52,13 +58,15 @@ enum TipeKonflikSync {
       this == stokNegatifGabungan ||
       this == konflikBatchIdentik ||
       this == duplikatFakturPbf ||
-      this == konflikStatusBatch;
+      this == konflikStatusBatch ||
+      this == konflikOverRetur;
 
   bool get requiresStockReconciliation =>
       this == stokNegatifGabungan ||
       this == konflikBatchIdentik ||
       this == duplikatFakturPbf ||
-      this == konflikStatusBatch;
+      this == konflikStatusBatch ||
+      this == konflikOverRetur;
 
   static TipeKonflikSync fromDb(String value) {
     return values.firstWhere(

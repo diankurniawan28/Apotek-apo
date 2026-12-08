@@ -1,8 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../data/repositories/keuangan_repository.dart';
 import '../../data/repositories/obat_repository.dart';
 import '../../data/repositories/pembelian_repository.dart';
 import '../../data/repositories/pengaturan_repository.dart';
+import '../../data/repositories/pengguna_repository.dart';
+import '../../data/repositories/resep_repository.dart';
+import '../../data/repositories/shift_repository.dart';
 import '../../data/repositories/stok_opname_repository.dart';
 import '../../data/repositories/stok_repository.dart';
 import '../../data/repositories/supplier_repository.dart';
@@ -13,9 +17,12 @@ import '../../services/document_printer_service.dart';
 import '../../services/thermal_printer_service.dart';
 import 'beranda_screen.dart';
 import 'kasir_screen.dart';
+import 'keuangan/keuangan_hub_screen.dart';
 import 'pembelian/pembelian_hub_screen.dart';
 import 'pengaturan_screen.dart';
+import 'resep/resep_list_screen.dart';
 import 'riwayat_screen.dart';
+import 'shift/shift_hub_screen.dart';
 
 class HomeShellScreen extends StatefulWidget {
   const HomeShellScreen({
@@ -27,6 +34,10 @@ class HomeShellScreen extends StatefulWidget {
     required this.supplierRepository,
     required this.pembelianRepository,
     required this.stokOpnameRepository,
+    this.penggunaRepository,
+    this.shiftRepository,
+    this.resepRepository,
+    this.keuanganRepository,
     this.syncRepository,
     this.thermalPrinterService,
     this.documentPrinterService,
@@ -42,6 +53,10 @@ class HomeShellScreen extends StatefulWidget {
   final SupplierRepository supplierRepository;
   final PembelianRepository pembelianRepository;
   final StokOpnameRepository stokOpnameRepository;
+  final PenggunaRepository? penggunaRepository;
+  final ShiftRepository? shiftRepository;
+  final ResepRepository? resepRepository;
+  final KeuanganRepository? keuanganRepository;
   final SyncRepository? syncRepository;
   final ThermalPrinterService? thermalPrinterService;
   final DocumentPrinterService? documentPrinterService;
@@ -56,13 +71,14 @@ class HomeShellScreen extends StatefulWidget {
 class _HomeShellScreenState extends State<HomeShellScreen> {
   late int _currentIndex;
   final ValueNotifier<int> _refreshSignal = ValueNotifier<int>(0);
+  final ValueNotifier<String?> _pendingResepId = ValueNotifier<String?>(null);
   late final ThermalPrinterService _printerService;
   late final DocumentPrinterService _documentPrinterService;
 
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialTabIndex.clamp(0, 4);
+    _currentIndex = widget.initialTabIndex.clamp(0, 7);
     _printerService =
         widget.thermalPrinterService ?? MethodChannelThermalPrinterService();
     _documentPrinterService =
@@ -72,6 +88,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   @override
   void dispose() {
     _refreshSignal.dispose();
+    _pendingResepId.dispose();
     super.dispose();
   }
 
@@ -92,11 +109,17 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             pengaturanRepository: widget.pengaturanRepository,
             thermalPrinterService: _printerService,
             documentPrinterService: _documentPrinterService,
+            syncRepository: widget.syncRepository,
+            penggunaRepository: widget.penggunaRepository,
+            shiftRepository: widget.shiftRepository,
+            resepRepository: widget.resepRepository,
+            pendingResepIdNotifier: _pendingResepId,
             barcodeScanner: widget.barcodeScanner,
             clock: widget.clock,
             refreshSignal: _refreshSignal,
             onTransactionCompleted: _notifyDataMutated,
           ),
+          _buildResepTab(),
           BerandaScreen(
             obatRepository: widget.obatRepository,
             stokRepository: widget.stokRepository,
@@ -118,6 +141,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             refreshSignal: _refreshSignal,
             onDataMutated: _notifyDataMutated,
           ),
+          _buildKeuanganTab(),
+          _buildShiftTab(),
           RiwayatScreen(
             transaksiRepository: widget.transaksiRepository,
             pengaturanRepository: widget.pengaturanRepository,
@@ -150,14 +175,29 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             label: 'Kasir',
           ),
           NavigationDestination(
+            icon: Icon(Icons.medication_outlined),
+            selectedIcon: Icon(Icons.medication),
+            label: 'Resep',
+          ),
+          NavigationDestination(
             icon: Icon(Icons.inventory_2_outlined),
             selectedIcon: Icon(Icons.inventory_2),
-            label: 'Stok & Obat',
+            label: 'Stok',
           ),
           NavigationDestination(
             icon: Icon(Icons.local_shipping_outlined),
             selectedIcon: Icon(Icons.local_shipping),
             label: 'Pembelian',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.account_balance_wallet_outlined),
+            selectedIcon: Icon(Icons.account_balance_wallet),
+            label: 'Keuangan',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.badge_outlined),
+            selectedIcon: Icon(Icons.badge),
+            label: 'Shift',
           ),
           NavigationDestination(
             icon: Icon(Icons.receipt_long_outlined),
@@ -170,6 +210,93 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             label: 'Pengaturan',
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildResepTab() {
+    final resepRepo = widget.resepRepository;
+    final penggunaRepo = widget.penggunaRepository;
+    if (resepRepo == null || penggunaRepo == null) {
+      return const _ModulBelumSiap(
+        title: 'Resep & Racikan',
+        message: 'Modul resep belum terhubung pada sesi ini.',
+      );
+    }
+    return ResepListScreen(
+      resepRepository: resepRepo,
+      obatRepository: widget.obatRepository,
+      stokRepository: widget.stokRepository,
+      penggunaRepository: penggunaRepo,
+      pengaturanRepository: widget.pengaturanRepository,
+      shiftRepository: widget.shiftRepository,
+      thermalPrinterService: _printerService,
+      documentPrinterService: _documentPrinterService,
+      clock: widget.clock,
+      refreshSignal: _refreshSignal,
+      onDataMutated: _notifyDataMutated,
+      onSerahkanKeKasir: (resepId) {
+        _pendingResepId.value = resepId;
+        setState(() => _currentIndex = 0);
+      },
+    );
+  }
+
+  Widget _buildKeuanganTab() {
+    final repo = widget.keuanganRepository;
+    if (repo == null) {
+      return const _ModulBelumSiap(
+        title: 'Keuangan',
+        message: 'Modul keuangan belum terhubung pada sesi ini.',
+      );
+    }
+    return KeuanganHubScreen(
+      keuanganRepository: repo,
+      transaksiRepository: widget.transaksiRepository,
+      pengaturanRepository: widget.pengaturanRepository,
+      shiftRepository: widget.shiftRepository,
+      penggunaRepository: widget.penggunaRepository,
+      thermalPrinterService: _printerService,
+      clock: widget.clock,
+      refreshSignal: _refreshSignal,
+      onDataMutated: _notifyDataMutated,
+    );
+  }
+
+  Widget _buildShiftTab() {
+    final shiftRepo = widget.shiftRepository;
+    final penggunaRepo = widget.penggunaRepository;
+    if (shiftRepo == null || penggunaRepo == null) {
+      return const _ModulBelumSiap(
+        title: 'Shift & Pengguna',
+        message: 'Modul shift dan pengguna belum terhubung pada sesi ini.',
+      );
+    }
+    return ShiftHubScreen(
+      shiftRepository: shiftRepo,
+      penggunaRepository: penggunaRepo,
+      clock: widget.clock,
+      refreshSignal: _refreshSignal,
+      onDataMutated: _notifyDataMutated,
+    );
+  }
+}
+
+class _ModulBelumSiap extends StatelessWidget {
+  const _ModulBelumSiap({required this.title, required this.message});
+
+  final String title;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(message, textAlign: TextAlign.center),
+        ),
       ),
     );
   }

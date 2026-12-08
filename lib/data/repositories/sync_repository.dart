@@ -45,14 +45,14 @@ class SyncRepository {
     String? deviceName,
     String? serverUrl,
   }) async {
-    final nowIso = _clock().toIso8601String();
+    final nowIso = _clock().toUtc().toIso8601String();
     String? validatedUrl;
     if (serverUrl != null && serverUrl.trim().isNotEmpty) {
       validatedUrl = HttpSyncClient.normalizeServerUrl(serverUrl);
     }
 
     await _db.transaction((txn) async {
-      await getSyncStateInExecutor(txn);
+      final existing = await getSyncStateInExecutor(txn);
       final updates = <String, Object?>{'updated_at': nowIso};
       if (deviceName != null) {
         final cleanName = deviceName.trim();
@@ -63,6 +63,10 @@ class SyncRepository {
       }
       if (serverUrl != null) {
         updates['server_url'] = validatedUrl;
+        final prevUrl = existing?.serverUrl?.trim();
+        if (prevUrl != validatedUrl) {
+          updates['last_pulled_seq'] = 0;
+        }
       }
       await txn.update(
         'sync_state',
@@ -103,8 +107,9 @@ class SyncRepository {
     );
 
     final now = _clock();
-    final nowIso = now.toIso8601String();
+    final nowIso = now.toUtc().toIso8601String();
     final petugasFinal = petugas.trim().isEmpty ? 'Owner' : petugas.trim();
+    final serverChanged = current.serverUrl?.trim() != normalizedUrl;
 
     await _db.transaction((txn) async {
       await txn.update(
@@ -116,6 +121,7 @@ class SyncRepository {
           'batasi_terkendali_utama': 1,
           'server_url': normalizedUrl,
           'auth_token': res.authToken,
+          if (serverChanged) 'last_pulled_seq': 0,
           'last_sync_error': null,
           'updated_at': nowIso,
         },
@@ -177,8 +183,9 @@ class SyncRepository {
     );
 
     final now = _clock();
-    final nowIso = now.toIso8601String();
+    final nowIso = now.toUtc().toIso8601String();
     final petugasFinal = petugas.trim().isEmpty ? 'Owner' : petugas.trim();
+    final serverChanged = current.serverUrl?.trim() != normalizedUrl;
 
     await _db.transaction((txn) async {
       await txn.update(
@@ -190,6 +197,7 @@ class SyncRepository {
           'batasi_terkendali_utama': 1,
           'server_url': normalizedUrl,
           'auth_token': res.authToken,
+          if (serverChanged) 'last_pulled_seq': 0,
           'last_sync_error': null,
           'updated_at': nowIso,
         },
@@ -467,6 +475,7 @@ class SyncRepository {
         final cfgPayload = Map<String, Object?>.from(cfgRows.first)
           ..remove('printer_mac_address')
           ..remove('printer_nama')
+          ..remove('auto_cut_thermal')
           ..['mode_pkp'] = 0;
         await enqueueIfNotExists(
           txn,
@@ -476,6 +485,47 @@ class SyncRepository {
           eventType: 'pengaturan_updated',
           payload: <String, Object?>{'pengaturan': cfgPayload},
         );
+      }
+
+      final hasV7 = await hasV7Fase4Schema(txn);
+      if (hasV7) {
+        // 1b. Pengguna RBAC (tanpa PIN polos & tanpa status kunci PIN lokal).
+        final penggunaRows = await txn.query(
+          'pengguna',
+          orderBy: 'created_at ASC, id ASC',
+        );
+        for (final uRow in penggunaRows) {
+          final uid = uRow['id'] as String;
+          final sanitizedUser = Map<String, Object?>.from(uRow)
+            ..remove('pin_failed_count')
+            ..remove('pin_locked_until');
+          await enqueueIfNotExists(
+            txn,
+            eventId: 'init-$did-pengguna-$uid',
+            aggregateType: 'pengguna',
+            aggregateId: uid,
+            eventType: 'pengguna_upserted',
+            payload: <String, Object?>{'pengguna': sanitizedUser},
+          );
+        }
+
+        // 1c. Shift kasir.
+        final shiftRows = await txn.query(
+          'shift_kasir',
+          orderBy: 'created_at ASC, id ASC',
+        );
+        for (final sRow in shiftRows) {
+          final sid = sRow['id'] as String;
+          final isClosed = sRow['status'] == 'ditutup';
+          await enqueueIfNotExists(
+            txn,
+            eventId: 'init-$did-shift-$sid',
+            aggregateType: 'shift_kasir',
+            aggregateId: sid,
+            eventType: isClosed ? 'shift_closed' : 'shift_opened',
+            payload: <String, Object?>{'shift': Map<String, Object?>.from(sRow)},
+          );
+        }
       }
 
       // 2. Master obat & satuan.
@@ -507,6 +557,40 @@ class SyncRepository {
       }
 
       // 3. Supplier.
+      if (hasV7) {
+        // 2b. Resep non-draft + item + komunikasi (sebelum transaksi agar FK resep_id aman).
+        final resepRows = await txn.query(
+          'resep',
+          where: "status != 'draft'",
+          orderBy: 'created_at ASC, id ASC',
+        );
+        for (final rRow in resepRows) {
+          final rid = rRow['id'] as String;
+          final rItems = await txn.query(
+            'resep_item',
+            where: 'resep_id = ?',
+            whereArgs: <Object?>[rid],
+            orderBy: 'urutan_baris ASC',
+          );
+          final rKom = await txn.query(
+            'resep_komunikasi',
+            where: 'resep_id = ?',
+            whereArgs: <Object?>[rid],
+          );
+          await enqueueIfNotExists(
+            txn,
+            eventId: 'init-$did-resep-$rid',
+            aggregateType: 'resep',
+            aggregateId: rid,
+            eventType: 'resep_synced',
+            payload: <String, Object?>{
+              'resep': Map<String, Object?>.from(rRow),
+              'items': rItems.map(Map<String, Object?>.from).toList(),
+              'komunikasi_list': rKom.map(Map<String, Object?>.from).toList(),
+            },
+          );
+        }
+      }
       final supplierRows = await txn.query(
         'supplier',
         orderBy: 'created_at ASC, id ASC',
@@ -1060,6 +1144,124 @@ class SyncRepository {
           },
         );
       }
+
+      if (hasV7) {
+        // 12. Racikan + bahan, salinan resep, pembayaran utang/piutang, & audit apotek.
+        final racRows = await txn.query(
+          'racikan',
+          orderBy: 'created_at ASC, id ASC',
+        );
+        for (final racRow in racRows) {
+          final racId = racRow['id'] as String;
+          final bahanRows = await txn.query(
+            'racikan_bahan',
+            where: 'racikan_id = ?',
+            whereArgs: <Object?>[racId],
+            orderBy: 'urutan_baris ASC',
+          );
+          await enqueueIfNotExists(
+            txn,
+            eventId: 'init-$did-racikan-$racId',
+            aggregateType: 'racikan',
+            aggregateId: racId,
+            eventType: 'racikan_recorded',
+            payload: <String, Object?>{
+              'racikan': Map<String, Object?>.from(racRow),
+              'bahan_list': bahanRows.map(Map<String, Object?>.from).toList(),
+            },
+          );
+        }
+
+        final salRows = await txn.query(
+          'salinan_resep',
+          orderBy: 'created_at ASC, id ASC',
+        );
+        for (final sRow in salRows) {
+          final sid = sRow['id'] as String;
+          await enqueueIfNotExists(
+            txn,
+            eventId: 'init-$did-salinan-$sid',
+            aggregateType: 'salinan_resep',
+            aggregateId: sid,
+            eventType: 'salinan_resep_created',
+            payload: <String, Object?>{
+              'salinan_resep': Map<String, Object?>.from(sRow),
+            },
+          );
+        }
+
+        final pbPayRows = await txn.query(
+          'pembelian_pembayaran',
+          orderBy: 'created_at ASC, id ASC',
+        );
+        for (final pRow in pbPayRows) {
+          final pid = pRow['id'] as String;
+          await enqueueIfNotExists(
+            txn,
+            eventId: 'init-$did-pbpay-$pid',
+            aggregateType: 'pembelian_pembayaran',
+            aggregateId: pid,
+            eventType: 'utang_pbf_payment_recorded',
+            payload: <String, Object?>{
+              'pembayaran': Map<String, Object?>.from(pRow),
+            },
+          );
+        }
+
+        final ptgRows = await txn.query(
+          'piutang',
+          orderBy: 'created_at ASC, id ASC',
+        );
+        for (final pRow in ptgRows) {
+          final pid = pRow['id'] as String;
+          await enqueueIfNotExists(
+            txn,
+            eventId: 'init-$did-piutang-$pid',
+            aggregateType: 'piutang',
+            aggregateId: pid,
+            eventType: 'piutang_created',
+            payload: <String, Object?>{
+              'piutang': Map<String, Object?>.from(pRow),
+            },
+          );
+        }
+
+        final ptgPayRows = await txn.query(
+          'piutang_pembayaran',
+          orderBy: 'created_at ASC, id ASC',
+        );
+        for (final pRow in ptgPayRows) {
+          final pid = pRow['id'] as String;
+          await enqueueIfNotExists(
+            txn,
+            eventId: 'init-$did-ptgpay-$pid',
+            aggregateType: 'piutang_pembayaran',
+            aggregateId: pid,
+            eventType: 'piutang_payment_recorded',
+            payload: <String, Object?>{
+              'pembayaran': Map<String, Object?>.from(pRow),
+            },
+          );
+        }
+
+        final auditRows = await txn.query(
+          'audit_apotek',
+          orderBy: 'created_at ASC, id ASC',
+        );
+        for (final aRow in auditRows) {
+          final aid = aRow['id'] as String;
+          await enqueueIfNotExists(
+            txn,
+            eventId: 'init-$did-audit-$aid',
+            aggregateType: 'audit_apotek',
+            aggregateId: aid,
+            eventType: 'audit_apotek_recorded',
+            payload: <String, Object?>{
+              'audit_apotek': Map<String, Object?>.from(aRow),
+            },
+          );
+        }
+      }
     });
 
     return insertedCount;
@@ -1129,13 +1331,18 @@ class SyncRepository {
         );
         latestServerSeq = pushRes.latestServerSeq;
 
-        final nowIso = _clock().toIso8601String();
-        final seqByEventId = <String, int>{
-          for (final item in pushRes.results) item.eventId: item.serverSeq,
+        final nowIso = _clock().toUtc().toIso8601String();
+        final ackedSeqByEventId = <String, int>{
+          for (final item in pushRes.results)
+            if (item.status == 'inserted' || item.status == 'duplicate')
+              item.eventId: item.serverSeq,
         };
+        var ackedCount = 0;
         await _db.transaction((txn) async {
           for (final entry in entries) {
-            final seq = seqByEventId[entry.eventId];
+            final seq = ackedSeqByEventId[entry.eventId];
+            if (seq == null) continue;
+            ackedCount++;
             await txn.update(
               'sync_outbox',
               <String, Object?>{
@@ -1147,8 +1354,13 @@ class SyncRepository {
             );
           }
         });
-        pushedCount += entries.length;
-        if (entries.length < 200) break;
+        if (ackedCount == 0) {
+          throw const SyncClientException(
+            'Server sync tidak mengonfirmasi penerimaan event outbox.',
+          );
+        }
+        pushedCount += ackedCount;
+        if (entries.length < 200 || ackedCount < entries.length) break;
       }
 
       // 2. Pull paginasi hingga has_more == false.
@@ -1189,14 +1401,26 @@ class SyncRepository {
             }
           }
 
-          final nextSeq = pullRes.nextSeq > cursorSeq
-              ? pullRes.nextSeq
-              : cursorSeq;
+          var maxEventSeq = cursorSeq;
+          for (final ev in pullRes.events) {
+            if (ev.serverSeq > maxEventSeq) {
+              maxEventSeq = ev.serverSeq;
+            }
+          }
+          final candidateNextSeq =
+              pullRes.nextSeq > maxEventSeq ? pullRes.nextSeq : maxEventSeq;
+          if (pullRes.events.isNotEmpty && candidateNextSeq <= cursorSeq) {
+            throw const SyncClientException(
+              'Respons pull server tidak memajukan cursor sequence (next_seq <= cursorSeq).',
+            );
+          }
+          final nextSeq =
+              candidateNextSeq > cursorSeq ? candidateNextSeq : cursorSeq;
           await _db.update(
             'sync_state',
             <String, Object?>{
               'last_pulled_seq': nextSeq,
-              'updated_at': _clock().toIso8601String(),
+              'updated_at': _clock().toUtc().toIso8601String(),
             },
             where: 'id = ?',
             whereArgs: const <Object?>['default'],
@@ -2006,6 +2230,7 @@ class SyncRepository {
         await _applyRemotePembelianReversed(
           txn,
           payload: p,
+          sourceDeviceId: event.sourceDeviceId,
           nowIso: nowIso,
           touchedBatchIds: touchedBatchIds,
         );
@@ -2013,6 +2238,7 @@ class SyncRepository {
         await _applyRemotePembelianDilunasi(
           txn,
           payload: p,
+          sourceDeviceId: event.sourceDeviceId,
           nowIso: nowIso,
         );
       case 'stok_opname_finalized':
@@ -2040,6 +2266,76 @@ class SyncRepository {
           nowIso: nowIso,
           touchedBatchIds: touchedBatchIds,
         );
+      case 'pengguna_upserted':
+        await _applyRemotePenggunaUpserted(
+          txn,
+          payload: p,
+          nowIso: nowIso,
+        );
+      case 'audit_apotek_recorded':
+        await _applyRemoteAuditApotekRecorded(txn, payload: p);
+      case 'shift_opened':
+      case 'shift_closed':
+        await _applyRemoteShiftEvent(
+          txn,
+          payload: p,
+          remoteCode: remoteCode,
+          sourceDeviceId: event.sourceDeviceId,
+          nowIso: nowIso,
+        );
+      case 'resep_synced':
+        await _applyRemoteResepSynced(
+          txn,
+          payload: p,
+          remoteCode: remoteCode,
+          sourceDeviceId: event.sourceDeviceId,
+          nowIso: nowIso,
+        );
+      case 'resep_komunikasi_recorded':
+        await _applyRemoteResepKomunikasi(txn, payload: p);
+      case 'racikan_recorded':
+        await _applyRemoteRacikanRecorded(
+          txn,
+          payload: p,
+          sourceDeviceId: event.sourceDeviceId,
+          nowIso: nowIso,
+          touchedBatchIds: touchedBatchIds,
+        );
+      case 'racikan_cancelled':
+        await _applyRemoteRacikanCancelled(
+          txn,
+          payload: p,
+          nowIso: nowIso,
+          touchedBatchIds: touchedBatchIds,
+        );
+      case 'salinan_resep_created':
+        await _applyRemoteSalinanResepCreated(
+          txn,
+          payload: p,
+          remoteCode: remoteCode,
+          sourceDeviceId: event.sourceDeviceId,
+          nowIso: nowIso,
+        );
+      case 'utang_pbf_payment_recorded':
+        await _applyRemoteUtangPbfPayment(
+          txn,
+          payload: p,
+          nowIso: nowIso,
+        );
+      case 'piutang_created':
+        await _applyRemotePiutangCreated(
+          txn,
+          payload: p,
+          remoteCode: remoteCode,
+          sourceDeviceId: event.sourceDeviceId,
+          nowIso: nowIso,
+        );
+      case 'piutang_payment_recorded':
+        await _applyRemotePiutangPayment(
+          txn,
+          payload: p,
+          nowIso: nowIso,
+        );
     }
   }
 
@@ -2047,6 +2343,7 @@ class SyncRepository {
     Transaction txn,
     Map<String, Object?> cfg,
   ) async {
+    final hasV7 = await hasV7Fase4Schema(txn);
     final existing = await txn.query(
       'pengaturan_apotek',
       where: 'id = ?',
@@ -2070,7 +2367,14 @@ class SyncRepository {
       'mode_pkp': 0,
       if (cfg['pembulatan_tunai_kelipatan'] != null)
         'pembulatan_tunai_kelipatan': cfg['pembulatan_tunai_kelipatan'],
-      'updated_at': (cfg['updated_at'] as String?) ?? _clock().toIso8601String(),
+      if (hasV7 && cfg['wajib_pin_shift'] != null)
+        'wajib_pin_shift': cfg['wajib_pin_shift'],
+      if (hasV7 && cfg['wajib_apj_aksi_sensitif'] != null)
+        'wajib_apj_aksi_sensitif': cfg['wajib_apj_aksi_sensitif'],
+      if (hasV7 && cfg.containsKey('jam_operasional'))
+        'jam_operasional': cfg['jam_operasional'],
+      'updated_at':
+          (cfg['updated_at'] as String?) ?? _clock().toUtc().toIso8601String(),
     };
     if (existing.isEmpty) {
       await txn.insert(
@@ -2087,8 +2391,8 @@ class SyncRepository {
     }
     final localUpdated = existing.first['updated_at'] as String;
     final remoteUpdated = sanitized['updated_at'] as String;
-    if (remoteUpdated.compareTo(localUpdated) >= 0) {
-      // Tidak pernah menyentuh printer_mac_address / printer_nama lokal.
+    if (_compareUtcIso(remoteUpdated, localUpdated) >= 0) {
+      // Tidak pernah menyentuh printer_mac_address / printer_nama / auto_cut_thermal lokal.
       await txn.update(
         'pengaturan_apotek',
         sanitized,
@@ -2152,7 +2456,7 @@ class SyncRepository {
       final local = existingRows.first;
       final localUpdatedAt = local['updated_at'] as String;
       final remoteUpdatedAt = (obatMap['updated_at'] as String?) ?? nowIso;
-      final remoteCmp = remoteUpdatedAt.compareTo(localUpdatedAt);
+      final remoteCmp = _compareUtcIso(remoteUpdatedAt, localUpdatedAt);
       final remoteIsNewer = remoteCmp >= 0;
       final isStrictlyOlder = remoteCmp < 0;
       final hasBaseVersion = baseUpdatedAt != null && baseUpdatedAt.isNotEmpty;
@@ -2456,7 +2760,7 @@ class SyncRepository {
     if (existing.isNotEmpty) {
       final localUpdated = existing.first['updated_at'] as String;
       final remoteUpdated = (supMap['updated_at'] as String?) ?? nowIso;
-      if (remoteUpdated.compareTo(localUpdated) < 0) {
+      if (_compareUtcIso(remoteUpdated, localUpdated) < 0) {
         return;
       }
     }
@@ -2858,6 +3162,8 @@ class SyncRepository {
         'transaksi',
         <String, Object?>{
           'status_transaksi': StatusTransaksi.dibatalkan.dbValue,
+          'status_bayar': 'void',
+          'sisa_piutang': 0,
           'dibatalkan_pada':
               rawDibatalkanPada.isNotEmpty ? rawDibatalkanPada : nowIso,
           'alasan_batal':
@@ -2867,6 +3173,23 @@ class SyncRepository {
         where: 'id = ?',
         whereArgs: <Object?>[trxId],
       );
+      final piutangVoid = _asMap(payload['piutang_void']);
+      final piutangVoidId = piutangVoid?['id'] as String?;
+      if (piutangVoidId != null) {
+        await txn.update(
+          'piutang',
+          <String, Object?>{
+            'status': 'dibatalkan',
+            'voided_at':
+                (piutangVoid!['voided_at'] as String?) ?? nowIso,
+            'sisa_piutang': 0,
+            'updated_at': nowIso,
+            'synced_at': nowIso,
+          },
+          where: 'id = ?',
+          whereArgs: <Object?>[piutangVoidId],
+        );
+      }
       return;
     }
 
@@ -2961,21 +3284,121 @@ class SyncRepository {
       final trxId = returMap['transaksi_id'] as String;
       final trxRows = await txn.query(
         'transaksi',
-        columns: <String>['status_transaksi', 'nomor_nota'],
+        columns: <String>['status_transaksi', 'nomor_nota', 'total_bayar'],
         where: 'id = ?',
         whereArgs: <Object?>[trxId],
         limit: 1,
       );
       final targetStatus = payload['transaksi_status'] as String?;
-      if (trxRows.isNotEmpty && targetStatus != null) {
+      if (trxRows.isNotEmpty) {
         final cur = trxRows.first['status_transaksi'] as String;
         final nomorNota = (trxRows.first['nomor_nota'] as String?) ?? trxId;
+        final totalBayar = (trxRows.first['total_bayar'] as int?) ?? 0;
+
+        // Evaluasi total retur kumulatif lintas perangkat untuk deteksi over-retur offline
+        // sekaligus memastikan status retur_penuh akurat bila 2 retur parsial offline mencapai 100%.
+        final soldRows = await txn.rawQuery('''
+          SELECT tib.transaksi_item_id, tib.batch_id, tib.qty_dasar AS sold_qty,
+                 ti.obat_id,
+                 COALESCE((
+                   SELECT SUM(rpi.qty_dasar)
+                   FROM retur_penjualan_item rpi
+                   JOIN retur_penjualan rp ON rp.id = rpi.retur_penjualan_id
+                   WHERE rp.transaksi_id = ?
+                     AND rpi.transaksi_item_id = tib.transaksi_item_id
+                     AND rpi.batch_id = tib.batch_id
+                 ), 0) AS returned_qty
+          FROM transaksi_item_batch tib
+          JOIN transaksi_item ti ON ti.id = tib.transaksi_item_id
+          WHERE ti.transaksi_id = ?
+        ''', <Object?>[trxId, trxId]);
+
+        var allFullyReturned = soldRows.isNotEmpty;
+        final overReturnedBatches = <({String batchId, String obatId, int sold, int returned})>[];
+        for (final row in soldRows) {
+          final sold = (row['sold_qty'] as int?) ?? 0;
+          final returned = (row['returned_qty'] as int?) ?? 0;
+          if (returned < sold) {
+            allFullyReturned = false;
+          }
+          if (returned > sold) {
+            overReturnedBatches.add((
+              batchId: row['batch_id'] as String,
+              obatId: row['obat_id'] as String,
+              sold: sold,
+              returned: returned,
+            ));
+          }
+        }
+        final refundRows = await txn.rawQuery(
+          'SELECT COALESCE(SUM(total_nilai_retur - COALESCE(nilai_potong_piutang, 0)), 0) AS total_refund FROM retur_penjualan WHERE transaksi_id = ?',
+          <Object?>[trxId],
+        );
+        final totalRefund = (refundRows.first['total_refund'] as int?) ?? 0;
+        final refundOver = totalRefund > totalBayar;
+
+        final computedStatus = allFullyReturned
+            ? StatusTransaksi.returPenuh.dbValue
+            : (targetStatus ?? StatusTransaksi.returSebagian.dbValue);
+
+        // Patch piutang dihitung lebih dulu agar status transaksi dan mirror
+        // sisa_piutang/status_bayar ditulis dalam SATU UPDATE. Trigger immutable
+        // menolak UPDATE lanjutan setelah status menjadi retur_penuh.
+        final piutangUpdate = _asMap(payload['piutang_update']);
+        final pid = piutangUpdate?['id'] as String?;
+        final piutangTransaksiPatch = <String, Object?>{};
+        if (piutangUpdate != null &&
+            pid != null &&
+            cur != StatusTransaksi.dibatalkan.dbValue) {
+          final sisa = (piutangUpdate['sisa_piutang'] as int?) ?? 0;
+          final statusPiutang =
+              (piutangUpdate['status'] as String?) ??
+                  (sisa == 0 ? 'lunas' : 'aktif');
+          await txn.update(
+            'piutang',
+            <String, Object?>{
+              'sisa_piutang': sisa,
+              'status': statusPiutang,
+              'updated_at':
+                  (piutangUpdate['updated_at'] as String?) ?? nowIso,
+              'synced_at': nowIso,
+            },
+            where: 'id = ?',
+            whereArgs: <Object?>[pid],
+          );
+          piutangTransaksiPatch['sisa_piutang'] = sisa;
+          piutangTransaksiPatch['status_bayar'] = StatusBayar.hitung(
+            statusTransaksi: StatusTransaksi.fromDb(computedStatus),
+            metodeBayar: MetodeBayar.tempo,
+            sisaPiutang: sisa,
+          ).dbValue;
+        }
+        final trxPiutang = _asMap(payload['transaksi_piutang']);
+        if (trxPiutang != null &&
+            cur != StatusTransaksi.dibatalkan.dbValue &&
+            piutangTransaksiPatch.isEmpty) {
+          final sisa = trxPiutang['sisa_piutang'] as int?;
+          if (sisa != null) {
+            piutangTransaksiPatch['sisa_piutang'] = sisa;
+            piutangTransaksiPatch['status_bayar'] =
+                (trxPiutang['status_bayar'] as String?) ??
+                    StatusBayar.hitung(
+                      statusTransaksi: StatusTransaksi.fromDb(computedStatus),
+                      metodeBayar: MetodeBayar.tempo,
+                      sisaPiutang: sisa,
+                    ).dbValue;
+          }
+        }
+
         if (cur == StatusTransaksi.selesai.dbValue ||
             (cur == StatusTransaksi.returSebagian.dbValue &&
-                targetStatus == StatusTransaksi.returPenuh.dbValue)) {
+                computedStatus == StatusTransaksi.returPenuh.dbValue)) {
           await txn.update(
             'transaksi',
-            <String, Object?>{'status_transaksi': targetStatus},
+            <String, Object?>{
+              'status_transaksi': computedStatus,
+              ...piutangTransaksiPatch,
+            },
             where: 'id = ?',
             whereArgs: <Object?>[trxId],
           );
@@ -2999,6 +3422,92 @@ class SyncRepository {
             sourceDeviceId: sourceDeviceId,
             nowIso: nowIso,
           );
+        } else if (piutangTransaksiPatch.isNotEmpty &&
+            cur != StatusTransaksi.returPenuh.dbValue) {
+          // Status retur_sebagian tidak berubah; hanya mirror piutang.
+          await txn.update(
+            'transaksi',
+            piutangTransaksiPatch,
+            where: 'id = ?',
+            whereArgs: <Object?>[trxId],
+          );
+        }
+
+        if (overReturnedBatches.isNotEmpty || refundOver) {
+          await _insertAuditLog(
+            txn,
+            waktuLog: formatWaktuMutasi(_clock()),
+            deviceId: sourceDeviceId,
+            aksi: 'konflik_over_retur_offline',
+            petugas: 'Sync',
+            catatan:
+                'Over-retur offline terdeteksi pada nota $nomorNota (total refund $totalRefund vs total bayar $totalBayar).',
+            detailJson: jsonEncode(<String, Object?>{
+              'transaksi_id': trxId,
+              'nomor_nota': nomorNota,
+              'total_refund': totalRefund,
+              'total_bayar': totalBayar,
+              'over_batches': overReturnedBatches.length,
+            }),
+          );
+          final hasV7 = await hasV7Fase4Schema(txn);
+          final conflictType = hasV7
+              ? TipeKonflikSync.konflikOverRetur
+              : TipeKonflikSync.konflikStatusBatch;
+          if (overReturnedBatches.isNotEmpty) {
+            for (final ob in overReturnedBatches) {
+              final obatRows = await txn.query(
+                'obat',
+                where: 'id = ?',
+                whereArgs: <Object?>[ob.obatId],
+                limit: 1,
+              );
+              final isTerkendali =
+                  obatRows.isNotEmpty && _isObatMapTerkendali(obatRows.first);
+              await _insertConflictTicket(
+                txn,
+                tipe: conflictType,
+                tingkat: isTerkendali
+                    ? TingkatKonflikSync.kritisTerkendali
+                    : TingkatKonflikSync.sedang,
+                isObatTerkendali: isTerkendali,
+                obatId: ob.obatId,
+                batchId: ob.batchId,
+                entitasId: trxId,
+                ringkasan:
+                    'Over-retur offline pada nota $nomorNota: total qty retur (${ob.returned}) melebihi qty terjual (${ob.sold}). Batch ditahan untuk rekonsiliasi APJ.',
+                detail: <String, Object?>{
+                  'transaksi_id': trxId,
+                  'nomor_nota': nomorNota,
+                  'batch_id': ob.batchId,
+                  'sold_qty': ob.sold,
+                  'returned_qty': ob.returned,
+                  'total_refund': totalRefund,
+                  'total_bayar': totalBayar,
+                },
+                sourceDeviceId: sourceDeviceId,
+                nowIso: nowIso,
+              );
+            }
+          } else {
+            await _insertConflictTicket(
+              txn,
+              tipe: conflictType,
+              tingkat: TingkatKonflikSync.sedang,
+              isObatTerkendali: false,
+              entitasId: trxId,
+              ringkasan:
+                  'Over-retur offline pada nota $nomorNota: akumulasi refund ($totalRefund) melebihi total bayar ($totalBayar).',
+              detail: <String, Object?>{
+                'transaksi_id': trxId,
+                'nomor_nota': nomorNota,
+                'total_refund': totalRefund,
+                'total_bayar': totalBayar,
+              },
+              sourceDeviceId: sourceDeviceId,
+              nowIso: nowIso,
+            );
+          }
         }
       }
     }
@@ -3040,7 +3549,7 @@ class SyncRepository {
     } else {
       final localUpdated = existing.first['updated_at'] as String;
       final remoteUpdated = (spMap['updated_at'] as String?) ?? nowIso;
-      if (remoteUpdated.compareTo(localUpdated) >= 0) {
+      if (_compareUtcIso(remoteUpdated, localUpdated) >= 0) {
         final resolvedSp = await _resolveUniqueHeaderDocs(
           txn,
           table: 'surat_pesanan',
@@ -3330,7 +3839,8 @@ class SyncRepository {
         );
         final remoteUpd = (hppUpdate['updated_at'] as String?) ?? nowIso;
         if (oRows.isNotEmpty &&
-            remoteUpd.compareTo(oRows.first['updated_at'] as String) >= 0) {
+            _compareUtcIso(remoteUpd, oRows.first['updated_at'] as String) >=
+                0) {
           await txn.update(
             'obat',
             <String, Object?>{
@@ -3348,6 +3858,7 @@ class SyncRepository {
   Future<void> _applyRemotePembelianReversed(
     Transaction txn, {
     required Map<String, Object?> payload,
+    required String sourceDeviceId,
     required String nowIso,
     required Set<String> touchedBatchIds,
   }) async {
@@ -3372,6 +3883,22 @@ class SyncRepository {
     if (statusFaktur != StatusFaktur.diposting.dbValue) return;
 
     final isSnapshot = (payload['is_snapshot'] as bool?) ?? false;
+    final statusPembayaranLokal = pbRows.first['status_pembayaran'] as String;
+    final metodeLokal = pbRows.first['metode_pembayaran'] as String;
+    final nomorFaktur = (pbRows.first['nomor_faktur'] as String?) ?? pbId;
+    if (!isSnapshot &&
+        metodeLokal == MetodePembayaranPembelian.tempo.dbValue &&
+        statusPembayaranLokal == StatusPembayaranPembelian.lunas.dbValue) {
+      await _recordPembelianLunasVsBatalConflict(
+        txn,
+        pembelianId: pbId,
+        nomorFaktur: nomorFaktur,
+        localState: 'lunas',
+        remoteAction: 'pembelian_reversed',
+        sourceDeviceId: sourceDeviceId,
+        nowIso: nowIso,
+      );
+    }
     final revMap = _asMap(payload['item_reversal_ids']) ?? const <String, Object?>{};
     final pbItems = await txn.query(
       'pembelian_item',
@@ -3459,13 +3986,14 @@ class SyncRepository {
   Future<void> _applyRemotePembelianDilunasi(
     Transaction txn, {
     required Map<String, Object?> payload,
+    required String sourceDeviceId,
     required String nowIso,
   }) async {
     final pbId = payload['pembelian_id'] as String?;
     if (pbId == null) return;
     final pbRows = await txn.query(
       'pembelian',
-      columns: <String>['status_faktur', 'status_pembayaran'],
+      columns: <String>['nomor_faktur', 'status_faktur', 'status_pembayaran'],
       where: 'id = ?',
       whereArgs: <Object?>[pbId],
       limit: 1,
@@ -3473,8 +4001,24 @@ class SyncRepository {
     if (pbRows.isEmpty) return;
     final statusFaktur = pbRows.first['status_faktur'] as String;
     final statusPembayaran = pbRows.first['status_pembayaran'] as String;
+    final nomorFaktur = (pbRows.first['nomor_faktur'] as String?) ?? pbId;
+    final isSnapshot = (payload['is_snapshot'] as bool?) ?? false;
+    if (statusFaktur == StatusFaktur.dibatalkan.dbValue) {
+      if (!isSnapshot) {
+        await _recordPembelianLunasVsBatalConflict(
+          txn,
+          pembelianId: pbId,
+          nomorFaktur: nomorFaktur,
+          localState: 'dibatalkan',
+          remoteAction: 'pembelian_dilunasi',
+          sourceDeviceId: sourceDeviceId,
+          nowIso: nowIso,
+        );
+      }
+      return;
+    }
     // Trigger trg_pembelian_immutable_posted hanya mengizinkan pelunasan saat
-    // faktur diposting & belum_lunas; jika sudah lunas atau dibatalkan, lewati idempoten.
+    // faktur diposting & belum_lunas; jika sudah lunas, lewati idempoten.
     if (statusFaktur != StatusFaktur.diposting.dbValue ||
         statusPembayaran != StatusPembayaranPembelian.belumLunas.dbValue) {
       return;
@@ -4692,5 +5236,667 @@ class SyncRepository {
     if (value == null) return null;
     final trimmed = value.trim();
     return trimmed.isEmpty ? null : trimmed;
+  }
+
+  /// Membandingkan dua timestamp ISO-8601 berdasarkan epoch UTC agar LWW
+  /// konsisten lintas zona waktu (WIB/WITA/WIT atau campuran naive/Z).
+  int _compareUtcIso(String a, String b) {
+    final msA = _parseUtcEpochMs(a);
+    final msB = _parseUtcEpochMs(b);
+    if (msA != null && msB != null) {
+      return msA.compareTo(msB);
+    }
+    return a.compareTo(b);
+  }
+
+  int? _parseUtcEpochMs(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final parsed = DateTime.tryParse(trimmed);
+    if (parsed != null) {
+      return parsed.toUtc().millisecondsSinceEpoch;
+    }
+    return HlcClock.parseWaktuToEpochMs(trimmed, fallbackMs: 0);
+  }
+
+  Future<void> _recordPembelianLunasVsBatalConflict(
+    Transaction txn, {
+    required String pembelianId,
+    required String nomorFaktur,
+    required String localState,
+    required String remoteAction,
+    required String sourceDeviceId,
+    required String nowIso,
+  }) async {
+    await _insertAuditLog(
+      txn,
+      waktuLog: formatWaktuMutasi(_clock()),
+      deviceId: sourceDeviceId,
+      aksi: 'konflik_pembelian_lunas_vs_batal',
+      petugas: 'Sync',
+      catatan:
+          'Konflik offline faktur $nomorFaktur (lokal: $localState, remote: $remoteAction). Harap verifikasi keuangan & APJ.',
+      detailJson: jsonEncode(<String, Object?>{
+        'pembelian_id': pembelianId,
+        'nomor_faktur': nomorFaktur,
+        'local_state': localState,
+        'remote_action': remoteAction,
+      }),
+    );
+    final hasV7 = await hasV7Fase4Schema(txn);
+    await _insertConflictTicket(
+      txn,
+      tipe: hasV7
+          ? TipeKonflikSync.konflikPembelianLunasVsBatal
+          : TipeKonflikSync.konflikStatusBatch,
+      tingkat: TingkatKonflikSync.sedang,
+      isObatTerkendali: false,
+      entitasId: pembelianId,
+      ringkasan:
+          'Konflik offline pada faktur $nomorFaktur: satu perangkat melunasi sementara perangkat lain membatalkan faktur (lokal: $localState, remote: $remoteAction).',
+      detail: <String, Object?>{
+        'pembelian_id': pembelianId,
+        'nomor_faktur': nomorFaktur,
+        'local_state': localState,
+        'remote_action': remoteAction,
+      },
+      sourceDeviceId: sourceDeviceId,
+      nowIso: nowIso,
+    );
+  }
+
+  // =========================================================================
+  // HANDLER SINKRONISASI FASE 4 (v7): PENGGUNA, SHIFT, RESEP, KEUANGAN
+  // =========================================================================
+
+  Future<void> _applyRemotePenggunaUpserted(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+    required String nowIso,
+  }) async {
+    if (!await hasV7Fase4Schema(txn)) return;
+    final userMap = _asMap(payload['pengguna']);
+    if (userMap == null) return;
+    final uid = userMap['id'] as String?;
+    if (uid == null) return;
+
+    final sanitized = Map<String, Object?>.from(userMap)
+      ..remove('pin_failed_count')
+      ..remove('pin_locked_until')
+      ..['synced_at'] = nowIso;
+
+    final existing = await txn.query(
+      'pengguna',
+      columns: <String>['updated_at'],
+      where: 'id = ?',
+      whereArgs: <Object?>[uid],
+      limit: 1,
+    );
+    if (existing.isEmpty) {
+      await txn.insert(
+        'pengguna',
+        sanitized,
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+      return;
+    }
+    final localUpd = existing.first['updated_at'] as String;
+    final remoteUpd = (sanitized['updated_at'] as String?) ?? nowIso;
+    if (_compareUtcIso(remoteUpd, localUpd) >= 0) {
+      final upd = Map<String, Object?>.from(sanitized)..remove('id');
+      await txn.update(
+        'pengguna',
+        upd,
+        where: 'id = ?',
+        whereArgs: <Object?>[uid],
+      );
+    }
+  }
+
+  Future<void> _applyRemoteAuditApotekRecorded(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+  }) async {
+    if (!await hasV7Fase4Schema(txn)) return;
+    final auditMap = _asMap(payload['audit_apotek']);
+    if (auditMap == null) return;
+    await txn.insert(
+      'audit_apotek',
+      auditMap,
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  }
+
+  Future<void> _applyRemoteShiftEvent(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+    required String remoteCode,
+    required String sourceDeviceId,
+    required String nowIso,
+  }) async {
+    if (!await hasV7Fase4Schema(txn)) return;
+    final shiftMap = _asMap(payload['shift']);
+    if (shiftMap == null) return;
+    final sid = shiftMap['id'] as String?;
+    if (sid == null) return;
+
+    final incomingStatus = (shiftMap['status'] as String?) ?? 'buka';
+    final incomingDevice =
+        (shiftMap['source_device_id'] as String?) ?? sourceDeviceId;
+    final incomingUserId = shiftMap['pengguna_id'] as String?;
+
+    final existing = await txn.query(
+      'shift_kasir',
+      where: 'id = ?',
+      whereArgs: <Object?>[sid],
+      limit: 1,
+    );
+
+    if (existing.isEmpty) {
+      final resolved = await _resolveUniqueHeaderDocs(
+        txn,
+        table: 'shift_kasir',
+        header: shiftMap,
+        columns: const <String>['nomor_shift'],
+        remoteCode: remoteCode,
+        sourceDeviceId: sourceDeviceId,
+        nowIso: nowIso,
+      );
+
+      // Deteksi shift ganda terbuka lintas perangkat (per pengguna atau perangkat).
+      if (incomingStatus == 'buka') {
+        final otherOpen = await txn.query(
+          'shift_kasir',
+          where: "status = 'buka' AND id != ? AND (pengguna_id = ? OR source_device_id = ?)",
+          whereArgs: <Object?>[sid, incomingUserId, incomingDevice],
+          limit: 1,
+        );
+        if (otherOpen.isNotEmpty) {
+          final otherNo = otherOpen.first['nomor_shift'] as String;
+          await _insertConflictTicket(
+            txn,
+            tipe: TipeKonflikSync.konflikShiftGanda,
+            tingkat: TingkatKonflikSync.sedang,
+            isObatTerkendali: false,
+            entitasId: sid,
+            ringkasan:
+                'Shift terbuka ganda terdeteksi lintas perangkat (${resolved['nomor_shift']} vs $otherNo). Harap APJ menutup salah satu shift.',
+            detail: <String, Object?>{
+              'remote_shift_id': sid,
+              'remote_nomor_shift': resolved['nomor_shift'],
+              'local_shift_id': otherOpen.first['id'],
+              'local_nomor_shift': otherNo,
+            },
+            sourceDeviceId: sourceDeviceId,
+            nowIso: nowIso,
+          );
+          // Jika indeks unik parsial per device akan bentrok, jangan macetkan sync.
+          if (otherOpen.first['source_device_id'] == incomingDevice) {
+            return;
+          }
+        }
+      }
+
+      await txn.insert(
+        'shift_kasir',
+        <String, Object?>{
+          ...resolved,
+          'source_device_id': incomingDevice,
+          'synced_at': nowIso,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+      return;
+    }
+
+    final localStatus = existing.first['status'] as String;
+    if (localStatus == 'ditutup') {
+      // Shift yang sudah ditutup bersifat final dan tidak boleh ditimpa.
+      return;
+    }
+    if (incomingStatus == 'ditutup') {
+      final upd = Map<String, Object?>.from(shiftMap)
+        ..remove('id')
+        ..remove('nomor_shift')
+        ..['synced_at'] = nowIso;
+      await txn.update(
+        'shift_kasir',
+        upd,
+        where: 'id = ?',
+        whereArgs: <Object?>[sid],
+      );
+    }
+  }
+
+  Future<void> _applyRemoteResepSynced(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+    required String remoteCode,
+    required String sourceDeviceId,
+    required String nowIso,
+  }) async {
+    if (!await hasV7Fase4Schema(txn)) return;
+    final resepMap = _asMap(payload['resep']);
+    if (resepMap == null) return;
+    final rid = resepMap['id'] as String?;
+    if (rid == null) return;
+
+    final existing = await txn.query(
+      'resep',
+      where: 'id = ?',
+      whereArgs: <Object?>[rid],
+      limit: 1,
+    );
+
+    if (existing.isEmpty) {
+      final resolved = await _resolveUniqueHeaderDocs(
+        txn,
+        table: 'resep',
+        header: resepMap,
+        columns: const <String>['nomor_resep'],
+        remoteCode: remoteCode,
+        sourceDeviceId: sourceDeviceId,
+        nowIso: nowIso,
+      );
+      await txn.insert(
+        'resep',
+        <String, Object?>{
+          ...resolved,
+          'synced_at': nowIso,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    } else {
+      final localStatus = existing.first['status'] as String;
+      // Dokumen resep final (diserahkan / dibatalkan) tidak boleh ditimpa status lebih awal.
+      final localIsFinal =
+          localStatus == 'diserahkan' || localStatus == 'dibatalkan';
+      final localUpd = existing.first['updated_at'] as String;
+      final remoteUpd = (resepMap['updated_at'] as String?) ?? nowIso;
+      if (!localIsFinal && _compareUtcIso(remoteUpd, localUpd) >= 0) {
+        final upd = Map<String, Object?>.from(resepMap)
+          ..remove('id')
+          ..remove('nomor_resep')
+          ..['synced_at'] = nowIso;
+        await txn.update(
+          'resep',
+          upd,
+          where: 'id = ?',
+          whereArgs: <Object?>[rid],
+        );
+      }
+    }
+
+    for (final itemMap in _asMapList(payload['items'])) {
+      final canonicalObatId = await _resolveCanonicalId(
+        txn,
+        'obat',
+        itemMap['obat_id'] as String,
+      );
+      final canonicalSatId = await _resolveCanonicalId(
+        txn,
+        'satuan_obat',
+        itemMap['satuan_id'] as String,
+      );
+      await txn.insert(
+        'resep_item',
+        <String, Object?>{
+          ...itemMap,
+          'obat_id': canonicalObatId,
+          'satuan_id': canonicalSatId,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
+
+    for (final komMap in _asMapList(payload['komunikasi_list'])) {
+      await txn.insert(
+        'resep_komunikasi',
+        komMap,
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
+  }
+
+  Future<void> _applyRemoteResepKomunikasi(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+  }) async {
+    if (!await hasV7Fase4Schema(txn)) return;
+    final komMap = _asMap(payload['komunikasi']);
+    if (komMap == null) return;
+    await txn.insert(
+      'resep_komunikasi',
+      komMap,
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  }
+
+  Future<void> _applyRemoteRacikanRecorded(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+    required String sourceDeviceId,
+    required String nowIso,
+    required Set<String> touchedBatchIds,
+  }) async {
+    if (!await hasV7Fase4Schema(txn)) return;
+    for (final bMap in _asMapList(payload['batches'])) {
+      await _upsertRemoteBatch(
+        txn,
+        batchMap: bMap,
+        validPemusnahanMap: const <String, bool>{},
+        sourceDeviceId: sourceDeviceId,
+        nowIso: nowIso,
+      );
+    }
+    for (final mMap in _asMapList(payload['mutasi_list'])) {
+      await _insertRemoteMutasi(
+        txn,
+        mMap,
+        nowIso: nowIso,
+        touchedBatchIds: touchedBatchIds,
+      );
+    }
+    final racMap = _asMap(payload['racikan']);
+    if (racMap != null) {
+      await txn.insert(
+        'racikan',
+        <String, Object?>{
+          ...racMap,
+          'synced_at': nowIso,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
+    for (final bahanMap in _asMapList(payload['bahan_list'])) {
+      final canonicalObatId = await _resolveCanonicalId(
+        txn,
+        'obat',
+        bahanMap['obat_id'] as String,
+      );
+      final canonicalBatchId = await _resolveCanonicalId(
+        txn,
+        'batch_obat',
+        bahanMap['batch_id'] as String,
+      );
+      await txn.insert(
+        'racikan_bahan',
+        <String, Object?>{
+          ...bahanMap,
+          'obat_id': canonicalObatId,
+          'batch_id': canonicalBatchId,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
+  }
+
+  Future<void> _applyRemoteRacikanCancelled(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+    required String nowIso,
+    required Set<String> touchedBatchIds,
+  }) async {
+    if (!await hasV7Fase4Schema(txn)) return;
+    for (final mMap in _asMapList(payload['mutasi_list'])) {
+      await _insertRemoteMutasi(
+        txn,
+        mMap,
+        nowIso: nowIso,
+        touchedBatchIds: touchedBatchIds,
+      );
+    }
+    final racId = payload['racikan_id'] as String?;
+    if (racId != null) {
+      await txn.update(
+        'racikan',
+        <String, Object?>{
+          'status_racikan': 'dibatalkan',
+          'updated_at': (payload['updated_at'] as String?) ?? nowIso,
+          'synced_at': nowIso,
+        },
+        where: 'id = ?',
+        whereArgs: <Object?>[racId],
+      );
+    }
+    final itemId = payload['resep_item_id'] as String?;
+    if (itemId != null) {
+      await txn.update(
+        'resep_item',
+        const <String, Object?>{'qty_disiapkan_dasar': 0},
+        where: 'id = ?',
+        whereArgs: <Object?>[itemId],
+      );
+    }
+  }
+
+  Future<void> _applyRemoteSalinanResepCreated(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+    required String remoteCode,
+    required String sourceDeviceId,
+    required String nowIso,
+  }) async {
+    if (!await hasV7Fase4Schema(txn)) return;
+    final salMap = _asMap(payload['salinan_resep']);
+    if (salMap == null) return;
+    final sid = salMap['id'] as String?;
+    if (sid == null) return;
+    final existing = await txn.query(
+      'salinan_resep',
+      columns: <String>['id'],
+      where: 'id = ?',
+      whereArgs: <Object?>[sid],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) return;
+
+    final resolved = await _resolveUniqueHeaderDocs(
+      txn,
+      table: 'salinan_resep',
+      header: salMap,
+      columns: const <String>['nomor_salinan'],
+      remoteCode: remoteCode,
+      sourceDeviceId: sourceDeviceId,
+      nowIso: nowIso,
+    );
+    await txn.insert(
+      'salinan_resep',
+      <String, Object?>{
+        ...resolved,
+        'synced_at': nowIso,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  }
+
+  Future<void> _applyRemoteUtangPbfPayment(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+    required String nowIso,
+  }) async {
+    if (!await hasV7Fase4Schema(txn)) return;
+    final payMap = _asMap(payload['pembayaran']);
+    if (payMap == null) return;
+    await txn.insert(
+      'pembelian_pembayaran',
+      <String, Object?>{
+        ...payMap,
+        'synced_at': nowIso,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    final pbId = payMap['pembelian_id'] as String?;
+    if (pbId == null) return;
+    final pbRows = await txn.query(
+      'pembelian',
+      columns: <String>['total_faktur', 'status_faktur', 'status_pembayaran'],
+      where: 'id = ?',
+      whereArgs: <Object?>[pbId],
+      limit: 1,
+    );
+    if (pbRows.isEmpty) return;
+    if (pbRows.first['status_faktur'] != StatusFaktur.diposting.dbValue) return;
+    if (pbRows.first['status_pembayaran'] ==
+        StatusPembayaranPembelian.lunas.dbValue) {
+      return;
+    }
+    final totalFaktur = (pbRows.first['total_faktur'] as int?) ?? 0;
+    final sumRows = await txn.rawQuery('''
+      SELECT COALESCE(SUM(nominal), 0) AS s
+      FROM pembelian_pembayaran
+      WHERE pembelian_id = ?
+        AND jenis_entri IN ('pembayaran', 'potongan_retur')
+    ''', <Object?>[pbId]);
+    final paidAndRetur = (sumRows.first['s'] as int?) ?? 0;
+    if (paidAndRetur >= totalFaktur) {
+      await txn.update(
+        'pembelian',
+        <String, Object?>{
+          'status_pembayaran': StatusPembayaranPembelian.lunas.dbValue,
+          'tanggal_lunas':
+              (payMap['tanggal'] as String?) ?? nowIso.substring(0, 10),
+          'catatan_pelunasan': 'Lunas (tersinkronisasi)',
+          'updated_at': nowIso,
+        },
+        where: 'id = ?',
+        whereArgs: <Object?>[pbId],
+      );
+    }
+  }
+
+  Future<void> _applyRemotePiutangCreated(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+    required String remoteCode,
+    required String sourceDeviceId,
+    required String nowIso,
+  }) async {
+    if (!await hasV7Fase4Schema(txn)) return;
+    final ptgMap = _asMap(payload['piutang']);
+    if (ptgMap == null) return;
+    final pid = ptgMap['id'] as String?;
+    if (pid == null) return;
+    final existing = await txn.query(
+      'piutang',
+      columns: <String>['id'],
+      where: 'id = ?',
+      whereArgs: <Object?>[pid],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) return;
+
+    final resolved = await _resolveUniqueHeaderDocs(
+      txn,
+      table: 'piutang',
+      header: ptgMap,
+      columns: const <String>['nomor_piutang'],
+      remoteCode: remoteCode,
+      sourceDeviceId: sourceDeviceId,
+      nowIso: nowIso,
+    );
+    await txn.insert(
+      'piutang',
+      <String, Object?>{
+        ...resolved,
+        'synced_at': nowIso,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  }
+
+  Future<void> _applyRemotePiutangPayment(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+    required String nowIso,
+  }) async {
+    if (!await hasV7Fase4Schema(txn)) return;
+    final payMap = _asMap(payload['pembayaran']);
+    if (payMap == null) return;
+    await txn.insert(
+      'piutang_pembayaran',
+      <String, Object?>{
+        ...payMap,
+        'synced_at': nowIso,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    final ptgId = payMap['piutang_id'] as String?;
+    if (ptgId == null) return;
+    final ptgRows = await txn.query(
+      'piutang',
+      columns: <String>[
+        'total_piutang',
+        'status',
+        'transaksi_id',
+        'retur_offset_awal',
+      ],
+      where: 'id = ?',
+      whereArgs: <Object?>[ptgId],
+      limit: 1,
+    );
+    if (ptgRows.isEmpty) return;
+    if (ptgRows.first['status'] == 'dibatalkan') return;
+    final total = (ptgRows.first['total_piutang'] as int?) ?? 0;
+    final offsetAwal = (ptgRows.first['retur_offset_awal'] as int?) ?? 0;
+    final paidRows = await txn.rawQuery(
+      'SELECT COALESCE(SUM(nominal), 0) AS s FROM piutang_pembayaran WHERE piutang_id = ?',
+      <Object?>[ptgId],
+    );
+    final paid = (paidRows.first['s'] as int?) ?? 0;
+    final offsetRows = await txn.rawQuery('''
+      SELECT COALESCE(SUM(r.nilai_potong_piutang), 0) AS s
+      FROM retur_penjualan r
+      JOIN piutang p ON p.transaksi_id = r.transaksi_id
+      WHERE p.id = ?
+    ''', <Object?>[ptgId]);
+    final offset = (offsetRows.first['s'] as int?) ?? 0;
+    // offset_awal = nilai retur yang sudah tercatat SEBELUM piutang dibooking,
+    // sehingga retur tersebut tidak memotong sisa dua kali di penerima sinkron.
+    final sisaMentah = total + offsetAwal - paid - offset;
+    final sisa = sisaMentah > 0 ? sisaMentah : 0;
+    await txn.update(
+      'piutang',
+      <String, Object?>{
+        'sisa_piutang': sisa,
+        'status': sisa == 0 ? 'lunas' : 'aktif',
+        'updated_at': nowIso,
+        'synced_at': nowIso,
+      },
+      where: 'id = ?',
+      whereArgs: <Object?>[ptgId],
+    );
+    final trxId = ptgRows.first['transaksi_id'] as String?;
+    if (trxId != null) {
+      // Trigger immutable menolak UPDATE saat status transaksi sudah
+      // dibatalkan/retur_penuh; mirror hanya untuk status yang masih boleh berubah.
+      final statusRows = await txn.query(
+        'transaksi',
+        columns: <String>['status_transaksi', 'metode_bayar'],
+        where: 'id = ?',
+        whereArgs: <Object?>[trxId],
+        limit: 1,
+      );
+      final statusTrx =
+          statusRows.isEmpty ? null : statusRows.first['status_transaksi'] as String?;
+      if (statusTrx == StatusTransaksi.selesai.dbValue ||
+          statusTrx == StatusTransaksi.returSebagian.dbValue) {
+        await txn.update(
+          'transaksi',
+          <String, Object?>{
+            'sisa_piutang': sisa,
+            'status_bayar': StatusBayar.hitung(
+              statusTransaksi: StatusTransaksi.fromDb(statusTrx!),
+              metodeBayar: MetodeBayar.fromDb(
+                statusRows.first['metode_bayar'] as String,
+              ),
+              sisaPiutang: sisa,
+            ).dbValue,
+          },
+          where: 'id = ?',
+          whereArgs: <Object?>[trxId],
+        );
+      }
+    }
   }
 }

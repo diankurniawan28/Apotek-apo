@@ -1,8 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'data/repositories/keuangan_repository.dart';
 import 'data/repositories/obat_repository.dart';
 import 'data/repositories/pembelian_repository.dart';
 import 'data/repositories/pengaturan_repository.dart';
+import 'data/repositories/pengguna_repository.dart';
+import 'data/repositories/resep_repository.dart';
+import 'data/repositories/shift_repository.dart';
 import 'data/repositories/stok_opname_repository.dart';
 import 'data/repositories/stok_repository.dart';
 import 'data/repositories/supplier_repository.dart';
@@ -24,6 +28,10 @@ class ApotekApp extends StatelessWidget {
     required this.supplierRepository,
     required this.pembelianRepository,
     required this.stokOpnameRepository,
+    this.penggunaRepository,
+    this.shiftRepository,
+    this.resepRepository,
+    this.keuanganRepository,
     this.syncRepository,
     this.thermalPrinterService,
     this.documentPrinterService,
@@ -39,6 +47,10 @@ class ApotekApp extends StatelessWidget {
   final SupplierRepository supplierRepository;
   final PembelianRepository pembelianRepository;
   final StokOpnameRepository stokOpnameRepository;
+  final PenggunaRepository? penggunaRepository;
+  final ShiftRepository? shiftRepository;
+  final ResepRepository? resepRepository;
+  final KeuanganRepository? keuanganRepository;
   final SyncRepository? syncRepository;
   final ThermalPrinterService? thermalPrinterService;
   final DocumentPrinterService? documentPrinterService;
@@ -60,6 +72,10 @@ class ApotekApp extends StatelessWidget {
         supplierRepository: supplierRepository,
         pembelianRepository: pembelianRepository,
         stokOpnameRepository: stokOpnameRepository,
+        penggunaRepository: penggunaRepository,
+        shiftRepository: shiftRepository,
+        resepRepository: resepRepository,
+        keuanganRepository: keuanganRepository,
         syncRepository: syncRepository,
         thermalPrinterService: thermalPrinterService,
         documentPrinterService: documentPrinterService,

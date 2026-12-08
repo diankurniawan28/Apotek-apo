@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../data/repositories/obat_repository.dart';
 import '../../../data/repositories/stok_opname_repository.dart';
+import '../../../data/repositories/sync_repository.dart';
 import '../../../domain/enums/opname_enums.dart';
+import '../../../domain/enums/sync_enums.dart';
 import '../../../domain/models/domain_exceptions.dart';
 import '../../../domain/models/obat.dart';
 import '../../../domain/models/stok_opname.dart';
@@ -19,6 +21,7 @@ class StokOpnameFormScreen extends StatefulWidget {
     required this.stokOpnameId,
     required this.stokOpnameRepository,
     required this.obatRepository,
+    this.syncRepository,
     this.documentPrinterService,
     this.clock,
   });
@@ -26,6 +29,7 @@ class StokOpnameFormScreen extends StatefulWidget {
   final String stokOpnameId;
   final StokOpnameRepository stokOpnameRepository;
   final ObatRepository obatRepository;
+  final SyncRepository? syncRepository;
   final DocumentPrinterService? documentPrinterService;
   final DateTime Function()? clock;
 
@@ -51,6 +55,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
 
   bool _loading = true;
   bool _saving = false;
+  bool _companionLocked = false;
   bool _showAllInvestigationFields = false;
   String? _error;
   StokOpnameDetail? _detail;
@@ -94,6 +99,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
   }
 
   Future<void> _loadData() async {
+    if (!mounted) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -102,6 +108,13 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
       final d = await widget.stokOpnameRepository.getStokOpnameDetail(
         widget.stokOpnameId,
       );
+      var companionLocked = false;
+      final syncRepo = widget.syncRepository;
+      if (syncRepo != null) {
+        final syncState = await syncRepo.getSyncState();
+        companionLocked = syncState.deviceRole == DeviceRole.pendamping &&
+            syncState.batasiTerkendaliUtama;
+      }
       if (!mounted) return;
       _clearItemControllers();
       if (d != null) {
@@ -121,6 +134,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
       }
       setState(() {
         _detail = d;
+        _companionLocked = companionLocked;
         _loading = false;
       });
     } catch (e) {
@@ -171,6 +185,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
     });
     try {
       await _flushAllDraftEdits();
+      if (!mounted) return;
       await _loadData();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -200,6 +215,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
         stokOpnameId: d.opname.id,
         itemId: item.id,
       );
+      if (!mounted) return;
       await _loadData();
     } on DomainValidationException catch (e) {
       _onFail(e.message);
@@ -251,7 +267,9 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
           investigasiCtrl.dispose();
         },
         child: StatefulBuilder(
-          builder: (ctx, setDlgState) => AlertDialog(
+          builder: (ctx, setDlgState) => PopScope<Object?>(
+            canPop: !isSubmitting,
+            child: AlertDialog(
             title: const Text('Tambah Batch Temuan SO'),
             content: SingleChildScrollView(
               child: Column(
@@ -293,11 +311,13 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
                   const SizedBox(height: 8),
                   TextField(
                     controller: batchCtrl,
+                    enabled: !isSubmitting,
                     decoration: const InputDecoration(labelText: 'Nomor Batch *'),
                   ),
                   const SizedBox(height: 8),
                   TextField(
                     controller: edCtrl,
+                    enabled: !isSubmitting,
                     decoration: const InputDecoration(
                       labelText: 'Tanggal ED (MM/YYYY / ISO) *',
                       hintText: '12/2028',
@@ -309,6 +329,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
                       Expanded(
                         child: TextField(
                           controller: layakCtrl,
+                          enabled: !isSubmitting,
                           keyboardType: TextInputType.number,
                           decoration: InputDecoration(
                             labelText: 'Qty Layak (${selectedObat.satuanDasar})',
@@ -319,6 +340,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
                       Expanded(
                         child: TextField(
                           controller: rusakCtrl,
+                          enabled: !isSubmitting,
                           keyboardType: TextInputType.number,
                           decoration: const InputDecoration(
                             labelText: 'Qty Rusak/ED',
@@ -330,6 +352,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
                   const SizedBox(height: 8),
                   TextField(
                     controller: hppCtrl,
+                    enabled: !isSubmitting,
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
                       labelText: 'HPP Satuan Dasar (Rp)',
@@ -338,6 +361,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
                   const SizedBox(height: 8),
                   TextField(
                     controller: alasanCtrl,
+                    enabled: !isSubmitting,
                     decoration: const InputDecoration(
                       labelText: 'Alasan Temuan Batch *',
                     ),
@@ -345,6 +369,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
                   const SizedBox(height: 8),
                   TextField(
                     controller: investigasiCtrl,
+                    enabled: !isSubmitting,
                     decoration: const InputDecoration(
                       labelText: 'Hasil Investigasi',
                     ),
@@ -362,14 +387,20 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
                 onPressed: isSubmitting
                     ? null
                     : () async {
+                        final rawLayak = layakCtrl.text.trim();
+                        final rawRusak = rusakCtrl.text.trim();
+                        final rawHpp = hppCtrl.text;
+                        final rawBatch = batchCtrl.text;
+                        final rawEd = edCtrl.text;
+                        final rawAlasan = alasanCtrl.text;
+                        final rawInvestigasi = investigasiCtrl.text;
+                        final chosenObatId = selectedObat.id;
                         setDlgState(() {
                           isSubmitting = true;
                           dlgErr = null;
                         });
                         try {
                           await _flushAllDraftEdits();
-                          final rawLayak = layakCtrl.text.trim();
-                          final rawRusak = rusakCtrl.text.trim();
                           final qLayak = rawLayak.isEmpty
                               ? 0
                               : (int.tryParse(rawLayak) ?? -1);
@@ -377,19 +408,19 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
                               ? 0
                               : (int.tryParse(rawRusak) ?? -1);
                           final hpp = parseRupiahInput(
-                            hppCtrl.text,
+                            rawHpp,
                             fieldName: 'HPP',
                           );
                           await widget.stokOpnameRepository.tambahBatchTemuan(
                             stokOpnameId: d.opname.id,
-                            obatId: selectedObat.id,
-                            nomorBatch: batchCtrl.text,
-                            tanggalEdInput: edCtrl.text,
+                            obatId: chosenObatId,
+                            nomorBatch: rawBatch,
+                            tanggalEdInput: rawEd,
                             qtyFisikLayak: qLayak,
                             qtyFisikRusakEd: qRusak,
                             hppSatuanDasar: hpp,
-                            alasanSelisih: alasanCtrl.text,
-                            hasilInvestigasi: investigasiCtrl.text,
+                            alasanSelisih: rawAlasan,
+                            hasilInvestigasi: rawInvestigasi,
                           );
                           if (ctx.mounted) Navigator.of(ctx).pop(true);
                         } on DomainValidationException catch (e) {
@@ -418,6 +449,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
                 child: Text(isSubmitting ? 'Menyimpan...' : 'Tambahkan'),
               ),
             ],
+            ),
           ),
         ),
       ),
@@ -608,7 +640,8 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppTheme.submitTeal,
                         ),
-                        onPressed: _saving ? null : _finalisasi,
+                        onPressed:
+                            (_saving || _companionLocked) ? null : _finalisasi,
                         child: const Text('Finalisasi Berita Acara'),
                       ),
                     ),
@@ -624,6 +657,16 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
                   controller: _scrollController,
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                   children: <Widget>[
+                    if (_companionLocked) ...<Widget>[
+                      const InfoBannerBox(
+                        key: ValueKey<String>('so_form_companion_lock_banner'),
+                        isWarning: true,
+                        icon: Icons.lock_outline,
+                        text:
+                            'Kunci Perangkat Pendamping aktif: finalisasi Stok Opname diblokir di perangkat ini. Pindahkan proses finalisasi ke Perangkat Utama atau minta APJ membuka kunci sementara di menu Sinkronisasi.',
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     if (_error != null) ...<Widget>[
                       InfoBannerBox(
                         isWarning: true,

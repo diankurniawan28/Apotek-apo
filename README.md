@@ -13,6 +13,7 @@ Aplikasi operasional apotek pribadi **offline-first** berbasis **Flutter** dan *
 | **Gelombang Stabilisasi Audit** | `v0.3.2+5` | Selesai | Skema SQLite `v5`, temuan audit P0/P1/P2, hardening kasir/opname/pembelian, dan signing Android. Dirilis sebagai `v0.3.2` pada `main` commit `998c974`. |
 | **Fase 3 — Sinkronisasi 2 Perangkat** | `v0.4.0+6` | Selesai | Sync idempoten dua perangkat, rekonsiliasi stok gabungan, pembatasan perangkat pendamping, server privat, dan layar pengaturan/rekonsiliasi. |
 | **Hotfix & Audit Keandalan + Cetak Dokumen** | `v0.4.1+7` | Selesai | Perbaikan 8 temuan audit (F1-F4, B5-B8) & 4 carryover: snapshot sync kausal tanpa FK/konflik palsu, tahan batch negatif tanpa merusak batch sehat, hardening keamanan `sync_server/`, anti double-tap form/kasir, barcode GTIN-14/EAN-13 dua arah & QR BPOM, cetak dokumen PDF Android System Print (Nota 80 mm & A4 untuk printer Wi-Fi seperti HP DeskJet 2775), serta pembersihan izin Bluetooth Android 12+. |
+| **Fase 4 — Resep, Racikan, Shift & RBAC, Utang PBF, Piutang** | `v0.5.0+8` | Selesai | Skema SQLite `v7` (12 tabel baru), resep & racikan non-steril dengan skrining 3 aspek, BUD otomatis dan etiket, shift kasir + berita acara selisih, RBAC 4 peran x 8 aksi dengan PIN PBKDF2, utang PBF tempo append-only + aging, piutang pelanggan, serta 10 item backlog audit Fase 4. |
 
 ## Arsitektur & Invarian Inti
 
@@ -20,9 +21,10 @@ Aplikasi operasional apotek pribadi **offline-first** berbasis **Flutter** dan *
 2. Saldo stok berasal dari buku mutasi append-only per batch dan ED, dengan alokasi FEFO.
 3. Dokumen final dan mutasi dilindungi trigger immutable; draft tetap dapat diedit sesuai aturan domain.
 4. Fitur sinkronisasi menjaga data lokal offline-first dan tidak menghapus atau menimpa mutasi.
-5. Pengujian memakai data dummy, tanpa data pasien atau transaksi asli.
+5. Kewenangan farmasi ditegakkan berlapis: RBAC 4 peran x 8 aksi di aplikasi, PIN PBKDF2-HMAC-SHA256 per pengguna, dan jejak audit append-only `audit_apotek`.
+6. Pengujian memakai data dummy, tanpa data pasien atau transaksi asli.
 
-## Cakupan Fitur (Fase 0 – Fase 3)
+## Cakupan Fitur (Fase 0 – Fase 4)
 
 ### Fase 0 (`v0.1.0+1`) — Master Obat, Batch FEFO, & Buku Mutasi Stok
 - **Master Obat (Standar Farmasi RI):** pemisahan `bentuk_sediaan` dan `kekuatan`, pemisahan `golongan_obat` (12 golongan) dan `jenis_sp` (5 jenis SP), kunci otomatis `wajib_resep` dan `lemari_khusus_npp` untuk Narkotika/Psikotropika, kondisi suhu penyimpanan FI VI, satuan bertingkat dengan `faktor_ke_dasar` integer, serta soft-archive (`is_aktif`) tanpa hard-delete.
@@ -69,12 +71,32 @@ Aplikasi operasional apotek pribadi **offline-first** berbasis **Flutter** dan *
   - **#3:** Penanda eksplisit **"Konflik Void vs Retur, menunggu rekonsiliasi APJ"** di Riwayat & Detail Transaksi, serta pencegahan pengurangan ganda omzet harian pada nota batal yang bentrok dengan retur offline.
   - **#4:** Penggabungan panggilan paralel `SyncRepository.syncNow()` dan reset state bersih bila sinkronisasi gagal.
 
+### Fase 4 (`v0.5.0+8`) - Resep & Racikan, Shift Kasir & RBAC, Utang PBF, & Piutang
+- **Skema SQLite `v7` (12 tabel baru):** `pengguna`, `shift_kasir`, `resep`, `resep_item`, `racikan`, `racikan_bahan`, `resep_komunikasi`, `salinan_resep`, `pembelian_pembayaran`, `piutang`, `piutang_pembayaran`, dan `audit_apotek`. Tabel `transaksi` mendapat kolom `shift_id`, `petugas_id`, dan `resep_id`; `mutasi_stok` serta `sync_konflik` dibangun ulang dengan trigger append-only/immutable yang setara; `pengaturan_apotek` mendapat `auto_cut_thermal`.
+- **Resep & Racikan:**
+  - Nomor resep `RSP-<CODE>-...` lintas perangkat, pencatatan identitas pasien/dokter, item resep, tuslah/embalase, salinan resep dan iter (wajib APJ), serta komunikasi dokter.
+  - Skrining 3 aspek (administratif, farmasetik, klinis) dengan kewajiban catatan saat status Tidak Sesuai, lalu status `terskrin`, `ditangguhkan`, atau `dibatalkan`.
+  - Peracikan non-steril (puyer, kapsul, salep, krim, sirup, tetes, sediaan lain) memakai alokasi FEFO per bahan dan menulis `mutasi_stok` `pemakaian_racikan`. Sediaan steril ditolak karena apotek tidak memiliki fasilitas aseptik.
+  - BUD otomatis mengambil batas terpendek antara tabel praktik USP 795 (bukan pasal regulasi), batas produksi awal PerBPOM 5/2026 butir 2.59-2.60, dan ED terpendek bahan. Etiket mencetak warna putih/biru, flag kocok dahulu, cara simpan, dan tanggal BUD.
+- **Shift Kasir & Berita Acara:**
+  - Satu shift `buka` per perangkat, nomor `SFT-<CODE>-...`, modal awal, apoteker jaga opsional, verifikasi PIN kasir, dan ringkasan tunai/non-tunai/retur/void/pelunasan piutang.
+  - Tutup shift menghitung ekspektasi kas, mewajibkan catatan saat selisih kas tidak nol, dan mewajibkan otorisasi APJ saat shift memuat transaksi obat terkendali.
+  - Berita acara tutup shift dapat dicetak melalui jalur dokumen PDF/thermal yang sama dengan dokumen lain.
+- **RBAC & Pengguna:**
+  - 4 peran (`APJ`, `Apoteker Pendamping`, `TTK/TVF`, `Kasir`) x 8 aksi sesuai UU 17/2023 dan Permenkes 5/2026, termasuk pembatasan kasir hanya menutup shift miliknya.
+  - PIN 6 digit disimpan sebagai PBKDF2-HMAC-SHA256 dengan salt acak dan jumlah iterasi per pengguna; PIN polos tidak pernah disimpan atau disinkronkan. Salah PIN 5 kali mengunci akun selama 5 menit.
+  - Delegasi tertulis penerimaan NPP untuk Apoteker Pendamping, validasi SIPA aktif, dan jejak audit `audit_apotek` untuk pembuatan/perubahan pengguna, shift, resep, serta otorisasi.
+- **Utang PBF & Piutang:**
+  - Pembayaran utang PBF dicatat append-only di `pembelian_pembayaran` (cicilan, potongan retur dengan nomor BA, penyesuaian), tanpa mengubah nominal faktur. Sisa utang dihitung dengan `BigInt` dan dikelompokkan aging: belum jatuh tempo, 0-30, 31-60, 61-90, dan >90 hari.
+  - Piutang pelanggan dibuat hanya dari transaksi `selesai`, mewajibkan nama, nomor HP, alamat, dan jatuh tempo yang tidak mendahului tanggal nota. Pembayaran parsial append-only, kelebihan bayar ditolak, dan status menjadi `lunas` saat sisa nol.
+- **Backlog Audit Fase 4 (10 item):** guard anti double-tap dan `PopScope` pada form/dialog baru, koneksi Bluetooth dengan timeout terpisah dan penulisan bertahap per chunk, `proguard-rules.pro` untuk build rilis, normalisasi satuan `mcgL`/`mcgm`, pengaturan auto-cut thermal, penghormatan header `Retry-After` dinamis pada sync client, serta rotasi backup harian dan verifikasi immutability di `sync_server/`.
+
 ## Struktur Direktori
-- `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync, model data, aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), dan pembelian (`BigInt`), parser ED/barcode, serta pemformat struk ESC/POS.
-- `lib/data/`: skema SQLite `v1–v6` + trigger append-only/immutable (`schema.dart`, `app_database.dart`), repository domain (`obat`, `stok`, `transaksi`, `pengaturan`, `supplier`, `pembelian`, `stok_opname`, `sync`), helper sync DB, dan seeder data dummy.
+- `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync/fase4, model data (termasuk `pengguna`, `shift_kasir`, `resep`, `keuangan`), aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), pembelian (`BigInt`), RBAC, BUD racikan, aging utang/piutang, dan hasher PIN, serta pemformat struk ESC/POS dan layout PDF etiket/dokumen.
+- `lib/data/`: skema SQLite `v1–v7` + trigger append-only/immutable (`schema.dart`, `app_database.dart`), repository domain (`obat`, `stok`, `transaksi`, `pengaturan`, `supplier`, `pembelian`, `stok_opname`, `sync`, `pengguna`, `shift`, `resep`, `keuangan`), helper sync DB/Fase 4, dan seeder data dummy.
 - `lib/services/`: layanan scanner barcode, printer thermal Bluetooth, layanan cetak dokumen PDF Android System Print (`document_printer_service.dart`, `receipt_pdf_layout.dart`), dan `HttpSyncClient` (`dart:io`).
-- `docs/`: panduan pengujian fisik perangkat & printer (`docs/qa-fisik-v041.md`).
-- `lib/ui/`: tema aplikasi, widget kepatuhan farmasi, shell 5 tab (`Kasir`, `Stok & Obat`, `Pembelian`, `Riwayat`, `Pengaturan`), layar `SyncScreen`, `SyncReconciliationScreen`, serta banner peringatan konflik sync.
+- `docs/`: panduan pengujian fisik perangkat & printer (`docs/qa-fisik-v041.md`, `docs/qa-fisik-v050.md`).
+- `lib/ui/`: tema aplikasi, widget kepatuhan farmasi, shell 8 tab (`Kasir`, `Resep`, `Stok`, `Pembelian`, `Keuangan`, `Shift`, `Riwayat`, `Pengaturan`), hub Resep/Racikan, hub Shift & Pengguna (Shift, Pengguna, Jejak Otorisasi), hub Keuangan (Utang PBF, Piutang Pelanggan), layar `SyncScreen`, `SyncReconciliationScreen`, serta banner peringatan konflik sync.
 - `sync_server/`: server REST/JSON Python 3.12 stdlib murni (`server.py`, `storage.py`, `backup.py`), template deployment (`deploy/`), dan suite uji (`tests/test_sync_server.py`, `tests/test_backup.py`).
 - `test/`: unit test domain (`test/domain/`), integration test SQLite & sync 2 perangkat (`test/data/`), serta widget test (`test/ui/`).
 
@@ -83,7 +105,7 @@ Workflow `.github/workflows/ci.yml` berjalan otomatis pada `push`, `pull_request
 1. **Job `analyze_and_test`:**
    - `flutter pub get`
    - `flutter analyze --fatal-infos --fatal-warnings`
-   - `flutter test` (seluruh unit, integrasi SQLite, migrasi `v1–v6`, sync 2 perangkat, dan widget test)
+   - `flutter test` (seluruh unit, integrasi SQLite, migrasi `v1–v7`, sync 2 perangkat, RBAC/shift/resep/keuangan Fase 4, dan widget test)
    - `python3 -m unittest discover -s sync_server/tests -v` (pengujian server sync, pairing, push/pull idempoten, revoke, dan backup + verify-restore)
 2. **Job `build_android_apk`:**
    - Membangun APK rilis Android (`flutter build apk --release`) dan memverifikasi tanda tangan APK.
@@ -99,4 +121,4 @@ Workflow `.github/workflows/ci.yml` berjalan otomatis pada `push`, `pull_request
 - **Build & Tes Flutter:** selalu dijalankan melalui GitHub Actions (tidak membangun Flutter/Android SDK secara lokal di VPS).
 - **Kerahasiaan Data & Keystore:** gunakan hanya data dummy untuk pengujian; keystore rilis hanya disimpan di GitHub Secrets dan cadangan aman pemilik.
 - **Deployment Server Sync:** berkas di `sync_server/deploy/` merupakan template non-aktif untuk disiapkan administrator infrastruktur di belakang Tailscale (`tailscale serve` HTTPS tailnet-only + backup harian).
-- **Batas Verifikasi Otomatis:** CI memverifikasi analisis statis, unit/integration/widget test Flutter (SQLite FFI), unittest server Python, dan integritas tanda tangan APK. Pengujian fisik pada perangkat Android nyata (kamera barcode, Bluetooth thermal printer, cetak langsung ke HP DeskJet 2775 lewat Android System Print, serta jaringan Tailscale antar-HP) belum dijalankan oleh CI dan harus diverifikasi memakai daftar uji di [docs/qa-fisik-v041.md](docs/qa-fisik-v041.md).
+- **Batas Verifikasi Otomatis:** CI memverifikasi analisis statis, unit/integration/widget test Flutter (SQLite FFI), unittest server Python, dan integritas tanda tangan APK. Pengujian fisik pada perangkat Android nyata (kamera barcode, Bluetooth thermal printer, cetak langsung ke HP DeskJet 2775 lewat Android System Print, jaringan Tailscale antar-HP, alur resep/racikan, buka-tutup shift, serta pencatatan utang/piutang) belum dijalankan oleh CI dan harus diverifikasi memakai daftar uji di [docs/qa-fisik-v050.md](docs/qa-fisik-v050.md).

@@ -32,12 +32,13 @@ class PengaturanRepository {
     if (rows.isNotEmpty) {
       return PengaturanApotek.fromDbMap(rows.first).copyWith(modePkp: false);
     }
+    final hasV7 = await hasV7Fase4Schema(executor);
     final fallback = PengaturanApotek.defaultConfig(
-      updatedAt: _clock().toIso8601String(),
+      updatedAt: _clock().toUtc().toIso8601String(),
     );
     await executor.insert(
       'pengaturan_apotek',
-      fallback.toDbMap(),
+      fallback.toDbMap(includeV7: hasV7),
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
     final inserted = await executor.query(
@@ -71,11 +72,12 @@ class PengaturanRepository {
     final now = _clock();
     final updated = input.copyWith(
       modePkp: false,
-      updatedAt: now.toIso8601String(),
+      updatedAt: now.toUtc().toIso8601String(),
     );
-    final map = updated.toDbMap();
 
     await _db.transaction((txn) async {
+      final hasV7 = await hasV7Fase4Schema(txn);
+      final map = updated.toDbMap(includeV7: hasV7);
       final count = await txn.update(
         'pengaturan_apotek',
         map,
@@ -86,10 +88,11 @@ class PengaturanRepository {
         await txn.insert('pengaturan_apotek', map);
       }
       if (await hasV5SyncSchema(txn)) {
-        // Printer MAC/nama bersifat lokal per perangkat dan tidak boleh ikut disinkronkan.
+        // Printer MAC/nama dan auto-cut bersifat lokal per perangkat dan tidak boleh ikut disinkronkan.
         final syncPayload = Map<String, Object?>.from(map)
           ..remove('printer_mac_address')
           ..remove('printer_nama')
+          ..remove('auto_cut_thermal')
           ..['mode_pkp'] = 0;
         await enqueueOutboxEvent(
           txn,

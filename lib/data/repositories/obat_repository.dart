@@ -216,7 +216,7 @@ class ObatRepository {
   }
 
   Future<void> arsipkanObat(String obatId) async {
-    final nowIso = _clock().toIso8601String();
+    final nowIso = _clock().toUtc().toIso8601String();
     await _db.transaction((txn) async {
       final existing = await txn.query(
         'obat',
@@ -247,7 +247,7 @@ class ObatRepository {
   }
 
   Future<void> aktifkanKembaliObat(String obatId) async {
-    final nowIso = _clock().toIso8601String();
+    final nowIso = _clock().toUtc().toIso8601String();
     await _db.transaction((txn) async {
       final existing = await txn.query(
         'obat',

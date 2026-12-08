@@ -62,6 +62,7 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
   }
 
   Future<void> _loadData() async {
+    if (!mounted) return;
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -195,6 +196,7 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
         todayIso: formatIsoDate(_now()),
       ),
     );
+    if (!mounted) return;
     if (updated == true) {
       _mutated = true;
       await _loadData();
@@ -212,6 +214,7 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
         transaksiRepository: widget.transaksiRepository,
       ),
     );
+    if (!mounted) return;
     if (updated == true) {
       _mutated = true;
       await _loadData();
@@ -334,6 +337,8 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
                 _RowVal('Subtotal', formatRupiah(trx.subtotal)),
                 if (trx.diskonNota > 0)
                   _RowVal('Diskon Nota', '-${formatRupiah(trx.diskonNota)}'),
+                if (trx.tuslahEmbalase > 0)
+                  _RowVal('Tuslah/Embalase', formatRupiah(trx.tuslahEmbalase)),
                 if (trx.pembulatanNominal != 0)
                   _RowVal(
                     'Pembulatan Tunai',
@@ -711,6 +716,7 @@ class _VoidTransaksiDialogState extends State<_VoidTransaksiDialog> {
             const SizedBox(height: 10),
             TextField(
               controller: _alasanController,
+              enabled: !_submitting,
               maxLines: 2,
               decoration: const InputDecoration(
                 labelText: 'Alasan Pembatalan (Void) *',
@@ -721,8 +727,10 @@ class _VoidTransaksiDialogState extends State<_VoidTransaksiDialog> {
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               value: _konfirmasiFisikBelumKeluar,
-              onChanged: (v) =>
-                  setState(() => _konfirmasiFisikBelumKeluar = v ?? false),
+              onChanged: _submitting
+                  ? null
+                  : (v) =>
+                      setState(() => _konfirmasiFisikBelumKeluar = v ?? false),
               title: const Text(
                 'Pastikan fisik obat belum keluar dari apotek *',
                 style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
@@ -774,7 +782,9 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
   @override
   void initState() {
     super.initState();
-    _metodeRefund = widget.detail.transaksi.metodeBayar;
+    _metodeRefund = widget.detail.transaksi.metodeBayar == MetodeBayar.tempo
+        ? MetodeBayar.tunai
+        : widget.detail.transaksi.metodeBayar;
     for (final itemDetail in widget.detail.items) {
       for (final batch in itemDetail.batches) {
         final sisa = itemDetail.sisaUntukBatch(batch);
@@ -979,6 +989,7 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
                       width: 84,
                       child: TextField(
                         controller: _qtyControllers[t.key],
+                        enabled: !_submitting,
                         keyboardType: TextInputType.number,
                         onChanged: (_) => setState(() {}),
                         decoration: const InputDecoration(
@@ -1072,6 +1083,7 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
             const SizedBox(height: 10),
             TextField(
               controller: _alasanController,
+              enabled: !_submitting,
               maxLines: 2,
               decoration: const InputDecoration(
                 labelText: 'Alasan Retur *',
@@ -1087,17 +1099,20 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
             Wrap(
               spacing: 8,
               runSpacing: 6,
-              children: MetodeBayar.values.map((m) {
+              children: MetodeBayar.metodeUangMasuk.map((m) {
                 return ChoiceChip(
                   label: Text(m.label),
                   selected: _metodeRefund == m,
-                  onSelected: (_) => setState(() => _metodeRefund = m),
+                  onSelected: _submitting
+                      ? null
+                      : (_) => setState(() => _metodeRefund = m),
                 );
               }).toList(),
             ),
             const SizedBox(height: 8),
             TextField(
               controller: _catatanController,
+              enabled: !_submitting,
               decoration: const InputDecoration(
                 labelText: 'Catatan (Opsional)',
               ),

@@ -12,11 +12,15 @@ class PengaturanApotek {
     required this.footerStruk,
     this.lebarKertasMm = 58,
     this.tampilkanBatchEdStruk = false,
+    this.autoCutThermal = true,
     this.namaKasirDefault = 'Owner',
     this.printerMacAddress,
     this.printerNama,
     this.modePkp = false,
     this.pembulatanTunaiKelipatan = 0,
+    this.wajibPinShift = false,
+    this.wajibApjAksiSensitif = true,
+    this.jamOperasional,
     required this.updatedAt,
   });
 
@@ -30,11 +34,15 @@ class PengaturanApotek {
   final String footerStruk;
   final int lebarKertasMm;
   final bool tampilkanBatchEdStruk;
+  final bool autoCutThermal;
   final String namaKasirDefault;
   final String? printerMacAddress;
   final String? printerNama;
   final bool modePkp;
   final int pembulatanTunaiKelipatan;
+  final bool wajibPinShift;
+  final bool wajibApjAksiSensitif;
+  final String? jamOperasional;
   final String updatedAt;
 
   int get lebarKarakterStruk => lebarKertasMm == 80 ? 48 : 32;
@@ -46,10 +54,13 @@ class PengaturanApotek {
       footerStruk: kDefaultFooterStruk,
       lebarKertasMm: 58,
       tampilkanBatchEdStruk: false,
+      autoCutThermal: true,
       namaKasirDefault: 'Owner',
       modePkp: false,
       pembulatanTunaiKelipatan: 0,
-      updatedAt: updatedAt ?? DateTime.now().toIso8601String(),
+      wajibPinShift: false,
+      wajibApjAksiSensitif: true,
+      updatedAt: updatedAt ?? DateTime.now().toUtc().toIso8601String(),
     );
   }
 
@@ -68,12 +79,17 @@ class PengaturanApotek {
     String? footerStruk,
     int? lebarKertasMm,
     bool? tampilkanBatchEdStruk,
+    bool? autoCutThermal,
     String? namaKasirDefault,
     String? printerMacAddress,
     String? printerNama,
     bool clearPrinter = false,
     bool? modePkp,
     int? pembulatanTunaiKelipatan,
+    bool? wajibPinShift,
+    bool? wajibApjAksiSensitif,
+    String? jamOperasional,
+    bool clearJamOperasional = false,
     String? updatedAt,
   }) {
     return PengaturanApotek(
@@ -91,6 +107,7 @@ class PengaturanApotek {
       lebarKertasMm: lebarKertasMm ?? this.lebarKertasMm,
       tampilkanBatchEdStruk:
           tampilkanBatchEdStruk ?? this.tampilkanBatchEdStruk,
+      autoCutThermal: autoCutThermal ?? this.autoCutThermal,
       namaKasirDefault: namaKasirDefault ?? this.namaKasirDefault,
       printerMacAddress:
           clearPrinter ? null : (printerMacAddress ?? this.printerMacAddress),
@@ -98,11 +115,16 @@ class PengaturanApotek {
       modePkp: modePkp ?? this.modePkp,
       pembulatanTunaiKelipatan:
           pembulatanTunaiKelipatan ?? this.pembulatanTunaiKelipatan,
+      wajibPinShift: wajibPinShift ?? this.wajibPinShift,
+      wajibApjAksiSensitif: wajibApjAksiSensitif ?? this.wajibApjAksiSensitif,
+      jamOperasional: clearJamOperasional
+          ? null
+          : (jamOperasional ?? this.jamOperasional),
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
-  Map<String, Object?> toDbMap() {
+  Map<String, Object?> toDbMap({bool includeV7 = true}) {
     return <String, Object?>{
       'id': id,
       'nama_apotek':
@@ -116,6 +138,7 @@ class PengaturanApotek {
           footerStruk.trim().isEmpty ? kDefaultFooterStruk : footerStruk.trim(),
       'lebar_kertas_mm': lebarKertasMm,
       'tampilkan_batch_ed_struk': tampilkanBatchEdStruk ? 1 : 0,
+      if (includeV7) 'auto_cut_thermal': autoCutThermal ? 1 : 0,
       'nama_kasir_default': namaKasirDefault.trim().isEmpty
           ? 'Owner'
           : namaKasirDefault.trim(),
@@ -123,6 +146,9 @@ class PengaturanApotek {
       'printer_nama': _trimOrNull(printerNama),
       'mode_pkp': modePkp ? 1 : 0,
       'pembulatan_tunai_kelipatan': pembulatanTunaiKelipatan,
+      if (includeV7) 'wajib_pin_shift': wajibPinShift ? 1 : 0,
+      if (includeV7) 'wajib_apj_aksi_sensitif': wajibApjAksiSensitif ? 1 : 0,
+      if (includeV7) 'jam_operasional': _trimOrNull(jamOperasional),
       'updated_at': updatedAt,
     };
   }
@@ -139,11 +165,19 @@ class PengaturanApotek {
       footerStruk: map['footer_struk'] as String,
       lebarKertasMm: map['lebar_kertas_mm'] as int,
       tampilkanBatchEdStruk: (map['tampilkan_batch_ed_struk'] as int) == 1,
+      autoCutThermal: map.containsKey('auto_cut_thermal')
+          ? ((map['auto_cut_thermal'] as int?) ?? 1) == 1
+          : true,
       namaKasirDefault: map['nama_kasir_default'] as String,
       printerMacAddress: map['printer_mac_address'] as String?,
       printerNama: map['printer_nama'] as String?,
       modePkp: (map['mode_pkp'] as int) == 1,
       pembulatanTunaiKelipatan: map['pembulatan_tunai_kelipatan'] as int,
+      wajibPinShift: ((map['wajib_pin_shift'] as int?) ?? 0) == 1,
+      wajibApjAksiSensitif: map.containsKey('wajib_apj_aksi_sensitif')
+          ? ((map['wajib_apj_aksi_sensitif'] as int?) ?? 1) == 1
+          : true,
+      jamOperasional: map['jam_operasional'] as String?,
       updatedAt: map['updated_at'] as String,
     );
   }

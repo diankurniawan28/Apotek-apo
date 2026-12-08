@@ -180,12 +180,32 @@ class ReceiptPdfLayout {
         DocumentPrintLine(text: 'Diskon Nota: -${formatRupiah(trx.diskonNota)}'),
       if (trx.pajakNominal > 0)
         DocumentPrintLine(text: 'PPN: ${formatRupiah(trx.pajakNominal)}'),
+      if (trx.tuslahEmbalase > 0)
+        DocumentPrintLine(
+          text: 'Tuslah / Embalase: ${formatRupiah(trx.tuslahEmbalase)}',
+        ),
       if (trx.pembulatanNominal != 0)
         DocumentPrintLine(
           text: 'Pembulatan: ${trx.pembulatanNominal > 0 ? '+' : '-'}${formatRupiah(trx.pembulatanNominal.abs())}',
         ),
       DocumentPrintLine(text: 'TOTAL BAYAR: ${formatRupiah(trx.totalBayar)}', bold: true, sizeSp: compact ? 10 : 15),
       DocumentPrintLine(text: 'Metode bayar: ${trx.metodeBayar.label}'),
+      if (trx.metodeBayar == MetodeBayar.tempo) ...<DocumentPrintLine>[
+        DocumentPrintLine(
+          text: 'Status bayar: ${trx.statusBayarEfektif.label}',
+          bold: true,
+        ),
+        if (trx.dibayarDpEfektif > 0)
+          DocumentPrintLine(text: 'DP: ${formatRupiah(trx.dibayarDpEfektif)}'),
+        DocumentPrintLine(
+          text: 'Sisa piutang: ${formatRupiah(trx.sisaPiutangEfektif)}',
+          bold: true,
+        ),
+        const DocumentPrintLine(
+          text: 'Nota ini diterbitkan sebagai piutang pelanggan.',
+          sizeSp: 9,
+        ),
+      ],
       if (trx.metodeBayar == MetodeBayar.tunai && compact) ...<DocumentPrintLine>[
         DocumentPrintLine(text: 'Diterima: ${formatRupiah(trx.nominalDiterima)}'),
         DocumentPrintLine(text: 'Kembalian: ${formatRupiah(trx.kembalian)}'),

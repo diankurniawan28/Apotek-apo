@@ -24,6 +24,7 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
   );
   final TextEditingController _manualController = TextEditingController();
   bool _handled = false;
+  bool _retryingCamera = false;
 
   @override
   void dispose() {
@@ -72,6 +73,23 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
     }
   }
 
+  Future<void> _retryCameraSafe() async {
+    if (_retryingCamera || _handled || !mounted) return;
+    setState(() => _retryingCamera = true);
+    try {
+      await _controller.start();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memulai ulang kamera: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _retryingCamera = false);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -82,19 +100,29 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
             valueListenable: _controller,
             builder: (context, state, _) {
               final torchOn = state.torchState == TorchState.on;
-              return IconButton(
-                tooltip: torchOn ? 'Matikan Senter' : 'Nyalakan Senter',
-                onPressed: state.isInitialized
-                    ? () => unawaited(_toggleTorchSafe())
-                    : null,
-                icon: Icon(torchOn ? Icons.flash_on : Icons.flash_off),
+              final canSwitchCamera = state.isInitialized &&
+                  (state.availableCameras == null ||
+                      state.availableCameras! > 1);
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  IconButton(
+                    tooltip: torchOn ? 'Matikan Senter' : 'Nyalakan Senter',
+                    onPressed: state.isInitialized
+                        ? () => unawaited(_toggleTorchSafe())
+                        : null,
+                    icon: Icon(torchOn ? Icons.flash_on : Icons.flash_off),
+                  ),
+                  IconButton(
+                    tooltip: 'Ganti Kamera',
+                    onPressed: canSwitchCamera
+                        ? () => unawaited(_switchCameraSafe())
+                        : null,
+                    icon: const Icon(Icons.cameraswitch_outlined),
+                  ),
+                ],
               );
             },
-          ),
-          IconButton(
-            tooltip: 'Ganti Kamera',
-            onPressed: () => unawaited(_switchCameraSafe()),
-            icon: const Icon(Icons.cameraswitch_outlined),
           ),
         ],
       ),
@@ -134,6 +162,18 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
                                 style: TextStyle(
                                   color: Colors.white70,
                                   fontSize: 13,
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              ElevatedButton.icon(
+                                onPressed: _retryingCamera
+                                    ? null
+                                    : () => unawaited(_retryCameraSafe()),
+                                icon: const Icon(Icons.refresh),
+                                label: Text(
+                                  _retryingCamera
+                                      ? 'Memuat Kamera...'
+                                      : 'Coba Lagi',
                                 ),
                               ),
                             ],

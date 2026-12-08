@@ -72,9 +72,18 @@ class _FakeSyncClient implements SyncApiClient {
     required String authToken,
     required List<Map<String, Object?>> events,
   }) async {
-    return const SyncPushResponse(
-      results: <SyncPushItemResult>[],
-      latestServerSeq: 3,
+    var seq = 3;
+    return SyncPushResponse(
+      results: events
+          .map(
+            (e) => SyncPushItemResult(
+              eventId: e['event_id'] as String,
+              serverSeq: ++seq,
+              status: 'inserted',
+            ),
+          )
+          .toList(),
+      latestServerSeq: seq,
     );
   }
 

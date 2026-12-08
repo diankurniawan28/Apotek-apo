@@ -143,6 +143,7 @@ enum JenisMutasi {
   batalTransaksiMasuk('batal_transaksi_masuk', 'Batal Transaksi Masuk'),
   penjualanDispensing('penjualan_dispensing', 'Penjualan / Dispensing'),
   pemakaianRacikan('pemakaian_racikan', 'Pemakaian Racikan'),
+  pembatalanRacikan('pembatalan_racikan', 'Pembatalan Racikan'),
   returPbf('retur_pbf', 'Retur ke PBF'),
   penyesuaianOpnameKeluar(
     'penyesuaian_opname_keluar',
@@ -166,7 +167,8 @@ enum JenisMutasi {
       this == saldoAwal ||
       this == pembelianPbf ||
       this == penyesuaianOpnameMasuk ||
-      this == batalTransaksiMasuk;
+      this == batalTransaksiMasuk ||
+      this == pembatalanRacikan;
 
   bool get isManualStokMasukAllowed => this == saldoAwal;
 

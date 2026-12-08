@@ -239,6 +239,9 @@ Map<String, String>? _parseParenthesizedGs1(String input) {
 }
 
 bool _looksLikeRawGs1(String body) {
+  if (RegExp(r'^01\d{14}$').hasMatch(body)) {
+    return true;
+  }
   if (RegExp(r'^01\d{14}(17\d{6}|10|21|90|11\d{6}|13\d{6}|15\d{6}|71[0-5]|240|7003)')
       .hasMatch(body)) {
     return true;
@@ -268,23 +271,87 @@ bool _looksLikeRawGs1(String body) {
 }
 
 /// Jika scanner HID tidak mengirim FNC1 (\x1D) setelah AI (10) batch, cari batas AI tanggal
-/// valid berikutnya (17/11/13/15 + YYMMDD valid) dalam panjang batch GS1 (1..20 karakter).
+/// valid berikutnya (AI 17 + YYMMDD valid, tahun >= 2020) sambil mencegah false-split
+/// pada batch numerik yang memuat angka "17" + 6 digit (mis. tahun 2017...).
 int? _findEmbeddedDateAiAfterBatch(String body, int startIndex) {
   final maxSearch =
       (startIndex + 20 < body.length) ? startIndex + 20 : body.length;
+  final tailIsAllDigits = RegExp(r'^\d+$').hasMatch(body.substring(startIndex));
   for (var pos = startIndex + 1; pos <= maxSearch; pos++) {
     if (pos + 8 > body.length) break;
     final nextAi = body.substring(pos, pos + 2);
     if (nextAi != '17' && nextAi != '11' && nextAi != '13' && nextAi != '15') {
       continue;
     }
+    final prefix = body.substring(startIndex, pos);
+    // Hindari memecah angka tahun seperti "2017..." / "1917..." di dalam batch numerik.
+    if (RegExp(r'^\d+$').hasMatch(prefix) &&
+        (prefix.endsWith('19') || prefix.endsWith('20'))) {
+      continue;
+    }
     final datePart = body.substring(pos + 2, pos + 8);
-    if (_parseGs1Date(datePart) == null) continue;
+    final parsedDate = _parseGs1Date(datePart);
+    if (parsedDate == null) continue;
+    final yy = int.parse(datePart.substring(0, 2));
+    if (yy < 20) continue;
+
     final afterDate = pos + 8;
-    // Terima bila tepat di akhir string atau diikuti FNC1 / AI GS1 dikenal.
+    // Pada batch murni numerik, hanya pecah bila AI 17 tepat di akhir atau diikuti FNC1 / AI farmasi ketat.
+    if (tailIsAllDigits) {
+      if (nextAi != '17') continue;
+      if (afterDate == body.length) {
+        // Jika prefix terlalu pendek (<=2 digit), anggap bagian dari nomor batch numerik.
+        if (prefix.length <= 2) continue;
+        return pos;
+      }
+      if (body[afterDate] == '\x1D') return pos;
+      final follow = body.substring(afterDate);
+      if (follow.startsWith('21') || follow.startsWith('90')) {
+        return pos;
+      }
+      continue;
+    }
+
     if (afterDate == body.length ||
         body[afterDate] == '\x1D' ||
         _matchNextRawAi(body, afterDate) != null) {
+      return pos;
+    }
+  }
+  return null;
+}
+
+/// Jika QR BPOM AI (90) tidak mengirim FNC1 (\x1D) setelah NIE BPOM,
+/// pisahkan tepat sebelum AI 17/10/21 yang mengikuti pola NIE BPOM.
+int? _findEmbeddedAiAfterBpomNie(String body, int startIndex) {
+  final tail = body.substring(startIndex);
+  // Pola NIE BPOM obat/alkes (mis. DKL98765432A1 atau DTL-11223344-01A1).
+  final nieMatch = RegExp(
+    r'^[A-Za-z]{2,4}[\s-]?\d{6,11}[\s-]?[A-Za-z]\d',
+  ).firstMatch(tail);
+  if (nieMatch != null && nieMatch.end < tail.length) {
+    final splitPos = startIndex + nieMatch.end;
+    final nextTwo = body.substring(splitPos, splitPos + 2 > body.length ? body.length : splitPos + 2);
+    if (nextTwo == '17' &&
+        splitPos + 8 <= body.length &&
+        _parseGs1Date(body.substring(splitPos + 2, splitPos + 8)) != null) {
+      return splitPos;
+    }
+    if (nextTwo == '10' || nextTwo == '21') {
+      return splitPos;
+    }
+  }
+  // Fallback: cari AI 17 + YYMMDD valid (tahun >= 2020) setelah minimal 9 karakter NIE.
+  for (var pos = startIndex + 9; pos + 8 <= body.length; pos++) {
+    if (body.substring(pos, pos + 2) != '17') continue;
+    final datePart = body.substring(pos + 2, pos + 8);
+    if (_parseGs1Date(datePart) == null) continue;
+    if (int.parse(datePart.substring(0, 2)) < 20) continue;
+    final afterDate = pos + 8;
+    if (afterDate == body.length ||
+        body[afterDate] == '\x1D' ||
+        body.substring(afterDate).startsWith('10') ||
+        body.substring(afterDate).startsWith('21')) {
       return pos;
     }
   }
@@ -330,6 +397,16 @@ Map<String, String>? _parseRawGs1(String body) {
       map[ai] = body.substring(index, gsIndex);
       index = gsIndex + 1;
       continue;
+    }
+
+    // Tanpa FNC1 (\x1D): untuk AI (90) BPOM, pisahkan sebelum AI 17/10/21 agar NIE tidak menelan field berikut.
+    if (ai == '90') {
+      final splitPos = _findEmbeddedAiAfterBpomNie(body, index);
+      if (splitPos != null) {
+        map[ai] = body.substring(index, splitPos);
+        index = splitPos;
+        continue;
+      }
     }
 
     // Tanpa FNC1 (\x1D): untuk AI (10) batch, deteksi AI tanggal valid berikutnya agar ED tidak tertelan.

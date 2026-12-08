@@ -136,7 +136,12 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
 
             self._send_error_json(404, "not_found", "Endpoint tidak ditemukan.")
         except StorageError as exc:
-            self._send_error_json(exc.status_code, exc.error, exc.message)
+            self._send_error_json(
+                exc.status_code,
+                exc.error,
+                exc.message,
+                retry_after=exc.retry_after,
+            )
         except Exception as exc:  # pragma: no cover - safeguard
             self._handle_internal_error(exc)
 
@@ -229,7 +234,12 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
 
             self._send_error_json(404, "not_found", "Endpoint tidak ditemukan.")
         except StorageError as exc:
-            self._send_error_json(exc.status_code, exc.error, exc.message)
+            self._send_error_json(
+                exc.status_code,
+                exc.error,
+                exc.message,
+                retry_after=exc.retry_after,
+            )
         except Exception as exc:  # pragma: no cover - safeguard
             self._handle_internal_error(exc)
 
@@ -243,6 +253,7 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
                 429,
                 "rate_limited",
                 f"Terlalu banyak percobaan. Coba lagi dalam {retry_after} detik.",
+                retry_after=retry_after,
             )
 
     def _handle_internal_error(self, exc: Exception) -> None:
@@ -302,7 +313,13 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
             raise StorageError(400, "invalid_json", "Root JSON harus berupa object.")
         return decoded
 
-    def _send_json(self, status_code: int, payload: dict[str, Any]) -> None:
+    def _send_json(
+        self,
+        status_code: int,
+        payload: dict[str, Any],
+        *,
+        retry_after: int | None = None,
+    ) -> None:
         encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         if status_code >= 400:
             self.close_connection = True
@@ -311,19 +328,32 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(encoded)))
         self.send_header("Cache-Control", "no-store")
         if status_code == 429:
-            self.send_header("Retry-After", str(int(self.config.rate_limit_window_seconds)))
+            effective_retry = (
+                max(1, int(retry_after))
+                if retry_after is not None
+                else max(1, int(self.config.rate_limit_window_seconds))
+            )
+            self.send_header("Retry-After", str(effective_retry))
         if self.close_connection:
             self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(encoded)
 
-    def _send_error_json(self, status_code: int, error: str, message: str) -> None:
+    def _send_error_json(
+        self,
+        status_code: int,
+        error: str,
+        message: str,
+        *,
+        retry_after: int | None = None,
+    ) -> None:
         self._send_json(
             status_code,
             {
                 "error": error,
                 "message": message,
             },
+            retry_after=retry_after,
         )
 
 

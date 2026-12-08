@@ -512,7 +512,11 @@ Simpan obat sesuai petunjuk. Semoga lekas sembuh.',
     pajak_nominal INTEGER NOT NULL DEFAULT 0 CHECK (pajak_nominal >= 0),
     pembulatan_nominal INTEGER NOT NULL DEFAULT 0,
     total_bayar INTEGER NOT NULL CHECK (total_bayar >= 0),
-    metode_bayar TEXT NOT NULL CHECK (metode_bayar IN ('tunai', 'transfer', 'qris')),
+    metode_bayar TEXT NOT NULL CHECK (metode_bayar IN ('tunai', 'transfer', 'qris', 'tempo')),
+    status_bayar TEXT NOT NULL DEFAULT 'lunas' CHECK (status_bayar IN ('belum_lunas', 'lunas', 'void', 'retur_sebagian')),
+    total_tagihan INTEGER NOT NULL DEFAULT 0 CHECK (total_tagihan >= 0),
+    dibayar_dp INTEGER NOT NULL DEFAULT 0 CHECK (dibayar_dp >= 0),
+    sisa_piutang INTEGER NOT NULL DEFAULT 0 CHECK (sisa_piutang >= 0),
     nominal_diterima INTEGER NOT NULL CHECK (nominal_diterima >= 0),
     kembalian INTEGER NOT NULL CHECK (kembalian >= 0),
     referensi_pembayaran TEXT,
@@ -1335,6 +1339,829 @@ const List<String> kSchemaV6RecreateTriggersStatements = <String>[
   kTriggerStokOpnameItemNoUpdateNonDraft,
 ];
 
+const String kTriggerTransaksiImmutableFieldsV7 = '''
+  CREATE TRIGGER IF NOT EXISTS trg_transaksi_immutable_fields
+  BEFORE UPDATE ON transaksi
+  WHEN OLD.status_transaksi IN ('dibatalkan', 'retur_penuh')
+    OR (
+      OLD.status_transaksi = 'retur_sebagian'
+      AND NEW.status_transaksi NOT IN ('retur_sebagian', 'retur_penuh')
+    )
+    OR (
+      NEW.status_transaksi = 'dibatalkan'
+      AND (
+        OLD.status_transaksi != 'selesai'
+        OR NEW.dibatalkan_pada IS NULL
+        OR length(trim(COALESCE(NEW.alasan_batal, ''))) = 0
+      )
+    )
+    OR (
+      NEW.status_transaksi != 'dibatalkan'
+      AND (
+        OLD.dibatalkan_pada IS NOT NEW.dibatalkan_pada
+        OR OLD.alasan_batal IS NOT NEW.alasan_batal
+        OR OLD.dibatalkan_oleh IS NOT NEW.dibatalkan_oleh
+      )
+    )
+    OR OLD.id IS NOT NEW.id
+    OR OLD.nomor_nota IS NOT NEW.nomor_nota
+    OR OLD.waktu_transaksi IS NOT NEW.waktu_transaksi
+    OR OLD.subtotal IS NOT NEW.subtotal
+    OR OLD.diskon_nota IS NOT NEW.diskon_nota
+    OR OLD.pajak_nominal IS NOT NEW.pajak_nominal
+    OR OLD.pembulatan_nominal IS NOT NEW.pembulatan_nominal
+    OR OLD.tuslah_embalase IS NOT NEW.tuslah_embalase
+    OR OLD.total_bayar IS NOT NEW.total_bayar
+    OR OLD.total_tagihan IS NOT NEW.total_tagihan
+    OR OLD.dibayar_dp IS NOT NEW.dibayar_dp
+    OR OLD.metode_bayar IS NOT NEW.metode_bayar
+    OR OLD.nominal_diterima IS NOT NEW.nominal_diterima
+    OR OLD.kembalian IS NOT NEW.kembalian
+    OR OLD.referensi_pembayaran IS NOT NEW.referensi_pembayaran
+    OR OLD.nama_kasir IS NOT NEW.nama_kasir
+    OR OLD.catatan IS NOT NEW.catatan
+    OR OLD.shift_id IS NOT NEW.shift_id
+    OR OLD.petugas_id IS NOT NEW.petugas_id
+    OR OLD.resep_id IS NOT NEW.resep_id
+    OR OLD.created_at IS NOT NEW.created_at
+    OR OLD.source_device_id IS NOT NEW.source_device_id
+    OR OLD.synced_at IS NOT NEW.synced_at
+  BEGIN
+    SELECT RAISE(ABORT, 'kolom finansial dan identitas transaksi tidak boleh diubah: hanya transisi status sah yang diizinkan.');
+  END
+''';
+
+const List<String> kSchemaV7MutasiRebuildStatements = <String>[
+  '''
+  CREATE TABLE mutasi_stok_v7 (
+    id TEXT PRIMARY KEY,
+    waktu_mutasi TEXT NOT NULL,
+    obat_id TEXT NOT NULL REFERENCES obat(id),
+    batch_id TEXT NOT NULL REFERENCES batch_obat(id),
+    nomor_batch_snapshot TEXT NOT NULL,
+    tanggal_ed_snapshot TEXT NOT NULL,
+    jenis_mutasi TEXT NOT NULL CHECK (jenis_mutasi IN (
+      'saldo_awal',
+      'pembelian_pbf',
+      'penyesuaian_opname_masuk',
+      'batal_transaksi_masuk',
+      'penjualan_dispensing',
+      'pemakaian_racikan',
+      'pembatalan_racikan',
+      'retur_pbf',
+      'penyesuaian_opname_keluar',
+      'penarikan_recall',
+      'karantina_masuk',
+      'pemakaian_internal',
+      'retur_pelanggan_karantina',
+      'pemusnahan'
+    )),
+    qty_masuk INTEGER NOT NULL DEFAULT 0 CHECK (qty_masuk >= 0),
+    qty_keluar INTEGER NOT NULL DEFAULT 0 CHECK (qty_keluar >= 0),
+    efek_stok_aktif INTEGER NOT NULL,
+    efek_stok_karantina INTEGER NOT NULL,
+    satuan_input TEXT NOT NULL,
+    qty_input INTEGER NOT NULL CHECK (qty_input > 0),
+    faktor_konversi_input INTEGER NOT NULL CHECK (faktor_konversi_input >= 1),
+    harga_satuan_dasar INTEGER NOT NULL DEFAULT 0 CHECK (harga_satuan_dasar >= 0),
+    saldo_akhir_batch INTEGER NOT NULL CHECK (saldo_akhir_batch >= 0),
+    saldo_akhir_obat INTEGER NOT NULL CHECK (saldo_akhir_obat >= 0),
+    jenis_ref TEXT,
+    no_dokumen_ref TEXT,
+    sumber_atau_tujuan TEXT,
+    petugas TEXT NOT NULL DEFAULT 'Owner',
+    catatan TEXT,
+    source_device_id TEXT,
+    hlc_timestamp TEXT,
+    synced_at TEXT
+  )
+  ''',
+  '''
+  INSERT INTO mutasi_stok_v7 (
+    id, waktu_mutasi, obat_id, batch_id, nomor_batch_snapshot, tanggal_ed_snapshot,
+    jenis_mutasi, qty_masuk, qty_keluar, efek_stok_aktif, efek_stok_karantina,
+    satuan_input, qty_input, faktor_konversi_input, harga_satuan_dasar,
+    saldo_akhir_batch, saldo_akhir_obat, jenis_ref, no_dokumen_ref,
+    sumber_atau_tujuan, petugas, catatan, source_device_id, hlc_timestamp, synced_at
+  )
+  SELECT
+    id, waktu_mutasi, obat_id, batch_id, nomor_batch_snapshot, tanggal_ed_snapshot,
+    jenis_mutasi, qty_masuk, qty_keluar, efek_stok_aktif, efek_stok_karantina,
+    satuan_input, qty_input, faktor_konversi_input, harga_satuan_dasar,
+    saldo_akhir_batch, saldo_akhir_obat, jenis_ref, no_dokumen_ref,
+    sumber_atau_tujuan, petugas, catatan, source_device_id, hlc_timestamp, synced_at
+  FROM mutasi_stok
+  ''',
+  'DROP TABLE mutasi_stok',
+  'ALTER TABLE mutasi_stok_v7 RENAME TO mutasi_stok',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_mutasi_stok_obat_waktu
+  ON mutasi_stok(obat_id, waktu_mutasi DESC)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_mutasi_stok_batch
+  ON mutasi_stok(batch_id, waktu_mutasi DESC)
+  ''',
+  ...kSchemaV6MutasiHlcIndexes,
+  kTriggerMutasiStokNoUpdate,
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_mutasi_stok_no_delete
+  BEFORE DELETE ON mutasi_stok
+  BEGIN
+    SELECT RAISE(ABORT, 'mutasi_stok bersifat append-only: DELETE dilarang.');
+  END
+  ''',
+];
+
+const List<String> kSchemaV7SyncKonflikRebuildStatements = <String>[
+  '''
+  CREATE TABLE sync_konflik_v7 (
+    id TEXT PRIMARY KEY,
+    nomor_rekonsiliasi TEXT UNIQUE,
+    tipe_konflik TEXT NOT NULL CHECK (tipe_konflik IN (
+      'stok_negatif_gabungan',
+      'konflik_batch_identik',
+      'duplikat_faktur_pbf',
+      'konflik_atribut_obat',
+      'konflik_barcode',
+      'konflik_kode_unik',
+      'konflik_status_batch',
+      'konflik_shift_ganda',
+      'konflik_pembelian_lunas_vs_batal',
+      'konflik_over_retur'
+    )),
+    tingkat TEXT NOT NULL CHECK (tingkat IN ('sedang', 'kritis_terkendali')),
+    status TEXT NOT NULL DEFAULT 'terbuka' CHECK (status IN ('terbuka', 'selesai')),
+    obat_id TEXT,
+    batch_id TEXT,
+    entitas_id TEXT,
+    is_obat_terkendali INTEGER NOT NULL DEFAULT 0 CHECK (is_obat_terkendali IN (0, 1)),
+    saldo_gabungan INTEGER,
+    ringkasan TEXT NOT NULL,
+    detail_json TEXT,
+    kategori_temuan TEXT CHECK (kategori_temuan IS NULL OR kategori_temuan IN (
+      'selisih_administratif_sync',
+      'kehilangan_fisik_terkonfirmasi',
+      'resolusi_atribut'
+    )),
+    qty_fisik_aktual INTEGER CHECK (qty_fisik_aktual IS NULL OR qty_fisik_aktual >= 0),
+    alasan_rekonsiliasi TEXT,
+    hasil_investigasi TEXT,
+    nama_apoteker TEXT,
+    nomor_sipa TEXT,
+    mutasi_koreksi_id TEXT REFERENCES mutasi_stok(id),
+    diselesaikan_oleh TEXT,
+    diselesaikan_pada TEXT,
+    source_device_id TEXT,
+    created_at TEXT NOT NULL
+  )
+  ''',
+  '''
+  INSERT INTO sync_konflik_v7 (
+    id, nomor_rekonsiliasi, tipe_konflik, tingkat, status, obat_id, batch_id,
+    entitas_id, is_obat_terkendali, saldo_gabungan, ringkasan, detail_json,
+    kategori_temuan, qty_fisik_aktual, alasan_rekonsiliasi, hasil_investigasi,
+    nama_apoteker, nomor_sipa, mutasi_koreksi_id, diselesaikan_oleh,
+    diselesaikan_pada, source_device_id, created_at
+  )
+  SELECT
+    id, nomor_rekonsiliasi, tipe_konflik, tingkat, status, obat_id, batch_id,
+    entitas_id, is_obat_terkendali, saldo_gabungan, ringkasan, detail_json,
+    kategori_temuan, qty_fisik_aktual, alasan_rekonsiliasi, hasil_investigasi,
+    nama_apoteker, nomor_sipa, mutasi_koreksi_id, diselesaikan_oleh,
+    diselesaikan_pada, source_device_id, created_at
+  FROM sync_konflik
+  ''',
+  'DROP TABLE sync_konflik',
+  'ALTER TABLE sync_konflik_v7 RENAME TO sync_konflik',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_sync_konflik_status_batch
+  ON sync_konflik(status, batch_id)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_sync_konflik_status_tingkat
+  ON sync_konflik(status, tingkat)
+  ''',
+];
+
+/// Rebuild tabel transaksi saat CHECK status_bayar belum mendukung 'retur_sebagian'
+/// (basis data v7 yang dibuat sebelum nilai ini ada). Semua nilai disalin apa adanya,
+/// hanya definisi tabel yang diganti.
+const List<String> kSchemaV7StatusBayarRebuildStatements = <String>[
+  '''
+  CREATE TABLE transaksi_v7b (
+    id TEXT PRIMARY KEY,
+    nomor_nota TEXT NOT NULL UNIQUE,
+    waktu_transaksi TEXT NOT NULL,
+    status_transaksi TEXT NOT NULL DEFAULT 'selesai' CHECK (status_transaksi IN (
+      'selesai', 'dibatalkan', 'retur_sebagian', 'retur_penuh'
+    )),
+    subtotal INTEGER NOT NULL CHECK (subtotal >= 0),
+    diskon_nota INTEGER NOT NULL DEFAULT 0 CHECK (diskon_nota >= 0 AND diskon_nota <= subtotal),
+    pajak_nominal INTEGER NOT NULL DEFAULT 0 CHECK (pajak_nominal >= 0),
+    pembulatan_nominal INTEGER NOT NULL DEFAULT 0,
+    total_bayar INTEGER NOT NULL CHECK (total_bayar >= 0),
+    metode_bayar TEXT NOT NULL CHECK (metode_bayar IN ('tunai', 'transfer', 'qris', 'tempo')),
+    status_bayar TEXT NOT NULL DEFAULT 'lunas' CHECK (status_bayar IN ('belum_lunas', 'lunas', 'void', 'retur_sebagian')),
+    total_tagihan INTEGER NOT NULL DEFAULT 0 CHECK (total_tagihan >= 0),
+    dibayar_dp INTEGER NOT NULL DEFAULT 0 CHECK (dibayar_dp >= 0),
+    sisa_piutang INTEGER NOT NULL DEFAULT 0 CHECK (sisa_piutang >= 0),
+    nominal_diterima INTEGER NOT NULL CHECK (nominal_diterima >= 0),
+    kembalian INTEGER NOT NULL CHECK (kembalian >= 0),
+    referensi_pembayaran TEXT,
+    nama_kasir TEXT NOT NULL DEFAULT 'Owner',
+    catatan TEXT,
+    dibatalkan_pada TEXT,
+    alasan_batal TEXT,
+    dibatalkan_oleh TEXT,
+    created_at TEXT NOT NULL,
+    source_device_id TEXT,
+    synced_at TEXT,
+    shift_id TEXT REFERENCES shift_kasir(id),
+    petugas_id TEXT REFERENCES pengguna(id),
+    resep_id TEXT REFERENCES resep(id),
+    tuslah_embalase INTEGER NOT NULL DEFAULT 0 CHECK (tuslah_embalase >= 0)
+  )
+  ''',
+  '''
+  INSERT INTO transaksi_v7b (
+    id, nomor_nota, waktu_transaksi, status_transaksi, subtotal, diskon_nota,
+    pajak_nominal, pembulatan_nominal, total_bayar, metode_bayar,
+    status_bayar, total_tagihan, dibayar_dp, sisa_piutang,
+    nominal_diterima, kembalian, referensi_pembayaran, nama_kasir, catatan,
+    dibatalkan_pada, alasan_batal, dibatalkan_oleh, created_at,
+    source_device_id, synced_at, shift_id, petugas_id, resep_id, tuslah_embalase
+  )
+  SELECT
+    id, nomor_nota, waktu_transaksi, status_transaksi, subtotal, diskon_nota,
+    pajak_nominal, pembulatan_nominal, total_bayar, metode_bayar,
+    status_bayar, total_tagihan, dibayar_dp, sisa_piutang,
+    nominal_diterima, kembalian, referensi_pembayaran, nama_kasir, catatan,
+    dibatalkan_pada, alasan_batal, dibatalkan_oleh, created_at,
+    source_device_id, synced_at, shift_id, petugas_id, resep_id, tuslah_embalase
+  FROM transaksi
+  ''',
+  'DROP TABLE transaksi',
+  'ALTER TABLE transaksi_v7b RENAME TO transaksi',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_transaksi_waktu
+  ON transaksi(waktu_transaksi DESC)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_transaksi_status
+  ON transaksi(status_transaksi, waktu_transaksi DESC)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_transaksi_shift ON transaksi(shift_id)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_transaksi_resep ON transaksi(resep_id)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_transaksi_no_delete
+  BEFORE DELETE ON transaksi
+  BEGIN
+    SELECT RAISE(ABORT, 'transaksi bersifat permanen demi jejak audit: DELETE dilarang.');
+  END
+  ''',
+  kTriggerTransaksiImmutableFieldsV7,
+];
+
+/// Rebuild tabel transaksi agar CHECK metode_bayar mendukung 'tempo' (piutang pasien).
+/// Aman untuk data lama: semua baris disalin utuh, hanya definisi tabel yang diganti.
+const List<String> kSchemaV7TransaksiRebuildStatements = <String>[
+  '''
+  CREATE TABLE transaksi_v7 (
+    id TEXT PRIMARY KEY,
+    nomor_nota TEXT NOT NULL UNIQUE,
+    waktu_transaksi TEXT NOT NULL,
+    status_transaksi TEXT NOT NULL DEFAULT 'selesai' CHECK (status_transaksi IN (
+      'selesai', 'dibatalkan', 'retur_sebagian', 'retur_penuh'
+    )),
+    subtotal INTEGER NOT NULL CHECK (subtotal >= 0),
+    diskon_nota INTEGER NOT NULL DEFAULT 0 CHECK (diskon_nota >= 0 AND diskon_nota <= subtotal),
+    pajak_nominal INTEGER NOT NULL DEFAULT 0 CHECK (pajak_nominal >= 0),
+    pembulatan_nominal INTEGER NOT NULL DEFAULT 0,
+    total_bayar INTEGER NOT NULL CHECK (total_bayar >= 0),
+    metode_bayar TEXT NOT NULL CHECK (metode_bayar IN ('tunai', 'transfer', 'qris', 'tempo')),
+    status_bayar TEXT NOT NULL DEFAULT 'lunas' CHECK (status_bayar IN ('belum_lunas', 'lunas', 'void', 'retur_sebagian')),
+    total_tagihan INTEGER NOT NULL DEFAULT 0 CHECK (total_tagihan >= 0),
+    dibayar_dp INTEGER NOT NULL DEFAULT 0 CHECK (dibayar_dp >= 0),
+    sisa_piutang INTEGER NOT NULL DEFAULT 0 CHECK (sisa_piutang >= 0),
+    nominal_diterima INTEGER NOT NULL CHECK (nominal_diterima >= 0),
+    kembalian INTEGER NOT NULL CHECK (kembalian >= 0),
+    referensi_pembayaran TEXT,
+    nama_kasir TEXT NOT NULL DEFAULT 'Owner',
+    catatan TEXT,
+    dibatalkan_pada TEXT,
+    alasan_batal TEXT,
+    dibatalkan_oleh TEXT,
+    created_at TEXT NOT NULL,
+    source_device_id TEXT,
+    synced_at TEXT,
+    shift_id TEXT REFERENCES shift_kasir(id),
+    petugas_id TEXT REFERENCES pengguna(id),
+    resep_id TEXT REFERENCES resep(id),
+    tuslah_embalase INTEGER NOT NULL DEFAULT 0 CHECK (tuslah_embalase >= 0)
+  )
+  ''',
+  '''
+  INSERT INTO transaksi_v7 (
+    id, nomor_nota, waktu_transaksi, status_transaksi, subtotal, diskon_nota,
+    pajak_nominal, pembulatan_nominal, total_bayar, metode_bayar,
+    status_bayar, total_tagihan, dibayar_dp, sisa_piutang,
+    nominal_diterima, kembalian, referensi_pembayaran, nama_kasir, catatan,
+    dibatalkan_pada, alasan_batal, dibatalkan_oleh, created_at,
+    source_device_id, synced_at, shift_id, petugas_id, resep_id, tuslah_embalase
+  )
+  SELECT
+    id, nomor_nota, waktu_transaksi, status_transaksi, subtotal, diskon_nota,
+    pajak_nominal, pembulatan_nominal, total_bayar, metode_bayar,
+    CASE
+      WHEN metode_bayar = 'tempo' THEN 'belum_lunas'
+      WHEN status_transaksi = 'dibatalkan' THEN 'void'
+      ELSE 'lunas'
+    END,
+    total_bayar,
+    CASE WHEN metode_bayar = 'tempo' THEN 0 ELSE total_bayar END,
+    CASE WHEN metode_bayar = 'tempo' THEN total_bayar ELSE 0 END,
+    nominal_diterima, kembalian, referensi_pembayaran, nama_kasir, catatan,
+    dibatalkan_pada, alasan_batal, dibatalkan_oleh, created_at,
+    source_device_id, synced_at, shift_id, petugas_id, resep_id, tuslah_embalase
+  FROM transaksi
+  ''',
+  'DROP TABLE transaksi',
+  'ALTER TABLE transaksi_v7 RENAME TO transaksi',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_transaksi_waktu
+  ON transaksi(waktu_transaksi DESC)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_transaksi_status
+  ON transaksi(status_transaksi, waktu_transaksi DESC)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_transaksi_shift ON transaksi(shift_id)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_transaksi_resep ON transaksi(resep_id)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_transaksi_no_delete
+  BEFORE DELETE ON transaksi
+  BEGIN
+    SELECT RAISE(ABORT, 'transaksi bersifat permanen demi jejak audit: DELETE dilarang.');
+  END
+  ''',
+  kTriggerTransaksiImmutableFieldsV7,
+];
+
+const List<String> kSchemaV7TablesStatements = <String>[
+  '''
+  CREATE TABLE IF NOT EXISTS pengguna (
+    id TEXT PRIMARY KEY,
+    nama TEXT NOT NULL,
+    peran TEXT NOT NULL CHECK (peran IN ('apj', 'apoteker_pendamping', 'ttk', 'kasir')),
+    pin_hash TEXT NOT NULL,
+    pin_salt TEXT NOT NULL,
+    pin_iterations INTEGER NOT NULL DEFAULT 120000 CHECK (pin_iterations >= 120000),
+    nomor_sipa TEXT,
+    sipa_kadaluarsa TEXT,
+    delegasi_terima_npp INTEGER NOT NULL DEFAULT 0 CHECK (delegasi_terima_npp IN (0, 1)),
+    is_aktif INTEGER NOT NULL DEFAULT 1 CHECK (is_aktif IN (0, 1)),
+    pin_failed_count INTEGER NOT NULL DEFAULT 0 CHECK (pin_failed_count >= 0),
+    pin_locked_until TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    source_device_id TEXT,
+    synced_at TEXT
+  )
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_pengguna_no_delete
+  BEFORE DELETE ON pengguna
+  BEGIN
+    SELECT RAISE(ABORT, 'pengguna tidak boleh di-hard-delete: nonaktifkan dengan is_aktif=0.');
+  END
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS shift_kasir (
+    id TEXT PRIMARY KEY,
+    nomor_shift TEXT NOT NULL UNIQUE,
+    pengguna_id TEXT NOT NULL REFERENCES pengguna(id),
+    apoteker_jaga_id TEXT REFERENCES pengguna(id),
+    waktu_buka TEXT NOT NULL,
+    modal_awal INTEGER NOT NULL DEFAULT 0 CHECK (modal_awal >= 0),
+    waktu_tutup TEXT,
+    status TEXT NOT NULL DEFAULT 'buka' CHECK (status IN ('buka', 'ditutup')),
+    total_tunai INTEGER NOT NULL DEFAULT 0 CHECK (total_tunai >= 0),
+    total_non_tunai INTEGER NOT NULL DEFAULT 0 CHECK (total_non_tunai >= 0),
+    total_retur INTEGER NOT NULL DEFAULT 0 CHECK (total_retur >= 0),
+    total_void INTEGER NOT NULL DEFAULT 0 CHECK (total_void >= 0),
+    total_pelunasan_piutang INTEGER NOT NULL DEFAULT 0 CHECK (total_pelunasan_piutang >= 0),
+    kas_fisik INTEGER CHECK (kas_fisik IS NULL OR kas_fisik >= 0),
+    selisih_kas INTEGER,
+    catatan TEXT,
+    apj_penutup_id TEXT REFERENCES pengguna(id),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    source_device_id TEXT NOT NULL DEFAULT 'local',
+    synced_at TEXT
+  )
+  ''',
+  '''
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_shift_kasir_satu_buka_per_device
+  ON shift_kasir(source_device_id)
+  WHERE status = 'buka'
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_shift_kasir_status_waktu
+  ON shift_kasir(status, waktu_buka DESC)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_shift_kasir_no_delete
+  BEFORE DELETE ON shift_kasir
+  BEGIN
+    SELECT RAISE(ABORT, 'shift_kasir bersifat permanen demi jejak audit: DELETE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_shift_kasir_immutable_closed
+  BEFORE UPDATE ON shift_kasir
+  WHEN OLD.status = 'ditutup'
+  BEGIN
+    SELECT RAISE(ABORT, 'shift_kasir yang sudah ditutup bersifat permanen: tutup ulang atau edit dilarang.');
+  END
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS resep (
+    id TEXT PRIMARY KEY,
+    nomor_resep TEXT NOT NULL UNIQUE,
+    nomor_urut_golongan INTEGER NOT NULL DEFAULT 1 CHECK (nomor_urut_golongan > 0),
+    golongan_arsip TEXT NOT NULL DEFAULT 'reguler' CHECK (golongan_arsip IN (
+      'reguler', 'prekursor', 'psikotropika', 'narkotika'
+    )),
+    tanggal_resep TEXT NOT NULL,
+    waktu_terima TEXT NOT NULL,
+    jenis_resep TEXT NOT NULL CHECK (jenis_resep IN ('biasa', 'racikan')),
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN (
+      'draft', 'terskrin', 'ditangguhkan', 'diserahkan', 'dibatalkan'
+    )),
+    nama_pasien TEXT NOT NULL,
+    usia_tahun INTEGER CHECK (usia_tahun IS NULL OR usia_tahun >= 0),
+    jenis_kelamin TEXT CHECK (jenis_kelamin IS NULL OR jenis_kelamin IN ('L', 'P')),
+    berat_badan_gram INTEGER CHECK (berat_badan_gram IS NULL OR berat_badan_gram > 0),
+    alamat_pasien TEXT,
+    no_hp_pasien TEXT,
+    nama_dokter TEXT NOT NULL,
+    sip_dokter TEXT,
+    alamat_dokter TEXT,
+    telp_dokter TEXT,
+    paraf_dokter_ada INTEGER NOT NULL DEFAULT 0 CHECK (paraf_dokter_ada IN (0, 1)),
+    jumlah_iter_dokter INTEGER NOT NULL DEFAULT 0 CHECK (jumlah_iter_dokter >= 0),
+    resep_asli_tersimpan INTEGER NOT NULL DEFAULT 1 CHECK (resep_asli_tersimpan IN (0, 1)),
+    skrining_administratif TEXT NOT NULL DEFAULT 'belum' CHECK (skrining_administratif IN (
+      'belum', 'sesuai', 'tidak_sesuai', 'tidak_berlaku'
+    )),
+    skrining_farmasetik TEXT NOT NULL DEFAULT 'belum' CHECK (skrining_farmasetik IN (
+      'belum', 'sesuai', 'tidak_sesuai', 'tidak_berlaku'
+    )),
+    skrining_klinis TEXT NOT NULL DEFAULT 'belum' CHECK (skrining_klinis IN (
+      'belum', 'sesuai', 'tidak_sesuai', 'tidak_berlaku'
+    )),
+    catatan_administratif TEXT,
+    catatan_farmasetik TEXT,
+    catatan_klinis TEXT,
+    apoteker_skrining_id TEXT REFERENCES pengguna(id),
+    waktu_skrining TEXT,
+    tuslah_embalase INTEGER NOT NULL DEFAULT 0 CHECK (tuslah_embalase >= 0),
+    catatan TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    source_device_id TEXT,
+    synced_at TEXT
+  )
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_resep_status_waktu
+  ON resep(status, waktu_terima DESC)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_resep_golongan_arsip
+  ON resep(golongan_arsip, nomor_urut_golongan DESC)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_resep_no_delete_non_draft
+  BEFORE DELETE ON resep
+  WHEN OLD.status != 'draft'
+  BEGIN
+    SELECT RAISE(ABORT, 'resep non-draft wajib diarsipkan minimal 5 tahun: DELETE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS resep_item (
+    id TEXT PRIMARY KEY,
+    resep_id TEXT NOT NULL REFERENCES resep(id),
+    obat_id TEXT NOT NULL REFERENCES obat(id),
+    satuan_id TEXT NOT NULL REFERENCES satuan_obat(id),
+    qty_input INTEGER NOT NULL CHECK (qty_input > 0),
+    qty_dasar INTEGER NOT NULL CHECK (qty_dasar > 0),
+    aturan_pakai TEXT,
+    signa TEXT,
+    is_racikan INTEGER NOT NULL DEFAULT 0 CHECK (is_racikan IN (0, 1)),
+    qty_disiapkan_dasar INTEGER NOT NULL DEFAULT 0 CHECK (qty_disiapkan_dasar >= 0),
+    qty_diserahkan_dasar INTEGER NOT NULL DEFAULT 0 CHECK (qty_diserahkan_dasar >= 0),
+    urutan_baris INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    source_device_id TEXT
+  )
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_resep_item_resep
+  ON resep_item(resep_id, urutan_baris ASC)
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS racikan (
+    id TEXT PRIMARY KEY,
+    resep_item_id TEXT NOT NULL UNIQUE REFERENCES resep_item(id),
+    bentuk TEXT NOT NULL CHECK (bentuk IN (
+      'puyer', 'kapsul', 'salep', 'krim', 'sirup', 'tetes', 'lain'
+    )),
+    subtipe_cairan TEXT CHECK (subtipe_cairan IS NULL OR subtipe_cairan IN (
+      'air_tanpa_pengawet', 'air_berpengawet', 'non_air', 'suspensi', 'emulsi'
+    )),
+    is_topikal INTEGER NOT NULL DEFAULT 0 CHECK (is_topikal IN (0, 1)),
+    is_obat_luar_atau_suntik INTEGER NOT NULL DEFAULT 0 CHECK (is_obat_luar_atau_suntik IN (0, 1)),
+    jumlah_sediaan INTEGER NOT NULL CHECK (jumlah_sediaan > 0),
+    satuan_sediaan TEXT NOT NULL,
+    bobot_per_sediaan_mg INTEGER CHECK (bobot_per_sediaan_mg IS NULL OR bobot_per_sediaan_mg > 0),
+    aturan_pakai TEXT NOT NULL,
+    bud_hari INTEGER NOT NULL CHECK (bud_hari > 0),
+    bud_tanggal TEXT NOT NULL,
+    dasar_bud TEXT NOT NULL,
+    cara_simpan TEXT NOT NULL,
+    warna_etiket TEXT NOT NULL CHECK (warna_etiket IN ('putih', 'biru')),
+    kocok_dahulu INTEGER NOT NULL DEFAULT 0 CHECK (kocok_dahulu IN (0, 1)),
+    edukasi_habiskan INTEGER NOT NULL DEFAULT 0 CHECK (edukasi_habiskan IN (0, 1)),
+    status_racikan TEXT NOT NULL DEFAULT 'selesai' CHECK (status_racikan IN ('selesai', 'dibatalkan')),
+    apoteker_peracik_id TEXT NOT NULL REFERENCES pengguna(id),
+    waktu_peracik TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    source_device_id TEXT,
+    synced_at TEXT
+  )
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_racikan_no_delete
+  BEFORE DELETE ON racikan
+  BEGIN
+    SELECT RAISE(ABORT, 'racikan tidak boleh dihapus: gunakan pembatalan_racikan append-only.');
+  END
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS racikan_bahan (
+    id TEXT PRIMARY KEY,
+    racikan_id TEXT NOT NULL REFERENCES racikan(id),
+    obat_id TEXT NOT NULL REFERENCES obat(id),
+    batch_id TEXT NOT NULL REFERENCES batch_obat(id),
+    qty_dasar INTEGER NOT NULL CHECK (qty_dasar > 0),
+    mutasi_id TEXT NOT NULL REFERENCES mutasi_stok(id),
+    urutan_baris INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    source_device_id TEXT
+  )
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_racikan_bahan_racikan
+  ON racikan_bahan(racikan_id, urutan_baris ASC)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_racikan_bahan_no_update
+  BEFORE UPDATE ON racikan_bahan
+  BEGIN
+    SELECT RAISE(ABORT, 'racikan_bahan bersifat append-only: UPDATE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_racikan_bahan_no_delete
+  BEFORE DELETE ON racikan_bahan
+  BEGIN
+    SELECT RAISE(ABORT, 'racikan_bahan bersifat append-only: DELETE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS resep_komunikasi (
+    id TEXT PRIMARY KEY,
+    resep_id TEXT NOT NULL REFERENCES resep(id),
+    waktu TEXT NOT NULL,
+    kanal TEXT NOT NULL CHECK (kanal IN ('telepon', 'wa', 'langsung', 'lain')),
+    lawan_bicara TEXT NOT NULL,
+    hasil TEXT NOT NULL,
+    apoteker_id TEXT NOT NULL REFERENCES pengguna(id),
+    created_at TEXT NOT NULL,
+    source_device_id TEXT
+  )
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_resep_komunikasi_resep
+  ON resep_komunikasi(resep_id, waktu DESC)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_resep_komunikasi_no_update
+  BEFORE UPDATE ON resep_komunikasi
+  BEGIN
+    SELECT RAISE(ABORT, 'resep_komunikasi bersifat append-only: UPDATE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_resep_komunikasi_no_delete
+  BEFORE DELETE ON resep_komunikasi
+  BEGIN
+    SELECT RAISE(ABORT, 'resep_komunikasi bersifat append-only: DELETE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS salinan_resep (
+    id TEXT PRIMARY KEY,
+    nomor_salinan TEXT NOT NULL UNIQUE,
+    resep_id TEXT NOT NULL REFERENCES resep(id),
+    jenis TEXT NOT NULL CHECK (jenis IN ('salinan', 'iter')),
+    iter_ke INTEGER NOT NULL DEFAULT 0 CHECK (iter_ke >= 0),
+    status_penyerahan TEXT NOT NULL CHECK (status_penyerahan IN ('det', 'detur', 'nedet', 'nedetur')),
+    apoteker_id TEXT NOT NULL REFERENCES pengguna(id),
+    waktu_dibuat TEXT NOT NULL,
+    catatan TEXT,
+    created_at TEXT NOT NULL,
+    source_device_id TEXT,
+    synced_at TEXT
+  )
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_salinan_resep_resep
+  ON salinan_resep(resep_id, waktu_dibuat DESC)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_salinan_resep_no_update
+  BEFORE UPDATE ON salinan_resep
+  BEGIN
+    SELECT RAISE(ABORT, 'salinan_resep bersifat append-only: UPDATE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_salinan_resep_no_delete
+  BEFORE DELETE ON salinan_resep
+  BEGIN
+    SELECT RAISE(ABORT, 'salinan_resep bersifat append-only: DELETE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS pembelian_pembayaran (
+    id TEXT PRIMARY KEY,
+    pembelian_id TEXT NOT NULL REFERENCES pembelian(id),
+    jenis_entri TEXT NOT NULL DEFAULT 'pembayaran' CHECK (jenis_entri IN (
+      'pembayaran', 'potongan_retur', 'penyesuaian_batal'
+    )),
+    tanggal TEXT NOT NULL,
+    nominal INTEGER NOT NULL CHECK (nominal > 0),
+    metode TEXT NOT NULL CHECK (metode IN ('tunai', 'transfer', 'qris')),
+    nomor_referensi TEXT,
+    nomor_faktur_snapshot TEXT,
+    nomor_sp_snapshot TEXT,
+    nomor_ba_retur TEXT,
+    nama_apj_snapshot TEXT,
+    catatan TEXT,
+    apoteker_id TEXT REFERENCES pengguna(id),
+    created_at TEXT NOT NULL,
+    source_device_id TEXT,
+    synced_at TEXT
+  )
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_pembelian_pembayaran_pembelian
+  ON pembelian_pembayaran(pembelian_id, tanggal ASC, created_at ASC)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_pembelian_pembayaran_no_update
+  BEFORE UPDATE ON pembelian_pembayaran
+  BEGIN
+    SELECT RAISE(ABORT, 'pembelian_pembayaran bersifat append-only: UPDATE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_pembelian_pembayaran_no_delete
+  BEFORE DELETE ON pembelian_pembayaran
+  BEGIN
+    SELECT RAISE(ABORT, 'pembelian_pembayaran bersifat append-only: DELETE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS piutang (
+    id TEXT PRIMARY KEY,
+    nomor_piutang TEXT NOT NULL UNIQUE,
+    transaksi_id TEXT NOT NULL UNIQUE REFERENCES transaksi(id),
+    nama_debitur TEXT NOT NULL,
+    no_hp_debitur TEXT NOT NULL,
+    alamat_debitur TEXT NOT NULL,
+    total_piutang INTEGER NOT NULL CHECK (total_piutang > 0),
+    sisa_piutang INTEGER NOT NULL CHECK (sisa_piutang >= 0),
+    retur_offset_awal INTEGER NOT NULL DEFAULT 0 CHECK (retur_offset_awal >= 0),
+    tanggal_piutang TEXT NOT NULL,
+    jatuh_tempo TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'aktif' CHECK (status IN ('aktif', 'lunas', 'dibatalkan')),
+    apoteker_id TEXT REFERENCES pengguna(id),
+    dibuat_oleh TEXT CHECK (dibuat_oleh IS NULL OR dibuat_oleh IN ('apj', 'apoteker_pendamping', 'ttk', 'kasir')),
+    voided_at TEXT,
+    catatan TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    source_device_id TEXT,
+    synced_at TEXT
+  )
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_piutang_status_jt
+  ON piutang(status, jatuh_tempo ASC)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_piutang_no_delete
+  BEFORE DELETE ON piutang
+  BEGIN
+    SELECT RAISE(ABORT, 'piutang bersifat permanen demi jejak audit: DELETE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS piutang_pembayaran (
+    id TEXT PRIMARY KEY,
+    piutang_id TEXT NOT NULL REFERENCES piutang(id),
+    tanggal TEXT NOT NULL,
+    nominal INTEGER NOT NULL CHECK (nominal > 0),
+    metode TEXT NOT NULL CHECK (metode IN ('tunai', 'transfer', 'qris')),
+    nomor_referensi TEXT,
+    catatan TEXT,
+    kasir_id TEXT REFERENCES pengguna(id),
+    diterima_oleh TEXT CHECK (diterima_oleh IS NULL OR diterima_oleh IN ('apj', 'apoteker_pendamping', 'ttk', 'kasir')),
+    shift_id TEXT REFERENCES shift_kasir(id),
+    created_at TEXT NOT NULL,
+    source_device_id TEXT,
+    synced_at TEXT
+  )
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_piutang_pembayaran_piutang
+  ON piutang_pembayaran(piutang_id, tanggal ASC, created_at ASC)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_piutang_pembayaran_no_update
+  BEFORE UPDATE ON piutang_pembayaran
+  BEGIN
+    SELECT RAISE(ABORT, 'piutang_pembayaran bersifat append-only: UPDATE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_piutang_pembayaran_no_delete
+  BEFORE DELETE ON piutang_pembayaran
+  BEGIN
+    SELECT RAISE(ABORT, 'piutang_pembayaran bersifat append-only: DELETE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS audit_apotek (
+    id TEXT PRIMARY KEY,
+    waktu TEXT NOT NULL,
+    aktor_id TEXT REFERENCES pengguna(id),
+    aktor_nama TEXT,
+    aktor_peran TEXT NOT NULL CHECK (aktor_peran IN (
+      'apj', 'apoteker_pendamping', 'ttk', 'kasir', 'sistem'
+    )),
+    aksi TEXT NOT NULL,
+    entitas TEXT NOT NULL,
+    entitas_id TEXT,
+    detail_json TEXT,
+    created_at TEXT NOT NULL,
+    source_device_id TEXT
+  )
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_audit_apotek_waktu
+  ON audit_apotek(waktu DESC, created_at DESC)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_audit_apotek_no_update
+  BEFORE UPDATE ON audit_apotek
+  BEGIN
+    SELECT RAISE(ABORT, 'audit_apotek bersifat append-only: UPDATE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_audit_apotek_no_delete
+  BEFORE DELETE ON audit_apotek
+  BEGIN
+    SELECT RAISE(ABORT, 'audit_apotek bersifat append-only: DELETE dilarang.');
+  END
+  ''',
+];
+
 const List<String> kSchemaStatements = <String>[
   ...kSchemaV1Statements,
   ...kSchemaV2Statements,
@@ -1344,4 +2171,6 @@ const List<String> kSchemaStatements = <String>[
   ...kSchemaV5TriggerStatements,
   ...kSchemaV6TablesStatements,
   ...kSchemaV6RecreateTriggersStatements,
+  ...kSchemaV7TablesStatements,
+  kTriggerTransaksiImmutableFieldsV7,
 ];

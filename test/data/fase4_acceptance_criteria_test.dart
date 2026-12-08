@@ -1499,4 +1499,335 @@ void main() {
       expect(etiket.aturanPakai, '3x sehari 1 tablet');
     });
   });
+
+  // =========================================================================
+  // Kriteria #13b — Tempo: gate penyerahan tetap berlaku, piutang terpisah
+  // =========================================================================
+  group('Kriteria #13b — Tempo mengikuti gate penyerahan, bukan gate piutang',
+      () {
+    late AppDatabase appDb;
+    late ObatRepository obatRepo;
+    late StokRepository stokRepo;
+    late PenggunaRepository penggunaRepo;
+    late PengaturanRepository pengaturanRepo;
+    late ResepRepository resepRepo;
+    late ShiftRepository shiftRepo;
+    late TransaksiRepository trxRepo;
+    late KeuanganRepository keuanganRepo;
+    final now = DateTime(2026, 12, 6, 10, 0);
+
+    setUp(() async {
+      appDb = await AppDatabase.openForTesting(
+        factory: databaseFactoryFfiNoIsolate,
+      );
+      obatRepo = ObatRepository(appDb, clock: () => now);
+      stokRepo = StokRepository(appDb, clock: () => now);
+      penggunaRepo = PenggunaRepository(appDb, clock: () => now);
+      pengaturanRepo = PengaturanRepository(appDb, clock: () => now);
+      resepRepo = ResepRepository(appDb, clock: () => now);
+      shiftRepo = ShiftRepository(
+        appDb,
+        penggunaRepository: penggunaRepo,
+        clock: () => now,
+      );
+      trxRepo = TransaksiRepository(
+        appDb,
+        pengaturanRepository: pengaturanRepo,
+        clock: () => now,
+      );
+      keuanganRepo = KeuanganRepository(appDb, clock: () => now);
+    });
+
+    tearDown(() async {
+      await appDb.close();
+    });
+
+    Future<String> siapkanResepTerskrin(
+      Pengguna apj,
+      ObatWithSatuan obat,
+    ) async {
+      final draft = await resepRepo.simpanDraftResep(
+        tanggalResepInput: '2026-12-05',
+        jenisResep: JenisResep.biasa,
+        namaPasien: 'Pasien Tempo Terkendali',
+        namaDokter: 'dr. Tempo',
+        items: <ResepItemInput>[
+          ResepItemInput(
+            obatId: obat.obat.id,
+            satuanId: obat.satuanList.first.id,
+            qtyInput: 2,
+            aturanPakai: '2x sehari 1 tablet',
+          ),
+        ],
+        aktorId: apj.id,
+      );
+      await resepRepo.simpanSkriningResep(
+        resepId: draft.resep.id,
+        administratif: StatusSkrining.sesuai,
+        farmasetik: StatusSkrining.sesuai,
+        klinis: StatusSkrining.sesuai,
+        statusTujuan: StatusResep.terskrin,
+        apotekerId: apj.id,
+      );
+      return draft.resep.id;
+    }
+
+    test('Tempo obat keras tanpa resep sah tetap ditolak seperti tunai',
+        () async {
+      final apj = await _buatApj(penggunaRepo, nomorSipa: 'SIPA-T13B-1');
+      final keras = await _siapkanObatDenganStok(
+        obatRepo,
+        stokRepo,
+        idSuffix: 't13b-k',
+        nama: 'Obat Keras Tempo Uji',
+        golongan: GolonganObat.keras,
+        wajibResep: true,
+      );
+      final shift = await shiftRepo.bukaShift(
+        penggunaId: apj.id,
+        modalAwal: 0,
+      );
+
+      await expectLater(
+        trxRepo.simpanPenjualan(
+          items: <CartItemRequest>[
+            CartItemRequest(
+              obat: keras.obat,
+              satuan: keras.satuanList.first,
+              qtyInput: 1,
+            ),
+          ],
+          infoFarmasi: const InfoFarmasiInput(),
+          metodeBayar: MetodeBayar.tempo,
+          shiftId: shift.id,
+          petugasId: apj.id,
+        ),
+        throwsA(
+          isA<DomainValidationException>().having(
+            (e) => e.message,
+            'pesan',
+            contains('hanya boleh melalui Resep berstatus Terskrin'),
+          ),
+        ),
+      );
+    });
+
+    test('Shift tanpa Apoteker: Tempo keras diblokir, Tempo OBT tetap boleh',
+        () async {
+      final apj = await _buatApj(penggunaRepo, nomorSipa: 'SIPA-T13B-2');
+      final kasir = await penggunaRepo.buatPengguna(
+        nama: 'Budi Kasir Tempo',
+        peran: PeranPengguna.kasir,
+        pin: '123456',
+        aktorId: apj.id,
+        pinIterationsOverride: PinHasher.minIterations,
+      );
+      final keras = await _siapkanObatDenganStok(
+        obatRepo,
+        stokRepo,
+        idSuffix: 't13b-k2',
+        nama: 'Obat Keras Tempo Shift',
+        golongan: GolonganObat.keras,
+        wajibResep: true,
+      );
+      final bebas = await _siapkanObatDenganStok(
+        obatRepo,
+        stokRepo,
+        idSuffix: 't13b-b2',
+        nama: 'Paracetamol Tempo Shift',
+        golongan: GolonganObat.bebas,
+      );
+      final shift = await shiftRepo.bukaShift(
+        penggunaId: kasir.id,
+        modalAwal: 0,
+      );
+      expect(shift.apotekerJagaId, isNull);
+
+      await expectLater(
+        trxRepo.simpanPenjualan(
+          items: <CartItemRequest>[
+            CartItemRequest(
+              obat: keras.obat,
+              satuan: keras.satuanList.first,
+              qtyInput: 1,
+            ),
+          ],
+          infoFarmasi: const InfoFarmasiInput(),
+          metodeBayar: MetodeBayar.tempo,
+          shiftId: shift.id,
+          petugasId: apj.id,
+        ),
+        throwsA(
+          isA<AuthorizationException>().having(
+            (e) => e.message,
+            'pesan',
+            contains('Ditolak: Shift berjalan tanpa Apoteker ber-SIPA aktif'),
+          ),
+        ),
+      );
+
+      final trxBebas = await trxRepo.simpanPenjualan(
+        items: <CartItemRequest>[
+          CartItemRequest(
+            obat: bebas.obat,
+            satuan: bebas.satuanList.first,
+            qtyInput: 2,
+          ),
+        ],
+        infoFarmasi: const InfoFarmasiInput(),
+        metodeBayar: MetodeBayar.tempo,
+        shiftId: shift.id,
+        petugasId: kasir.id,
+      );
+      expect(trxBebas.transaksi.statusTransaksi, StatusTransaksi.selesai);
+      expect(trxBebas.transaksi.statusBayar, StatusBayar.belumLunas);
+      expect(
+        trxBebas.transaksi.sisaPiutangEfektif,
+        trxBebas.transaksi.totalBayar,
+      );
+    });
+
+    test('NPP Tempo tercatat saat penyerahan, bukan menunggu pelunasan',
+        () async {
+      final apj = await _buatApj(penggunaRepo, nomorSipa: 'SIPA-T13B-3');
+      final psiko = await _siapkanObatDenganStok(
+        obatRepo,
+        stokRepo,
+        idSuffix: 't13b-p3',
+        nama: 'Psikotropika Tempo Uji',
+        golongan: GolonganObat.psikotropika,
+        jenisSp: JenisSp.psikotropika,
+        wajibResep: true,
+        lemariKhususNpp: true,
+      );
+      final resepId = await siapkanResepTerskrin(apj, psiko);
+      final shift = await shiftRepo.bukaShift(
+        penggunaId: apj.id,
+        modalAwal: 0,
+      );
+
+      final trx = await trxRepo.simpanPenjualan(
+        items: <CartItemRequest>[
+          CartItemRequest(
+            obat: psiko.obat,
+            satuan: psiko.satuanList.first,
+            qtyInput: 1,
+          ),
+        ],
+        infoFarmasi: const InfoFarmasiInput(),
+        metodeBayar: MetodeBayar.tempo,
+        shiftId: shift.id,
+        petugasId: apj.id,
+        resepId: resepId,
+      );
+
+      Future<int> hitungBarisNpp() async {
+        final rows = await appDb.db.rawQuery(
+          'SELECT COUNT(*) AS cnt FROM transaksi_item '
+          "WHERE transaksi_id = ? AND golongan_obat_snapshot IN "
+          "('narkotika', 'psikotropika')",
+          <Object?>[trx.transaksi.id],
+        );
+        return (rows.first['cnt'] as int?) ?? 0;
+      }
+
+      // Baris NPP sudah ada tepat setelah penyerahan; belum ada pelunasan.
+      expect(await hitungBarisNpp(), 1);
+      final pembayaranAwal = await appDb.db.rawQuery(
+        'SELECT COUNT(*) AS cnt FROM piutang_pembayaran',
+      );
+      expect(pembayaranAwal.first['cnt'], 0);
+
+      final piutang = await keuanganRepo.buatPiutangDariTransaksi(
+        transaksiId: trx.transaksi.id,
+        namaDebitur: 'Pasien Psikotropika Tempo',
+        noHpDebitur: '081200001313',
+        alamatDebitur: 'Jl. Tempo 13B',
+        jatuhTempoInput: '2026-12-31',
+        apotekerId: apj.id,
+      );
+      await keuanganRepo.catatPembayaranPiutang(
+        piutangId: piutang.piutang.id,
+        tanggalInput: '2026-12-06',
+        nominal: 500,
+        metode: MetodeBayar.tunai,
+        shiftId: shift.id,
+        kasirId: apj.id,
+      );
+      // Pelunasan tidak menggandakan catatan penyerahan NPP.
+      expect(await hitungBarisNpp(), 1);
+    });
+
+    test('Audit piutang terisi; kasir boleh melunasi tanpa wewenang serah', () async {
+      final apj = await _buatApj(penggunaRepo, nomorSipa: 'SIPA-T13B-4');
+      final kasir = await penggunaRepo.buatPengguna(
+        nama: 'Sari Kasir Pelunasan',
+        peran: PeranPengguna.kasir,
+        pin: '123456',
+        aktorId: apj.id,
+        pinIterationsOverride: PinHasher.minIterations,
+      );
+      final obat = await _siapkanObatDenganStok(
+        obatRepo,
+        stokRepo,
+        idSuffix: 't13b-a4',
+        nama: 'Paracetamol Audit Piutang',
+        golongan: GolonganObat.bebas,
+        hargaJual: 5000,
+      );
+      final shift = await shiftRepo.bukaShift(
+        penggunaId: apj.id,
+        modalAwal: 0,
+      );
+      final trx = await trxRepo.simpanPenjualan(
+        items: <CartItemRequest>[
+          CartItemRequest(
+            obat: obat.obat,
+            satuan: obat.satuanList.first,
+            qtyInput: 2,
+          ),
+        ],
+        infoFarmasi: const InfoFarmasiInput(),
+        metodeBayar: MetodeBayar.tempo,
+        shiftId: shift.id,
+        petugasId: apj.id,
+      );
+      final piutang = await keuanganRepo.buatPiutangDariTransaksi(
+        transaksiId: trx.transaksi.id,
+        namaDebitur: 'Debitur Audit',
+        noHpDebitur: '081200001314',
+        alamatDebitur: 'Jl. Audit 14',
+        jatuhTempoInput: '2026-12-31',
+        apotekerId: apj.id,
+      );
+
+      final auditRows = await appDb.db.query(
+        'audit_apotek',
+        where: 'entitas = ? AND entitas_id = ?',
+        whereArgs: <Object?>['piutang', piutang.piutang.id],
+      );
+      expect(auditRows, hasLength(1));
+      final audit = auditRows.first;
+      expect(audit['aksi'], 'piutang_dibuat');
+      expect(audit['aktor_id'], apj.id);
+      expect(audit['aktor_peran'], 'apj');
+      expect((audit['waktu'] as String).trim(), isNotEmpty);
+      expect(audit['detail_json'], contains(trx.transaksi.id));
+      expect(
+        audit['detail_json'],
+        contains(piutang.piutang.nomorPiutang),
+      );
+
+      // Kasir melunasi penuh; gate penyerahan obat keras tidak dibuka.
+      final lunas = await keuanganRepo.catatPembayaranPiutang(
+        piutangId: piutang.piutang.id,
+        tanggalInput: '2026-12-06',
+        nominal: trx.transaksi.totalBayar,
+        metode: MetodeBayar.tunai,
+        kasirId: kasir.id,
+      );
+      expect(lunas.piutang.status, StatusPiutang.lunas);
+      expect(lunas.piutang.sisaPiutang, 0);
+    });
+  });
 }

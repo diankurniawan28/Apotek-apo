@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../data/repositories/keuangan_repository.dart';
 import '../../../data/repositories/pengguna_repository.dart';
+import '../../../data/repositories/pengaturan_repository.dart';
 import '../../../data/repositories/shift_repository.dart';
 import '../../../data/repositories/transaksi_repository.dart';
 import '../../../domain/enums/fase4_enums.dart';
@@ -11,7 +12,9 @@ import '../../../domain/models/domain_exceptions.dart';
 import '../../../domain/models/keuangan.dart';
 import '../../../domain/models/pengguna.dart';
 import '../../../domain/models/transaksi.dart';
+import '../../../domain/utils/esc_pos_encoder.dart';
 import '../../../domain/utils/rupiah.dart';
+import '../../../services/thermal_printer_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/farmasi_badges.dart';
 
@@ -20,8 +23,10 @@ class KeuanganHubScreen extends StatefulWidget {
     super.key,
     required this.keuanganRepository,
     required this.transaksiRepository,
+    this.pengaturanRepository,
     this.shiftRepository,
     this.penggunaRepository,
+    this.thermalPrinterService,
     this.clock,
     this.refreshSignal,
     this.onDataMutated,
@@ -29,8 +34,10 @@ class KeuanganHubScreen extends StatefulWidget {
 
   final KeuanganRepository keuanganRepository;
   final TransaksiRepository transaksiRepository;
+  final PengaturanRepository? pengaturanRepository;
   final ShiftRepository? shiftRepository;
   final PenggunaRepository? penggunaRepository;
+  final ThermalPrinterService? thermalPrinterService;
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
   final VoidCallback? onDataMutated;
@@ -1017,7 +1024,10 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
         content: SizedBox(
           width: 520,
           child: SingleChildScrollView(
-            child: _PiutangDetailView(detail: detail),
+            child: _PiutangDetailView(
+              detail: detail,
+              onCetakKuitansi: _cetakKuitansiPiutang,
+            ),
           ),
         ),
         actions: <Widget>[
@@ -1036,6 +1046,34 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
         ],
       ),
     );
+  }
+
+  Future<void> _cetakKuitansiPiutang(
+    PiutangDetail detail,
+    PiutangPembayaran pembayaran,
+  ) async {
+    final printer = widget.thermalPrinterService;
+    final pengaturanRepo = widget.pengaturanRepository;
+    if (printer == null || pengaturanRepo == null) return;
+    try {
+      final pengaturan = await pengaturanRepo.getPengaturan();
+      final mac = pengaturan.printerMacAddress?.trim() ?? '';
+      if (mac.isEmpty) {
+        _showSnack(
+          'Printer Bluetooth belum dipilih di tab Pengaturan. Kuitansi belum dicetak.',
+        );
+        return;
+      }
+      final bytes = EscPosEncoder.encodeKuitansiPiutang(
+        detail: detail,
+        pembayaran: pembayaran,
+        pengaturan: pengaturan,
+      );
+      await printer.printBytes(address: mac, bytes: bytes);
+      _showSnack('Kuitansi pelunasan dikirim ke printer.');
+    } catch (e) {
+      _showSnack('Gagal mencetak kuitansi: $e');
+    }
   }
 }
 
@@ -1128,9 +1166,13 @@ class _UtangDetailView extends StatelessWidget {
 }
 
 class _PiutangDetailView extends StatelessWidget {
-  const _PiutangDetailView({required this.detail});
+  const _PiutangDetailView({
+    required this.detail,
+    this.onCetakKuitansi,
+  });
 
   final PiutangDetail detail;
+  final Future<void> Function(PiutangDetail, PiutangPembayaran)? onCetakKuitansi;
 
   @override
   Widget build(BuildContext context) {
@@ -1193,6 +1235,13 @@ class _PiutangDetailView extends StatelessWidget {
                 '${r.tanggal} · ${r.metode.label}'
                 '${r.nomorReferensi == null ? '' : ' · ${r.nomorReferensi}'}',
               ),
+              trailing: onCetakKuitansi == null
+                  ? null
+                  : IconButton(
+                      tooltip: 'Cetak kuitansi pelunasan',
+                      icon: const Icon(Icons.print_outlined, size: 20),
+                      onPressed: () => onCetakKuitansi!(detail, r),
+                    ),
             ),
           ),
       ],

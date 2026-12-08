@@ -1,4 +1,5 @@
 import '../enums/kasir_enums.dart';
+import '../models/keuangan.dart';
 import '../models/pengaturan_apotek.dart';
 import '../models/transaksi.dart';
 import 'rupiah.dart';
@@ -250,13 +251,25 @@ List<String> formatReceiptLines({
     );
   }
   lines.addAll(lr('TOTAL BAYAR', formatRupiah(trx.totalBayar)));
-  lines.addAll(
-    lr('Bayar (${trx.metodeBayar.label})', formatRupiah(trx.nominalDiterima)),
-  );
-  if (trx.metodeBayar == MetodeBayar.tunai) {
-    lines.addAll(lr('Kembalian', formatRupiah(trx.kembalian)));
-  } else if ((trx.referensiPembayaran ?? '').trim().isNotEmpty) {
-    lines.addAll(wrapLine('Ref: ${trx.referensiPembayaran!.trim()}'));
+  if (trx.metodeBayar == MetodeBayar.tempo) {
+    // Tempo bukan uang diterima: nota menandai status piutang dan sisanya.
+    lines.addAll(lr('Status bayar', trx.statusBayarEfektif.label));
+    if (trx.dibayarDpEfektif > 0) {
+      lines.addAll(lr('DP', formatRupiah(trx.dibayarDpEfektif)));
+    }
+    lines.addAll(lr('Sisa piutang', formatRupiah(trx.sisaPiutangEfektif)));
+    lines.addAll(
+      wrapLine('Nota ini diterbitkan sebagai piutang pelanggan.'),
+    );
+  } else {
+    lines.addAll(
+      lr('Bayar (${trx.metodeBayar.label})', formatRupiah(trx.nominalDiterima)),
+    );
+    if (trx.metodeBayar == MetodeBayar.tunai) {
+      lines.addAll(lr('Kembalian', formatRupiah(trx.kembalian)));
+    } else if ((trx.referensiPembayaran ?? '').trim().isNotEmpty) {
+      lines.addAll(wrapLine('Ref: ${trx.referensiPembayaran!.trim()}'));
+    }
   }
 
   if (detail.returList.isNotEmpty ||
@@ -290,3 +303,73 @@ String formatReceiptText({
 }) {
   return formatReceiptLines(detail: detail, pengaturan: pengaturan).join('\n');
 }
+
+/// Kuitansi pelunasan piutang: bukti terima uang saat pembayaran/cicilan,
+/// terpisah dari nota penjualan Tempo yang diterbitkan saat penyerahan.
+List<String> formatKuitansiPiutangLines({
+  required PiutangDetail detail,
+  required PiutangPembayaran pembayaran,
+  required PengaturanApotek pengaturan,
+}) {
+  final width = pengaturan.lebarKarakterStruk;
+  final piutang = detail.piutang;
+  final lines = <String>[];
+
+  String sep([String ch = '-']) => ch * width;
+  String centerLine(String text) {
+    final clean = sanitizeReceiptAscii(text).trim();
+    if (clean.length >= width) return clean;
+    final pad = (width - clean.length) ~/ 2;
+    return '${' ' * pad}$clean';
+  }
+
+  List<String> wrapLine(String text) => wrapReceiptLine(text, width);
+  List<String> centerWrapped(String text) =>
+      wrapLine(text).map(centerLine).toList();
+  List<String> lr(String left, String right) {
+    final l = sanitizeReceiptAscii(left).trim();
+    final r = sanitizeReceiptAscii(right).trim();
+    if (l.length + r.length + 1 <= width) {
+      return <String>['$l${' ' * (width - l.length - r.length)}$r'];
+    }
+    return <String>[l, r.length >= width ? r : r.padLeft(width)];
+  }
+
+  lines.addAll(centerWrapped(pengaturan.namaApotek));
+  if ((pengaturan.alamatApotek ?? '').trim().isNotEmpty) {
+    lines.addAll(centerWrapped(pengaturan.alamatApotek!));
+  }
+  if ((pengaturan.teleponApotek ?? '').trim().isNotEmpty) {
+    lines.addAll(centerWrapped('Telp: ${pengaturan.teleponApotek!.trim()}'));
+  }
+  if ((pengaturan.nomorSia ?? '').trim().isNotEmpty) {
+    lines.addAll(centerWrapped('SIA: ${pengaturan.nomorSia!.trim()}'));
+  }
+  lines.add(sep('='));
+  lines.addAll(centerWrapped('KUITANSI PELUNASAN PIUTANG'));
+  lines.add(sep('='));
+
+  lines.addAll(lr('Nomor piutang', piutang.nomorPiutang));
+  lines.addAll(lr('Nota penjualan', detail.nomorNota));
+  lines.addAll(lr('Tanggal bayar', pembayaran.tanggal));
+  lines.addAll(wrapLine('Debitur: ${piutang.namaDebitur.trim()}'));
+  final diterimaOleh = pembayaran.diterimaOleh;
+  if (diterimaOleh != null) {
+    lines.addAll(lr('Diterima oleh', diterimaOleh.label));
+  }
+  lines.add(sep());
+
+  lines.addAll(lr('Jumlah', formatRupiah(pembayaran.nominal)));
+  lines.addAll(lr('Metode', pembayaran.metode.label));
+  if ((pembayaran.nomorReferensi ?? '').trim().isNotEmpty) {
+    lines.addAll(lr('Referensi', pembayaran.nomorReferensi!.trim()));
+  }
+  lines.addAll(lr('Total dibayar', formatRupiah(detail.totalDibayar)));
+  lines.addAll(lr('Sisa piutang', formatRupiah(piutang.sisaPiutang)));
+  lines.addAll(lr('Status piutang', piutang.status.label));
+  lines.add(sep());
+
+  lines.addAll(centerWrapped(pengaturan.footerStruk));
+  return lines;
+}
+

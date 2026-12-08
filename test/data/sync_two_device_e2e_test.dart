@@ -7,6 +7,7 @@ import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/pembelian_repository.dart';
 import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
 import 'package:apotek_app/data/repositories/pengguna_repository.dart';
+import 'package:apotek_app/data/repositories/resep_repository.dart';
 import 'package:apotek_app/data/repositories/shift_repository.dart';
 import 'package:apotek_app/data/repositories/stok_opname_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
@@ -22,6 +23,7 @@ import 'package:apotek_app/domain/enums/sync_enums.dart';
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/models/obat.dart';
 import 'package:apotek_app/domain/models/pembelian.dart';
+import 'package:apotek_app/domain/models/resep.dart';
 import 'package:apotek_app/domain/models/supplier.dart';
 import 'package:apotek_app/domain/models/surat_pesanan.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
@@ -58,6 +60,7 @@ class _DeviceEnv {
     );
     penggunaRepo = PenggunaRepository(appDb, clock: clock);
     keuanganRepo = KeuanganRepository(appDb, clock: clock);
+    resepRepo = ResepRepository(appDb, clock: clock);
     shiftRepo = ShiftRepository(
       appDb,
       penggunaRepository: penggunaRepo,
@@ -77,6 +80,7 @@ class _DeviceEnv {
   late final StokOpnameRepository soRepo;
   late final PenggunaRepository penggunaRepo;
   late final KeuanganRepository keuanganRepo;
+  late final ResepRepository resepRepo;
   late final ShiftRepository shiftRepo;
 
   Future<void> close() => appDb.close();
@@ -1980,6 +1984,118 @@ void main() {
           expect(ringkasan.totalPelunasanPiutangTunai, 6000);
           expect(ringkasan.ekspektasiKas, 6000);
         }
+      },
+    );
+
+    test(
+      'QA #19b: Resep dan salinan resep tersinkron 2 perangkat, idempoten tanpa duplikasi',
+      () async {
+        await pairAandB();
+
+        const obat = Obat(
+          id: 'o-qa-resep-sync',
+          kodeSku: 'OBT-A-0060',
+          namaObat: 'Azitromisin Resep Sync Uji',
+          golonganObat: GolonganObat.keras,
+          jenisSp: JenisSp.reguler,
+          wajibResep: true,
+          lemariKhususNpp: false,
+          satuanDasar: 'Tablet',
+          hargaJualDasar: 8000,
+          hargaBeliReferensi: 3000,
+          createdAt: '2026-12-06T10:00:00Z',
+          updatedAt: '2026-12-06T10:00:00Z',
+        );
+        const sat = SatuanObat(
+          id: 's-qa-resep-sync',
+          obatId: 'o-qa-resep-sync',
+          namaSatuan: 'Tablet',
+          faktorKeDasar: 1,
+          isSatuanDasar: true,
+          hargaJual: 8000,
+          isSatuanJualDefault: true,
+        );
+        await devA.obatRepo.saveObat(
+          obat: obat,
+          satuanList: const <SatuanObat>[sat],
+        );
+        await devA.stokRepo.catatStokMasuk(
+          obatId: obat.id,
+          jenisMutasi: JenisMutasi.saldoAwal,
+          nomorBatch: 'B-RS-01',
+          tanggalEdInput: '12/2028',
+          satuan: sat,
+          qtyInput: 20,
+          hargaBeliSatuanInput: 3000,
+        );
+
+        final apj = await devA.penggunaRepo.buatPengguna(
+          nama: 'Apt. Nadia Resep Sync',
+          peran: PeranPengguna.apj,
+          pin: '123456',
+          nomorSipa: 'SIPA-RESEP-SYNC',
+          sipaKadaluarsa: '2028-12-31',
+          pinIterationsOverride: PinHasher.minIterations,
+        );
+        await syncBothDirections();
+
+        final draft = await devA.resepRepo.simpanDraftResep(
+          tanggalResepInput: '2026-12-05',
+          jenisResep: JenisResep.biasa,
+          namaPasien: 'Pasien Resep Sync',
+          namaDokter: 'dr. Sync',
+          items: const <ResepItemInput>[
+            ResepItemInput(
+              obatId: 'o-qa-resep-sync',
+              satuanId: 's-qa-resep-sync',
+              qtyInput: 2,
+              aturanPakai: '2x sehari 1 tablet',
+            ),
+          ],
+          aktorId: apj.id,
+        );
+        await devA.resepRepo.simpanSkriningResep(
+          resepId: draft.resep.id,
+          administratif: StatusSkrining.sesuai,
+          farmasetik: StatusSkrining.sesuai,
+          klinis: StatusSkrining.sesuai,
+          statusTujuan: StatusResep.terskrin,
+          apotekerId: apj.id,
+        );
+        final salinan = await devA.resepRepo.buatSalinanResep(
+          resepId: draft.resep.id,
+          jenis: JenisSalinanResep.salinan,
+          statusPenyerahan: StatusPenyerahanSalinan.det,
+          apotekerId: apj.id,
+        );
+
+        await syncBothDirections();
+        // Putaran kedua membuktikan apply remote idempoten (tanpa duplikasi).
+        await syncBothDirections();
+
+        final resepDiB = await devB.resepRepo.getResepDetail(draft.resep.id);
+        expect(resepDiB, isNotNull);
+        expect(resepDiB!.resep.status, StatusResep.terskrin);
+        expect(resepDiB.resep.nomorResep, draft.resep.nomorResep);
+        expect(resepDiB.items, hasLength(1));
+        expect(resepDiB.items.single.item.obatId, obat.id);
+        expect(resepDiB.items.single.item.qtyInput, 2);
+
+        final salinanDiB = resepDiB.salinanList
+            .where((s) => s.id == salinan.id)
+            .toList();
+        expect(salinanDiB, hasLength(1), reason: 'Tanpa duplikasi salinan');
+        expect(salinanDiB.single.nomorSalinan, salinan.nomorSalinan);
+        expect(salinanDiB.single.jenis, JenisSalinanResep.salinan);
+        expect(
+          salinanDiB.single.statusPenyerahan,
+          StatusPenyerahanSalinan.det,
+        );
+        expect(salinanDiB.single.apotekerId, apj.id);
+
+        // Kembali ke A: salinan tidak berlipat setelah pull berulang.
+        final resepDiA = await devA.resepRepo.getResepDetail(draft.resep.id);
+        expect(resepDiA!.salinanList, hasLength(1));
       },
     );
   });

@@ -510,4 +510,86 @@ void main() {
       reason: 'Tunai masuk 5.000 dari pelunasan, keluar 5.000 refund retur',
     );
   });
+
+  test(
+    'Retur Tempo sebelum piutang dibuat memotong sisa piutang, tanpa refund kas',
+    () async {
+      final apj = await buatApj(nama: 'Apt. Retur Sebelum Piutang');
+      final obat = await buatObatDenganStok(hargaJual: 5000);
+      final shift = await shiftRepo.bukaShift(
+        penggunaId: apj.id,
+        modalAwal: 0,
+      );
+      final trx = await trxRepo.simpanPenjualan(
+        items: <CartItemRequest>[
+          CartItemRequest(
+            obat: obat.obat,
+            satuan: obat.satuanList.first,
+            qtyInput: 4,
+          ),
+        ],
+        infoFarmasi: const InfoFarmasiInput(),
+        metodeBayar: MetodeBayar.tempo,
+        shiftId: shift.id,
+        petugasId: apj.id,
+      );
+      // Pelanggan belum membayar dan piutang memang belum dibuat.
+      expect(trx.transaksi.sisaPiutangEfektif, 20000);
+      expect(
+        await keuanganRepo.listPiutang(),
+        isEmpty,
+      );
+
+      final detailAwal = (await trxRepo.getTransaksiDetail(trx.transaksi.id))!;
+      final itemId = detailAwal.items.first.item.id;
+      final batchId = detailAwal.items.first.batches.first.batchId;
+
+      // Retur 2 unit (Rp 10.000) tanpa metode refund: tidak boleh keluar kas.
+      await trxRepo.catatReturPenjualan(
+        transaksiId: trx.transaksi.id,
+        items: <ReturItemRequest>[
+          ReturItemRequest(
+            transaksiItemId: itemId,
+            batchId: batchId,
+            qtyDasar: 2,
+          ),
+        ],
+        alasanRetur: 'Retur sebelum piutang dibuat',
+      );
+
+      var detailTrx = await trxRepo.getTransaksiDetail(trx.transaksi.id);
+      expect(detailTrx!.transaksi.statusTransaksi, StatusTransaksi.returSebagian);
+      expect(detailTrx.transaksi.sisaPiutang, 10000);
+      expect(detailTrx.transaksi.statusBayar, StatusBayar.belumLunas);
+      final returPertama = detailTrx.returList.single.retur;
+      expect(returPertama.nilaiPotongPiutang, 10000);
+      expect(returPertama.metodeRefund, isNull);
+
+      var ringkasan = await shiftRepo.hitungRingkasanShift(shift.id);
+      expect(ringkasan.totalReturTunai, 0, reason: 'Tidak ada uang keluar');
+      expect(ringkasan.ekspektasiKas, 0, reason: 'Kas shift tetap nol');
+
+      // Retur sisa 2 unit: sisa piutang jadi nol, status lunas, tetap tanpa kas.
+      await trxRepo.catatReturPenjualan(
+        transaksiId: trx.transaksi.id,
+        items: <ReturItemRequest>[
+          ReturItemRequest(
+            transaksiItemId: itemId,
+            batchId: batchId,
+            qtyDasar: 2,
+          ),
+        ],
+        alasanRetur: 'Retur penuh sebelum piutang dibuat',
+      );
+
+      detailTrx = await trxRepo.getTransaksiDetail(trx.transaksi.id);
+      expect(detailTrx!.transaksi.statusTransaksi, StatusTransaksi.returPenuh);
+      expect(detailTrx.transaksi.sisaPiutang, 0);
+      expect(detailTrx.transaksi.statusBayar, StatusBayar.lunas);
+
+      ringkasan = await shiftRepo.hitungRingkasanShift(shift.id);
+      expect(ringkasan.totalReturTunai, 0);
+      expect(ringkasan.ekspektasiKas, 0);
+    },
+  );
 }

@@ -1132,11 +1132,15 @@ class TransaksiRepository {
       final returId = _uuid.v4();
 
       // Retur transaksi Tempo memotong piutang lebih dulu; hanya kelebihan
-      // nilainya yang dibayarkan kembali sebagai uang (refund).
+      // nilainya yang dibayarkan kembali sebagai uang (refund). Transaksi Tempo
+      // yang piutangnya belum dibuat tetap memotong sisa_piutang transaksi,
+      // supaya pelanggan yang belum membayar tidak menerima uang tunai.
+      final isTempo = detail.transaksi.metodeBayar == MetodeBayar.tempo;
       Piutang? piutangAktif;
       var nilaiPotongPiutang = 0;
-      if (detail.transaksi.metodeBayar == MetodeBayar.tempo &&
-          await hasV7Fase4Schema(txn)) {
+      int? sisaPiutangLama;
+      if (isTempo && await hasV7Fase4Schema(txn)) {
+        sisaPiutangLama = detail.transaksi.sisaPiutangEfektif;
         final piutangRows = await txn.query(
           'piutang',
           where: 'transaksi_id = ? AND status = ?',
@@ -1145,10 +1149,12 @@ class TransaksiRepository {
         );
         if (piutangRows.isNotEmpty) {
           piutangAktif = Piutang.fromDbMap(piutangRows.first);
-          nilaiPotongPiutang = totalNilaiRetur < piutangAktif.sisaPiutang
-              ? totalNilaiRetur
-              : piutangAktif.sisaPiutang;
+          sisaPiutangLama = piutangAktif.sisaPiutang;
         }
+        final sisaTersedia = sisaPiutangLama < 0 ? 0 : sisaPiutangLama;
+        nilaiPotongPiutang = totalNilaiRetur < sisaTersedia
+            ? totalNilaiRetur
+            : sisaTersedia;
       }
       final nilaiRefund = totalNilaiRetur - nilaiPotongPiutang;
       MetodeBayar? effectiveMetodeRefund;
@@ -1275,8 +1281,8 @@ class TransaksiRepository {
       // UPDATE lanjutan setelah status menjadi retur_penuh.
       int? sisaPiutangBaru;
       StatusPiutang? statusPiutangBaru;
-      if (piutangAktif != null && nilaiPotongPiutang > 0) {
-        sisaPiutangBaru = piutangAktif.sisaPiutang - nilaiPotongPiutang;
+      if (isTempo && nilaiPotongPiutang > 0 && sisaPiutangLama != null) {
+        sisaPiutangBaru = sisaPiutangLama - nilaiPotongPiutang;
         statusPiutangBaru =
             sisaPiutangBaru == 0 ? StatusPiutang.lunas : StatusPiutang.aktif;
       }
@@ -1338,6 +1344,13 @@ class TransaksiRepository {
             'items': returItemMaps,
             'mutasi_list': returMutasiMaps,
             'transaksi_status': nextStatus.dbValue,
+            if (sisaPiutangBaru != null)
+              'transaksi_piutang': <String, Object?>{
+                'sisa_piutang': sisaPiutangBaru,
+                'status_bayar': sisaPiutangBaru == 0
+                    ? StatusBayar.lunas.dbValue
+                    : StatusBayar.belumLunas.dbValue,
+              },
             if (piutangAktif != null && nilaiPotongPiutang > 0)
               'piutang_update': <String, Object?>{
                 'id': piutangAktif.id,

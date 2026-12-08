@@ -3370,6 +3370,18 @@ class SyncRepository {
           piutangTransaksiPatch['status_bayar'] =
               sisa == 0 ? 'lunas' : 'belum_lunas';
         }
+        final trxPiutang = _asMap(payload['transaksi_piutang']);
+        if (trxPiutang != null &&
+            cur != StatusTransaksi.dibatalkan.dbValue &&
+            piutangTransaksiPatch.isEmpty) {
+          final sisa = trxPiutang['sisa_piutang'] as int?;
+          if (sisa != null) {
+            piutangTransaksiPatch['sisa_piutang'] = sisa;
+            piutangTransaksiPatch['status_bayar'] =
+                (trxPiutang['status_bayar'] as String?) ??
+                    (sisa == 0 ? 'lunas' : 'belum_lunas');
+          }
+        }
 
         if (cur == StatusTransaksi.selesai.dbValue ||
             (cur == StatusTransaksi.returSebagian.dbValue &&

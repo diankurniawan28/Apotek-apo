@@ -20,12 +20,21 @@ enum StatusTransaksi {
 enum MetodeBayar {
   tunai('tunai', 'Tunai'),
   transfer('transfer', 'Transfer'),
-  qris('qris', 'QRIS');
+  qris('qris', 'QRIS'),
+  tempo('tempo', 'Tempo (Piutang)');
 
   const MetodeBayar(this.dbValue, this.label);
 
   final String dbValue;
   final String label;
+
+  /// Metode penerimaan/pengembalian uang nyata; Tempo tidak termasuk karena
+  /// Tempo berarti tagihan menjadi piutang, bukan uang diterima.
+  static const List<MetodeBayar> metodeUangMasuk = <MetodeBayar>[
+    tunai,
+    transfer,
+    qris,
+  ];
 
   static MetodeBayar fromDb(String value) {
     return values.firstWhere(

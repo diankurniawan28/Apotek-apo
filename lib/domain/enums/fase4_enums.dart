@@ -54,6 +54,10 @@ enum AksiRbac {
   bukaTutupShift(
     'Buka/tutup shift kasir',
     'Semua peran (Kasir hanya untuk shift miliknya sendiri)',
+  ),
+  buatPiutang(
+    'Membuat piutang pasien dari transaksi bermetode Tempo',
+    'APJ atau Apoteker Pendamping',
   );
 
   const AksiRbac(this.label, this.pihakBerwenang);

@@ -974,6 +974,13 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                     bold: true,
                   ),
               ],
+            ] else if (_metodeBayar == MetodeBayar.tempo) ...<Widget>[
+              const InfoBannerBox(
+                icon: Icons.schedule,
+                text:
+                    'Tempo: total tagihan menjadi piutang pasien (tidak menambah kas shift). '
+                    'Pelunasan dicatat di menu Keuangan oleh APJ/Apoteker Pendamping.',
+              ),
             ] else ...<Widget>[
               TextField(
                 controller: _refBayarController,

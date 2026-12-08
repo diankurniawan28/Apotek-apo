@@ -118,6 +118,7 @@ void main() {
       expect(allowed(apoteker, AksiRbac.siapkanEtiketStokEntri), isTrue);
       expect(allowed(apoteker, AksiRbac.jualObtBebasDanBayar), isTrue);
       expect(allowed(apoteker, AksiRbac.bukaTutupShift), isTrue);
+      expect(allowed(apoteker, AksiRbac.buatPiutang), isTrue);
 
       expect(allowed(apoteker, AksiRbac.tandaTanganSp), isFalse);
       expect(allowed(apoteker, AksiRbac.salinanResepDanIter), isFalse);
@@ -144,6 +145,7 @@ void main() {
       expect(allowed(ttk, AksiRbac.tandaTanganSp), isFalse);
       expect(allowed(ttk, AksiRbac.terimaNpp), isFalse);
       expect(allowed(ttk, AksiRbac.salinanResepDanIter), isFalse);
+      expect(allowed(ttk, AksiRbac.buatPiutang), isFalse);
       expect(
         allowed(ttk, AksiRbac.finalisasiSelisihAtauVoidTerkendali),
         isFalse,
@@ -164,6 +166,7 @@ void main() {
       expect(allowed(kasir, AksiRbac.skriningDanSerahObatKeras), isFalse);
       expect(allowed(kasir, AksiRbac.siapkanEtiketStokEntri), isFalse);
       expect(allowed(kasir, AksiRbac.terimaNpp), isFalse);
+      expect(allowed(kasir, AksiRbac.buatPiutang), isFalse);
       expect(allowed(kasir, AksiRbac.finalisasiSelisihAtauVoidTerkendali), isFalse);
 
       expect(allowed(kasirNonaktif, AksiRbac.jualObtBebasDanBayar), isFalse);

@@ -253,6 +253,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     return KeuanganHubScreen(
       keuanganRepository: repo,
       transaksiRepository: widget.transaksiRepository,
+      shiftRepository: widget.shiftRepository,
+      penggunaRepository: widget.penggunaRepository,
       clock: widget.clock,
       refreshSignal: _refreshSignal,
       onDataMutated: _notifyDataMutated,

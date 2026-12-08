@@ -1,0 +1,639 @@
+import 'package:apotek_app/data/db/app_database.dart';
+import 'package:apotek_app/data/repositories/keuangan_repository.dart';
+import 'package:apotek_app/data/repositories/obat_repository.dart';
+import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
+import 'package:apotek_app/data/repositories/pengguna_repository.dart';
+import 'package:apotek_app/data/repositories/resep_repository.dart';
+import 'package:apotek_app/data/repositories/shift_repository.dart';
+import 'package:apotek_app/data/repositories/stok_repository.dart';
+import 'package:apotek_app/data/repositories/transaksi_repository.dart';
+import 'package:apotek_app/domain/enums/farmasi_enums.dart';
+import 'package:apotek_app/domain/enums/fase4_enums.dart';
+import 'package:apotek_app/domain/enums/kasir_enums.dart';
+import 'package:apotek_app/domain/models/obat.dart';
+import 'package:apotek_app/domain/models/resep.dart';
+import 'package:apotek_app/domain/models/transaksi.dart';
+import 'package:apotek_app/domain/utils/kepatuhan_evaluator.dart';
+import 'package:apotek_app/domain/utils/pin_hasher.dart';
+import 'package:apotek_app/services/thermal_printer_service.dart';
+import 'package:apotek_app/ui/screens/keuangan/keuangan_hub_screen.dart';
+import 'package:apotek_app/ui/screens/kasir_checkout_screen.dart';
+import 'package:apotek_app/ui/screens/resep/resep_detail_screen.dart';
+import 'package:apotek_app/ui/screens/resep/resep_form_screen.dart';
+import 'package:apotek_app/ui/screens/shift/shift_hub_screen.dart';
+import 'package:apotek_app/ui/theme/app_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+void main() {
+  sqfliteFfiInit();
+
+  late AppDatabase appDb;
+  late ObatRepository obatRepo;
+  late StokRepository stokRepo;
+  late PenggunaRepository penggunaRepo;
+  late PengaturanRepository pengaturanRepo;
+  late ResepRepository resepRepo;
+  late ShiftRepository shiftRepo;
+  late TransaksiRepository trxRepo;
+  late KeuanganRepository keuanganRepo;
+  final now = DateTime(2026, 12, 6, 10, 0);
+  const pin = '123456';
+
+  setUp(() async {
+    appDb = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    obatRepo = ObatRepository(appDb, clock: () => now);
+    stokRepo = StokRepository(appDb, clock: () => now);
+    penggunaRepo = PenggunaRepository(appDb, clock: () => now);
+    pengaturanRepo = PengaturanRepository(appDb, clock: () => now);
+    resepRepo = ResepRepository(appDb, clock: () => now);
+    shiftRepo = ShiftRepository(
+      appDb,
+      penggunaRepository: penggunaRepo,
+      clock: () => now,
+    );
+    trxRepo = TransaksiRepository(
+      appDb,
+      pengaturanRepository: pengaturanRepo,
+      clock: () => now,
+    );
+    keuanganRepo = KeuanganRepository(appDb, clock: () => now);
+  });
+
+  tearDown(() async {
+    await appDb.close();
+  });
+
+  Future<Pengguna> buatApj({String nama = 'Apt. Nadia Widget'}) {
+    return penggunaRepo.buatPengguna(
+      nama: nama,
+      peran: PeranPengguna.apj,
+      pin: pin,
+      nomorSipa: 'SIPA-WIDGET-1',
+      sipaKadaluarsa: '2028-12-31',
+      pinIterationsOverride: PinHasher.minIterations,
+    );
+  }
+
+  Future<ObatWithSatuan> buatObatDenganStok({
+    required String idSuffix,
+    required String nama,
+    GolonganObat golongan = GolonganObat.bebas,
+    bool wajibResep = false,
+    int qtyStok = 20,
+    int hargaJual = 1000,
+  }) async {
+    final obat = Obat(
+      id: 'obat-$idSuffix',
+      kodeSku: 'OBT-${idSuffix.toUpperCase()}',
+      namaObat: nama,
+      golonganObat: golongan,
+      jenisSp: JenisSp.reguler,
+      wajibResep: wajibResep,
+      lemariKhususNpp: false,
+      satuanDasar: 'Tablet',
+      hargaJualDasar: hargaJual,
+      hargaBeliReferensi: 500,
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+    );
+    final satuan = SatuanObat(
+      id: 'obat-$idSuffix-s1',
+      obatId: 'obat-$idSuffix',
+      namaSatuan: 'Tablet',
+      faktorKeDasar: 1,
+      isSatuanDasar: true,
+      hargaJual: hargaJual,
+      isSatuanJualDefault: true,
+    );
+    await obatRepo.saveObat(obat: obat, satuanList: <SatuanObat>[satuan]);
+    if (qtyStok > 0) {
+      await stokRepo.catatStokMasuk(
+        obatId: obat.id,
+        jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'B-$idSuffix',
+        tanggalEdInput: '12/2028',
+        satuan: satuan,
+        qtyInput: qtyStok,
+        hargaBeliSatuanInput: 500,
+      );
+    }
+    return (await obatRepo.getObatWithSatuan(obat.id))!;
+  }
+
+  Future<String> siapkanDraftResepRacikan(Pengguna apj) async {
+    final draft = await resepRepo.simpanDraftResep(
+      tanggalResepInput: '2026-12-05',
+      jenisResep: JenisResep.racikan,
+      namaPasien: 'Pasien Widget Racik',
+      namaDokter: 'dr. Widget',
+      items: <ResepItemInput>[
+        ResepItemInput(
+          obatId: 'obat-wdg-racik',
+          satuanId: 'obat-wdg-racik-s1',
+          qtyInput: 6,
+          aturanPakai: '3x sehari 1 bungkus',
+          signa: '3x1',
+          isRacikan: true,
+        ),
+      ],
+      aktorId: apj.id,
+    );
+    return draft.resep.id;
+  }
+
+  // =======================================================================
+  // #22a — Form resep
+  // =======================================================================
+  testWidgets('Form resep: tolak tanggal masa depan lalu simpan draft RSP',
+      (tester) async {
+    final apj = await buatApj();
+    await buatObatDenganStok(
+      idSuffix: 'wdg-form',
+      nama: 'Paracetamol Widget Form (Uji)',
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.buildLightTheme(),
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => Center(
+              child: ElevatedButton(
+                onPressed: () => Navigator.of(ctx).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ResepFormScreen(
+                      resepRepository: resepRepo,
+                      obatRepository: obatRepo,
+                      penggunaRepository: penggunaRepo,
+                      clock: () => now,
+                    ),
+                  ),
+                ),
+                child: const Text('Buka Form Resep'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Buka Form Resep'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const Key('resep_tanggal_field')),
+      '2026-12-07',
+    );
+    await tester.enterText(
+      find.byKey(const Key('resep_nama_pasien_field')),
+      'Pasien Widget Form',
+    );
+    await tester.enterText(
+      find.byKey(const Key('resep_nama_dokter_field')),
+      'dr. Widget Form',
+    );
+
+    await tester.tap(find.byKey(const Key('resep_tambah_item_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Tambahkan'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Simpan Draft Resep'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey<String>('resep_form_error_banner')),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Tanggal resep tidak boleh melebihi tanggal hari ini'),
+      findsOneWidget,
+    );
+    expect(await resepRepo.listResep(), isEmpty);
+
+    await tester.enterText(
+      find.byKey(const Key('resep_tanggal_field')),
+      '2026-12-05',
+    );
+    await tester.tap(find.text('Simpan Draft Resep'));
+    await tester.pumpAndSettle();
+
+    final daftar = await resepRepo.listResep();
+    expect(daftar, hasLength(1));
+    expect(daftar.single.nomorResep, startsWith('RSP'));
+    expect(daftar.single.status, StatusResep.draft);
+    expect(daftar.single.namaPasien, 'Pasien Widget Form');
+    expect(daftar.single.aktorId, apj.id);
+  });
+
+  // =======================================================================
+  // #22b — Skrining & peracikan di detail resep
+  // =======================================================================
+  testWidgets('Detail resep: skrining terskrin, peracikan, tolak jumlah 0',
+      (tester) async {
+    final apj = await buatApj();
+    await buatObatDenganStok(
+      idSuffix: 'wdg-racik',
+      nama: 'Amoxicillin Widget Racik (Uji)',
+      golongan: GolonganObat.keras,
+      wajibResep: true,
+    );
+    final resepId = await siapkanDraftResepRacikan(apj);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.buildLightTheme(),
+        home: ResepDetailScreen(
+          resepId: resepId,
+          resepRepository: resepRepo,
+          obatRepository: obatRepo,
+          stokRepository: stokRepo,
+          penggunaRepository: penggunaRepo,
+          pengaturanRepository: pengaturanRepo,
+          clock: () => now,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Skrining 3 aspek (default: sesuai) dengan APJ terpilih otomatis.
+    await tester.ensureVisible(
+      find.byKey(const Key('resep_simpan_terskrin_btn')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('resep_simpan_terskrin_btn')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Skrining 3 aspek selesai'),
+      findsOneWidget,
+    );
+    var detail = (await resepRepo.getResepId(resepId)) != null
+        ? await resepRepo.getResepDetail(resepId)
+        : null;
+    expect(detail!.resep.status, StatusResep.terskrin);
+
+    // Peracikan: validasi jumlah 0 ditolak di dialog.
+    await tester.ensureVisible(find.byKey(Key('racik_btn_${detail.items.first.item.id}')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(Key('racik_btn_${detail.items.first.item.id}')));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Pratinjau BUD: 2027-06-04'), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('racikan_jumlah_field')),
+      '0',
+    );
+    await tester.tap(find.byKey(const Key('racikan_simpan_btn')));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Jumlah sediaan racikan harus lebih besar dari 0'),
+      findsOneWidget,
+    );
+    expect(
+      (await resepRepo.getResepDetail(resepId))!.items.first.racikan,
+      isNull,
+    );
+
+    // Perbaiki jumlah lalu simpan peracikan.
+    await tester.enterText(
+      find.byKey(const Key('racikan_jumlah_field')),
+      '10',
+    );
+    await tester.tap(find.byKey(const Key('racikan_simpan_btn')));
+    await tester.pumpAndSettle();
+
+    detail = await resepRepo.getResepDetail(resepId);
+    final rac = detail!.items.first.racikan;
+    expect(rac, isNotNull);
+    expect(rac!.budHari, 180);
+    expect(rac.budTanggal, '2027-06-04');
+    expect(rac.jumlahSediaan, 10);
+    expect(
+      find.textContaining('BUD: 2027-06-04 (180 hari)'),
+      findsOneWidget,
+    );
+
+    // Stok bahan terpotong FEFO: 20 - 6 = 14.
+    final saldo = await appDb.db.rawQuery(
+      'SELECT COALESCE(SUM(efek_stok_aktif), 0) AS s '
+      'FROM mutasi_stok WHERE obat_id = ?',
+      <Object?>['obat-wdg-racik'],
+    );
+    expect(saldo.first['s'], 14);
+  });
+
+  // =======================================================================
+  // #22c — Buka / tutup shift
+  // =======================================================================
+  testWidgets(
+      'Shift: buka dengan PIN, tolak tutup selisih tanpa catatan, tutup dengan catatan',
+      (tester) async {
+    await buatApj(nama: 'Apt. Nadia Shift');
+    await penggunaRepo.buatPengguna(
+      nama: 'Budi Kasir Shift',
+      peran: PeranPengguna.kasir,
+      pin: pin,
+      aktorId: (await penggunaRepo.listPengguna(hanyaAktif: true)).first.id,
+      pinIterationsOverride: PinHasher.minIterations,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.buildLightTheme(),
+        home: ShiftHubScreen(
+          shiftRepository: shiftRepo,
+          penggunaRepository: penggunaRepo,
+          clock: () => now,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Buka shift: dialog meminta PIN kasir.
+    await tester.tap(find.widgetWithText(FloatingActionButton, 'Buka Shift'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'PIN 6 digit kasir'),
+      pin,
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Buka Shift'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Shift berhasil dibuka.'), findsOneWidget);
+    expect(
+      find.widgetWithText(FloatingActionButton, 'Tutup Shift'),
+      findsOneWidget,
+    );
+    expect(await shiftRepo.getShiftAktif(), isNotNull);
+
+    // Tutup shift dengan selisih kas tanpa catatan: ditolak.
+    await tester.tap(find.widgetWithText(FloatingActionButton, 'Tutup Shift'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Kas fisik dihitung (Rupiah)'),
+      '5000',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Tutup Shift'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Catatan wajib diisi bila terdapat selisih kas'),
+      findsOneWidget,
+    );
+    expect(await shiftRepo.getShiftAktif(), isNotNull);
+
+    // Isi catatan: shift ditutup.
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Catatan (wajib bila selisih kas ≠ 0)'),
+      'Selisih uji widget',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Tutup Shift'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Shift ditutup dan berita acara tersimpan.'),
+      findsOneWidget,
+    );
+    expect(
+      find.widgetWithText(FloatingActionButton, 'Buka Shift'),
+      findsOneWidget,
+    );
+    expect(await shiftRepo.getShiftAktif(), isNull);
+  });
+
+  // =======================================================================
+  // #22d — Pembayaran piutang
+  // =======================================================================
+  testWidgets('Piutang: pembayaran parsial tersimpan dan overpay ditolak',
+      (tester) async {
+    final apj = await buatApj();
+    final bebas = await buatObatDenganStok(
+      idSuffix: 'wdg-ptg',
+      nama: 'Paracetamol Widget Piutang (Uji)',
+      qtyStok: 50,
+    );
+    final shift = await shiftRepo.bukaShift(
+      penggunaId: apj.id,
+      modalAwal: 0,
+    );
+    final trx = await trxRepo.simpanPenjualan(
+      items: <CartItemRequest>[
+        CartItemRequest(
+          obat: bebas.obat,
+          satuan: bebas.satuanList.first,
+          qtyInput: 4,
+        ),
+      ],
+      infoFarmasi: const InfoFarmasiInput(),
+      metodeBayar: MetodeBayar.tempo,
+      shiftId: shift.id,
+      petugasId: apj.id,
+    );
+    final piutang = await keuanganRepo.buatPiutangDariTransaksi(
+      transaksiId: trx.transaksi.id,
+      namaDebitur: 'Budi Piutang Widget',
+      noHpDebitur: '081234567890',
+      alamatDebitur: 'Jl. Widget No. 1',
+      jatuhTempoInput: '2026-12-31',
+      apotekerId: apj.id,
+    );
+    expect(piutang.piutang.totalPiutang, 4000);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.buildLightTheme(),
+        home: KeuanganHubScreen(
+          keuanganRepository: keuanganRepo,
+          transaksiRepository: trxRepo,
+          shiftRepository: shiftRepo,
+          penggunaRepository: penggunaRepo,
+          clock: () => now,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Piutang Pelanggan'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('${piutang.piutang.nomorPiutang} ·'),
+      findsOneWidget,
+    );
+
+    // Pembayaran parsial 1.500.
+    await tester.tap(
+      find.textContaining('${piutang.piutang.nomorPiutang} ·'),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Pembayaran'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Nominal pembayaran (Rupiah)'),
+      '1500',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Simpan Pembayaran'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pembayaran piutang tersimpan.'), findsOneWidget);
+    expect(find.textContaining('Rp 2.500'), findsWidgets);
+    final afterBayar =
+        await keuanganRepo.getPiutangDetail(piutang.piutang.id);
+    expect(afterBayar!.piutang.sisaPiutang, 2500);
+    expect(afterBayar.piutang.status, StatusPiutang.aktif);
+
+    // Overpay ditolak.
+    await tester.tap(
+      find.textContaining('${piutang.piutang.nomorPiutang} ·'),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Pembayaran'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Nominal pembayaran (Rupiah)'),
+      '999999',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Simpan Pembayaran'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Overpay ditolak'), findsOneWidget);
+    expect(
+      (await keuanganRepo.getPiutangDetail(piutang.piutang.id))!
+          .piutang
+          .sisaPiutang,
+      2500,
+    );
+  });
+
+  // =======================================================================
+  // Keputusan owner putaran 2 — metode Tempo di kasir
+  // =======================================================================
+  testWidgets(
+      'Kasir: chip Tempo tampil, banner piutang muncul, transaksi tempo tidak menambah kas shift',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2220);
+    tester.view.devicePixelRatio = 2.625;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final apj = await buatApj();
+    final obat = await buatObatDenganStok(
+      idSuffix: 'wdg-tempo',
+      nama: 'Obat Tempo Widget (Uji)',
+      hargaJual: 2000,
+      qtyStok: 30,
+    );
+    final shift = await shiftRepo.bukaShift(
+      penggunaId: apj.id,
+      modalAwal: 0,
+    );
+    final items = <CartItemRequest>[
+      CartItemRequest(
+        obat: obat.obat,
+        satuan: obat.satuanList.first,
+        qtyInput: 3,
+      ),
+    ];
+    final cfg = await pengaturanRepo.getPengaturan();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.buildLightTheme(),
+        home: KasirCheckoutScreen(
+          items: items,
+          evaluasi: evaluasiKepatuhanKeranjang(items),
+          pengaturan: cfg,
+          transaksiRepository: trxRepo,
+          pengaturanRepository: pengaturanRepo,
+          thermalPrinterService: FakeThermalPrinterService(),
+          activeShift: shift,
+          activePetugas: apj,
+          clock: () => now,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(
+      find.widgetWithText(ChoiceChip, 'Tempo (Piutang)'),
+    );
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Tempo (Piutang)'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Tempo: total tagihan menjadi piutang'),
+      findsOneWidget,
+    );
+    expect(
+      find.widgetWithText(TextField, 'Nominal Diterima *'),
+      findsNothing,
+      reason: 'Tempo tidak menerima input uang tunai',
+    );
+
+    await tester.ensureVisible(find.textContaining('Bayar & Simpan'));
+    await tester.tap(find.textContaining('Bayar & Simpan'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Transaksi Selesai'), findsOneWidget);
+    final list = await trxRepo.listTransaksiSummaries();
+    expect(list, hasLength(1));
+    expect(list.single.transaksi.metodeBayar, MetodeBayar.tempo);
+    expect(list.single.transaksi.totalBayar, 6000);
+
+    final ringkasan = await shiftRepo.hitungRingkasanShift(shift.id);
+    expect(ringkasan.totalTunai, 0);
+    expect(ringkasan.totalNonTunai, 0);
+  });
+
+  testWidgets(
+      'Keuangan: tombol Catat Piutang tersembunyi bila tidak ada APJ/Apoteker Pendamping',
+      (tester) async {
+    final apjPemilikAkun = await buatApj(nama: 'Apt. Sementara Widget');
+    await penggunaRepo.buatPengguna(
+      nama: 'Budi Kasir Keuangan Widget',
+      peran: PeranPengguna.kasir,
+      pin: '123456',
+      aktorId: apjPemilikAkun.id,
+      pinIterationsOverride: PinHasher.minIterations,
+    );
+    await penggunaRepo.buatPengguna(
+      nama: 'Sari TTK Keuangan Widget',
+      peran: PeranPengguna.ttk,
+      pin: '123456',
+      aktorId: apjPemilikAkun.id,
+      pinIterationsOverride: PinHasher.minIterations,
+    );
+    // Akun APJ dinonaktifkan sehingga tidak ada APJ/pendamping aktif.
+    await penggunaRepo.ubahPengguna(
+      penggunaId: apjPemilikAkun.id,
+      isAktif: false,
+      aktorId: apjPemilikAkun.id,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.buildLightTheme(),
+        home: KeuanganHubScreen(
+          keuanganRepository: keuanganRepo,
+          transaksiRepository: trxRepo,
+          penggunaRepository: penggunaRepo,
+          clock: () => now,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Piutang Pelanggan'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Catat Piutang'),
+      findsNothing,
+      reason: 'Tanpa APJ/pendamping aktif, pembuatan piutang tidak ditawarkan',
+    );
+  });
+}

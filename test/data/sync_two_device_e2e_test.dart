@@ -2,15 +2,19 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:apotek_app/data/db/app_database.dart';
+import 'package:apotek_app/data/repositories/keuangan_repository.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/pembelian_repository.dart';
 import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
+import 'package:apotek_app/data/repositories/pengguna_repository.dart';
+import 'package:apotek_app/data/repositories/shift_repository.dart';
 import 'package:apotek_app/data/repositories/stok_opname_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
 import 'package:apotek_app/data/repositories/supplier_repository.dart';
 import 'package:apotek_app/data/repositories/sync_repository.dart';
 import 'package:apotek_app/data/repositories/transaksi_repository.dart';
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
+import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/enums/kasir_enums.dart';
 import 'package:apotek_app/domain/enums/pembelian_enums.dart';
 import 'package:apotek_app/domain/enums/opname_enums.dart';
@@ -22,6 +26,7 @@ import 'package:apotek_app/domain/models/supplier.dart';
 import 'package:apotek_app/domain/models/surat_pesanan.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
 import 'package:apotek_app/domain/utils/obat_rules.dart';
+import 'package:apotek_app/domain/utils/pin_hasher.dart';
 import 'package:apotek_app/services/sync_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -51,6 +56,13 @@ class _DeviceEnv {
       pengaturanRepository: pengaturanRepo,
       clock: clock,
     );
+    penggunaRepo = PenggunaRepository(appDb, clock: clock);
+    keuanganRepo = KeuanganRepository(appDb, clock: clock);
+    shiftRepo = ShiftRepository(
+      appDb,
+      penggunaRepository: penggunaRepo,
+      clock: clock,
+    );
   }
 
   final AppDatabase appDb;
@@ -63,6 +75,9 @@ class _DeviceEnv {
   final SyncRepository syncRepo;
   late final TransaksiRepository trxRepo;
   late final StokOpnameRepository soRepo;
+  late final PenggunaRepository penggunaRepo;
+  late final KeuanganRepository keuanganRepo;
+  late final ShiftRepository shiftRepo;
 
   Future<void> close() => appDb.close();
 }
@@ -1842,6 +1857,129 @@ void main() {
         );
         final logsA = await devA.syncRepo.listAuditLogs();
         expect(logsA.any((l) => l.aksi == 'konflik_void_vs_retur'), isTrue);
+      },
+    );
+
+    test(
+      'QA #19: Transaksi Tempo + piutang + pelunasan konsisten lintas 2 perangkat; tempo tidak masuk kas shift',
+      () async {
+        await pairAandB();
+
+        const obat = Obat(
+          id: 'o-qa-tempo',
+          kodeSku: 'OBT-A-0055',
+          namaObat: 'Paracetamol Tempo Uji',
+          golonganObat: GolonganObat.bebas,
+          jenisSp: JenisSp.reguler,
+          wajibResep: false,
+          lemariKhususNpp: false,
+          satuanDasar: 'Tablet',
+          hargaJualDasar: 2000,
+          hargaBeliReferensi: 500,
+          createdAt: '2026-12-06T10:00:00Z',
+          updatedAt: '2026-12-06T10:00:00Z',
+        );
+        const sat = SatuanObat(
+          id: 's-qa-tempo',
+          obatId: 'o-qa-tempo',
+          namaSatuan: 'Tablet',
+          faktorKeDasar: 1,
+          isSatuanDasar: true,
+          hargaJual: 2000,
+          isSatuanJualDefault: true,
+        );
+        await devA.obatRepo.saveObat(obat: obat, satuanList: const <SatuanObat>[sat]);
+        await devA.stokRepo.catatStokMasuk(
+          obatId: obat.id,
+          jenisMutasi: JenisMutasi.saldoAwal,
+          nomorBatch: 'B-TP-01',
+          tanggalEdInput: '12/2028',
+          satuan: sat,
+          qtyInput: 20,
+          hargaBeliSatuanInput: 500,
+        );
+
+        // APJ dibuat di A; pengguna ikut tersinkron ke B (RBAC aktif lintas perangkat).
+        final apj = await devA.penggunaRepo.buatPengguna(
+          nama: 'Apt. Nadia Tempo Sync',
+          peran: PeranPengguna.apj,
+          pin: '123456',
+          nomorSipa: 'SIPA-TEMPO-SYNC',
+          sipaKadaluarsa: '2028-12-31',
+          pinIterationsOverride: PinHasher.minIterations,
+        );
+        final shift = await devA.shiftRepo.bukaShift(
+          penggunaId: apj.id,
+          modalAwal: 0,
+        );
+        await syncBothDirections();
+
+        // Penjualan Tempo di A: total langsung jadi piutang, kas shift tidak bertambah.
+        final trx = await devA.trxRepo.simpanPenjualan(
+          items: const <CartItemRequest>[
+            CartItemRequest(obat: obat, satuan: sat, qtyInput: 3),
+          ],
+          infoFarmasi: const InfoFarmasiInput(),
+          metodeBayar: MetodeBayar.tempo,
+          shiftId: shift.id,
+          petugasId: apj.id,
+        );
+        expect(trx.transaksi.metodeBayar, MetodeBayar.tempo);
+        expect(trx.transaksi.totalBayar, 6000);
+        expect(
+          (await devA.shiftRepo.hitungRingkasanShift(shift.id)).ekspektasiKas,
+          0,
+          reason: 'Tempo tidak menambah kas shift',
+        );
+
+        final piutang = await devA.keuanganRepo.buatPiutangDariTransaksi(
+          transaksiId: trx.transaksi.id,
+          namaDebitur: 'Budi Tempo Sync',
+          noHpDebitur: '081234567890',
+          alamatDebitur: 'Jl. Sinkron No. 19',
+          jatuhTempoInput: '2026-12-31',
+          apotekerId: apj.id,
+        );
+        await syncBothDirections();
+
+        // B menerima transaksi tempo + piutang; total piutang sama.
+        final piutangDiB = await devB.keuanganRepo.getPiutangDetail(
+          piutang.piutang.id,
+        );
+        expect(piutangDiB, isNotNull);
+        expect(piutangDiB!.piutang.totalPiutang, 6000);
+        expect(piutangDiB.piutang.sisaPiutang, 6000);
+        expect(piutangDiB.piutang.apotekerId, apj.id);
+        final trxDiB = await devB.trxRepo.getTransaksiDetail(trx.transaksi.id);
+        expect(trxDiB!.transaksi.metodeBayar, MetodeBayar.tempo);
+
+        // Pelunasan dicatat di B (perangkat lain), mengaitkan shift yang sama.
+        await devB.keuanganRepo.catatPembayaranPiutang(
+          piutangId: piutang.piutang.id,
+          tanggalInput: '2026-12-06',
+          nominal: 6000,
+          metode: MetodeBayar.tunai,
+          kasirId: apj.id,
+          shiftId: shift.id,
+        );
+        await syncBothDirections();
+
+        final lunasDiA = await devA.keuanganRepo.getPiutangDetail(
+          piutang.piutang.id,
+        );
+        expect(lunasDiA!.piutang.sisaPiutang, 0);
+        expect(lunasDiA.piutang.status, StatusPiutang.lunas);
+        expect(lunasDiA.riwayat, hasLength(1));
+
+        // Ringkasan shift di kedua perangkat: tempo bukan kas, pelunasan masuk.
+        for (final env in <_DeviceEnv>[devA, devB]) {
+          final ringkasan = await env.shiftRepo.hitungRingkasanShift(shift.id);
+          expect(ringkasan.totalTunai, 0, reason: 'Tempo bukan kas');
+          expect(ringkasan.totalNonTunai, 0, reason: 'Tempo bukan non-tunai');
+          expect(ringkasan.totalPelunasanPiutang, 6000);
+          expect(ringkasan.totalPelunasanPiutangTunai, 6000);
+          expect(ringkasan.ekspektasiKas, 6000);
+        }
       },
     );
   });

@@ -2,11 +2,14 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../data/repositories/keuangan_repository.dart';
+import '../../../data/repositories/pengguna_repository.dart';
+import '../../../data/repositories/shift_repository.dart';
 import '../../../data/repositories/transaksi_repository.dart';
 import '../../../domain/enums/fase4_enums.dart';
 import '../../../domain/enums/kasir_enums.dart';
 import '../../../domain/models/domain_exceptions.dart';
 import '../../../domain/models/keuangan.dart';
+import '../../../domain/models/pengguna.dart';
 import '../../../domain/models/transaksi.dart';
 import '../../../domain/utils/rupiah.dart';
 import '../../theme/app_theme.dart';
@@ -16,6 +19,8 @@ class KeuanganHubScreen extends StatefulWidget {
     super.key,
     required this.keuanganRepository,
     required this.transaksiRepository,
+    this.shiftRepository,
+    this.penggunaRepository,
     this.clock,
     this.refreshSignal,
     this.onDataMutated,
@@ -23,6 +28,8 @@ class KeuanganHubScreen extends StatefulWidget {
 
   final KeuanganRepository keuanganRepository;
   final TransaksiRepository transaksiRepository;
+  final ShiftRepository? shiftRepository;
+  final PenggunaRepository? penggunaRepository;
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
   final VoidCallback? onDataMutated;
@@ -42,6 +49,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
   String _statusPiutangValue = '';
   List<UtangPbfSummary> _utang = const <UtangPbfSummary>[];
   List<PiutangDetail> _piutang = const <PiutangDetail>[];
+  List<Pengguna> _apotekerBerwenang = const <Pengguna>[];
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
@@ -86,10 +94,17 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
       final piutang = await widget.keuanganRepository.listPiutang(
         statusFilter: _statusPiutangFilter,
       );
+      final penggunaRepo = widget.penggunaRepository;
+      final apoteker = penggunaRepo == null
+          ? const <Pengguna>[]
+          : (await penggunaRepo.listPengguna(hanyaAktif: true))
+              .where((u) => u.peran.isApoteker)
+              .toList(growable: false);
       if (!mounted) return;
       setState(() {
         _utang = utang;
         _piutang = piutang;
+        _apotekerBerwenang = apoteker;
         _loading = false;
       });
     } catch (e) {
@@ -193,7 +208,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
                   DropdownButtonFormField<MetodeBayar>(
                     initialValue: metode,
                     decoration: const InputDecoration(labelText: 'Metode'),
-                    items: MetodeBayar.values
+                    items: MetodeBayar.metodeUangMasuk
                         .map(
                           (m) => DropdownMenuItem<MetodeBayar>(
                             value: m,
@@ -419,22 +434,45 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
   }
 
   Future<void> _openBuatPiutangDialog() async {
+    if (widget.penggunaRepository != null && _apotekerBerwenang.isEmpty) {
+      _showSnack(
+        'Hanya APJ atau Apoteker Pendamping yang dapat membuat piutang baru. '
+        'TTK/Kasir hanya melihat piutang dan menerima pelunasan.',
+      );
+      return;
+    }
     List<TransaksiSummary> transaksi;
     try {
-      transaksi = await widget.transaksiRepository.listTransaksiSummaries(
+      final semua = await widget.transaksiRepository.listTransaksiSummaries(
         statusFilter: StatusTransaksi.selesai,
       );
+      transaksi = semua
+          .where((t) => t.transaksi.metodeBayar == MetodeBayar.tempo)
+          .toList(growable: false);
     } catch (e) {
       _showSnack('Gagal memuat transaksi: $e');
       return;
     }
     if (!mounted) return;
     if (transaksi.isEmpty) {
-      _showSnack('Belum ada transaksi selesai yang dapat dijadikan piutang.');
+      _showSnack(
+        'Belum ada transaksi bermetode Tempo yang dapat dijadikan piutang.',
+      );
       return;
     }
 
     String selectedId = transaksi.first.transaksi.id;
+    final shiftRepo = widget.shiftRepository;
+    final shiftAktif = shiftRepo == null ? null : await shiftRepo.getShiftAktif();
+    if (!mounted) return;
+    String? selectedAktorId;
+    if (_apotekerBerwenang.isNotEmpty) {
+      selectedAktorId = _apotekerBerwenang.any(
+        (u) => u.id == shiftAktif?.penggunaId,
+      )
+          ? shiftAktif!.penggunaId
+          : _apotekerBerwenang.first.id;
+    }
     final namaCtrl = TextEditingController();
     final hpCtrl = TextEditingController();
     final alamatCtrl = TextEditingController();
@@ -460,15 +498,15 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
                     const Text(
-                      'Piutang hanya untuk pasien. Identitas dan jatuh tempo wajib diisi; '
-                      'syarat penyerahan obat keras tetap berlaku saat transaksi.',
+                      'Piutang hanya dari transaksi bermetode Tempo. Pilih APJ/Apoteker Pendamping '
+                      'sebagai pembuat piutang; identitas dan jatuh tempo wajib diisi.',
                     ),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String>(
                       initialValue: selectedId,
                       isExpanded: true,
                       decoration: const InputDecoration(
-                        labelText: 'Transaksi selesai',
+                        labelText: 'Transaksi Tempo (belum lunas)',
                       ),
                       items: transaksi
                           .take(80)
@@ -493,6 +531,33 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
                             },
                     ),
                     const SizedBox(height: 10),
+                    if (_apotekerBerwenang.isNotEmpty) ...<Widget>[
+                      DropdownButtonFormField<String>(
+                        initialValue: selectedAktorId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Dibuat oleh (APJ / Apoteker Pendamping)',
+                        ),
+                        items: _apotekerBerwenang
+                            .map(
+                              (u) => DropdownMenuItem<String>(
+                                value: u.id,
+                                child: Text(
+                                  '${u.nama} (${u.peran.label})',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            )
+                            .toList(growable: false),
+                        onChanged: submitting
+                            ? null
+                            : (v) {
+                                if (v == null) return;
+                                setDlgState(() => selectedAktorId = v);
+                              },
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                     TextField(
                       controller: namaCtrl,
                       decoration: const InputDecoration(
@@ -546,6 +611,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
                             noHpDebitur: hpCtrl.text,
                             alamatDebitur: alamatCtrl.text,
                             jatuhTempoInput: jatuhTempoCtrl.text,
+                            apotekerId: selectedAktorId,
                             catatan: catatanCtrl.text.trim().isEmpty
                                 ? null
                                 : catatanCtrl.text.trim(),
@@ -586,6 +652,9 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
     final catatanCtrl = TextEditingController();
     var metode = MetodeBayar.tunai;
     var submitting = false;
+    final shiftRepo = widget.shiftRepository;
+    final shiftAktif = shiftRepo == null ? null : await shiftRepo.getShiftAktif();
+    if (!mounted) return;
 
     final saved = await showDialog<bool>(
       context: context,
@@ -618,7 +687,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
                   DropdownButtonFormField<MetodeBayar>(
                     initialValue: metode,
                     decoration: const InputDecoration(labelText: 'Metode'),
-                    items: MetodeBayar.values
+                    items: MetodeBayar.metodeUangMasuk
                         .map(
                           (m) => DropdownMenuItem<MetodeBayar>(
                             value: m,
@@ -676,6 +745,8 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
                             catatan: catatanCtrl.text.trim().isEmpty
                                 ? null
                                 : catatanCtrl.text.trim(),
+                            kasirId: shiftAktif?.penggunaId,
+                            shiftId: shiftAktif?.id,
                           );
                           if (!ctx.mounted) return;
                           Navigator.of(ctx).pop(true);
@@ -726,7 +797,8 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
           ],
         ),
       ),
-      floatingActionButton: tabIdx == 1
+      floatingActionButton: tabIdx == 1 &&
+              (widget.penggunaRepository == null || _apotekerBerwenang.isNotEmpty)
           ? FloatingActionButton.extended(
               heroTag: 'fab_keuangan_hub',
               onPressed: _openBuatPiutangDialog,
@@ -870,8 +942,8 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
         child: Padding(
           padding: EdgeInsets.all(24),
           child: Text(
-            'Belum ada piutang pelanggan. Buat piutang dari transaksi selesai dengan '
-            'identitas pasien yang lengkap.',
+            'Belum ada piutang pelanggan. Piutang dibuat dari transaksi bermetode Tempo '
+            'oleh APJ/Apoteker Pendamping dengan identitas pasien yang lengkap.',
             textAlign: TextAlign.center,
           ),
         ),

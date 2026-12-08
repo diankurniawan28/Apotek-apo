@@ -3,6 +3,7 @@ import 'package:apotek_app/data/repositories/keuangan_repository.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/pembelian_repository.dart';
 import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
+import 'package:apotek_app/data/repositories/pengguna_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
 import 'package:apotek_app/data/repositories/supplier_repository.dart';
 import 'package:apotek_app/data/repositories/transaksi_repository.dart';
@@ -13,8 +14,10 @@ import 'package:apotek_app/domain/enums/pembelian_enums.dart';
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/models/obat.dart';
 import 'package:apotek_app/domain/models/pembelian.dart';
+import 'package:apotek_app/domain/models/pengguna.dart';
 import 'package:apotek_app/domain/models/supplier.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
+import 'package:apotek_app/domain/utils/pin_hasher.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -27,6 +30,7 @@ void main() {
   late PengaturanRepository pengaturanRepo;
   late TransaksiRepository trxRepo;
   late KeuanganRepository keuanganRepo;
+  late PenggunaRepository penggunaRepo;
   final now = DateTime(2026, 12, 6, 10, 0);
 
   setUp(() async {
@@ -38,6 +42,7 @@ void main() {
     supplierRepo = SupplierRepository(appDb, clock: () => now);
     pembelianRepo = PembelianRepository(appDb, clock: () => now);
     pengaturanRepo = PengaturanRepository(appDb, clock: () => now);
+    penggunaRepo = PenggunaRepository(appDb, clock: () => now);
     trxRepo = TransaksiRepository(
       appDb,
       pengaturanRepository: pengaturanRepo,
@@ -173,6 +178,23 @@ void main() {
     return detail.transaksi;
   }
 
+  Future<Transaksi> selesaikanPenjualanTempo() async {
+    final obat = await createObatBebasDenganStok();
+    final detail = await trxRepo.simpanPenjualan(
+      items: <CartItemRequest>[
+        CartItemRequest(
+          obat: obat.obat,
+          satuan: obat.satuanList.first,
+          qtyInput: 4,
+        ),
+      ],
+      infoFarmasi: const InfoFarmasiInput(),
+      metodeBayar: MetodeBayar.tempo,
+      namaKasir: 'Kasir Uji',
+    );
+    return detail.transaksi;
+  }
+
   group('Utang PBF tempo', () {
     test(
         'Daftar utang, cicilan append-only, potongan retur, aging, dan penolakan overpay',
@@ -277,8 +299,9 @@ void main() {
   group('Piutang pelanggan', () {
     test('Buat piutang dari transaksi selesai, cicilan parsial, dan lunas',
         () async {
-      final trx = await selesaikanPenjualanTunai();
+      final trx = await selesaikanPenjualanTempo();
       expect(trx.statusTransaksi, StatusTransaksi.selesai);
+      expect(trx.metodeBayar, MetodeBayar.tempo);
 
       final piutang = await keuanganRepo.buatPiutangDariTransaksi(
         transaksiId: trx.id,
@@ -344,9 +367,141 @@ void main() {
       expect(lunas.single.piutang.totalPiutang, trx.totalBayar);
     });
 
+    test('Transaksi tunai/transfer/QRIS yang sudah lunas ditolak menjadi piutang',
+        () async {
+      final trxTunai = await selesaikanPenjualanTunai();
+      await expectLater(
+        keuanganRepo.buatPiutangDariTransaksi(
+          transaksiId: trxTunai.id,
+          namaDebitur: 'Budi Tunai',
+          noHpDebitur: '081234567890',
+          alamatDebitur: 'Jl. Uji No. 9',
+          jatuhTempoInput: '2026-12-31',
+        ),
+        throwsA(
+          isA<DomainValidationException>().having(
+            (e) => e.message,
+            'pesan',
+            contains('hanya dapat dibuat dari transaksi bermetode Tempo'),
+          ),
+        ),
+      );
+      expect(await keuanganRepo.listPiutang(), isEmpty);
+    });
+
+    test('RBAC: hanya APJ dan Apoteker Pendamping yang boleh membuat piutang',
+        () async {
+      final obat = await createObatBebasDenganStok();
+      Future<Transaksi> jualTempo() async {
+        final detail = await trxRepo.simpanPenjualan(
+          items: <CartItemRequest>[
+            CartItemRequest(
+              obat: obat.obat,
+              satuan: obat.satuanList.first,
+              qtyInput: 2,
+            ),
+          ],
+          infoFarmasi: const InfoFarmasiInput(),
+          metodeBayar: MetodeBayar.tempo,
+          namaKasir: 'Kasir Uji',
+        );
+        return detail.transaksi;
+      }
+
+      // Transaksi dibuat sebelum akun RBAC aktif agar penjualan tidak menuntut shift.
+      final trx1 = await jualTempo();
+      final trx2 = await jualTempo();
+
+      final apj = await penggunaRepo.buatPengguna(
+        nama: 'Apt. Nadia Piutang',
+        peran: PeranPengguna.apj,
+        pin: '123456',
+        nomorSipa: 'SIPA-PTG-1',
+        sipaKadaluarsa: '2028-12-31',
+        pinIterationsOverride: PinHasher.minIterations,
+      );
+      final pendamping = await penggunaRepo.buatPengguna(
+        nama: 'Apt. Pendamping Piutang',
+        peran: PeranPengguna.apotekerPendamping,
+        pin: '123456',
+        nomorSipa: 'SIPA-PTG-2',
+        sipaKadaluarsa: '2028-12-31',
+        aktorId: apj.id,
+        pinIterationsOverride: PinHasher.minIterations,
+      );
+      final ttk = await penggunaRepo.buatPengguna(
+        nama: 'Sari TTK Piutang',
+        peran: PeranPengguna.ttk,
+        pin: '123456',
+        aktorId: apj.id,
+        pinIterationsOverride: PinHasher.minIterations,
+      );
+      final kasir = await penggunaRepo.buatPengguna(
+        nama: 'Budi Kasir Piutang',
+        peran: PeranPengguna.kasir,
+        pin: '123456',
+        aktorId: apj.id,
+        pinIterationsOverride: PinHasher.minIterations,
+      );
+
+      await expectLater(
+        keuanganRepo.buatPiutangDariTransaksi(
+          transaksiId: trx1.id,
+          namaDebitur: 'Debitur Kasir',
+          noHpDebitur: '081200000011',
+          alamatDebitur: 'Jl. Uji 11',
+          jatuhTempoInput: '2026-12-31',
+          apotekerId: kasir.id,
+        ),
+        throwsA(isA<AuthorizationException>()),
+      );
+      await expectLater(
+        keuanganRepo.buatPiutangDariTransaksi(
+          transaksiId: trx1.id,
+          namaDebitur: 'Debitur TTK',
+          noHpDebitur: '081200000012',
+          alamatDebitur: 'Jl. Uji 12',
+          jatuhTempoInput: '2026-12-31',
+          apotekerId: ttk.id,
+        ),
+        throwsA(isA<AuthorizationException>()),
+      );
+      await expectLater(
+        keuanganRepo.buatPiutangDariTransaksi(
+          transaksiId: trx1.id,
+          namaDebitur: 'Tanpa Aktor',
+          noHpDebitur: '081200000013',
+          alamatDebitur: 'Jl. Uji 13',
+          jatuhTempoInput: '2026-12-31',
+        ),
+        throwsA(isA<AuthorizationException>()),
+      );
+      expect(await keuanganRepo.listPiutang(), isEmpty);
+
+      final dariApj = await keuanganRepo.buatPiutangDariTransaksi(
+        transaksiId: trx1.id,
+        namaDebitur: 'Debitur APJ',
+        noHpDebitur: '081200000014',
+        alamatDebitur: 'Jl. Uji 14',
+        jatuhTempoInput: '2026-12-31',
+        apotekerId: apj.id,
+      );
+      expect(dariApj.piutang.apotekerId, apj.id);
+
+      final dariPendamping = await keuanganRepo.buatPiutangDariTransaksi(
+        transaksiId: trx2.id,
+        namaDebitur: 'Debitur Pendamping',
+        noHpDebitur: '081200000015',
+        alamatDebitur: 'Jl. Uji 15',
+        jatuhTempoInput: '2026-12-31',
+        apotekerId: pendamping.id,
+      );
+      expect(dariPendamping.piutang.apotekerId, pendamping.id);
+    });
+
     test('Validasi identitas debitur dan jatuh tempo sebelum tanggal nota',
         () async {
-      final trx = await selesaikanPenjualanTunai();
+      final trx = await selesaikanPenjualanTempo();
 
       await expectLater(
         keuanganRepo.buatPiutangDariTransaksi(

@@ -218,7 +218,7 @@ class ShiftRepository {
       SELECT
         COUNT(*) AS jumlah_trx,
         COALESCE(SUM(CASE WHEN status_transaksi != 'dibatalkan' AND metode_bayar = 'tunai' THEN total_bayar ELSE 0 END), 0) AS total_tunai,
-        COALESCE(SUM(CASE WHEN status_transaksi != 'dibatalkan' AND metode_bayar != 'tunai' THEN total_bayar ELSE 0 END), 0) AS total_non_tunai,
+        COALESCE(SUM(CASE WHEN status_transaksi != 'dibatalkan' AND metode_bayar NOT IN ('tunai', 'tempo') THEN total_bayar ELSE 0 END), 0) AS total_non_tunai,
         COALESCE(SUM(CASE WHEN status_transaksi = 'dibatalkan' THEN total_bayar ELSE 0 END), 0) AS total_void
       FROM transaksi
       WHERE shift_id = ?

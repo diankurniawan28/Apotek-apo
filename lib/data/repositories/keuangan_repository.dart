@@ -534,6 +534,13 @@ class KeuanganRepository {
               'Total transaksi harus lebih besar dari Rp 0 untuk dibuat piutang.',
             );
           }
+          final metodeTrx = MetodeBayar.fromDb(trxRow['metode_bayar'] as String);
+          if (metodeTrx != MetodeBayar.tempo) {
+            throw const DomainValidationException(
+              'Piutang hanya dapat dibuat dari transaksi bermetode Tempo. '
+              'Transaksi tunai/transfer/QRIS dianggap sudah lunas dan tidak dapat dijadikan piutang.',
+            );
+          }
           final waktuTrx = (trxRow['waktu_transaksi'] as String).split(' ').first;
           final trxDate = DateTime.tryParse(waktuTrx) ?? now;
           final trxDay = DateTime(trxDate.year, trxDate.month, trxDate.day);
@@ -595,6 +602,24 @@ class KeuanganRepository {
           Pengguna? aktor;
           if (apotekerId != null) {
             aktor = await loadPenggunaInExecutor(txn, apotekerId);
+            if (aktor == null) {
+              throw const DomainValidationException(
+                'Petugas pembuat piutang tidak ditemukan.',
+              );
+            }
+          }
+          final rbacActive = await hasActivePenggunaInExecutor(txn);
+          if (rbacActive) {
+            if (aktor == null) {
+              throw const AuthorizationException(
+                'Piutang wajib dibuat oleh APJ atau Apoteker Pendamping. Pilih petugas pembuat piutang terlebih dahulu.',
+              );
+            }
+            RbacEvaluator.assertAllowed(
+              aktor: aktor,
+              aksi: AksiRbac.buatPiutang,
+              now: now,
+            );
           }
           final state = await getSyncStateInExecutor(txn);
           final nomorPiutang = await generateNextFase4DocNumber(

@@ -1097,7 +1097,7 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
             Wrap(
               spacing: 8,
               runSpacing: 6,
-              children: MetodeBayar.values.map((m) {
+              children: MetodeBayar.metodeUangMasuk.map((m) {
                 return ChoiceChip(
                   label: Text(m.label),
                   selected: _metodeRefund == m,

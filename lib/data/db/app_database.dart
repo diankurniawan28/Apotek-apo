@@ -503,6 +503,19 @@ class AppDatabase {
       'CREATE INDEX IF NOT EXISTS idx_transaksi_resep ON transaksi(resep_id)',
     );
 
+    // 4b. Pastikan CHECK metode_bayar pada transaksi mendukung 'tempo' (piutang pasien).
+    final transaksiMaster = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaksi'",
+    );
+    final transaksiSql = transaksiMaster.isNotEmpty
+        ? ((transaksiMaster.first['sql'] as String?) ?? '')
+        : '';
+    if (transaksiSql.isNotEmpty && !transaksiSql.contains("'tempo'")) {
+      for (final stmt in kSchemaV7TransaksiRebuildStatements) {
+        await db.execute(stmt);
+      }
+    }
+
     // 5. Perbarui trigger immutable transaksi agar juga mengunci kolom v7.
     await db.execute('DROP TRIGGER IF EXISTS trg_transaksi_immutable_fields');
     await db.execute(kTriggerTransaksiImmutableFieldsV7);

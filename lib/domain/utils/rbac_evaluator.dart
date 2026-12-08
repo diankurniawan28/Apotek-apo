@@ -14,7 +14,7 @@ class RbacCheckResult {
 }
 
 class RbacEvaluator {
-  /// Mengevaluasi matriks kewenangan 4 peran x 8 aksi sesuai UU 17/2023 Pasal 145(1) & 436
+  /// Mengevaluasi matriks kewenangan 4 peran x 9 aksi sesuai UU 17/2023 Pasal 145(1) & 436
   /// serta Permenkes 5/2026 Pasal 77(3).
   static RbacCheckResult check({
     required Pengguna aktor,
@@ -121,6 +121,16 @@ class RbacEvaluator {
           );
         }
         return const RbacCheckResult(allowed: true);
+
+      case AksiRbac.buatPiutang:
+        if (aktor.peran.isApoteker) {
+          return const RbacCheckResult(allowed: true);
+        }
+        return RbacCheckResult(
+          allowed: false,
+          reason:
+              'Ditolak: Peran ${aktor.peran.label} (${aktor.nama}) tidak berwenang "${aksi.label}". Hanya ${aksi.pihakBerwenang} yang dapat membuat piutang baru; TTK/Kasir hanya melihat piutang dan menerima pelunasan.',
+        );
     }
   }
 

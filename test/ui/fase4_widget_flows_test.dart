@@ -131,7 +131,7 @@ void main() {
       jenisResep: JenisResep.racikan,
       namaPasien: 'Pasien Widget Racik',
       namaDokter: 'dr. Widget',
-      items: <ResepItemInput>[
+      items: const <ResepItemInput>[
         ResepItemInput(
           obatId: 'obat-wdg-racik',
           satuanId: 'obat-wdg-racik-s1',
@@ -151,7 +151,7 @@ void main() {
   // =======================================================================
   testWidgets('Form resep: tolak tanggal masa depan lalu simpan draft RSP',
       (tester) async {
-    final apj = await buatApj();
+    await buatApj();
     await buatObatDenganStok(
       idSuffix: 'wdg-form',
       nama: 'Paracetamol Widget Form (Uji)',

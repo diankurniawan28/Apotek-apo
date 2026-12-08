@@ -473,7 +473,7 @@ void main() {
         apotekerId: apj.id,
       );
       return draft.resep.id;
-    };
+    }
 
     test('Resep narkotika dilarang diserahkan ulang melalui iter', () async {
       final apj = await _buatApj(penggunaRepo);

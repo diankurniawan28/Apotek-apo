@@ -235,7 +235,7 @@ void main() {
     );
 
     TransaksiDetail buildTempoDetail() {
-      final trx = Transaksi(
+      const trx = Transaksi(
         id: 'trx-tempo-1',
         nomorNota: 'TRX-20261206-0002',
         waktuTransaksi: '2026-12-06 11:00:00',
@@ -305,10 +305,9 @@ void main() {
         createdAt: '2026-12-06T11:00:00Z',
         updatedAt: '2026-12-06T11:00:00Z',
       );
-      final detail = PiutangDetail(
+      const detail = PiutangDetail(
         piutang: piutang,
-        nomorNota: 'TRX-20261206-0002',
-        totalDibayar: 5000,
+        nomorNota: 'TRX-20261206-0002',        totalDibayar: 5000,
         riwayat: const <PiutangPembayaran>[],
       );
       const pembayaran = PiutangPembayaran(

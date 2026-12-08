@@ -17,6 +17,24 @@ enum StatusTransaksi {
   }
 }
 
+enum StatusBayar {
+  belumLunas('belum_lunas', 'Belum Lunas'),
+  lunas('lunas', 'Lunas'),
+  voided('void', 'Void');
+
+  const StatusBayar(this.dbValue, this.label);
+
+  final String dbValue;
+  final String label;
+
+  static StatusBayar fromDb(String value) {
+    return values.firstWhere(
+      (item) => item.dbValue == value,
+      orElse: () => throw ArgumentError('StatusBayar tidak dikenal: $value'),
+    );
+  }
+}
+
 enum MetodeBayar {
   tunai('tunai', 'Tunai'),
   transfer('transfer', 'Transfer'),

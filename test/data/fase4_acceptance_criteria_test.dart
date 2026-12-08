@@ -691,6 +691,7 @@ void main() {
         golongan: GolonganObat.psikotropika,
         jenisSp: JenisSp.psikotropika,
         wajibResep: true,
+        lemariKhususNpp: true,
       );
       final bebas = await _siapkanObatDenganStok(
         obatRepo,

@@ -3162,6 +3162,8 @@ class SyncRepository {
         'transaksi',
         <String, Object?>{
           'status_transaksi': StatusTransaksi.dibatalkan.dbValue,
+          'status_bayar': 'void',
+          'sisa_piutang': 0,
           'dibatalkan_pada':
               rawDibatalkanPada.isNotEmpty ? rawDibatalkanPada : nowIso,
           'alasan_batal':
@@ -3171,6 +3173,23 @@ class SyncRepository {
         where: 'id = ?',
         whereArgs: <Object?>[trxId],
       );
+      final piutangVoid = _asMap(payload['piutang_void']);
+      final piutangVoidId = piutangVoid?['id'] as String?;
+      if (piutangVoidId != null) {
+        await txn.update(
+          'piutang',
+          <String, Object?>{
+            'status': 'dibatalkan',
+            'voided_at':
+                (piutangVoid!['voided_at'] as String?) ?? nowIso,
+            'sisa_piutang': 0,
+            'updated_at': nowIso,
+            'synced_at': nowIso,
+          },
+          where: 'id = ?',
+          whereArgs: <Object?>[piutangVoidId],
+        );
+      }
       return;
     }
 
@@ -3312,7 +3331,7 @@ class SyncRepository {
           }
         }
         final refundRows = await txn.rawQuery(
-          'SELECT COALESCE(SUM(total_nilai_retur), 0) AS total_refund FROM retur_penjualan WHERE transaksi_id = ?',
+          'SELECT COALESCE(SUM(total_nilai_retur - COALESCE(nilai_potong_piutang, 0)), 0) AS total_refund FROM retur_penjualan WHERE transaksi_id = ?',
           <Object?>[trxId],
         );
         final totalRefund = (refundRows.first['total_refund'] as int?) ?? 0;
@@ -3322,12 +3341,45 @@ class SyncRepository {
             ? StatusTransaksi.returPenuh.dbValue
             : (targetStatus ?? StatusTransaksi.returSebagian.dbValue);
 
+        // Patch piutang dihitung lebih dulu agar status transaksi dan mirror
+        // sisa_piutang/status_bayar ditulis dalam SATU UPDATE. Trigger immutable
+        // menolak UPDATE lanjutan setelah status menjadi retur_penuh.
+        final piutangUpdate = _asMap(payload['piutang_update']);
+        final pid = piutangUpdate?['id'] as String?;
+        final piutangTransaksiPatch = <String, Object?>{};
+        if (piutangUpdate != null &&
+            pid != null &&
+            cur != StatusTransaksi.dibatalkan.dbValue) {
+          final sisa = (piutangUpdate['sisa_piutang'] as int?) ?? 0;
+          final statusPiutang =
+              (piutangUpdate['status'] as String?) ??
+                  (sisa == 0 ? 'lunas' : 'aktif');
+          await txn.update(
+            'piutang',
+            <String, Object?>{
+              'sisa_piutang': sisa,
+              'status': statusPiutang,
+              'updated_at':
+                  (piutangUpdate['updated_at'] as String?) ?? nowIso,
+              'synced_at': nowIso,
+            },
+            where: 'id = ?',
+            whereArgs: <Object?>[pid],
+          );
+          piutangTransaksiPatch['sisa_piutang'] = sisa;
+          piutangTransaksiPatch['status_bayar'] =
+              sisa == 0 ? 'lunas' : 'belum_lunas';
+        }
+
         if (cur == StatusTransaksi.selesai.dbValue ||
             (cur == StatusTransaksi.returSebagian.dbValue &&
                 computedStatus == StatusTransaksi.returPenuh.dbValue)) {
           await txn.update(
             'transaksi',
-            <String, Object?>{'status_transaksi': computedStatus},
+            <String, Object?>{
+              'status_transaksi': computedStatus,
+              ...piutangTransaksiPatch,
+            },
             where: 'id = ?',
             whereArgs: <Object?>[trxId],
           );
@@ -3350,6 +3402,15 @@ class SyncRepository {
             affectedBatchIds: returBatchIds,
             sourceDeviceId: sourceDeviceId,
             nowIso: nowIso,
+          );
+        } else if (piutangTransaksiPatch.isNotEmpty &&
+            cur != StatusTransaksi.returPenuh.dbValue) {
+          // Status retur_sebagian tidak berubah; hanya mirror piutang.
+          await txn.update(
+            'transaksi',
+            piutangTransaksiPatch,
+            where: 'id = ?',
+            whereArgs: <Object?>[trxId],
           );
         }
 
@@ -5745,7 +5806,7 @@ class SyncRepository {
     if (ptgId == null) return;
     final ptgRows = await txn.query(
       'piutang',
-      columns: <String>['total_piutang', 'status'],
+      columns: <String>['total_piutang', 'status', 'transaksi_id'],
       where: 'id = ?',
       whereArgs: <Object?>[ptgId],
       limit: 1,
@@ -5758,7 +5819,15 @@ class SyncRepository {
       <Object?>[ptgId],
     );
     final paid = (paidRows.first['s'] as int?) ?? 0;
-    final sisa = total > paid ? total - paid : 0;
+    final offsetRows = await txn.rawQuery('''
+      SELECT COALESCE(SUM(r.nilai_potong_piutang), 0) AS s
+      FROM retur_penjualan r
+      JOIN piutang p ON p.transaksi_id = r.transaksi_id
+      WHERE p.id = ?
+    ''', <Object?>[ptgId]);
+    final offset = (offsetRows.first['s'] as int?) ?? 0;
+    final sisaMentah = total - paid - offset;
+    final sisa = sisaMentah > 0 ? sisaMentah : 0;
     await txn.update(
       'piutang',
       <String, Object?>{
@@ -5770,5 +5839,31 @@ class SyncRepository {
       where: 'id = ?',
       whereArgs: <Object?>[ptgId],
     );
+    final trxId = ptgRows.first['transaksi_id'] as String?;
+    if (trxId != null) {
+      // Trigger immutable menolak UPDATE saat status transaksi sudah
+      // dibatalkan/retur_penuh; mirror hanya untuk status yang masih boleh berubah.
+      final statusRows = await txn.query(
+        'transaksi',
+        columns: <String>['status_transaksi'],
+        where: 'id = ?',
+        whereArgs: <Object?>[trxId],
+        limit: 1,
+      );
+      final statusTrx =
+          statusRows.isEmpty ? null : statusRows.first['status_transaksi'] as String?;
+      if (statusTrx == StatusTransaksi.selesai.dbValue ||
+          statusTrx == StatusTransaksi.returSebagian.dbValue) {
+        await txn.update(
+          'transaksi',
+          <String, Object?>{
+            'sisa_piutang': sisa,
+            'status_bayar': sisa == 0 ? 'lunas' : 'belum_lunas',
+          },
+          where: 'id = ?',
+          whereArgs: <Object?>[trxId],
+        );
+      }
+    }
   }
 }

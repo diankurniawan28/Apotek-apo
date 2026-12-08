@@ -516,6 +516,93 @@ class AppDatabase {
       }
     }
 
+    // 4c. Jaring aman kolom pembayaran/piutang untuk basis data yang tidak
+    // melewati rebuild 4b (mis. sudah mendukung 'tempo' dari build awal fase 4).
+    final addedStatusBayar = await _addColumnIfMissing(
+      db,
+      table: 'transaksi',
+      column: 'status_bayar',
+      alterSql:
+          "ALTER TABLE transaksi ADD COLUMN status_bayar TEXT NOT NULL DEFAULT 'lunas' CHECK (status_bayar IN ('belum_lunas', 'lunas', 'void'))",
+    );
+    final addedTotalTagihan = await _addColumnIfMissing(
+      db,
+      table: 'transaksi',
+      column: 'total_tagihan',
+      alterSql:
+          'ALTER TABLE transaksi ADD COLUMN total_tagihan INTEGER NOT NULL DEFAULT 0 CHECK (total_tagihan >= 0)',
+    );
+    final addedDibayarDp = await _addColumnIfMissing(
+      db,
+      table: 'transaksi',
+      column: 'dibayar_dp',
+      alterSql:
+          'ALTER TABLE transaksi ADD COLUMN dibayar_dp INTEGER NOT NULL DEFAULT 0 CHECK (dibayar_dp >= 0)',
+    );
+    final addedSisaPiutang = await _addColumnIfMissing(
+      db,
+      table: 'transaksi',
+      column: 'sisa_piutang',
+      alterSql:
+          'ALTER TABLE transaksi ADD COLUMN sisa_piutang INTEGER NOT NULL DEFAULT 0 CHECK (sisa_piutang >= 0)',
+    );
+    if (addedStatusBayar) {
+      await db.rawUpdate('''
+        UPDATE transaksi
+        SET status_bayar = CASE
+          WHEN metode_bayar = 'tempo' THEN 'belum_lunas'
+          WHEN status_transaksi = 'dibatalkan' THEN 'void'
+          ELSE 'lunas'
+        END
+      ''');
+    }
+    if (addedTotalTagihan) {
+      await db.rawUpdate('UPDATE transaksi SET total_tagihan = total_bayar');
+    }
+    if (addedDibayarDp) {
+      await db.rawUpdate(
+        "UPDATE transaksi SET dibayar_dp = CASE WHEN metode_bayar = 'tempo' THEN 0 ELSE total_bayar END",
+      );
+    }
+    if (addedSisaPiutang) {
+      await db.rawUpdate(
+        "UPDATE transaksi SET sisa_piutang = CASE WHEN metode_bayar = 'tempo' THEN total_bayar ELSE 0 END",
+      );
+    }
+
+    // Retur pelanggan menyimpan bagian nilai retur yang memotong piutang Tempo;
+    // sisa nilainya adalah uang kembali (kas/transfer/QRIS).
+    await _addColumnIfMissing(
+      db,
+      table: 'retur_penjualan',
+      column: 'nilai_potong_piutang',
+      alterSql:
+          'ALTER TABLE retur_penjualan ADD COLUMN nilai_potong_piutang INTEGER NOT NULL DEFAULT 0 CHECK (nilai_potong_piutang >= 0)',
+    );
+
+    // 4d. Jaring aman kolom tambahan piutang/pembayaran untuk basis data v7 yang
+    // dibuat sebelum kolom peran pembuat/penerima dan waktu void ditambahkan.
+    await _addColumnIfMissing(
+      db,
+      table: 'piutang',
+      column: 'dibuat_oleh',
+      alterSql:
+          "ALTER TABLE piutang ADD COLUMN dibuat_oleh TEXT CHECK (dibuat_oleh IS NULL OR dibuat_oleh IN ('apj', 'apoteker_pendamping', 'ttk', 'kasir'))",
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'piutang',
+      column: 'voided_at',
+      alterSql: 'ALTER TABLE piutang ADD COLUMN voided_at TEXT',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'piutang_pembayaran',
+      column: 'diterima_oleh',
+      alterSql:
+          "ALTER TABLE piutang_pembayaran ADD COLUMN diterima_oleh TEXT CHECK (diterima_oleh IS NULL OR diterima_oleh IN ('apj', 'apoteker_pendamping', 'ttk', 'kasir'))",
+    );
+
     // 5. Perbarui trigger immutable transaksi agar juga mengunci kolom v7.
     await db.execute('DROP TRIGGER IF EXISTS trg_transaksi_immutable_fields');
     await db.execute(kTriggerTransaksiImmutableFieldsV7);
@@ -528,7 +615,7 @@ class AppDatabase {
     }
   }
 
-  static Future<void> _addColumnIfMissing(
+  static Future<bool> _addColumnIfMissing(
     DatabaseExecutor db, {
     required String table,
     required String column,
@@ -538,7 +625,9 @@ class AppDatabase {
     final exists = cols.any((row) => row['name'] == column);
     if (!exists) {
       await db.execute(alterSql);
+      return true;
     }
+    return false;
   }
 
   Future<void> close() => db.close();

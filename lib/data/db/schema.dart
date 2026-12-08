@@ -513,6 +513,10 @@ Simpan obat sesuai petunjuk. Semoga lekas sembuh.',
     pembulatan_nominal INTEGER NOT NULL DEFAULT 0,
     total_bayar INTEGER NOT NULL CHECK (total_bayar >= 0),
     metode_bayar TEXT NOT NULL CHECK (metode_bayar IN ('tunai', 'transfer', 'qris', 'tempo')),
+    status_bayar TEXT NOT NULL DEFAULT 'lunas' CHECK (status_bayar IN ('belum_lunas', 'lunas', 'void')),
+    total_tagihan INTEGER NOT NULL DEFAULT 0 CHECK (total_tagihan >= 0),
+    dibayar_dp INTEGER NOT NULL DEFAULT 0 CHECK (dibayar_dp >= 0),
+    sisa_piutang INTEGER NOT NULL DEFAULT 0 CHECK (sisa_piutang >= 0),
     nominal_diterima INTEGER NOT NULL CHECK (nominal_diterima >= 0),
     kembalian INTEGER NOT NULL CHECK (kembalian >= 0),
     referensi_pembayaran TEXT,
@@ -1368,6 +1372,8 @@ const String kTriggerTransaksiImmutableFieldsV7 = '''
     OR OLD.pembulatan_nominal IS NOT NEW.pembulatan_nominal
     OR OLD.tuslah_embalase IS NOT NEW.tuslah_embalase
     OR OLD.total_bayar IS NOT NEW.total_bayar
+    OR OLD.total_tagihan IS NOT NEW.total_tagihan
+    OR OLD.dibayar_dp IS NOT NEW.dibayar_dp
     OR OLD.metode_bayar IS NOT NEW.metode_bayar
     OR OLD.nominal_diterima IS NOT NEW.nominal_diterima
     OR OLD.kembalian IS NOT NEW.kembalian
@@ -1555,6 +1561,10 @@ const List<String> kSchemaV7TransaksiRebuildStatements = <String>[
     pembulatan_nominal INTEGER NOT NULL DEFAULT 0,
     total_bayar INTEGER NOT NULL CHECK (total_bayar >= 0),
     metode_bayar TEXT NOT NULL CHECK (metode_bayar IN ('tunai', 'transfer', 'qris', 'tempo')),
+    status_bayar TEXT NOT NULL DEFAULT 'lunas' CHECK (status_bayar IN ('belum_lunas', 'lunas', 'void')),
+    total_tagihan INTEGER NOT NULL DEFAULT 0 CHECK (total_tagihan >= 0),
+    dibayar_dp INTEGER NOT NULL DEFAULT 0 CHECK (dibayar_dp >= 0),
+    sisa_piutang INTEGER NOT NULL DEFAULT 0 CHECK (sisa_piutang >= 0),
     nominal_diterima INTEGER NOT NULL CHECK (nominal_diterima >= 0),
     kembalian INTEGER NOT NULL CHECK (kembalian >= 0),
     referensi_pembayaran TEXT,
@@ -1576,6 +1586,7 @@ const List<String> kSchemaV7TransaksiRebuildStatements = <String>[
   INSERT INTO transaksi_v7 (
     id, nomor_nota, waktu_transaksi, status_transaksi, subtotal, diskon_nota,
     pajak_nominal, pembulatan_nominal, total_bayar, metode_bayar,
+    status_bayar, total_tagihan, dibayar_dp, sisa_piutang,
     nominal_diterima, kembalian, referensi_pembayaran, nama_kasir, catatan,
     dibatalkan_pada, alasan_batal, dibatalkan_oleh, created_at,
     source_device_id, synced_at, shift_id, petugas_id, resep_id, tuslah_embalase
@@ -1583,6 +1594,14 @@ const List<String> kSchemaV7TransaksiRebuildStatements = <String>[
   SELECT
     id, nomor_nota, waktu_transaksi, status_transaksi, subtotal, diskon_nota,
     pajak_nominal, pembulatan_nominal, total_bayar, metode_bayar,
+    CASE
+      WHEN metode_bayar = 'tempo' THEN 'belum_lunas'
+      WHEN status_transaksi = 'dibatalkan' THEN 'void'
+      ELSE 'lunas'
+    END,
+    total_bayar,
+    CASE WHEN metode_bayar = 'tempo' THEN 0 ELSE total_bayar END,
+    CASE WHEN metode_bayar = 'tempo' THEN total_bayar ELSE 0 END,
     nominal_diterima, kembalian, referensi_pembayaran, nama_kasir, catatan,
     dibatalkan_pada, alasan_batal, dibatalkan_oleh, created_at,
     source_device_id, synced_at, shift_id, petugas_id, resep_id, tuslah_embalase
@@ -1967,6 +1986,8 @@ const List<String> kSchemaV7TablesStatements = <String>[
     jatuh_tempo TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'aktif' CHECK (status IN ('aktif', 'lunas', 'dibatalkan')),
     apoteker_id TEXT REFERENCES pengguna(id),
+    dibuat_oleh TEXT CHECK (dibuat_oleh IS NULL OR dibuat_oleh IN ('apj', 'apoteker_pendamping', 'ttk', 'kasir')),
+    voided_at TEXT,
     catatan TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -1995,6 +2016,7 @@ const List<String> kSchemaV7TablesStatements = <String>[
     nomor_referensi TEXT,
     catatan TEXT,
     kasir_id TEXT REFERENCES pengguna(id),
+    diterima_oleh TEXT CHECK (diterima_oleh IS NULL OR diterima_oleh IN ('apj', 'apoteker_pendamping', 'ttk', 'kasir')),
     shift_id TEXT REFERENCES shift_kasir(id),
     created_at TEXT NOT NULL,
     source_device_id TEXT,

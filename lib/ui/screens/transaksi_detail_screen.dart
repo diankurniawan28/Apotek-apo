@@ -782,7 +782,9 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
   @override
   void initState() {
     super.initState();
-    _metodeRefund = widget.detail.transaksi.metodeBayar;
+    _metodeRefund = widget.detail.transaksi.metodeBayar == MetodeBayar.tempo
+        ? MetodeBayar.tunai
+        : widget.detail.transaksi.metodeBayar;
     for (final itemDetail in widget.detail.items) {
       for (final batch in itemDetail.batches) {
         final sisa = itemDetail.sisaUntukBatch(batch);

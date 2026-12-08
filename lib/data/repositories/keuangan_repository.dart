@@ -541,6 +541,12 @@ class KeuanganRepository {
               'Transaksi tunai/transfer/QRIS dianggap sudah lunas dan tidak dapat dijadikan piutang.',
             );
           }
+          final sisaTagihan = (trxRow['sisa_piutang'] as int?) ?? totalBayar;
+          if (sisaTagihan <= 0) {
+            throw const DomainValidationException(
+              'Transaksi Tempo ini tidak memiliki sisa tagihan sehingga tidak dapat dijadikan piutang.',
+            );
+          }
           final waktuTrx = (trxRow['waktu_transaksi'] as String).split(' ').first;
           final trxDate = DateTime.tryParse(waktuTrx) ?? now;
           final trxDay = DateTime(trxDate.year, trxDate.month, trxDate.day);
@@ -643,6 +649,7 @@ class KeuanganRepository {
             jatuhTempo: cleanJt,
             status: StatusPiutang.aktif,
             apotekerId: aktor?.id,
+            dibuatOleh: aktor?.peran,
             catatan: catatan,
             createdAt: nowUtcIso,
             updatedAt: nowUtcIso,
@@ -727,15 +734,9 @@ class KeuanganRepository {
         );
       }
 
-      final paidRows = await txn.rawQuery(
-        'SELECT COALESCE(SUM(nominal), 0) AS s FROM piutang_pembayaran WHERE piutang_id = ?',
-        <Object?>[piutangId],
-      );
-      final alreadyPaid = (paidRows.first['s'] as int?) ?? 0;
-      final sisaAktual = UtangAgingCalculator.hitungSisaPiutang(
-        totalPiutang: piutang.totalPiutang,
-        totalDibayar: alreadyPaid,
-      );
+      // Sisa piutang tersimpan adalah sumber kebenaran: dipelihara oleh
+      // pelunasan, pemotongan retur Tempo, dan penerapan sinkronisasi.
+      final sisaAktual = piutang.sisaPiutang;
       if (sisaAktual <= 0) {
         throw DomainValidationException(
           'Piutang ${piutang.nomorPiutang} sudah lunas.',
@@ -770,6 +771,7 @@ class KeuanganRepository {
         nomorReferensi: nomorReferensi,
         catatan: catatan,
         kasirId: kasir?.id,
+        diterimaOleh: kasir?.peran,
         shiftId: shiftId,
         createdAt: nowUtcIso,
         sourceDeviceId: state?.deviceId ?? 'local',
@@ -788,6 +790,17 @@ class KeuanganRepository {
         },
         where: 'id = ?',
         whereArgs: <Object?>[piutangId],
+      );
+      await txn.update(
+        'transaksi',
+        <String, Object?>{
+          'sisa_piutang': sisaBaru,
+          'status_bayar': sisaBaru == 0
+              ? StatusBayar.lunas.dbValue
+              : StatusBayar.belumLunas.dbValue,
+        },
+        where: 'id = ?',
+        whereArgs: <Object?>[piutang.transaksiId],
       );
 
       await insertAuditApotekInTxn(

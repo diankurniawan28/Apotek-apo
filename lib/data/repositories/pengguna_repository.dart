@@ -118,7 +118,7 @@ class PenggunaRepository {
       );
       await txn.insert('pengguna', user.toDbMap());
 
-      await insertAuditApotekInTxn(
+      final auditEntry = await insertAuditApotekInTxn(
         txn,
         now: now,
         aksi: 'pengguna_dibuat',
@@ -132,9 +132,12 @@ class PenggunaRepository {
           'delegasi_terima_npp': user.delegasiTerimaNpp,
         },
         uuid: _uuid,
+        enqueueOutbox: false,
       );
 
       if (await hasV5SyncSchema(txn)) {
+        // Event pengguna wajib mendahului audit-nya agar perangkat penerima
+        // memuat baris pengguna sebelum audit yang merujuk aktor tersebut.
         await enqueueOutboxEvent(
           txn,
           aggregateType: 'pengguna',
@@ -144,6 +147,17 @@ class PenggunaRepository {
           now: now,
           uuid: _uuid,
         );
+        if (auditEntry != null) {
+          await enqueueOutboxEvent(
+            txn,
+            aggregateType: 'audit_apotek',
+            aggregateId: auditEntry.id,
+            eventType: 'audit_apotek_recorded',
+            payload: <String, Object?>{'audit_apotek': auditEntry.toDbMap()},
+            now: now,
+            uuid: _uuid,
+          );
+        }
       }
     });
 

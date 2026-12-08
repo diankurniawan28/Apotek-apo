@@ -151,6 +151,11 @@ void main() {
   // =======================================================================
   testWidgets('Form resep: tolak tanggal masa depan lalu simpan draft RSP',
       (tester) async {
+    tester.view.physicalSize = const Size(1200, 3000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     await buatApj();
     await buatObatDenganStok(
       idSuffix: 'wdg-form',
@@ -239,6 +244,11 @@ void main() {
   // =======================================================================
   testWidgets('Detail resep: skrining terskrin, peracikan, tolak jumlah 0',
       (tester) async {
+    tester.view.physicalSize = const Size(1200, 3000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     final apj = await buatApj();
     await buatObatDenganStok(
       idSuffix: 'wdg-racik',
@@ -364,7 +374,12 @@ void main() {
       find.widgetWithText(TextField, 'PIN 6 digit kasir'),
       pin,
     );
-    await tester.tap(find.widgetWithText(FilledButton, 'Buka Shift'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(FilledButton, 'Buka Shift'),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('Shift berhasil dibuka.'), findsOneWidget);
@@ -381,7 +396,12 @@ void main() {
       find.widgetWithText(TextField, 'Kas fisik dihitung (Rupiah)'),
       '5000',
     );
-    await tester.tap(find.widgetWithText(FilledButton, 'Tutup Shift'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(FilledButton, 'Tutup Shift'),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(
       find.textContaining('Catatan wajib diisi bila terdapat selisih kas'),
@@ -394,7 +414,12 @@ void main() {
       find.widgetWithText(TextField, 'Catatan (wajib bila selisih kas ≠ 0)'),
       'Selisih uji widget',
     );
-    await tester.tap(find.widgetWithText(FilledButton, 'Tutup Shift'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(FilledButton, 'Tutup Shift'),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(
@@ -560,9 +585,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(
+    await tester.scrollUntilVisible(
       find.widgetWithText(ChoiceChip, 'Tempo (Piutang)'),
+      300,
+      scrollable: find.byType(Scrollable).first,
     );
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ChoiceChip, 'Tempo (Piutang)'));
     await tester.pumpAndSettle();
 

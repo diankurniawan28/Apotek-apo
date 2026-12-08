@@ -9,6 +9,7 @@ import '../../../domain/models/pengguna.dart';
 import '../../../domain/models/shift_kasir.dart';
 import '../../../domain/utils/rupiah.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/farmasi_badges.dart';
 
 class ShiftHubScreen extends StatefulWidget {
   const ShiftHubScreen({
@@ -160,7 +161,13 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
     final saved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: () {
+          modalCtrl.dispose();
+          pinCtrl.dispose();
+          catatanCtrl.dispose();
+        },
+        child: StatefulBuilder(
         builder: (ctx, setDlgState) => PopScope<bool>(
           canPop: !submitting,
           child: AlertDialog(
@@ -281,11 +288,9 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
           ),
         ),
       ),
+      ),
     );
 
-    modalCtrl.dispose();
-    pinCtrl.dispose();
-    catatanCtrl.dispose();
     if (saved == true) {
       await _loadData();
       widget.onDataMutated?.call();
@@ -303,7 +308,13 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
     final saved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: () {
+          kasCtrl.dispose();
+          catatanCtrl.dispose();
+          pinCtrl.dispose();
+        },
+        child: StatefulBuilder(
         builder: (ctx, setDlgState) => PopScope<bool>(
           canPop: !submitting,
           child: AlertDialog(
@@ -417,11 +428,9 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
           ),
         ),
       ),
+      ),
     );
 
-    kasCtrl.dispose();
-    catatanCtrl.dispose();
-    pinCtrl.dispose();
     if (saved == true) {
       await _loadData();
       widget.onDataMutated?.call();
@@ -448,7 +457,15 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
     final saved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: () {
+          namaCtrl.dispose();
+          pinCtrl.dispose();
+          sipaCtrl.dispose();
+          expCtrl.dispose();
+          otorisatorPinCtrl.dispose();
+        },
+        child: StatefulBuilder(
         builder: (ctx, setDlgState) => PopScope<bool>(
           canPop: !submitting,
           child: AlertDialog(
@@ -649,13 +666,9 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
           ),
         ),
       ),
+      ),
     );
 
-    namaCtrl.dispose();
-    pinCtrl.dispose();
-    sipaCtrl.dispose();
-    expCtrl.dispose();
-    otorisatorPinCtrl.dispose();
     if (saved == true) {
       await _loadData();
       widget.onDataMutated?.call();

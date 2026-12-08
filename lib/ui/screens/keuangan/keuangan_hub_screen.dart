@@ -13,6 +13,7 @@ import '../../../domain/models/pengguna.dart';
 import '../../../domain/models/transaksi.dart';
 import '../../../domain/utils/rupiah.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/farmasi_badges.dart';
 
 class KeuanganHubScreen extends StatefulWidget {
   const KeuanganHubScreen({
@@ -180,7 +181,14 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
     final saved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: () {
+          nominalCtrl.dispose();
+          referensiCtrl.dispose();
+          apjCtrl.dispose();
+          catatanCtrl.dispose();
+        },
+        child: StatefulBuilder(
         builder: (ctx, setDlgState) => PopScope<bool>(
           canPop: !submitting,
           child: AlertDialog(
@@ -302,12 +310,9 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
           ),
         ),
       ),
+      ),
     );
 
-    nominalCtrl.dispose();
-    referensiCtrl.dispose();
-    apjCtrl.dispose();
-    catatanCtrl.dispose();
     if (saved == true) {
       await _loadData();
       widget.onDataMutated?.call();
@@ -325,7 +330,14 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
     final saved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: () {
+          nominalCtrl.dispose();
+          baCtrl.dispose();
+          apjCtrl.dispose();
+          catatanCtrl.dispose();
+        },
+        child: StatefulBuilder(
         builder: (ctx, setDlgState) => PopScope<bool>(
           canPop: !submitting,
           child: AlertDialog(
@@ -420,12 +432,9 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
           ),
         ),
       ),
+      ),
     );
 
-    nominalCtrl.dispose();
-    baCtrl.dispose();
-    apjCtrl.dispose();
-    catatanCtrl.dispose();
     if (saved == true) {
       await _loadData();
       widget.onDataMutated?.call();
@@ -485,7 +494,15 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
     final saved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: () {
+          namaCtrl.dispose();
+          hpCtrl.dispose();
+          alamatCtrl.dispose();
+          jatuhTempoCtrl.dispose();
+          catatanCtrl.dispose();
+        },
+        child: StatefulBuilder(
         builder: (ctx, setDlgState) => PopScope<bool>(
           canPop: !submitting,
           child: AlertDialog(
@@ -632,13 +649,9 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
           ),
         ),
       ),
+      ),
     );
 
-    namaCtrl.dispose();
-    hpCtrl.dispose();
-    alamatCtrl.dispose();
-    jatuhTempoCtrl.dispose();
-    catatanCtrl.dispose();
     if (saved == true) {
       await _loadData();
       widget.onDataMutated?.call();
@@ -659,7 +672,13 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
     final saved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: () {
+          nominalCtrl.dispose();
+          referensiCtrl.dispose();
+          catatanCtrl.dispose();
+        },
+        child: StatefulBuilder(
         builder: (ctx, setDlgState) => PopScope<bool>(
           canPop: !submitting,
           child: AlertDialog(
@@ -764,11 +783,9 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
           ),
         ),
       ),
+      ),
     );
 
-    nominalCtrl.dispose();
-    referensiCtrl.dispose();
-    catatanCtrl.dispose();
     if (saved == true) {
       await _loadData();
       widget.onDataMutated?.call();
@@ -967,14 +984,18 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
             ),
             isThreeLine: true,
             trailing: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: <Widget>[
-                Chip(
-                  label: Text(p.status.label),
-                  visualDensity: VisualDensity.compact,
+                Text(
+                  p.status.label,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textSecondary,
+                  ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 2),
                 Text(
                   formatRupiah(p.sisaPiutang),
                   style: const TextStyle(fontWeight: FontWeight.w700),

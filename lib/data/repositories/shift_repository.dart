@@ -227,7 +227,9 @@ class ShiftRepository {
     final returRows = await executor.rawQuery('''
       SELECT
         COALESCE(SUM(r.total_nilai_retur), 0) AS total_retur,
-        COALESCE(SUM(CASE WHEN r.metode_refund = 'tunai' THEN r.total_nilai_retur ELSE 0 END), 0) AS total_retur_tunai
+        COALESCE(SUM(CASE WHEN r.metode_refund = 'tunai'
+          THEN MAX(r.total_nilai_retur - COALESCE(r.nilai_potong_piutang, 0), 0)
+          ELSE 0 END), 0) AS total_retur_tunai
       FROM retur_penjualan r
       JOIN transaksi t ON t.id = r.transaksi_id
       WHERE t.shift_id = ?

@@ -6,6 +6,7 @@ import '../../domain/enums/fase4_enums.dart';
 import '../../domain/enums/kasir_enums.dart';
 import '../../domain/models/batch_obat.dart';
 import '../../domain/models/domain_exceptions.dart';
+import '../../domain/models/keuangan.dart';
 import '../../domain/models/mutasi_stok.dart';
 import '../../domain/models/obat.dart';
 import '../../domain/models/pengguna.dart';
@@ -428,6 +429,14 @@ class TransaksiRepository {
         tuslahEmbalase: paymentSummary.tuslahEmbalase,
         totalBayar: paymentSummary.totalBayar,
         metodeBayar: metodeBayar,
+        statusBayar: metodeBayar == MetodeBayar.tempo
+            ? StatusBayar.belumLunas
+            : StatusBayar.lunas,
+        totalTagihan: paymentSummary.totalBayar,
+        dibayarDp:
+            metodeBayar == MetodeBayar.tempo ? 0 : paymentSummary.totalBayar,
+        sisaPiutang:
+            metodeBayar == MetodeBayar.tempo ? paymentSummary.totalBayar : 0,
         nominalDiterima: paymentSummary.nominalDiterima,
         kembalian: paymentSummary.kembalian,
         referensiPembayaran: referensiPembayaran,
@@ -782,6 +791,33 @@ class TransaksiRepository {
         );
       }
 
+      // Void Tempo sebelum ada pembayaran membatalkan piutang (bukan diskon).
+      Piutang? piutangAktif;
+      if (await hasV7Fase4Schema(txn)) {
+        final piutangRows = await txn.query(
+          'piutang',
+          where: 'transaksi_id = ? AND status = ?',
+          whereArgs: <Object?>[transaksiId, StatusPiutang.aktif.dbValue],
+          limit: 1,
+        );
+        if (piutangRows.isNotEmpty) {
+          final piutang = Piutang.fromDbMap(piutangRows.first);
+          final paidRows = await txn.rawQuery(
+            'SELECT COALESCE(SUM(nominal), 0) AS s FROM piutang_pembayaran WHERE piutang_id = ?',
+            <Object?>[piutang.id],
+          );
+          final sudahDibayar = (paidRows.first['s'] as int?) ?? 0;
+          if (sudahDibayar > 0) {
+            throw DomainValidationException(
+              'Transaksi Tempo ${detail.transaksi.nomorNota} sudah menerima pembayaran piutang '
+              'Rp $sudahDibayar sehingga tidak dapat di-void. Catat retur untuk mengembalikan barang; '
+              'kelebihan pembayaran menjadi uang kembali.',
+            );
+          }
+          piutangAktif = piutang;
+        }
+      }
+
       final hasTerkendali = detail.items.any(
         (d) => isObatTerkendali(
           golonganObat: d.item.golonganObatSnapshot,
@@ -909,6 +945,8 @@ class TransaksiRepository {
         'transaksi',
         <String, Object?>{
           'status_transaksi': StatusTransaksi.dibatalkan.dbValue,
+          'status_bayar': StatusBayar.voided.dbValue,
+          'sisa_piutang': 0,
           'dibatalkan_pada': waktuStr,
           'alasan_batal': cleanAlasan,
           'dibatalkan_oleh': petugasFinal,
@@ -916,6 +954,19 @@ class TransaksiRepository {
         where: 'id = ?',
         whereArgs: <Object?>[transaksiId],
       );
+      if (piutangAktif != null) {
+        await txn.update(
+          'piutang',
+          <String, Object?>{
+            'status': StatusPiutang.dibatalkan.dbValue,
+            'voided_at': waktuStr,
+            'sisa_piutang': 0,
+            'updated_at': now.toUtc().toIso8601String(),
+          },
+          where: 'id = ?',
+          whereArgs: <Object?>[piutangAktif.id],
+        );
+      }
 
       if (hasV5) {
         await enqueueOutboxEvent(
@@ -927,10 +978,17 @@ class TransaksiRepository {
           payload: <String, Object?>{
             'transaksi_id': transaksiId,
             'status_transaksi': StatusTransaksi.dibatalkan.dbValue,
+            'status_bayar': StatusBayar.voided.dbValue,
+            'sisa_piutang': 0,
             'dibatalkan_pada': waktuStr,
             'alasan_batal': cleanAlasan,
             'dibatalkan_oleh': petugasFinal,
             'mutasi_list': voidMutasiMaps,
+            if (piutangAktif != null)
+              'piutang_void': <String, Object?>{
+                'id': piutangAktif.id,
+                'voided_at': waktuStr,
+              },
           },
           now: now,
           uuid: _uuid,
@@ -1073,8 +1131,39 @@ class TransaksiRepository {
       );
       final returId = _uuid.v4();
 
-      final effectiveMetodeRefund =
-          metodeRefund ?? detail.transaksi.metodeBayar;
+      // Retur transaksi Tempo memotong piutang lebih dulu; hanya kelebihan
+      // nilainya yang dibayarkan kembali sebagai uang (refund).
+      Piutang? piutangAktif;
+      var nilaiPotongPiutang = 0;
+      if (detail.transaksi.metodeBayar == MetodeBayar.tempo &&
+          await hasV7Fase4Schema(txn)) {
+        final piutangRows = await txn.query(
+          'piutang',
+          where: 'transaksi_id = ? AND status = ?',
+          whereArgs: <Object?>[transaksiId, StatusPiutang.aktif.dbValue],
+          limit: 1,
+        );
+        if (piutangRows.isNotEmpty) {
+          piutangAktif = Piutang.fromDbMap(piutangRows.first);
+          nilaiPotongPiutang = totalNilaiRetur < piutangAktif.sisaPiutang
+              ? totalNilaiRetur
+              : piutangAktif.sisaPiutang;
+        }
+      }
+      final nilaiRefund = totalNilaiRetur - nilaiPotongPiutang;
+      MetodeBayar? effectiveMetodeRefund;
+      if (nilaiRefund > 0) {
+        final diminta = metodeRefund ??
+            (detail.transaksi.metodeBayar == MetodeBayar.tempo
+                ? null
+                : detail.transaksi.metodeBayar);
+        if (diminta == null || diminta == MetodeBayar.tempo) {
+          throw const DomainValidationException(
+            'Retur pada transaksi Tempo ini melebihi sisa piutang. Pilih metode pengembalian dana (Tunai/Transfer/QRIS) untuk kelebihan retur.',
+          );
+        }
+        effectiveMetodeRefund = diminta;
+      }
 
       final returHeader = ReturPenjualan(
         id: returId,
@@ -1083,6 +1172,7 @@ class TransaksiRepository {
         waktuRetur: waktuStr,
         alasanRetur: cleanAlasan,
         totalNilaiRetur: totalNilaiRetur,
+        nilaiPotongPiutang: nilaiPotongPiutang,
         metodeRefund: effectiveMetodeRefund,
         petugas: petugasFinal,
         catatan: catatan,
@@ -1180,12 +1270,61 @@ class TransaksiRepository {
           ? StatusTransaksi.returPenuh
           : StatusTransaksi.returSebagian;
 
+      // Patch piutang dihitung lebih dulu agar status_transaksi, sisa_piutang,
+      // dan status_bayar ditulis dalam SATU UPDATE. Trigger immutable menolak
+      // UPDATE lanjutan setelah status menjadi retur_penuh.
+      int? sisaPiutangBaru;
+      StatusPiutang? statusPiutangBaru;
+      if (piutangAktif != null && nilaiPotongPiutang > 0) {
+        sisaPiutangBaru = piutangAktif.sisaPiutang - nilaiPotongPiutang;
+        statusPiutangBaru =
+            sisaPiutangBaru == 0 ? StatusPiutang.lunas : StatusPiutang.aktif;
+      }
+
       await txn.update(
         'transaksi',
-        <String, Object?>{'status_transaksi': nextStatus.dbValue},
+        <String, Object?>{
+          'status_transaksi': nextStatus.dbValue,
+          if (sisaPiutangBaru != null) ...<String, Object?>{
+            'sisa_piutang': sisaPiutangBaru,
+            'status_bayar': sisaPiutangBaru == 0
+                ? StatusBayar.lunas.dbValue
+                : StatusBayar.belumLunas.dbValue,
+          },
+        },
         where: 'id = ?',
         whereArgs: <Object?>[transaksiId],
       );
+
+      if (sisaPiutangBaru != null && piutangAktif != null) {
+        final sisaBaru = sisaPiutangBaru;
+        final statusBaru = statusPiutangBaru!;
+        await txn.update(
+          'piutang',
+          <String, Object?>{
+            'sisa_piutang': sisaBaru,
+            'status': statusBaru.dbValue,
+            'updated_at': nowIso,
+          },
+          where: 'id = ?',
+          whereArgs: <Object?>[piutangAktif.id],
+        );
+        await insertAuditApotekInTxn(
+          txn,
+          now: now,
+          aksi: 'piutang_dipotong_retur',
+          entitas: 'piutang',
+          entitasId: piutangAktif.id,
+          detail: <String, Object?>{
+            'nomor_piutang': piutangAktif.nomorPiutang,
+            'nomor_retur': nomorRetur,
+            'nilai_potong_piutang': nilaiPotongPiutang,
+            'sisa_baru': sisaBaru,
+            'status_baru': statusBaru.dbValue,
+          },
+          uuid: _uuid,
+        );
+      }
 
       if (hasV5) {
         await enqueueOutboxEvent(
@@ -1199,6 +1338,15 @@ class TransaksiRepository {
             'items': returItemMaps,
             'mutasi_list': returMutasiMaps,
             'transaksi_status': nextStatus.dbValue,
+            if (piutangAktif != null && nilaiPotongPiutang > 0)
+              'piutang_update': <String, Object?>{
+                'id': piutangAktif.id,
+                'sisa_piutang': piutangAktif.sisaPiutang - nilaiPotongPiutang,
+                'status': (piutangAktif.sisaPiutang - nilaiPotongPiutang) == 0
+                    ? StatusPiutang.lunas.dbValue
+                    : StatusPiutang.aktif.dbValue,
+                'updated_at': nowIso,
+              },
           },
           now: now,
           uuid: _uuid,

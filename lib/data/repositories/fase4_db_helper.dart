@@ -81,7 +81,7 @@ Future<T> runWithDocNumberRetry<T>(
   throw StateError('Gagal menghasilkan nomor dokumen unik ($docColumnName).');
 }
 
-Future<void> insertAuditApotekInTxn(
+Future<AuditApotekEntry?> insertAuditApotekInTxn(
   Transaction txn, {
   required DateTime now,
   required String aksi,
@@ -91,8 +91,9 @@ Future<void> insertAuditApotekInTxn(
   String? aktorPeranFallback,
   Map<String, Object?>? detail,
   Uuid? uuid,
+  bool enqueueOutbox = true,
 }) async {
-  if (!await hasV7Fase4Schema(txn)) return;
+  if (!await hasV7Fase4Schema(txn)) return null;
   final gen = uuid ?? const Uuid();
   final state = await getSyncStateInExecutor(txn);
   final entry = AuditApotekEntry(
@@ -109,7 +110,7 @@ Future<void> insertAuditApotekInTxn(
     sourceDeviceId: state?.deviceId ?? 'local',
   );
   await txn.insert('audit_apotek', entry.toDbMap());
-  if (await hasV5SyncSchema(txn)) {
+  if (enqueueOutbox && await hasV5SyncSchema(txn)) {
     await enqueueOutboxEvent(
       txn,
       aggregateType: 'audit_apotek',
@@ -120,6 +121,7 @@ Future<void> insertAuditApotekInTxn(
       uuid: gen,
     );
   }
+  return entry;
 }
 
 String formatIsoDateOnly(DateTime date) {

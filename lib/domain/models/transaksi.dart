@@ -17,6 +17,10 @@ class Transaksi {
     required this.metodeBayar,
     required this.nominalDiterima,
     required this.kembalian,
+    this.statusBayar,
+    this.totalTagihan,
+    this.dibayarDp,
+    this.sisaPiutang,
     this.referensiPembayaran,
     this.namaKasir = 'Owner',
     this.catatan,
@@ -44,7 +48,25 @@ class Transaksi {
   final MetodeBayar metodeBayar;
   final int nominalDiterima;
   final int kembalian;
+  final StatusBayar? statusBayar;
+  final int? totalTagihan;
+  final int? dibayarDp;
+  final int? sisaPiutang;
   final String? referensiPembayaran;
+
+  StatusBayar get statusBayarEfektif =>
+      statusBayar ??
+      (metodeBayar == MetodeBayar.tempo
+          ? StatusBayar.belumLunas
+          : StatusBayar.lunas);
+
+  int get totalTagihanEfektif => totalTagihan ?? totalBayar;
+
+  int get dibayarDpEfektif =>
+      dibayarDp ?? (metodeBayar == MetodeBayar.tempo ? 0 : totalBayar);
+
+  int get sisaPiutangEfektif =>
+      sisaPiutang ?? (metodeBayar == MetodeBayar.tempo ? totalBayar : 0);
   final String namaKasir;
   final String? catatan;
   final String? dibatalkanPada;
@@ -73,6 +95,10 @@ class Transaksi {
       if (includeV7) 'tuslah_embalase': tuslahEmbalase,
       'total_bayar': totalBayar,
       'metode_bayar': metodeBayar.dbValue,
+      if (includeV7) 'status_bayar': statusBayarEfektif.dbValue,
+      if (includeV7) 'total_tagihan': totalTagihanEfektif,
+      if (includeV7) 'dibayar_dp': dibayarDpEfektif,
+      if (includeV7) 'sisa_piutang': sisaPiutangEfektif,
       'nominal_diterima': nominalDiterima,
       'kembalian': kembalian,
       'referensi_pembayaran': _trimOrNull(referensiPembayaran),
@@ -104,6 +130,12 @@ class Transaksi {
       tuslahEmbalase: (map['tuslah_embalase'] as int?) ?? 0,
       totalBayar: map['total_bayar'] as int,
       metodeBayar: MetodeBayar.fromDb(map['metode_bayar'] as String),
+      statusBayar: map['status_bayar'] == null
+          ? null
+          : StatusBayar.fromDb(map['status_bayar'] as String),
+      totalTagihan: map['total_tagihan'] as int?,
+      dibayarDp: map['dibayar_dp'] as int?,
+      sisaPiutang: map['sisa_piutang'] as int?,
       nominalDiterima: map['nominal_diterima'] as int,
       kembalian: map['kembalian'] as int,
       referensiPembayaran: map['referensi_pembayaran'] as String?,
@@ -391,6 +423,7 @@ class ReturPenjualan {
     required this.waktuRetur,
     required this.alasanRetur,
     required this.totalNilaiRetur,
+    this.nilaiPotongPiutang = 0,
     this.metodeRefund,
     this.petugas = 'Owner',
     this.catatan,
@@ -405,6 +438,7 @@ class ReturPenjualan {
   final String waktuRetur;
   final String alasanRetur;
   final int totalNilaiRetur;
+  final int nilaiPotongPiutang;
   final MetodeBayar? metodeRefund;
   final String petugas;
   final String? catatan;
@@ -420,6 +454,7 @@ class ReturPenjualan {
       'waktu_retur': waktuRetur,
       'alasan_retur': alasanRetur.trim(),
       'total_nilai_retur': totalNilaiRetur,
+      'nilai_potong_piutang': nilaiPotongPiutang,
       'metode_refund': metodeRefund?.dbValue,
       'petugas': petugas.trim().isEmpty ? 'Owner' : petugas.trim(),
       'catatan': _trimOrNull(catatan),
@@ -438,6 +473,7 @@ class ReturPenjualan {
       waktuRetur: map['waktu_retur'] as String,
       alasanRetur: map['alasan_retur'] as String,
       totalNilaiRetur: map['total_nilai_retur'] as int,
+      nilaiPotongPiutang: (map['nilai_potong_piutang'] as int?) ?? 0,
       metodeRefund:
           rawMetode == null ? null : MetodeBayar.fromDb(rawMetode),
       petugas: map['petugas'] as String,

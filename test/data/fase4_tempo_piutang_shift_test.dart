@@ -218,6 +218,11 @@ void main() {
     ringkasan = await shiftRepo.hitungRingkasanShift(shift.id);
     expect(ringkasan.totalPelunasanPiutang, 15000);
     expect(ringkasan.totalPelunasanPiutangTunai, 5000);
+    expect(
+      ringkasan.totalPelunasanPiutang - ringkasan.totalPelunasanPiutangTunai,
+      10000,
+      reason: 'Pelunasan transfer tidak masuk laci tetapi tetap tercatat per metode',
+    );
     expect(ringkasan.ekspektasiKas, 15000);
 
     // Piutang lunas tidak dapat menerima pembayaran baru.
@@ -232,9 +237,277 @@ void main() {
         isA<DomainValidationException>().having(
           (e) => e.message,
           'pesan',
-          contains('sudah lunas'),
+          contains('tidak dapat menerima pembayaran baru'),
         ),
       ),
+    );
+  });
+
+  test('Guard: satu piutang per transaksi dan sisa tagihan wajib positif',
+      () async {
+    final apj = await buatApj();
+    final obat = await buatObatDenganStok(hargaJual: 5000);
+    final shift = await shiftRepo.bukaShift(
+      penggunaId: apj.id,
+      modalAwal: 0,
+    );
+    final trx = await trxRepo.simpanPenjualan(
+      items: <CartItemRequest>[
+        CartItemRequest(
+          obat: obat.obat,
+          satuan: obat.satuanList.first,
+          qtyInput: 1,
+        ),
+      ],
+      infoFarmasi: const InfoFarmasiInput(),
+      metodeBayar: MetodeBayar.tempo,
+      shiftId: shift.id,
+      petugasId: apj.id,
+    );
+    expect(trx.transaksi.statusBayar, StatusBayar.belumLunas);
+    expect(trx.transaksi.totalTagihan, 5000);
+    expect(trx.transaksi.dibayarDp, 0);
+    expect(trx.transaksi.sisaPiutang, 5000);
+
+    await keuanganRepo.buatPiutangDariTransaksi(
+      transaksiId: trx.transaksi.id,
+      namaDebitur: 'Debitur Guard',
+      noHpDebitur: '081200000001',
+      alamatDebitur: 'Jl. Guard No. 1',
+      jatuhTempoInput: '2026-12-31',
+      apotekerId: apj.id,
+    );
+
+    await expectLater(
+      keuanganRepo.buatPiutangDariTransaksi(
+        transaksiId: trx.transaksi.id,
+        namaDebitur: 'Debitur Guard Ganda',
+        noHpDebitur: '081200000002',
+        alamatDebitur: 'Jl. Guard No. 2',
+        jatuhTempoInput: '2026-12-31',
+        apotekerId: apj.id,
+      ),
+      throwsA(
+        isA<DomainValidationException>().having(
+          (e) => e.message,
+          'pesan',
+          contains('sudah tercatat dalam buku besar piutang'),
+        ),
+      ),
+    );
+  });
+
+  test('Void Tempo sebelum ada pembayaran membatalkan piutang', () async {
+    final apj = await buatApj();
+    final obat = await buatObatDenganStok(hargaJual: 5000);
+    final shift = await shiftRepo.bukaShift(
+      penggunaId: apj.id,
+      modalAwal: 0,
+    );
+    final trx = await trxRepo.simpanPenjualan(
+      items: <CartItemRequest>[
+        CartItemRequest(
+          obat: obat.obat,
+          satuan: obat.satuanList.first,
+          qtyInput: 2,
+        ),
+      ],
+      infoFarmasi: const InfoFarmasiInput(),
+      metodeBayar: MetodeBayar.tempo,
+      shiftId: shift.id,
+      petugasId: apj.id,
+    );
+    final piutang = await keuanganRepo.buatPiutangDariTransaksi(
+      transaksiId: trx.transaksi.id,
+      namaDebitur: 'Debitur Void',
+      noHpDebitur: '081200000003',
+      alamatDebitur: 'Jl. Void No. 3',
+      jatuhTempoInput: '2026-12-31',
+      apotekerId: apj.id,
+    );
+    expect(piutang.piutang.dibuatOleh, PeranPengguna.apj);
+
+    await trxRepo.batalkanTransaksi(
+      transaksiId: trx.transaksi.id,
+      alasanBatal: 'Uji void Tempo sebelum bayar',
+      konfirmasiFisikBelumKeluar: true,
+      petugas: apj.nama,
+      aktorId: apj.id,
+    );
+
+    final piutangSetelah =
+        await keuanganRepo.getPiutangDetail(piutang.piutang.id);
+    expect(piutangSetelah!.piutang.status, StatusPiutang.dibatalkan);
+    expect(piutangSetelah.piutang.voidedAt, isNotNull);
+    expect(piutangSetelah.piutang.sisaPiutang, 0);
+
+    final trxSetelah = await trxRepo.getTransaksiDetail(trx.transaksi.id);
+    expect(trxSetelah!.transaksi.statusTransaksi, StatusTransaksi.dibatalkan);
+    expect(trxSetelah.transaksi.statusBayar, StatusBayar.voided);
+    expect(trxSetelah.transaksi.sisaPiutang, 0);
+  });
+
+  test('Void Tempo setelah ada pembayaran piutang ditolak', () async {
+    final apj = await buatApj();
+    final obat = await buatObatDenganStok(hargaJual: 5000);
+    final shift = await shiftRepo.bukaShift(
+      penggunaId: apj.id,
+      modalAwal: 0,
+    );
+    final trx = await trxRepo.simpanPenjualan(
+      items: <CartItemRequest>[
+        CartItemRequest(
+          obat: obat.obat,
+          satuan: obat.satuanList.first,
+          qtyInput: 2,
+        ),
+      ],
+      infoFarmasi: const InfoFarmasiInput(),
+      metodeBayar: MetodeBayar.tempo,
+      shiftId: shift.id,
+      petugasId: apj.id,
+    );
+    final piutang = await keuanganRepo.buatPiutangDariTransaksi(
+      transaksiId: trx.transaksi.id,
+      namaDebitur: 'Debitur Void Bayar',
+      noHpDebitur: '081200000004',
+      alamatDebitur: 'Jl. Void No. 4',
+      jatuhTempoInput: '2026-12-31',
+      apotekerId: apj.id,
+    );
+    await keuanganRepo.catatPembayaranPiutang(
+      piutangId: piutang.piutang.id,
+      tanggalInput: '2026-12-06',
+      nominal: 1000,
+      metode: MetodeBayar.tunai,
+    );
+
+    await expectLater(
+      trxRepo.batalkanTransaksi(
+        transaksiId: trx.transaksi.id,
+        alasanBatal: 'Uji void setelah bayar',
+        konfirmasiFisikBelumKeluar: true,
+        petugas: apj.nama,
+        aktorId: apj.id,
+      ),
+      throwsA(
+        isA<DomainValidationException>().having(
+          (e) => e.message,
+          'pesan',
+          contains('tidak dapat di-void'),
+        ),
+      ),
+    );
+    final piutangSetelah =
+        await keuanganRepo.getPiutangDetail(piutang.piutang.id);
+    expect(piutangSetelah!.piutang.status, StatusPiutang.aktif);
+    expect(piutangSetelah.piutang.sisaPiutang, 9000);
+  });
+
+  test(
+      'Retur Tempo memotong piutang dulu; kelebihan retur menjadi uang kembali tunai',
+      () async {
+    final apj = await buatApj();
+    final obat = await buatObatDenganStok(hargaJual: 5000);
+    final shift = await shiftRepo.bukaShift(
+      penggunaId: apj.id,
+      modalAwal: 0,
+    );
+    final trx = await trxRepo.simpanPenjualan(
+      items: <CartItemRequest>[
+        CartItemRequest(
+          obat: obat.obat,
+          satuan: obat.satuanList.first,
+          qtyInput: 3,
+        ),
+      ],
+      infoFarmasi: const InfoFarmasiInput(),
+      metodeBayar: MetodeBayar.tempo,
+      shiftId: shift.id,
+      petugasId: apj.id,
+    );
+    final piutang = await keuanganRepo.buatPiutangDariTransaksi(
+      transaksiId: trx.transaksi.id,
+      namaDebitur: 'Debitur Retur',
+      noHpDebitur: '081200000005',
+      alamatDebitur: 'Jl. Retur No. 5',
+      jatuhTempoInput: '2026-12-31',
+      apotekerId: apj.id,
+    );
+    await keuanganRepo.catatPembayaranPiutang(
+      piutangId: piutang.piutang.id,
+      tanggalInput: '2026-12-06',
+      nominal: 5000,
+      metode: MetodeBayar.tunai,
+      kasirId: shift.penggunaId,
+      shiftId: shift.id,
+    );
+
+    final detailAwal = (await trxRepo.getTransaksiDetail(trx.transaksi.id))!;
+    final itemId = detailAwal.items.first.item.id;
+    final batchId = detailAwal.items.first.batches.first.batchId;
+
+    // Retur 1 unit (Rp 5.000) saat sisa piutang Rp 10.000: potong piutang, tanpa refund.
+    await trxRepo.catatReturPenjualan(
+      transaksiId: trx.transaksi.id,
+      items: <ReturItemRequest>[
+        ReturItemRequest(
+          transaksiItemId: itemId,
+          batchId: batchId,
+          qtyDasar: 1,
+        ),
+      ],
+      alasanRetur: 'Uji retur potong piutang',
+    );
+
+    var detailPiutang =
+        await keuanganRepo.getPiutangDetail(piutang.piutang.id);
+    expect(detailPiutang!.piutang.sisaPiutang, 5000);
+    expect(detailPiutang.piutang.status, StatusPiutang.aktif);
+    var detailTrx = await trxRepo.getTransaksiDetail(trx.transaksi.id);
+    expect(detailTrx!.returList.single.retur.nilaiPotongPiutang, 5000);
+    expect(detailTrx.returList.single.retur.metodeRefund, isNull);
+    expect(detailTrx.transaksi.sisaPiutang, 5000);
+    expect(detailTrx.transaksi.statusBayar, StatusBayar.belumLunas);
+
+    var ringkasan = await shiftRepo.hitungRingkasanShift(shift.id);
+    expect(
+      ringkasan.totalReturTunai,
+      0,
+      reason: 'Nilai retur yang memotong piutang bukan uang keluar laci',
+    );
+
+    // Retur 2 unit sisanya (Rp 10.000) saat sisa piutang Rp 5.000:
+    // Rp 5.000 memotong piutang, Rp 5.000 kembali tunai dari laci.
+    await trxRepo.catatReturPenjualan(
+      transaksiId: trx.transaksi.id,
+      items: <ReturItemRequest>[
+        ReturItemRequest(
+          transaksiItemId: itemId,
+          batchId: batchId,
+          qtyDasar: 2,
+        ),
+      ],
+      alasanRetur: 'Uji retur melebihi sisa piutang',
+      metodeRefund: MetodeBayar.tunai,
+    );
+
+    detailPiutang = await keuanganRepo.getPiutangDetail(piutang.piutang.id);
+    expect(detailPiutang!.piutang.sisaPiutang, 0);
+    expect(detailPiutang.piutang.status, StatusPiutang.lunas);
+
+    detailTrx = await trxRepo.getTransaksiDetail(trx.transaksi.id);
+    expect(detailTrx!.transaksi.statusTransaksi, StatusTransaksi.returPenuh);
+    expect(detailTrx.transaksi.sisaPiutang, 0);
+    expect(detailTrx.transaksi.statusBayar, StatusBayar.lunas);
+
+    ringkasan = await shiftRepo.hitungRingkasanShift(shift.id);
+    expect(ringkasan.totalRetur, 15000);
+    expect(ringkasan.totalReturTunai, 5000);
+    expect(
+      ringkasan.ekspektasiKas,
+      0,
+      reason: 'Tunai masuk 5.000 dari pelunasan, keluar 5.000 refund retur',
     );
   });
 }

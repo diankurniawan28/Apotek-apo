@@ -127,6 +127,8 @@ class Piutang {
     required this.jatuhTempo,
     this.status = StatusPiutang.aktif,
     this.apotekerId,
+    this.dibuatOleh,
+    this.voidedAt,
     this.catatan,
     required this.createdAt,
     required this.updatedAt,
@@ -146,6 +148,8 @@ class Piutang {
   final String jatuhTempo;
   final StatusPiutang status;
   final String? apotekerId;
+  final PeranPengguna? dibuatOleh;
+  final String? voidedAt;
   final String? catatan;
   final String createdAt;
   final String updatedAt;
@@ -166,6 +170,8 @@ class Piutang {
       'jatuh_tempo': jatuhTempo,
       'status': status.dbValue,
       'apoteker_id': _trimOrNull(apotekerId),
+      'dibuat_oleh': dibuatOleh?.dbValue,
+      'voided_at': _trimOrNull(voidedAt),
       'catatan': _trimOrNull(catatan),
       'created_at': createdAt,
       'updated_at': updatedAt,
@@ -188,6 +194,10 @@ class Piutang {
       jatuhTempo: map['jatuh_tempo'] as String,
       status: StatusPiutang.fromDb(map['status'] as String),
       apotekerId: map['apoteker_id'] as String?,
+      dibuatOleh: map['dibuat_oleh'] == null
+          ? null
+          : PeranPengguna.fromDb(map['dibuat_oleh'] as String),
+      voidedAt: map['voided_at'] as String?,
       catatan: map['catatan'] as String?,
       createdAt: map['created_at'] as String,
       updatedAt: map['updated_at'] as String,
@@ -207,6 +217,7 @@ class PiutangPembayaran {
     this.nomorReferensi,
     this.catatan,
     this.kasirId,
+    this.diterimaOleh,
     this.shiftId,
     required this.createdAt,
     this.sourceDeviceId,
@@ -221,6 +232,7 @@ class PiutangPembayaran {
   final String? nomorReferensi;
   final String? catatan;
   final String? kasirId;
+  final PeranPengguna? diterimaOleh;
   final String? shiftId;
   final String createdAt;
   final String? sourceDeviceId;
@@ -236,6 +248,7 @@ class PiutangPembayaran {
       'nomor_referensi': _trimOrNull(nomorReferensi),
       'catatan': _trimOrNull(catatan),
       'kasir_id': _trimOrNull(kasirId),
+      'diterima_oleh': diterimaOleh?.dbValue,
       'shift_id': _trimOrNull(shiftId),
       'created_at': createdAt,
       'source_device_id': _trimOrNull(sourceDeviceId),
@@ -253,6 +266,9 @@ class PiutangPembayaran {
       nomorReferensi: map['nomor_referensi'] as String?,
       catatan: map['catatan'] as String?,
       kasirId: map['kasir_id'] as String?,
+      diterimaOleh: map['diterima_oleh'] == null
+          ? null
+          : PeranPengguna.fromDb(map['diterima_oleh'] as String),
       shiftId: map['shift_id'] as String?,
       createdAt: map['created_at'] as String,
       sourceDeviceId: map['source_device_id'] as String?,

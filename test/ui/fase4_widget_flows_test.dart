@@ -274,7 +274,19 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Skrining 3 aspek (default: sesuai) dengan APJ terpilih otomatis.
+    // Skrining 3 aspek: draft baru default 'Belum Diskrining', jadi tiap
+    // aspek harus diubah ke 'Sesuai' sebelum status boleh menjadi Terskrin.
+    for (final prefix in <String>['admin', 'farm', 'klin']) {
+      final dropdown =
+          find.byKey(ValueKey<String>('skr_${prefix}_belum')).last;
+      await tester.ensureVisible(dropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(dropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sesuai').last);
+      await tester.pumpAndSettle();
+    }
+
     await tester.ensureVisible(
       find.byKey(const Key('resep_simpan_terskrin_btn')),
     );

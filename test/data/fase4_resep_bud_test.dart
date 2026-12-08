@@ -10,6 +10,7 @@ import 'package:apotek_app/domain/models/obat.dart';
 import 'package:apotek_app/domain/models/pengguna.dart';
 import 'package:apotek_app/domain/models/resep.dart';
 import 'package:apotek_app/domain/utils/bud_calculator.dart';
+import 'package:apotek_app/domain/utils/pin_hasher.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -122,7 +123,7 @@ void main() {
         pin: '123456',
         nomorSipa: 'SIPA-RSP-1',
         sipaKadaluarsa: '2028-12-31',
-        pinIterationsOverride: 1000,
+        pinIterationsOverride: PinHasher.minIterations,
       );
 
       const data = Obat(
@@ -309,7 +310,7 @@ void main() {
         nomorSipa: 'SIPA-RSP-2',
         sipaKadaluarsa: '2028-12-31',
         aktorId: apj.id,
-        pinIterationsOverride: 1000,
+        pinIterationsOverride: PinHasher.minIterations,
       );
 
       final draft = await resepRepo.simpanDraftResep(

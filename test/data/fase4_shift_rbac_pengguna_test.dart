@@ -4,6 +4,7 @@ import 'package:apotek_app/data/repositories/shift_repository.dart';
 import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/models/pengguna.dart';
+import 'package:apotek_app/domain/utils/pin_hasher.dart';
 import 'package:apotek_app/domain/utils/rbac_evaluator.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -48,7 +49,7 @@ void main() {
       sipaKadaluarsa: nomorSipa == null ? null : '2028-12-31',
       delegasiTerimaNpp: delegasiTerimaNpp,
       aktorId: aktorId,
-      pinIterationsOverride: 1000,
+      pinIterationsOverride: PinHasher.minIterations,
     );
   }
 

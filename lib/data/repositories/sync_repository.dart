@@ -3282,7 +3282,7 @@ class SyncRepository {
           SELECT tib.transaksi_item_id, tib.batch_id, tib.qty_dasar AS sold_qty,
                  ti.obat_id,
                  COALESCE((
-                   SELECT SUM(rpi.qty_retur_dasar)
+                   SELECT SUM(rpi.qty_dasar)
                    FROM retur_penjualan_item rpi
                    JOIN retur_penjualan rp ON rp.id = rpi.retur_id
                    WHERE rp.transaksi_id = ?

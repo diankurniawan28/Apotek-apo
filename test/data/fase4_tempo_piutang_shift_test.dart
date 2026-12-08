@@ -10,7 +10,6 @@ import 'package:apotek_app/domain/enums/farmasi_enums.dart';
 import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/enums/kasir_enums.dart';
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
-import 'package:apotek_app/domain/models/keuangan.dart';
 import 'package:apotek_app/domain/models/obat.dart';
 import 'package:apotek_app/domain/models/pengguna.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
@@ -133,10 +132,10 @@ void main() {
       shiftId: shift.id,
       petugasId: apj.id,
     );
-    expect(trx.metodeBayar, MetodeBayar.tempo);
-    expect(trx.totalBayar, 15000);
-    expect(trx.nominalDiterima, 15000);
-    expect(trx.kembalian, 0);
+    expect(trx.transaksi.metodeBayar, MetodeBayar.tempo);
+    expect(trx.transaksi.totalBayar, 15000);
+    expect(trx.transaksi.nominalDiterima, 15000);
+    expect(trx.transaksi.kembalian, 0);
 
     var ringkasan = await shiftRepo.hitungRingkasanShift(shift.id);
     expect(ringkasan.jumlahTransaksi, 1);
@@ -154,7 +153,7 @@ void main() {
     );
 
     final piutang = await keuanganRepo.buatPiutangDariTransaksi(
-      transaksiId: trx.id,
+      transaksiId: trx.transaksi.id,
       namaDebitur: 'Budi Tempo Uji',
       noHpDebitur: '081234567890',
       alamatDebitur: 'Jl. Tempo No. 1',

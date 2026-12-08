@@ -14,12 +14,10 @@ import 'package:apotek_app/domain/enums/farmasi_enums.dart';
 import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/enums/kasir_enums.dart';
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
-import 'package:apotek_app/domain/models/keuangan.dart';
 import 'package:apotek_app/domain/models/obat.dart';
 import 'package:apotek_app/domain/models/pengaturan_apotek.dart';
 import 'package:apotek_app/domain/models/pengguna.dart';
 import 'package:apotek_app/domain/models/resep.dart';
-import 'package:apotek_app/domain/models/shift_kasir.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
 import 'package:apotek_app/domain/utils/bud_calculator.dart';
 import 'package:apotek_app/domain/utils/etiket_and_docs_pdf_layout.dart';
@@ -27,7 +25,6 @@ import 'package:apotek_app/domain/utils/pin_hasher.dart';
 import 'package:apotek_app/domain/utils/rupiah.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
-import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 const _clockAwal = '2026-12-06';
@@ -99,7 +96,10 @@ Future<Pengguna> _buatApj(
 }
 
 void expectNomorUnikBerurutan(List<String> nomor, String prefix) {
-  expect(nomor, everyElement(matches(RegExp('^$prefix-A-$_clockAwal-\\d{4}$'))));
+  expect(
+    nomor,
+    everyElement(matches(RegExp('^$prefix-A-20261206-\\d{4}\$'))),
+  );
   expect(nomor.toSet().length, nomor.length, reason: 'nomor dokumen harus unik');
   final tails = nomor.map((n) => n.split('-').last).toList()..sort();
   final urutan = List<String>.generate(
@@ -882,14 +882,11 @@ void main() {
     late ObatRepository obatRepoA;
     late StokRepository stokRepoA;
     late PenggunaRepository penggunaRepoA;
-    late PenggunaRepository penggunaRepoB;
     late ResepRepository resepRepoA;
     late ResepRepository resepRepoB;
     late ShiftRepository shiftRepoA;
     late PengaturanRepository pengaturanRepoA;
-    late PengaturanRepository pengaturanRepoB;
     late TransaksiRepository trxRepoA;
-    late TransaksiRepository trxRepoB;
     late KeuanganRepository keuanganRepoA;
     late KeuanganRepository keuanganRepoB;
     final now = DateTime(2026, 12, 6, 10, 0);
@@ -908,7 +905,6 @@ void main() {
       obatRepoA = ObatRepository(connA, clock: () => now);
       stokRepoA = StokRepository(connA, clock: () => now);
       penggunaRepoA = PenggunaRepository(connA, clock: () => now);
-      penggunaRepoB = PenggunaRepository(connB, clock: () => now);
       resepRepoA = ResepRepository(connA, clock: () => now);
       resepRepoB = ResepRepository(connB, clock: () => now);
       shiftRepoA = ShiftRepository(
@@ -917,15 +913,9 @@ void main() {
         clock: () => now,
       );
       pengaturanRepoA = PengaturanRepository(connA, clock: () => now);
-      pengaturanRepoB = PengaturanRepository(connB, clock: () => now);
       trxRepoA = TransaksiRepository(
         connA,
         pengaturanRepository: pengaturanRepoA,
-        clock: () => now,
-      );
-      trxRepoB = TransaksiRepository(
-        connB,
-        pengaturanRepository: pengaturanRepoB,
         clock: () => now,
       );
       keuanganRepoA = KeuanganRepository(connA, clock: () => now);
@@ -940,34 +930,38 @@ void main() {
 
     test('runWithDocNumberRetry: UNIQUE collision di-retry hingga 3 attempt',
         () async {
+      await connA.db.execute('CREATE TABLE uji_docnum (nomor TEXT UNIQUE)');
+      await connA.db.insert('uji_docnum', <String, Object?>{'nomor': 'X-0001'});
+      await connA.db.insert('uji_docnum', <String, Object?>{'nomor': 'X-0002'});
+
       var attempts = 0;
       final hasil = await runWithDocNumberRetry<int>(
-        docColumnName: 'nomor_shift',
+        docColumnName: 'nomor',
         () async {
           attempts++;
-          if (attempts < 3) {
-            throw DatabaseException(
-              'UNIQUE constraint failed: shift_kasir.nomor_shift (code 2067)',
-            );
-          }
-          return 7;
+          final nomor = 'X-${attempts.toString().padLeft(4, '0')}';
+          await connA.db.insert('uji_docnum', <String, Object?>{'nomor': nomor});
+          return attempts;
         },
       );
-      expect(hasil, 7);
+      expect(hasil, 3);
       expect(attempts, 3);
     });
 
     test('runWithDocNumberRetry: UNIQUE terus terjadi maka rethrow di attempt 3',
         () async {
+      await connA.db.execute('CREATE TABLE uji_docnum (nomor TEXT UNIQUE)');
+      await connA.db.insert('uji_docnum', <String, Object?>{'nomor': 'X-0001'});
+
       var attempts = 0;
       await expectLater(
         runWithDocNumberRetry<int>(
-          docColumnName: 'nomor_shift',
+          docColumnName: 'nomor',
           () async {
             attempts++;
-            throw DatabaseException(
-              'UNIQUE constraint failed: shift_kasir.nomor_shift (code 2067)',
-            );
+            await connA.db
+                .insert('uji_docnum', <String, Object?>{'nomor': 'X-0001'});
+            return attempts;
           },
         ),
         throwsA(isA<DatabaseException>()),
@@ -982,7 +976,8 @@ void main() {
           docColumnName: 'nomor_shift',
           () async {
             attempts++;
-            throw DatabaseException('no such table: contoh');
+            await connA.db.rawQuery('SELECT * FROM tabel_tidak_ada');
+            return attempts;
           },
         ),
         throwsA(isA<DatabaseException>()),

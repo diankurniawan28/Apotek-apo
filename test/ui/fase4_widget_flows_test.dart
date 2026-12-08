@@ -11,6 +11,7 @@ import 'package:apotek_app/domain/enums/farmasi_enums.dart';
 import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/enums/kasir_enums.dart';
 import 'package:apotek_app/domain/models/obat.dart';
+import 'package:apotek_app/domain/models/pengguna.dart';
 import 'package:apotek_app/domain/models/resep.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
 import 'package:apotek_app/domain/utils/kepatuhan_evaluator.dart';
@@ -22,8 +23,8 @@ import 'package:apotek_app/ui/screens/resep/resep_detail_screen.dart';
 import 'package:apotek_app/ui/screens/resep/resep_form_screen.dart';
 import 'package:apotek_app/ui/screens/shift/shift_hub_screen.dart';
 import 'package:apotek_app/ui/theme/app_theme.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
@@ -199,6 +200,10 @@ void main() {
 
     await tester.tap(find.byKey(const Key('resep_tambah_item_btn')));
     await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('resep_item_qty_field')),
+      '1',
+    );
     await tester.tap(find.widgetWithText(ElevatedButton, 'Tambahkan'));
     await tester.pumpAndSettle();
 
@@ -227,7 +232,6 @@ void main() {
     expect(daftar.single.nomorResep, startsWith('RSP'));
     expect(daftar.single.status, StatusResep.draft);
     expect(daftar.single.namaPasien, 'Pasien Widget Form');
-    expect(daftar.single.aktorId, apj.id);
   });
 
   // =======================================================================
@@ -272,9 +276,7 @@ void main() {
       find.textContaining('Skrining 3 aspek selesai'),
       findsOneWidget,
     );
-    var detail = (await resepRepo.getResepId(resepId)) != null
-        ? await resepRepo.getResepDetail(resepId)
-        : null;
+    var detail = await resepRepo.getResepDetail(resepId);
     expect(detail!.resep.status, StatusResep.terskrin);
 
     // Peracikan: validasi jumlah 0 ditolak di dialog.

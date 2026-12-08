@@ -3284,7 +3284,7 @@ class SyncRepository {
                  COALESCE((
                    SELECT SUM(rpi.qty_dasar)
                    FROM retur_penjualan_item rpi
-                   JOIN retur_penjualan rp ON rp.id = rpi.retur_id
+                   JOIN retur_penjualan rp ON rp.id = rpi.retur_penjualan_id
                    WHERE rp.transaksi_id = ?
                      AND rpi.transaksi_item_id = tib.transaksi_item_id
                      AND rpi.batch_id = tib.batch_id

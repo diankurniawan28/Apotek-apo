@@ -174,7 +174,7 @@ void main() {
     test('PIN benar terverifikasi, 5 kali salah mengunci 5 menit', () async {
       final user = await buatPengguna('Kasir PIN', PeranPengguna.kasir);
       expect(user.pinHash, isNot(contains(pin)));
-      expect(user.pinIterations, 1000);
+      expect(user.pinIterations, PinHasher.minIterations);
 
       expect(
         (await penggunaRepo.verifikasiPin(
@@ -262,7 +262,7 @@ void main() {
           isA<DomainValidationException>().having(
             (e) => e.message,
             'pesan',
-            contains('sudah ada shift aktif'),
+            contains('Masih ada shift aktif'),
           ),
         ),
       );

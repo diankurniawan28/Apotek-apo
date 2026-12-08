@@ -16,3 +16,7 @@
 -keep class com.google.android.gms.internal.mlkit_vision_barcode.** { *; }
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.gms.**
+
+# Flutter deferred components hanya dipakai saat play feature delivery aktif;
+# aplikasi ini tidak memakai Play Core split install, jadi cukup di-dontwarn.
+-dontwarn com.google.android.play.core.**

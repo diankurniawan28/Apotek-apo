@@ -513,7 +513,7 @@ Simpan obat sesuai petunjuk. Semoga lekas sembuh.',
     pembulatan_nominal INTEGER NOT NULL DEFAULT 0,
     total_bayar INTEGER NOT NULL CHECK (total_bayar >= 0),
     metode_bayar TEXT NOT NULL CHECK (metode_bayar IN ('tunai', 'transfer', 'qris', 'tempo')),
-    status_bayar TEXT NOT NULL DEFAULT 'lunas' CHECK (status_bayar IN ('belum_lunas', 'lunas', 'void')),
+    status_bayar TEXT NOT NULL DEFAULT 'lunas' CHECK (status_bayar IN ('belum_lunas', 'lunas', 'void', 'retur_sebagian')),
     total_tagihan INTEGER NOT NULL DEFAULT 0 CHECK (total_tagihan >= 0),
     dibayar_dp INTEGER NOT NULL DEFAULT 0 CHECK (dibayar_dp >= 0),
     sisa_piutang INTEGER NOT NULL DEFAULT 0 CHECK (sisa_piutang >= 0),
@@ -1544,6 +1544,89 @@ const List<String> kSchemaV7SyncKonflikRebuildStatements = <String>[
   ''',
 ];
 
+/// Rebuild tabel transaksi saat CHECK status_bayar belum mendukung 'retur_sebagian'
+/// (basis data v7 yang dibuat sebelum nilai ini ada). Semua nilai disalin apa adanya,
+/// hanya definisi tabel yang diganti.
+const List<String> kSchemaV7StatusBayarRebuildStatements = <String>[
+  '''
+  CREATE TABLE transaksi_v7b (
+    id TEXT PRIMARY KEY,
+    nomor_nota TEXT NOT NULL UNIQUE,
+    waktu_transaksi TEXT NOT NULL,
+    status_transaksi TEXT NOT NULL DEFAULT 'selesai' CHECK (status_transaksi IN (
+      'selesai', 'dibatalkan', 'retur_sebagian', 'retur_penuh'
+    )),
+    subtotal INTEGER NOT NULL CHECK (subtotal >= 0),
+    diskon_nota INTEGER NOT NULL DEFAULT 0 CHECK (diskon_nota >= 0 AND diskon_nota <= subtotal),
+    pajak_nominal INTEGER NOT NULL DEFAULT 0 CHECK (pajak_nominal >= 0),
+    pembulatan_nominal INTEGER NOT NULL DEFAULT 0,
+    total_bayar INTEGER NOT NULL CHECK (total_bayar >= 0),
+    metode_bayar TEXT NOT NULL CHECK (metode_bayar IN ('tunai', 'transfer', 'qris', 'tempo')),
+    status_bayar TEXT NOT NULL DEFAULT 'lunas' CHECK (status_bayar IN ('belum_lunas', 'lunas', 'void', 'retur_sebagian')),
+    total_tagihan INTEGER NOT NULL DEFAULT 0 CHECK (total_tagihan >= 0),
+    dibayar_dp INTEGER NOT NULL DEFAULT 0 CHECK (dibayar_dp >= 0),
+    sisa_piutang INTEGER NOT NULL DEFAULT 0 CHECK (sisa_piutang >= 0),
+    nominal_diterima INTEGER NOT NULL CHECK (nominal_diterima >= 0),
+    kembalian INTEGER NOT NULL CHECK (kembalian >= 0),
+    referensi_pembayaran TEXT,
+    nama_kasir TEXT NOT NULL DEFAULT 'Owner',
+    catatan TEXT,
+    dibatalkan_pada TEXT,
+    alasan_batal TEXT,
+    dibatalkan_oleh TEXT,
+    created_at TEXT NOT NULL,
+    source_device_id TEXT,
+    synced_at TEXT,
+    shift_id TEXT REFERENCES shift_kasir(id),
+    petugas_id TEXT REFERENCES pengguna(id),
+    resep_id TEXT REFERENCES resep(id),
+    tuslah_embalase INTEGER NOT NULL DEFAULT 0 CHECK (tuslah_embalase >= 0)
+  )
+  ''',
+  '''
+  INSERT INTO transaksi_v7b (
+    id, nomor_nota, waktu_transaksi, status_transaksi, subtotal, diskon_nota,
+    pajak_nominal, pembulatan_nominal, total_bayar, metode_bayar,
+    status_bayar, total_tagihan, dibayar_dp, sisa_piutang,
+    nominal_diterima, kembalian, referensi_pembayaran, nama_kasir, catatan,
+    dibatalkan_pada, alasan_batal, dibatalkan_oleh, created_at,
+    source_device_id, synced_at, shift_id, petugas_id, resep_id, tuslah_embalase
+  )
+  SELECT
+    id, nomor_nota, waktu_transaksi, status_transaksi, subtotal, diskon_nota,
+    pajak_nominal, pembulatan_nominal, total_bayar, metode_bayar,
+    status_bayar, total_tagihan, dibayar_dp, sisa_piutang,
+    nominal_diterima, kembalian, referensi_pembayaran, nama_kasir, catatan,
+    dibatalkan_pada, alasan_batal, dibatalkan_oleh, created_at,
+    source_device_id, synced_at, shift_id, petugas_id, resep_id, tuslah_embalase
+  FROM transaksi
+  ''',
+  'DROP TABLE transaksi',
+  'ALTER TABLE transaksi_v7b RENAME TO transaksi',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_transaksi_waktu
+  ON transaksi(waktu_transaksi DESC)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_transaksi_status
+  ON transaksi(status_transaksi, waktu_transaksi DESC)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_transaksi_shift ON transaksi(shift_id)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_transaksi_resep ON transaksi(resep_id)
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_transaksi_no_delete
+  BEFORE DELETE ON transaksi
+  BEGIN
+    SELECT RAISE(ABORT, 'transaksi bersifat permanen demi jejak audit: DELETE dilarang.');
+  END
+  ''',
+  kTriggerTransaksiImmutableFieldsV7,
+];
+
 /// Rebuild tabel transaksi agar CHECK metode_bayar mendukung 'tempo' (piutang pasien).
 /// Aman untuk data lama: semua baris disalin utuh, hanya definisi tabel yang diganti.
 const List<String> kSchemaV7TransaksiRebuildStatements = <String>[
@@ -1561,7 +1644,7 @@ const List<String> kSchemaV7TransaksiRebuildStatements = <String>[
     pembulatan_nominal INTEGER NOT NULL DEFAULT 0,
     total_bayar INTEGER NOT NULL CHECK (total_bayar >= 0),
     metode_bayar TEXT NOT NULL CHECK (metode_bayar IN ('tunai', 'transfer', 'qris', 'tempo')),
-    status_bayar TEXT NOT NULL DEFAULT 'lunas' CHECK (status_bayar IN ('belum_lunas', 'lunas', 'void')),
+    status_bayar TEXT NOT NULL DEFAULT 'lunas' CHECK (status_bayar IN ('belum_lunas', 'lunas', 'void', 'retur_sebagian')),
     total_tagihan INTEGER NOT NULL DEFAULT 0 CHECK (total_tagihan >= 0),
     dibayar_dp INTEGER NOT NULL DEFAULT 0 CHECK (dibayar_dp >= 0),
     sisa_piutang INTEGER NOT NULL DEFAULT 0 CHECK (sisa_piutang >= 0),
@@ -1982,6 +2065,7 @@ const List<String> kSchemaV7TablesStatements = <String>[
     alamat_debitur TEXT NOT NULL,
     total_piutang INTEGER NOT NULL CHECK (total_piutang > 0),
     sisa_piutang INTEGER NOT NULL CHECK (sisa_piutang >= 0),
+    retur_offset_awal INTEGER NOT NULL DEFAULT 0 CHECK (retur_offset_awal >= 0),
     tanggal_piutang TEXT NOT NULL,
     jatuh_tempo TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'aktif' CHECK (status IN ('aktif', 'lunas', 'dibatalkan')),

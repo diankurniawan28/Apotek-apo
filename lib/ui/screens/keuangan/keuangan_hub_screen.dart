@@ -460,10 +460,17 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
     List<TransaksiSummary> transaksi;
     try {
       final semua = await widget.transaksiRepository.listTransaksiSummaries(
-        statusFilter: StatusTransaksi.selesai,
+        statusFilterIn: const <StatusTransaksi>{
+          StatusTransaksi.selesai,
+          StatusTransaksi.returSebagian,
+        },
       );
       transaksi = semua
-          .where((t) => t.transaksi.metodeBayar == MetodeBayar.tempo)
+          .where(
+            (t) =>
+                t.transaksi.metodeBayar == MetodeBayar.tempo &&
+                t.transaksi.sisaPiutangEfektif > 0,
+          )
           .toList(growable: false);
     } catch (e) {
       _showSnack('Gagal memuat transaksi: $e');

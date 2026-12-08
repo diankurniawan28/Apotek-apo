@@ -523,7 +523,7 @@ class AppDatabase {
       table: 'transaksi',
       column: 'status_bayar',
       alterSql:
-          "ALTER TABLE transaksi ADD COLUMN status_bayar TEXT NOT NULL DEFAULT 'lunas' CHECK (status_bayar IN ('belum_lunas', 'lunas', 'void'))",
+          "ALTER TABLE transaksi ADD COLUMN status_bayar TEXT NOT NULL DEFAULT 'lunas' CHECK (status_bayar IN ('belum_lunas', 'lunas', 'void', 'retur_sebagian'))",
     );
     final addedTotalTagihan = await _addColumnIfMissing(
       db,
@@ -570,6 +570,38 @@ class AppDatabase {
       );
     }
 
+    // 4e. Pastikan CHECK status_bayar mendukung 'retur_sebagian' pada basis data
+    // v7 yang dibuat sebelum nilai ini ada. Nilai lama disalin apa adanya.
+    final transaksiBaru = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaksi'",
+    );
+    final statusBayarSql = transaksiBaru.isNotEmpty
+        ? ((transaksiBaru.first['sql'] as String?) ?? '')
+        : '';
+    if (statusBayarSql.isNotEmpty &&
+        !statusBayarSql.contains(
+          "status_bayar IN ('belum_lunas', 'lunas', 'void', 'retur_sebagian')",
+        )) {
+      for (final stmt in kSchemaV7StatusBayarRebuildStatements) {
+        await db.execute(stmt);
+      }
+    }
+
+    // 4f. Selaraskan status_bayar lama: Tempo yang pernah diretur sebagian dan
+    // masih bersisa tagihan ditandai retur_sebagian. Trigger immutable menolak
+    // UPDATE pada transaksi dibatalkan/retur_penuh, jadi keduanya tidak disentuh.
+    await db.rawUpdate('''
+      UPDATE transaksi
+      SET status_bayar = CASE
+        WHEN metode_bayar = 'tempo'
+          AND sisa_piutang > 0
+          AND status_transaksi = 'retur_sebagian' THEN 'retur_sebagian'
+        WHEN metode_bayar = 'tempo' AND sisa_piutang > 0 THEN 'belum_lunas'
+        ELSE 'lunas'
+      END
+      WHERE status_transaksi IN ('selesai', 'retur_sebagian')
+    ''');
+
     // Retur pelanggan menyimpan bagian nilai retur yang memotong piutang Tempo;
     // sisa nilainya adalah uang kembali (kas/transfer/QRIS).
     await _addColumnIfMissing(
@@ -594,6 +626,13 @@ class AppDatabase {
       table: 'piutang',
       column: 'voided_at',
       alterSql: 'ALTER TABLE piutang ADD COLUMN voided_at TEXT',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'piutang',
+      column: 'retur_offset_awal',
+      alterSql:
+          'ALTER TABLE piutang ADD COLUMN retur_offset_awal INTEGER NOT NULL DEFAULT 0 CHECK (retur_offset_awal >= 0)',
     );
     await _addColumnIfMissing(
       db,

@@ -1293,9 +1293,11 @@ class TransaksiRepository {
           'status_transaksi': nextStatus.dbValue,
           if (sisaPiutangBaru != null) ...<String, Object?>{
             'sisa_piutang': sisaPiutangBaru,
-            'status_bayar': sisaPiutangBaru == 0
-                ? StatusBayar.lunas.dbValue
-                : StatusBayar.belumLunas.dbValue,
+            'status_bayar': StatusBayar.hitung(
+              statusTransaksi: nextStatus,
+              metodeBayar: MetodeBayar.tempo,
+              sisaPiutang: sisaPiutangBaru,
+            ).dbValue,
           },
         },
         where: 'id = ?',
@@ -1347,9 +1349,11 @@ class TransaksiRepository {
             if (sisaPiutangBaru != null)
               'transaksi_piutang': <String, Object?>{
                 'sisa_piutang': sisaPiutangBaru,
-                'status_bayar': sisaPiutangBaru == 0
-                    ? StatusBayar.lunas.dbValue
-                    : StatusBayar.belumLunas.dbValue,
+                'status_bayar': StatusBayar.hitung(
+                  statusTransaksi: nextStatus,
+                  metodeBayar: MetodeBayar.tempo,
+                  sisaPiutang: sisaPiutangBaru,
+                ).dbValue,
               },
             if (piutangAktif != null && nilaiPotongPiutang > 0)
               'piutang_update': <String, Object?>{
@@ -1377,6 +1381,7 @@ class TransaksiRepository {
   Future<List<TransaksiSummary>> listTransaksiSummaries({
     String query = '',
     StatusTransaksi? statusFilter,
+    Set<StatusTransaksi>? statusFilterIn,
     String? tanggalIso,
   }) async {
     final whereClauses = <String>[];
@@ -1385,6 +1390,12 @@ class TransaksiRepository {
     if (statusFilter != null) {
       whereClauses.add('t.status_transaksi = ?');
       args.add(statusFilter.dbValue);
+    }
+    if (statusFilterIn != null && statusFilterIn.isNotEmpty) {
+      final placeholders =
+          List<String>.filled(statusFilterIn.length, '?').join(', ');
+      whereClauses.add('t.status_transaksi IN ($placeholders)');
+      args.addAll(statusFilterIn.map((s) => s.dbValue));
     }
     if (tanggalIso != null && tanggalIso.trim().isNotEmpty) {
       whereClauses.add('substr(t.waktu_transaksi, 1, 10) = ?');

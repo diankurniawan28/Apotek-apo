@@ -56,9 +56,11 @@ class Transaksi {
 
   StatusBayar get statusBayarEfektif =>
       statusBayar ??
-      (metodeBayar == MetodeBayar.tempo
-          ? StatusBayar.belumLunas
-          : StatusBayar.lunas);
+      StatusBayar.hitung(
+        statusTransaksi: statusTransaksi,
+        metodeBayar: metodeBayar,
+        sisaPiutang: sisaPiutangEfektif,
+      );
 
   int get totalTagihanEfektif => totalTagihan ?? totalBayar;
 

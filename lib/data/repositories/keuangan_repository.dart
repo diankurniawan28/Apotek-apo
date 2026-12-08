@@ -523,9 +523,12 @@ class KeuanganRepository {
           }
           final trxRow = trxRows.first;
           final statusTrx = trxRow['status_transaksi'] as String;
-          if (statusTrx != StatusTransaksi.selesai.dbValue) {
+          final statusValid =
+              statusTrx == StatusTransaksi.selesai.dbValue ||
+                  statusTrx == StatusTransaksi.returSebagian.dbValue;
+          if (!statusValid) {
             throw DomainValidationException(
-              'Piutang hanya dapat dibuat dari transaksi berstatus Selesai (status saat ini: $statusTrx).',
+              'Piutang hanya dapat dibuat dari transaksi Selesai atau Retur Sebagian (status saat ini: $statusTrx).',
             );
           }
           final totalBayar = trxRow['total_bayar'] as int;
@@ -643,8 +646,9 @@ class KeuanganRepository {
             namaDebitur: namaDebitur,
             noHpDebitur: noHpDebitur,
             alamatDebitur: alamatDebitur,
-            totalPiutang: totalBayar,
-            sisaPiutang: totalBayar,
+            totalPiutang: sisaTagihan,
+            sisaPiutang: sisaTagihan,
+            returOffsetAwal: totalBayar - sisaTagihan,
             tanggalPiutang: formatIsoDateOnly(trxDay),
             jatuhTempo: cleanJt,
             status: StatusPiutang.aktif,
@@ -667,7 +671,7 @@ class KeuanganRepository {
             detail: <String, Object?>{
               'nomor_piutang': nomorPiutang,
               'transaksi_id': transaksiId,
-              'total_piutang': totalBayar,
+              'total_piutang': sisaTagihan,
             },
             uuid: _uuid,
           );
@@ -795,9 +799,14 @@ class KeuanganRepository {
         'transaksi',
         <String, Object?>{
           'sisa_piutang': sisaBaru,
-          'status_bayar': sisaBaru == 0
-              ? StatusBayar.lunas.dbValue
-              : StatusBayar.belumLunas.dbValue,
+          'status_bayar': StatusBayar.hitung(
+            statusTransaksi: await _statusTransaksiInExecutor(
+              txn,
+              piutang.transaksiId,
+            ),
+            metodeBayar: MetodeBayar.tempo,
+            sisaPiutang: sisaBaru,
+          ).dbValue,
         },
         where: 'id = ?',
         whereArgs: <Object?>[piutang.transaksiId],
@@ -833,5 +842,24 @@ class KeuanganRepository {
     });
 
     return (await getPiutangDetail(piutangId))!;
+  }
+
+  Future<StatusTransaksi> _statusTransaksiInExecutor(
+    DatabaseExecutor executor,
+    String transaksiId,
+  ) async {
+    final rows = await executor.query(
+      'transaksi',
+      columns: <String>['status_transaksi'],
+      where: 'id = ?',
+      whereArgs: <Object?>[transaksiId],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw const DomainValidationException(
+        'Transaksi asal piutang tidak ditemukan.',
+      );
+    }
+    return StatusTransaksi.fromDb(rows.first['status_transaksi'] as String);
   }
 }

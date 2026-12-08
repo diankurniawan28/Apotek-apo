@@ -123,6 +123,7 @@ class Piutang {
     required this.alamatDebitur,
     required this.totalPiutang,
     required this.sisaPiutang,
+    this.returOffsetAwal = 0,
     required this.tanggalPiutang,
     required this.jatuhTempo,
     this.status = StatusPiutang.aktif,
@@ -144,6 +145,7 @@ class Piutang {
   final String alamatDebitur;
   final int totalPiutang;
   final int sisaPiutang;
+  final int returOffsetAwal;
   final String tanggalPiutang;
   final String jatuhTempo;
   final StatusPiutang status;
@@ -166,6 +168,7 @@ class Piutang {
       'alamat_debitur': alamatDebitur.trim(),
       'total_piutang': totalPiutang,
       'sisa_piutang': sisaPiutang,
+      'retur_offset_awal': returOffsetAwal,
       'tanggal_piutang': tanggalPiutang,
       'jatuh_tempo': jatuhTempo,
       'status': status.dbValue,
@@ -190,6 +193,7 @@ class Piutang {
       alamatDebitur: map['alamat_debitur'] as String,
       totalPiutang: map['total_piutang'] as int,
       sisaPiutang: map['sisa_piutang'] as int,
+      returOffsetAwal: (map['retur_offset_awal'] as int?) ?? 0,
       tanggalPiutang: map['tanggal_piutang'] as String,
       jatuhTempo: map['jatuh_tempo'] as String,
       status: StatusPiutang.fromDb(map['status'] as String),

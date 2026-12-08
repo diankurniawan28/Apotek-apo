@@ -3367,8 +3367,11 @@ class SyncRepository {
             whereArgs: <Object?>[pid],
           );
           piutangTransaksiPatch['sisa_piutang'] = sisa;
-          piutangTransaksiPatch['status_bayar'] =
-              sisa == 0 ? 'lunas' : 'belum_lunas';
+          piutangTransaksiPatch['status_bayar'] = StatusBayar.hitung(
+            statusTransaksi: StatusTransaksi.fromDb(computedStatus),
+            metodeBayar: MetodeBayar.tempo,
+            sisaPiutang: sisa,
+          ).dbValue;
         }
         final trxPiutang = _asMap(payload['transaksi_piutang']);
         if (trxPiutang != null &&
@@ -3379,7 +3382,11 @@ class SyncRepository {
             piutangTransaksiPatch['sisa_piutang'] = sisa;
             piutangTransaksiPatch['status_bayar'] =
                 (trxPiutang['status_bayar'] as String?) ??
-                    (sisa == 0 ? 'lunas' : 'belum_lunas');
+                    StatusBayar.hitung(
+                      statusTransaksi: StatusTransaksi.fromDb(computedStatus),
+                      metodeBayar: MetodeBayar.tempo,
+                      sisaPiutang: sisa,
+                    ).dbValue;
           }
         }
 
@@ -5818,7 +5825,12 @@ class SyncRepository {
     if (ptgId == null) return;
     final ptgRows = await txn.query(
       'piutang',
-      columns: <String>['total_piutang', 'status', 'transaksi_id'],
+      columns: <String>[
+        'total_piutang',
+        'status',
+        'transaksi_id',
+        'retur_offset_awal',
+      ],
       where: 'id = ?',
       whereArgs: <Object?>[ptgId],
       limit: 1,
@@ -5826,6 +5838,7 @@ class SyncRepository {
     if (ptgRows.isEmpty) return;
     if (ptgRows.first['status'] == 'dibatalkan') return;
     final total = (ptgRows.first['total_piutang'] as int?) ?? 0;
+    final offsetAwal = (ptgRows.first['retur_offset_awal'] as int?) ?? 0;
     final paidRows = await txn.rawQuery(
       'SELECT COALESCE(SUM(nominal), 0) AS s FROM piutang_pembayaran WHERE piutang_id = ?',
       <Object?>[ptgId],
@@ -5838,7 +5851,9 @@ class SyncRepository {
       WHERE p.id = ?
     ''', <Object?>[ptgId]);
     final offset = (offsetRows.first['s'] as int?) ?? 0;
-    final sisaMentah = total - paid - offset;
+    // offset_awal = nilai retur yang sudah tercatat SEBELUM piutang dibooking,
+    // sehingga retur tersebut tidak memotong sisa dua kali di penerima sinkron.
+    final sisaMentah = total + offsetAwal - paid - offset;
     final sisa = sisaMentah > 0 ? sisaMentah : 0;
     await txn.update(
       'piutang',
@@ -5857,7 +5872,7 @@ class SyncRepository {
       // dibatalkan/retur_penuh; mirror hanya untuk status yang masih boleh berubah.
       final statusRows = await txn.query(
         'transaksi',
-        columns: <String>['status_transaksi'],
+        columns: <String>['status_transaksi', 'metode_bayar'],
         where: 'id = ?',
         whereArgs: <Object?>[trxId],
         limit: 1,
@@ -5870,7 +5885,13 @@ class SyncRepository {
           'transaksi',
           <String, Object?>{
             'sisa_piutang': sisa,
-            'status_bayar': sisa == 0 ? 'lunas' : 'belum_lunas',
+            'status_bayar': StatusBayar.hitung(
+              statusTransaksi: StatusTransaksi.fromDb(statusTrx!),
+              metodeBayar: MetodeBayar.fromDb(
+                statusRows.first['metode_bayar'] as String,
+              ),
+              sisaPiutang: sisa,
+            ).dbValue,
           },
           where: 'id = ?',
           whereArgs: <Object?>[trxId],

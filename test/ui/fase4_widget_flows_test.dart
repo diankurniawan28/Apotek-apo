@@ -244,7 +244,7 @@ void main() {
   // =======================================================================
   testWidgets('Detail resep: skrining terskrin, peracikan, tolak jumlah 0',
       (tester) async {
-    tester.view.physicalSize = const Size(1200, 3000);
+    tester.view.physicalSize = const Size(1200, 6000);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -282,15 +282,24 @@ void main() {
     await tester.tap(find.byKey(const Key('resep_simpan_terskrin_btn')));
     await tester.pumpAndSettle();
 
+    var detail = await resepRepo.getResepDetail(resepId);
+    expect(detail!.resep.status, StatusResep.terskrin);
+    await tester.scrollUntilVisible(
+      find.textContaining('Skrining 3 aspek selesai'),
+      -400,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(
       find.textContaining('Skrining 3 aspek selesai'),
       findsOneWidget,
     );
-    var detail = await resepRepo.getResepDetail(resepId);
-    expect(detail!.resep.status, StatusResep.terskrin);
 
     // Peracikan: validasi jumlah 0 ditolak di dialog.
-    await tester.ensureVisible(find.byKey(Key('racik_btn_${detail.items.first.item.id}')));
+    await tester.scrollUntilVisible(
+      find.byKey(Key('racik_btn_${detail.items.first.item.id}')),
+      400,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(Key('racik_btn_${detail.items.first.item.id}')));
     await tester.pumpAndSettle();
@@ -389,6 +398,10 @@ void main() {
     );
     expect(await shiftRepo.getShiftAktif(), isNotNull);
 
+    // SnackBar "Shift berhasil dibuka." harus selesai agar SnackBar validasi tampil.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
     // Tutup shift dengan selisih kas tanpa catatan: ditolak.
     await tester.tap(find.widgetWithText(FloatingActionButton, 'Tutup Shift'));
     await tester.pumpAndSettle();
@@ -408,6 +421,10 @@ void main() {
       findsOneWidget,
     );
     expect(await shiftRepo.getShiftAktif(), isNotNull);
+
+    // SnackBar error harus selesai agar SnackBar sukses tampil.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
 
     // Isi catatan: shift ditutup.
     await tester.enterText(
@@ -512,6 +529,10 @@ void main() {
         await keuanganRepo.getPiutangDetail(piutang.piutang.id);
     expect(afterBayar!.piutang.sisaPiutang, 2500);
     expect(afterBayar.piutang.status, StatusPiutang.aktif);
+
+    // SnackBar sukses harus selesai agar SnackBar error overpay tampil.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
 
     // Overpay ditolak.
     await tester.tap(

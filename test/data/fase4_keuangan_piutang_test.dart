@@ -141,7 +141,7 @@ void main() {
       metodePembayaran: MetodePembayaranPembelian.tempo,
       tanggalJatuhTempoInput: '2026-12-31',
       verifikasiFisikSesuai: true,
-      items: <PembelianItemInput>[
+      items: const <PembelianItemInput>[
         PembelianItemInput(
           obat: obatTempo,
           satuan: satuanTempo,

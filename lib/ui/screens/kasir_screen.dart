@@ -9,6 +9,7 @@ import '../../data/repositories/pengguna_repository.dart';
 import '../../data/repositories/resep_repository.dart';
 import '../../data/repositories/shift_repository.dart';
 import '../../data/repositories/stok_repository.dart';
+import '../../data/repositories/sync_db_helper.dart';
 import '../../data/repositories/sync_repository.dart';
 import '../../data/repositories/transaksi_repository.dart';
 import '../../domain/enums/farmasi_enums.dart';
@@ -434,7 +435,11 @@ class _KasirScreenState extends State<KasirScreen> {
       _showSnack('Obat "${obat.namaObat}" belum memiliki satuan jual.');
       return;
     }
-    if (_companionLocked && obat.isObatTerkendali) {
+    final isTerkendali = isObatTerkendali(
+      golonganObat: obat.golonganObat,
+      jenisSp: obat.jenisSp,
+    );
+    if (_companionLocked && isTerkendali) {
       _showSnack(
         'Obat terkendali "${obat.namaObat}" (NPP/OOT/Prekursor) dikunci di Perangkat Pendamping. Proses di Perangkat Utama atau minta APJ membuka kunci sementara di menu Sinkronisasi.',
       );
@@ -1329,7 +1334,8 @@ class _KasirScreenState extends State<KasirScreen> {
 
   Widget _buildCatalogCard(ObatSummary summary) {
     final obat = summary.obat;
-    final blockedCompanion = _companionLocked && obat.isObatTerkendali;
+    final blockedCompanion = _companionLocked &&
+        isObatTerkendali(golonganObat: obat.golonganObat, jenisSp: obat.jenisSp);
     final blockedResepKetat = _hasActiveUsers &&
         obat.wajibResep &&
         !obat.isOwa &&

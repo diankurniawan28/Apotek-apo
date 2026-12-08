@@ -569,7 +569,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                     ),
                   ],
                   const SizedBox(height: 8),
-                  Text(
+                  const Text(
                     'PIN disimpan sebagai hash PBKDF2-HMAC-SHA256 dengan salt acak; '
                     'PIN polos tidak pernah disimpan maupun disinkronkan.',
                     style: TextStyle(
@@ -779,7 +779,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 6),
-                  Text(
+                  const Text(
                     'Buka shift sebelum transaksi di Kasir. Setiap perangkat hanya '
                     'boleh memiliki satu shift berstatus buka.',
                     style: TextStyle(color: AppTheme.textSecondary),
@@ -872,7 +872,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
       itemCount: _users.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final u = _users[index];
         final sipaInfo = (u.nomorSipa ?? '').trim().isEmpty
@@ -923,7 +923,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       itemCount: _audits.length,
-      separatorBuilder: (_, __) => const Divider(height: 1),
+      separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (context, index) {
         final a = _audits[index];
         return ListTile(
@@ -959,7 +959,7 @@ class _RingkasanShiftView extends StatelessWidget {
               flex: 3,
               child: Text(
                 label,
-                style: TextStyle(color: AppTheme.textSecondary),
+                style: const TextStyle(color: AppTheme.textSecondary),
               ),
             ),
             Expanded(

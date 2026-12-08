@@ -320,7 +320,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  Text(
+                  const Text(
                     'Potongan retur mengurangi sisa utang tanpa mengedit nominal faktur. '
                     'Nomor BA retur dan nama APJ wajib diisi.',
                     style: TextStyle(color: AppTheme.textSecondary),
@@ -771,7 +771,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
                         _statusPiutangValue = v ?? '';
                         _statusPiutangFilter = v == null || v.isEmpty
                             ? null
-                            : StatusPiutang.fromDb(v!);
+                            : StatusPiutang.fromDb(v);
                       });
                       _loadData();
                     },
@@ -822,7 +822,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       itemCount: _utang.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final u = _utang[index];
         final pb = u.pembelian;
@@ -880,7 +880,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
       itemCount: _piutang.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final d = _piutang[index];
         final p = d.piutang;
@@ -971,7 +971,7 @@ class _UtangDetailView extends StatelessWidget {
               flex: 3,
               child: Text(
                 label,
-                style: TextStyle(color: AppTheme.textSecondary),
+                style: const TextStyle(color: AppTheme.textSecondary),
               ),
             ),
             Expanded(
@@ -1052,7 +1052,7 @@ class _PiutangDetailView extends StatelessWidget {
               flex: 3,
               child: Text(
                 label,
-                style: TextStyle(color: AppTheme.textSecondary),
+                style: const TextStyle(color: AppTheme.textSecondary),
               ),
             ),
             Expanded(

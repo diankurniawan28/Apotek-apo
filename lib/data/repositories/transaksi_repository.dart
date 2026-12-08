@@ -335,7 +335,8 @@ class TransaksiRepository {
               noHpPasien: (infoFarmasi.noHpPasien ?? '').trim().isNotEmpty
                   ? infoFarmasi.noHpPasien
                   : linkedResep.noHpPasien,
-              usiaPasien: infoFarmasi.usiaPasien ?? linkedResep.usiaTahun,
+              usiaPasien:
+                  infoFarmasi.usiaPasien ?? linkedResep.usiaTahun?.toString(),
               noIdentitasPembeli: infoFarmasi.noIdentitasPembeli,
               verifikasiIdentitas18: infoFarmasi.verifikasiIdentitas18,
               verifikasiResepAsli:

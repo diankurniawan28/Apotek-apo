@@ -320,7 +320,7 @@ class KeuanganRepository {
       final summary = await _buildUtangPbfSummary(txn, rows.first, now);
       final pb = summary.pembelian;
       if (pb.statusFaktur != StatusFaktur.diposting) {
-        throw DomainValidationException(
+        throw const DomainValidationException(
           'Potongan retur hanya berlaku untuk faktur berstatus Diposting.',
         );
       }

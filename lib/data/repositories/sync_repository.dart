@@ -3362,13 +3362,13 @@ class SyncRepository {
             petugas: 'Sync',
             catatan:
                 'Over-retur offline terdeteksi pada nota $nomorNota (total refund $totalRefund vs total bayar $totalBayar).',
-            detail: <String, Object?>{
+            detailJson: jsonEncode(<String, Object?>{
               'transaksi_id': trxId,
               'nomor_nota': nomorNota,
               'total_refund': totalRefund,
               'total_bayar': totalBayar,
               'over_batches': overReturnedBatches.length,
-            },
+            }),
           );
           final hasV7 = await hasV7Fase4Schema(txn);
           final conflictType = hasV7
@@ -5196,12 +5196,12 @@ class SyncRepository {
       petugas: 'Sync',
       catatan:
           'Konflik offline faktur $nomorFaktur (lokal: $localState, remote: $remoteAction). Harap verifikasi keuangan & APJ.',
-      detail: <String, Object?>{
+      detailJson: jsonEncode(<String, Object?>{
         'pembelian_id': pembelianId,
         'nomor_faktur': nomorFaktur,
         'local_state': localState,
         'remote_action': remoteAction,
-      },
+      }),
     );
     final hasV7 = await hasV7Fase4Schema(txn);
     await _insertConflictTicket(

@@ -178,7 +178,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
                   Text(
                     'Sisa utang saat ini: ${formatRupiah(summary.sisaUtang)}. '
                     'Pembayaran hanya menambah baris baru; nominal faktur tidak diubah.',
-                    style: TextStyle(color: AppTheme.textSecondary),
+                    style: const TextStyle(color: AppTheme.textSecondary),
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -603,7 +603,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
                   Text(
                     'Sisa piutang: ${formatRupiah(detail.piutang.sisaPiutang)}. '
                     'Pembayaran sebagian dicatat append-only; kelebihan bayar ditolak.',
-                    style: TextStyle(color: AppTheme.textSecondary),
+                    style: const TextStyle(color: AppTheme.textSecondary),
                   ),
                   const SizedBox(height: 12),
                   TextField(

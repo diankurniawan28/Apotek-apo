@@ -170,7 +170,10 @@ class AppDatabase {
       await applyV8Schema(db);
     }
     if (oldVersion < 9 && newVersion >= 9) {
-      await applyV9Schema(db);
+      // Upgrade perangkat lama: FK check dilewati supaya kerusakan warisan
+      // (mis. tabel hasil rebuild tanpa PK) tidak menghalangi buka aplikasi;
+      // pola sama dengan jaring onOpen.
+      await applyV9Schema(db, verifyForeignKeys: false);
     }
   }
 

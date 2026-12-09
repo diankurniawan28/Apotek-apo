@@ -186,7 +186,7 @@ void main() {
       );
 
       now = DateTime(2026, 12, 6, 10, 0);
-      await shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 0);
+      final shift = await shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 0);
       final trx = await trxRepo.simpanPenjualan(
         items: <CartItemRequest>[
           CartItemRequest(
@@ -198,6 +198,8 @@ void main() {
         infoFarmasi: const InfoFarmasiInput(verifikasiResepAsli: true),
         metodeBayar: MetodeBayar.tunai,
         nominalDiterima: 50000,
+        shiftId: shift.id,
+        petugasId: apj.id,
         resepId: draft.resep.id,
       );
 

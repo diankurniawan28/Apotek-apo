@@ -540,7 +540,7 @@ void main() {
         saldoKarantinaSetelah: 1,
       );
       final csv = buildRegisterNppCsv(
-        RegisterNppResult(
+        const RegisterNppResult(
           rows: <RegisterNppRow>[transfer],
           saldoAwal: 8,
           saldoAkhir: 8,

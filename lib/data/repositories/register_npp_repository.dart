@@ -22,6 +22,8 @@ class RegisterNppRow {
     required this.qtyMasuk,
     required this.qtyKeluar,
     required this.efekStok,
+    required this.efekAktif,
+    required this.efekKarantina,
     required this.masuk,
     required this.nomorDokumen,
     required this.tujuanPenyerahan,
@@ -30,6 +32,8 @@ class RegisterNppRow {
     required this.petugas,
     required this.catatan,
     required this.saldoSetelah,
+    required this.saldoAktifSetelah,
+    required this.saldoKarantinaSetelah,
   });
 
   final String id;
@@ -46,6 +50,12 @@ class RegisterNppRow {
 
   /// Perubahan saldo bersih (aktif + karantina) pada baris ini.
   final int efekStok;
+
+  /// Perubahan saldo layak guna (siap jual/dispensing).
+  final int efekAktif;
+
+  /// Perubahan saldo karantina (menunggu pemeriksaan/pemusnahan).
+  final int efekKarantina;
   final bool masuk;
   final String? nomorDokumen;
   final String? tujuanPenyerahan;
@@ -53,14 +63,34 @@ class RegisterNppRow {
   final String? pasien;
   final String petugas;
   final String? catatan;
+
+  /// Total penguasaan setelah transaksi (aktif + karantina).
   final int saldoSetelah;
+  final int saldoAktifSetelah;
+  final int saldoKarantinaSetelah;
 
   String get tanggalMutasi => waktuMutasi.length >= 10
       ? waktuMutasi.substring(0, 10)
       : waktuMutasi;
 
-  /// Qty bertanda sesuai arah mutasi, dipakai pada CSV dan ringkasan.
+  /// Qty bertanda sesuai arah mutasi, dipakai pada ringkasan.
   int get jumlahBertanda => masuk ? efekStok.abs() : -efekStok.abs();
+
+  /// Baris yang hanya memindahkan stok antar lokasi (aktif <-> karantina),
+  /// sehingga total net 0 tetapi kedua saldo berubah. Arah masuk/keluar tidak
+  /// bermakna di sini; auditor perlu melihat jenis mutasi dan qty tiap lokasi.
+  bool get isPindahLokasiStok =>
+      efekStok == 0 && (efekAktif != 0 || efekKarantina != 0);
+
+  /// Label ringkas jumlah untuk badge UI, termasuk pemindahan karantina.
+  String get labelJumlah {
+    if (isPindahLokasiStok) {
+      return efekKarantina > 0
+          ? 'Ke Karantina $efekKarantina'
+          : 'Dari Karantina ${efekKarantina.abs()}';
+    }
+    return '${masuk ? 'Masuk' : 'Keluar'} ${jumlahBertanda.abs()}';
+  }
 
   String get sediaanKekuatan => <String>[
     if ((bentukSediaan ?? '').trim().isNotEmpty) bentukSediaan!.trim(),
@@ -74,6 +104,10 @@ class RegisterNppResult {
     required this.rows,
     required this.saldoAwal,
     required this.saldoAkhir,
+    this.saldoAwalAktif = 0,
+    this.saldoAwalKarantina = 0,
+    this.saldoAkhirAktif = 0,
+    this.saldoAkhirKarantina = 0,
     required this.dari,
     required this.sampai,
     required this.kategori,
@@ -82,6 +116,10 @@ class RegisterNppResult {
   final List<RegisterNppRow> rows;
   final int saldoAwal;
   final int saldoAkhir;
+  final int saldoAwalAktif;
+  final int saldoAwalKarantina;
+  final int saldoAkhirAktif;
+  final int saldoAkhirKarantina;
   final String dari;
   final String sampai;
   final RegisterNppKategori kategori;
@@ -149,27 +187,46 @@ class RegisterNppRepository {
       <Object?>[sampaiIso],
     );
 
-    var saldo = 0;
-    var saldoAwal = 0;
+    var saldoAktif = 0;
+    var saldoKarantina = 0;
+    var saldoAwalAktif = 0;
+    var saldoAwalKarantina = 0;
     final hasil = <RegisterNppRow>[];
     for (final row in rows) {
-      final efek = _asInt(row['efek_stok_aktif']) +
-          _asInt(row['efek_stok_karantina']);
-      final tanggal =
-          ((row['waktu_mutasi'] as String?) ?? '').substring(0, 10);
+      final efekAktif = _asInt(row['efek_stok_aktif']);
+      final efekKarantina = _asInt(row['efek_stok_karantina']);
+      final waktuMutasi = (row['waktu_mutasi'] as String?) ?? '';
+      final tanggal = waktuMutasi.length >= 10
+          ? waktuMutasi.substring(0, 10)
+          : waktuMutasi;
       if (tanggal.compareTo(dariIso) < 0) {
-        saldo += efek;
-        saldoAwal = saldo;
+        saldoAktif += efekAktif;
+        saldoKarantina += efekKarantina;
+        saldoAwalAktif = saldoAktif;
+        saldoAwalKarantina = saldoKarantina;
         continue;
       }
-      saldo += efek;
-      hasil.add(_toRow(row, efek: efek, saldoSetelah: saldo));
+      saldoAktif += efekAktif;
+      saldoKarantina += efekKarantina;
+      hasil.add(
+        _toRow(
+          row,
+          efekAktif: efekAktif,
+          efekKarantina: efekKarantina,
+          saldoAktifSetelah: saldoAktif,
+          saldoKarantinaSetelah: saldoKarantina,
+        ),
+      );
     }
 
     return RegisterNppResult(
       rows: hasil,
-      saldoAwal: saldoAwal,
-      saldoAkhir: saldo,
+      saldoAwal: saldoAwalAktif + saldoAwalKarantina,
+      saldoAkhir: saldoAktif + saldoKarantina,
+      saldoAwalAktif: saldoAwalAktif,
+      saldoAwalKarantina: saldoAwalKarantina,
+      saldoAkhirAktif: saldoAktif,
+      saldoAkhirKarantina: saldoKarantina,
       dari: dariIso,
       sampai: sampaiIso,
       kategori: kategori,
@@ -178,12 +235,15 @@ class RegisterNppRepository {
 
   RegisterNppRow _toRow(
     Map<String, Object?> row, {
-    required int efek,
-    required int saldoSetelah,
+    required int efekAktif,
+    required int efekKarantina,
+    required int saldoAktifSetelah,
+    required int saldoKarantinaSetelah,
   }) {
     final golonganRaw = (row['golongan_obat'] as String?) ?? '';
     final jenisSpRaw = (row['jenis_sp'] as String?) ?? '';
     final qtyMasuk = _asInt(row['qty_masuk']);
+    final efek = efekAktif + efekKarantina;
     final masuk = efek > 0 || (efek == 0 && qtyMasuk > 0);
     return RegisterNppRow(
       id: row['id'] as String,
@@ -198,6 +258,8 @@ class RegisterNppRepository {
       qtyMasuk: qtyMasuk,
       qtyKeluar: _asInt(row['qty_keluar']),
       efekStok: efek,
+      efekAktif: efekAktif,
+      efekKarantina: efekKarantina,
       masuk: masuk,
       nomorDokumen: _trimOrNull(row['no_dokumen_ref'] as String?),
       tujuanPenyerahan: _trimOrNull(row['sumber_atau_tujuan'] as String?),
@@ -205,7 +267,9 @@ class RegisterNppRepository {
       pasien: _trimOrNull(row['pasien_snapshot'] as String?),
       petugas: (row['petugas'] as String?) ?? 'Owner',
       catatan: _trimOrNull(row['catatan'] as String?),
-      saldoSetelah: saldoSetelah,
+      saldoSetelah: saldoAktifSetelah + saldoKarantinaSetelah,
+      saldoAktifSetelah: saldoAktifSetelah,
+      saldoKarantinaSetelah: saldoKarantinaSetelah,
     );
   }
 

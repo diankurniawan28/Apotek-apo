@@ -296,6 +296,138 @@ void main() {
       expect(await hitungMutasi(), mutasiSebelum);
     });
 
+    test('Saldo aktif dan karantina dipisah: contoh audit 10 keluar 2 + retur '
+        'pelanggan 1 ke karantina menghasilkan aktif 8, karantina 1, total 9',
+        () async {
+      final obat = await buatObat(
+        id: 'o-karantina',
+        nama: 'Morfin Karantina',
+        golongan: GolonganObat.narkotika,
+        jenisSp: JenisSp.narkotika,
+        bentuk: 'Tablet',
+        kekuatan: '10 mg',
+        qtyAwal: 10,
+        nomorBatch: 'B-KAR-01',
+      );
+      final apj = await penggunaRepo.buatPengguna(
+        nama: 'Apt. Karantina',
+        peran: PeranPengguna.apj,
+        pin: '123456',
+        nomorSipa: 'SIPA-KAR-01',
+        sipaKadaluarsa: '2028-12-31',
+        pinIterationsOverride: PinHasher.minIterations,
+      );
+      final draft = await resepRepo.simpanDraftResep(
+        tanggalResepInput: '2026-12-05',
+        jenisResep: JenisResep.biasa,
+        namaPasien: 'Pasien Karantina',
+        alamatPasien: 'Jl. Uji Karantina No. 1',
+        namaDokter: 'dr. Karantina',
+        sipDokter: 'SIP-KAR-01',
+        items: <ResepItemInput>[
+          ResepItemInput(
+            obatId: obat.obat.id,
+            satuanId: obat.satuanList.first.id,
+            qtyInput: 2,
+            aturanPakai: 'Sekali sehari 1 tablet',
+          ),
+        ],
+        aktorId: apj.id,
+      );
+      await resepRepo.simpanSkriningResep(
+        resepId: draft.resep.id,
+        administratif: StatusSkrining.sesuai,
+        farmasetik: StatusSkrining.sesuai,
+        klinis: StatusSkrining.sesuai,
+        statusTujuan: StatusResep.terskrin,
+        apotekerId: apj.id,
+      );
+
+      now = DateTime(2026, 12, 6, 10, 0);
+      final shift = await shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 0);
+      final trx = await trxRepo.simpanPenjualan(
+        items: <CartItemRequest>[
+          CartItemRequest(
+            obat: obat.obat,
+            satuan: obat.satuanList.first,
+            qtyInput: 2,
+          ),
+        ],
+        infoFarmasi: const InfoFarmasiInput(verifikasiResepAsli: true),
+        metodeBayar: MetodeBayar.tunai,
+        nominalDiterima: 20000,
+        shiftId: shift.id,
+        petugasId: apj.id,
+        resepId: draft.resep.id,
+      );
+
+      final item = trx.items.single;
+      now = DateTime(2026, 12, 6, 11, 0);
+      await trxRepo.catatReturPenjualan(
+        transaksiId: trx.transaksi.id,
+        items: <ReturItemRequest>[
+          ReturItemRequest(
+            transaksiItemId: item.item.id,
+            batchId: item.batches.single.batchId,
+            qtyDasar: 1,
+          ),
+        ],
+        alasanRetur: 'Kemasan rusak',
+        metodeRefund: MetodeBayar.tunai,
+      );
+
+      final result = await registerRepo.muatRegister(
+        kategori: RegisterNppKategori.narkotika,
+        dari: DateTime(2026, 12, 1),
+        sampai: DateTime(2026, 12, 31),
+      );
+
+      // Mutasi: saldo awal +10, keluar 2 (aktif -2), retur karantina +1
+      // (aktif 0, karantina +1).
+      expect(result.rows, hasLength(3));
+      expect(result.saldoAwal, 0);
+      expect(result.saldoAkhirAktif, 8);
+      expect(result.saldoAkhirKarantina, 1);
+      expect(result.saldoAkhir, 9);
+
+      final retur = result.rows.last;
+      expect(retur.jenisMutasiLabel, 'Retur Pelanggan (Karantina)');
+      expect(retur.efekAktif, 0);
+      expect(retur.efekKarantina, 1);
+      expect(retur.saldoAktifSetelah, 8);
+      expect(retur.saldoKarantinaSetelah, 1);
+      expect(retur.saldoSetelah, 9);
+      expect(retur.nomorDokumen, isNotNull);
+      expect(retur.nomorDokumen, isNotEmpty);
+
+      // Pemindahan aktif -> karantina juga tercatat, bukan efek net 0.
+      final batch = (await stokRepo.listBatchSummaries(obat.obat.id)).single;
+      now = DateTime(2026, 12, 6, 12, 0);
+      await stokRepo.catatMutasiBatchSpesifik(
+        obatId: obat.obat.id,
+        batchId: batch.batch.id,
+        jenisMutasi: JenisMutasi.karantinaMasuk,
+        satuan: obat.satuanList.first,
+        qtyInput: 1,
+        catatan: 'Kemasan penyok',
+        noDokumenRef: 'BAP-KAR-01',
+      );
+      final setelahPindah = await registerRepo.muatRegister(
+        kategori: RegisterNppKategori.narkotika,
+        dari: DateTime(2026, 12, 1),
+        sampai: DateTime(2026, 12, 31),
+      );
+      final pindah = setelahPindah.rows.last;
+      expect(pindah.isPindahLokasiStok, isTrue);
+      expect(pindah.labelJumlah, 'Ke Karantina 1');
+      expect(pindah.efekAktif, -1);
+      expect(pindah.efekKarantina, 1);
+      expect(pindah.nomorDokumen, 'BAP-KAR-01');
+      expect(setelahPindah.saldoAkhirAktif, 7);
+      expect(setelahPindah.saldoAkhirKarantina, 2);
+      expect(setelahPindah.saldoAkhir, 9);
+    });
+
     test('Periode terbalik ditolak tanpa menyentuh basis data', () async {
       await expectLater(
         registerRepo.muatRegister(
@@ -323,6 +455,8 @@ void main() {
         qtyMasuk: 0,
         qtyKeluar: 2,
         efekStok: -2,
+        efekAktif: -2,
+        efekKarantina: 0,
         masuk: false,
         nomorDokumen: 'TRX-A-20261206-0001',
         tujuanPenyerahan: 'Budi',
@@ -331,6 +465,8 @@ void main() {
         petugas: 'Apt. A',
         catatan: null,
         saldoSetelah: 8,
+        saldoAktifSetelah: 8,
+        saldoKarantinaSetelah: 0,
       );
     }
 
@@ -339,6 +475,10 @@ void main() {
         rows: <RegisterNppRow>[row()],
         saldoAwal: 10,
         saldoAkhir: 8,
+        saldoAwalAktif: 10,
+        saldoAwalKarantina: 0,
+        saldoAkhirAktif: 8,
+        saldoAkhirKarantina: 0,
         dari: '2026-12-01',
         sampai: '2026-12-31',
         kategori: RegisterNppKategori.semua,
@@ -351,9 +491,10 @@ void main() {
       final lines = csv.substring(1).split('\n');
       expect(
         lines.first,
-        'No,Tanggal,Nama Obat,Bentuk Sediaan,Kekuatan,Golongan,Nomor Batch,'
-        'Tanggal ED,Arah Mutasi,Jumlah,Nomor Dokumen,Nomor Resep,'
-        'Tujuan Penyerahan,Identitas Pasien,Petugas,Saldo Persediaan',
+        'No,Tanggal,Jenis Mutasi,Nama Obat,Bentuk Sediaan,Kekuatan,Golongan,'
+        'Nomor Batch,Tanggal ED,Arah Mutasi,Jumlah Aktif,Jumlah Karantina,'
+        'Nomor Dokumen,Nomor Resep,Tujuan Penyerahan,Identitas Pasien,'
+        'Petugas,Saldo Aktif,Saldo Karantina,Saldo Total',
       );
       expect(buildRegisterNppCsv(result(), withBom: false).startsWith('\uFEFF'),
           isFalse);
@@ -364,11 +505,66 @@ void main() {
       expect(
         csv,
         contains(
-          '1,2026-12-06,"Obat, ""Khusus""",Tablet,5 mg,Narkotika,B-1,'
-          '2028-12-31,Keluar,-2,TRX-A-20261206-0001,RSP-1,Budi,Budi,'
-          'Apt. A,8',
+          '1,2026-12-06,Penjualan Dispensing,"Obat, ""Khusus""",Tablet,5 mg,'
+          'Narkotika,B-1,2028-12-31,Keluar,-2,0,TRX-A-20261206-0001,RSP-1,'
+          'Budi,Budi,Apt. A,8,0,8',
         ),
       );
+    });
+
+    test('Mutasi pemindahan ke karantina tampil dengan qty tiap lokasi, '
+        'bukan efek net 0', () {
+      const transfer = RegisterNppRow(
+        id: 'm-2',
+        waktuMutasi: '2026-12-07 10:00:00',
+        jenisMutasiLabel: 'Pindah ke Karantina',
+        namaObat: 'Obat, "Khusus"',
+        bentukSediaan: 'Tablet',
+        kekuatan: '5 mg',
+        golonganLabel: 'Narkotika',
+        nomorBatch: 'B-1',
+        tanggalEd: '2028-12-31',
+        qtyMasuk: 0,
+        qtyKeluar: 1,
+        efekStok: 0,
+        efekAktif: -1,
+        efekKarantina: 1,
+        masuk: false,
+        nomorDokumen: 'OPN-20261207-001',
+        tujuanPenyerahan: null,
+        nomorResep: null,
+        pasien: null,
+        petugas: 'Apt. A',
+        catatan: 'Kemasan rusak',
+        saldoSetelah: 8,
+        saldoAktifSetelah: 7,
+        saldoKarantinaSetelah: 1,
+      );
+      final csv = buildRegisterNppCsv(
+        const RegisterNppResult(
+          rows: <RegisterNppRow>[transfer],
+          saldoAwal: 8,
+          saldoAkhir: 8,
+          saldoAwalAktif: 8,
+          saldoAwalKarantina: 0,
+          saldoAkhirAktif: 7,
+          saldoAkhirKarantina: 1,
+          dari: '2026-12-01',
+          sampai: '2026-12-31',
+          kategori: RegisterNppKategori.semua,
+        ),
+        withBom: false,
+      );
+      expect(
+        csv,
+        contains(
+          '1,2026-12-07,Pindah ke Karantina,"Obat, ""Khusus""",Tablet,5 mg,'
+          'Narkotika,B-1,2028-12-31,Pindah Lokasi,-1,1,OPN-20261207-001,,,,'
+          'Apt. A,7,1,8',
+        ),
+      );
+      expect(transfer.isPindahLokasiStok, isTrue);
+      expect(transfer.labelJumlah, 'Ke Karantina 1');
     });
   });
 }

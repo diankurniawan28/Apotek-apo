@@ -7,6 +7,7 @@ import 'data/repositories/obat_repository.dart';
 import 'data/repositories/pembelian_repository.dart';
 import 'data/repositories/pengaturan_repository.dart';
 import 'data/repositories/pengguna_repository.dart';
+import 'data/repositories/register_npp_repository.dart';
 import 'data/repositories/resep_repository.dart';
 import 'data/repositories/shift_repository.dart';
 import 'data/repositories/stok_opname_repository.dart';
@@ -14,6 +15,7 @@ import 'data/repositories/stok_repository.dart';
 import 'data/repositories/supplier_repository.dart';
 import 'data/repositories/sync_repository.dart';
 import 'data/repositories/transaksi_repository.dart';
+import 'services/register_npp_export_service.dart';
 import 'services/thermal_printer_service.dart';
 
 Future<void> main() async {
@@ -40,7 +42,9 @@ Future<void> main() async {
   );
   final resepRepository = ResepRepository(appDb);
   final keuanganRepository = KeuanganRepository(appDb);
+  final registerNppRepository = RegisterNppRepository(appDb);
   final thermalPrinterService = MethodChannelThermalPrinterService();
+  final registerNppExporter = MethodChannelRegisterNppExporter();
   runApp(
     ApotekApp(
       obatRepository: obatRepository,
@@ -55,6 +59,8 @@ Future<void> main() async {
       resepRepository: resepRepository,
       keuanganRepository: keuanganRepository,
       syncRepository: syncRepository,
+      registerNppRepository: registerNppRepository,
+      registerNppExporter: registerNppExporter,
       thermalPrinterService: thermalPrinterService,
     ),
   );

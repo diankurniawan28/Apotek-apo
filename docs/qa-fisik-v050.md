@@ -1,6 +1,6 @@
 # Panduan QA Fisik Rilis v0.5.0+8
 
-Dokumen ini adalah daftar uji fisik yang wajib dijalankan pada perangkat Android nyata setelah seluruh job CI GitHub Actions hijau. CI sudah menguji migrasi SQLite, unit/integration test repository, widget test, dan seluruh logika domain Fase 4, tetapi belum menguji kamera, Bluetooth, dialog cetak Android, printer fisik, maupun sinkronisasi antar-HP.
+Dokumen ini adalah daftar uji fisik yang wajib dijalankan pada perangkat Android nyata setelah seluruh job CI GitHub Actions hijau. CI sudah menguji migrasi SQLite `v1–v8`, unit/integration test repository, widget test, dan seluruh logika domain Fase 4 termasuk Register NPP, tetapi belum menguji kamera, Bluetooth, dialog cetak/simpan Android, printer fisik, maupun sinkronisasi antar-HP.
 
 ## Prasyarat Uji
 - 2 perangkat Android nyata (HP Utama dan HP Pendamping), minimal satu perangkat Android 12+.
@@ -11,17 +11,21 @@ Dokumen ini adalah daftar uji fisik yang wajib dijalankan pada perangkat Android
 
 ---
 
-## 1. Upgrade Database `v6 -> v7`
+## 1. Upgrade Database `v7 -> v8`
 - [ ] **Upgrade di HP Utama:**
-  1. Install APK `v0.5.0+8` di atas database dummy `v0.4.1+7`.
+  1. Install APK `v0.5.0+8` di atas database dummy `v0.5.0` skema `v7` (rebuild PR #8). Perangkat lama `v0.4.1+7`/`v6` ikut menaikkan skema berantai sampai `v8`.
   2. Buka aplikasi dan pastikan tidak ada crash saat upgrade.
-  3. Cek di Pengaturan/Diagnostik bahwa versi skema menjadi `7`.
-  4. Verifikasi data lama utuh: master obat, batch, saldo stok, transaksi, pembelian, SP, dan stok opname.
-  5. Pastikan tab baru **Resep**, **Keuangan**, dan **Shift** tampil di navigasi bawah dan dapat dibuka.
+  3. Cek di Pengaturan/Diagnostik bahwa versi skema menjadi `8`.
+  4. Verifikasi data lama utuh: master obat, batch, saldo stok, transaksi, pembelian, SP, stok opname, resep, shift, utang, dan piutang.
+  5. Pastikan tab **Resep**, **Keuangan**, dan **Shift** masih tampil, dan tombol **Register NPP** tersedia di Beranda.
+- [ ] **Temuan QA Putaran 4 (Status Bayar `retur_sebagian`):**
+  1. Pada database dummy kandidat `v7`, buat transaksi Tempo lalu retur sebagian sebelum upgrade (jika belum ada).
+  2. Setelah upgrade `v8`, simpan transaksi Tempo dengan retur sebagian: `status_bayar = 'retur_sebagian'` harus diterima, bukan ditolak `CHECK constraint`.
+  3. Pastikan transaksi Tempo tanpa retur tetap `belum_lunas` dan transaksi lunas/void tidak berubah.
 - [ ] **Migrasi Ulang Aman (Idempoten):**
   1. Tutup lalu buka ulang aplikasi 2 kali.
   2. Pastikan trigger append-only `mutasi_stok` tetap aktif: percobaan edit/hapus baris mutasi dari database uji harus ditolak.
-  3. Pastikan tidak ada error `no such table` atau `no such column`.
+  3. Pastikan tidak ada error `no such table` atau `no such column`, dan jumlah baris `mutasi_stok` tidak bertambah otomatis.
 
 ---
 
@@ -92,7 +96,7 @@ Dokumen ini adalah daftar uji fisik yang wajib dijalankan pada perangkat Android
 
 ---
 
-## 5. Sinkronisasi 2 Perangkat dengan Skema v7
+## 5. Sinkronisasi 2 Perangkat dengan Skema v8
 - [ ] **Snapshot dan Pairing:**
   1. Di HP Utama, unggah data awal lalu **Sinkronkan Sekarang**.
   2. Pair HP Pendamping (fresh install `v0.5.0+8`) dan sinkronkan.
@@ -114,6 +118,33 @@ Dokumen ini adalah daftar uji fisik yang wajib dijalankan pada perangkat Android
   2. Cetak ulang nota lama hasil migrasi `v6 -> v7`.
   3. Cetak SP dan BA Stok Opname lama untuk memastikan layout tidak berubah.
 - [ ] **Kegagalan Printer:** matikan printer di tengah proses dan pastikan transaksi/resep/pembayaran yang sudah tersimpan tidak hilang.
+
+---
+
+## 7. Register NPP (Obat Terkendali) dan Ekspor CSV
+- [ ] **Akses dan RBAC:**
+  1. Buka tombol **Register NPP** di Beranda.
+  2. Coba buka dengan akun Kasir atau TTK: harus ditolak dengan pesan peran tidak berwenang.
+  3. Buka dengan APJ atau Apoteker Pendamping aktif dan PIN 6 digit benar: register tampil.
+  4. Coba PIN salah 5 kali: akun terkunci sesuai aturan PIN.
+- [ ] **Snapshot Immutable dan Isi Kolom:**
+  1. Siapkan penjualan dummy Narkotika/Psikotropika dan Prekursor (dengan bentuk sediaan dan kekuatan terisi pada master).
+  2. Buka Register NPP dan pastikan baris memuat nama obat, bentuk sediaan, kekuatan, golongan, nomor batch, ED, jumlah, arah mutasi (Masuk/Keluar), tanggal, nomor dokumen (faktur/TRX/nomor resep), tujuan penyerahan, identitas pasien, petugas, dan saldo persediaan setelah transaksi.
+  3. Ubah nama obat atau bentuk sediaan di master, lalu buka ulang register: baris lama **tidak berubah**.
+  4. Pastikan transaksi baru setelah perubahan master memakai identitas obat yang baru.
+- [ ] **Filter Golongan dan Periode + Saldo:**
+  1. Pilih filter **Narkotika**, **Psikotropika**, **Prekursor**, dan **Semua NPP**; pastikan tiap golongan hanya menampilkan obatnya.
+  2. Pilih periode yang dimulai setelah saldo awal; pastikan **Saldo Awal** sama dengan akumulasi mutasi sebelum periode dan **Saldo Akhir** konsisten dengan jumlah baris.
+  3. Pilih tanggal awal melebihi tanggal akhir: harus ditolak dengan pesan validasi.
+- [ ] **Ekspor CSV:**
+  1. Tekan **Ekspor CSV** dan simpan berkas lewat dialog Android.
+  2. Buka di aplikasi spreadsheet: header memuat seluruh unsur Pasal 86 ayat (2), angka tanpa format desimal, dan nama obat bertanda koma/kutip tetap utuh (RFC 4180).
+  3. Pastikan berkas memakai BOM UTF-8 sehingga karakter non-ASCII terbaca benar.
+  4. Batalkan dialog simpan: aplikasi menampilkan pesan ekspor dibatalkan tanpa error.
+- [ ] **Sinkronisasi Register 2 Perangkat:**
+  1. Ulangi skenario Register NPP pada HP Utama dan HP Pendamping setelah sinkronisasi.
+  2. Pastikan jumlah baris register identik di kedua perangkat dan tidak ada baris ganda.
+  3. Jalankan **Sinkronkan Sekarang** 2 kali lagi: jumlah baris dan saldo register tidak berubah.
 
 ---
 

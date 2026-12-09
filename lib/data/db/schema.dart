@@ -1473,6 +1473,88 @@ const List<String> kSchemaV7MutasiRebuildStatements = <String>[
   ''',
 ];
 
+/// Kolom snapshot NPP (v8) untuk Register Obat Terkendali: nama/bentuk/kekuatan/
+/// golongan master saat kejadian, plus nomor resep & identitas pasien.
+/// Semua nullable agar rebuild tidak menolak baris lama.
+const Map<String, String> kSchemaV8NppSnapshotColumns = <String, String>{
+  'nama_obat_snapshot':
+      'ALTER TABLE mutasi_stok ADD COLUMN nama_obat_snapshot TEXT',
+  'bentuk_sediaan_snapshot':
+      'ALTER TABLE mutasi_stok ADD COLUMN bentuk_sediaan_snapshot TEXT',
+  'kekuatan_snapshot':
+      'ALTER TABLE mutasi_stok ADD COLUMN kekuatan_snapshot TEXT',
+  'golongan_obat_snapshot':
+      'ALTER TABLE mutasi_stok ADD COLUMN golongan_obat_snapshot TEXT',
+  'jenis_sp_snapshot':
+      'ALTER TABLE mutasi_stok ADD COLUMN jenis_sp_snapshot TEXT',
+  'nomor_resep_snapshot':
+      'ALTER TABLE mutasi_stok ADD COLUMN nomor_resep_snapshot TEXT',
+  'pasien_snapshot': 'ALTER TABLE mutasi_stok ADD COLUMN pasien_snapshot TEXT',
+};
+
+/// Backfill snapshot NPP untuk baris mutasi lama (v7): snapshot diambil dari
+/// master obat pada saat migrasi, nomor resep/pasien dari dokumen terkait.
+const List<String> kSchemaV8NppBackfillStatements = <String>[
+  '''
+  UPDATE mutasi_stok
+  SET
+    nama_obat_snapshot = (
+      SELECT o.nama_obat FROM obat o WHERE o.id = mutasi_stok.obat_id
+    ),
+    bentuk_sediaan_snapshot = (
+      SELECT o.bentuk_sediaan FROM obat o WHERE o.id = mutasi_stok.obat_id
+    ),
+    kekuatan_snapshot = (
+      SELECT o.kekuatan FROM obat o WHERE o.id = mutasi_stok.obat_id
+    ),
+    golongan_obat_snapshot = (
+      SELECT o.golongan_obat FROM obat o WHERE o.id = mutasi_stok.obat_id
+    ),
+    jenis_sp_snapshot = (
+      SELECT o.jenis_sp FROM obat o WHERE o.id = mutasi_stok.obat_id
+    ),
+    nomor_resep_snapshot = CASE
+      WHEN jenis_ref IN ('racikan', 'pembatalan_racikan') THEN no_dokumen_ref
+      WHEN jenis_mutasi = 'retur_pelanggan_karantina' THEN (
+        SELECT rs.nomor_resep
+        FROM retur_penjualan rp
+        JOIN transaksi t ON t.id = rp.transaksi_id
+        JOIN resep rs ON rs.id = t.resep_id
+        WHERE rp.nomor_retur = mutasi_stok.no_dokumen_ref
+        LIMIT 1
+      )
+      ELSE (
+        SELECT rs.nomor_resep
+        FROM transaksi t
+        JOIN resep rs ON rs.id = t.resep_id
+        WHERE t.nomor_nota = mutasi_stok.no_dokumen_ref
+        LIMIT 1
+      )
+    END,
+    pasien_snapshot = CASE
+      WHEN jenis_ref IN ('racikan', 'pembatalan_racikan') THEN (
+        SELECT rs.nama_pasien FROM resep rs
+        WHERE rs.nomor_resep = mutasi_stok.no_dokumen_ref
+        LIMIT 1
+      )
+      WHEN jenis_mutasi IN (
+        'penjualan_dispensing', 'retur_pelanggan_karantina'
+      ) THEN sumber_atau_tujuan
+      ELSE NULL
+    END
+  WHERE nama_obat_snapshot IS NULL
+     OR golongan_obat_snapshot IS NULL
+     OR nomor_resep_snapshot IS NULL
+  ''',
+];
+
+const List<String> kSchemaV8NppIndexStatements = <String>[
+  '''
+  CREATE INDEX IF NOT EXISTS idx_mutasi_stok_npp_golongan
+  ON mutasi_stok(golongan_obat_snapshot, jenis_sp_snapshot, waktu_mutasi)
+  ''',
+];
+
 const List<String> kSchemaV7SyncKonflikRebuildStatements = <String>[
   '''
   CREATE TABLE sync_konflik_v7 (

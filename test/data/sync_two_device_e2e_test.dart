@@ -7,6 +7,7 @@ import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/pembelian_repository.dart';
 import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
 import 'package:apotek_app/data/repositories/pengguna_repository.dart';
+import 'package:apotek_app/data/repositories/register_npp_repository.dart';
 import 'package:apotek_app/data/repositories/resep_repository.dart';
 import 'package:apotek_app/data/repositories/shift_repository.dart';
 import 'package:apotek_app/data/repositories/stok_opname_repository.dart';
@@ -1198,6 +1199,8 @@ void main() {
           id: 'o-npp-lock',
           kodeSku: 'OBT-A-0040',
           namaObat: 'Codein 10 mg Uji',
+          bentukSediaan: 'Tablet',
+          kekuatan: '10 mg',
           golonganObat: GolonganObat.narkotika,
           jenisSp: JenisSp.narkotika,
           wajibResep: true,
@@ -1473,6 +1476,8 @@ void main() {
           id: 'o-qa-seq',
           kodeSku: 'OBT-A-0051',
           namaObat: 'Cetirizine Sekuensial',
+          bentukSediaan: 'Tablet',
+          kekuatan: '10 mg',
           golonganObat: GolonganObat.keras,
           jenisSp: JenisSp.reguler,
           wajibResep: false,
@@ -2250,5 +2255,144 @@ void main() {
         }
       },
     );
+
+    test(
+      'Register NPP: snapshot mutasi tersinkron 2 perangkat, immutable, & idempoten',
+      () async {
+        await pairAandB();
+
+        const obatNpp = Obat(
+          id: 'o-reg-npp-sync',
+          kodeSku: 'OBT-A-0070',
+          namaObat: 'Morfin Register Sync',
+          bentukSediaan: 'Injeksi',
+          kekuatan: '10 mg/mL',
+          golonganObat: GolonganObat.narkotika,
+          jenisSp: JenisSp.narkotika,
+          wajibResep: true,
+          lemariKhususNpp: true,
+          satuanDasar: 'Ampul',
+          hargaJualDasar: 25000,
+          hargaBeliReferensi: 18000,
+          createdAt: '2026-12-06T10:00:00Z',
+          updatedAt: '2026-12-06T10:00:00Z',
+        );
+        const sat = SatuanObat(
+          id: 's-reg-npp-sync',
+          obatId: 'o-reg-npp-sync',
+          namaSatuan: 'Ampul',
+          faktorKeDasar: 1,
+          isSatuanDasar: true,
+          hargaJual: 25000,
+          isSatuanJualDefault: true,
+        );
+        await devA.obatRepo.saveObat(
+          obat: obatNpp,
+          satuanList: const <SatuanObat>[sat],
+        );
+        await devA.stokRepo.catatStokMasuk(
+          obatId: obatNpp.id,
+          jenisMutasi: JenisMutasi.saldoAwal,
+          nomorBatch: 'B-REG-NPP-01',
+          tanggalEdInput: '12/2028',
+          satuan: sat,
+          qtyInput: 20,
+          hargaBeliSatuanInput: 18000,
+        );
+        final trx = await devA.trxRepo.simpanPenjualan(
+          items: const <CartItemRequest>[
+            CartItemRequest(obat: obatNpp, satuan: sat, qtyInput: 3),
+          ],
+          infoFarmasi: const InfoFarmasiInput(
+            noResep: 'RSP-NPP-SYNC',
+            tanggalResep: '2026-12-06',
+            namaPasien: 'Pasien NPP Sync',
+            alamatPasien: 'Jl. NPP Sync No. 9',
+            namaDokter: 'dr. NPP Sync',
+            sipDokter: 'SIP-NPP-SYNC',
+            itemJumlahSesuaiResep: true,
+            verifikasiResepAsli: true,
+          ),
+          metodeBayar: MetodeBayar.tunai,
+          nominalDiterima: 100000,
+        );
+
+        await syncBothDirections();
+
+        Future<int> countMutasi(_DeviceEnv env) async {
+          final rows = await env.appDb.db.rawQuery(
+            'SELECT COUNT(*) AS c FROM mutasi_stok WHERE obat_id = ?',
+            <Object?>[obatNpp.id],
+          );
+          return (rows.first['c'] as int?) ?? 0;
+        }
+
+        Future<RegisterNppResult> muat(_DeviceEnv env) {
+          return RegisterNppRepository(env.appDb).muatRegister(
+            kategori: RegisterNppKategori.narkotika,
+            dari: DateTime(2026, 12, 1),
+            sampai: DateTime(2026, 12, 31),
+          );
+        }
+
+        final hasilB = await muat(devB);
+        expect(hasilB.rows, hasLength(2));
+        expect(hasilB.saldoAwal, 0);
+        expect(hasilB.saldoAkhir, 17);
+
+        final saleB = hasilB.rows.last;
+        expect(saleB.namaObat, 'Morfin Register Sync');
+        expect(saleB.bentukSediaan, 'Injeksi');
+        expect(saleB.kekuatan, '10 mg/mL');
+        expect(saleB.golonganLabel, GolonganObat.narkotika.shortLabel);
+        expect(saleB.nomorBatch, 'B-REG-NPP-01');
+        expect(saleB.tanggalEd, '2028-12-31');
+        expect(saleB.pasien, 'Pasien NPP Sync');
+        expect(saleB.tujuanPenyerahan, 'Pasien NPP Sync');
+        expect(saleB.nomorDokumen, trx.transaksi.nomorNota);
+        expect(saleB.petugas, isNotEmpty);
+        expect(saleB.saldoSetelah, 17);
+
+        final rowsB = await devB.appDb.db.query(
+          'mutasi_stok',
+          where: 'obat_id = ?',
+          whereArgs: <Object?>[obatNpp.id],
+        );
+        for (final row in rowsB) {
+          expect(row['nama_obat_snapshot'], 'Morfin Register Sync');
+          expect(row['golongan_obat_snapshot'], 'narkotika');
+          expect(row['jenis_sp_snapshot'], 'narkotika');
+        }
+
+        // Master berubah di A: baris register lama tetap memakai snapshot.
+        clockA = DateTime(2026, 12, 6, 10, 30);
+        await devA.obatRepo.saveObat(
+          obat: obatNpp.copyWith(
+            namaObat: 'Morfin Nama Baru',
+            updatedAt: clockA.toIso8601String(),
+          ),
+          satuanList: const <SatuanObat>[sat],
+        );
+        await syncBothDirections();
+
+        for (final env in <_DeviceEnv>[devA, devB]) {
+          final hasil = await muat(env);
+          expect(hasil.rows.last.namaObat, 'Morfin Register Sync');
+        }
+
+        final countA = await countMutasi(devA);
+        final countB = await countMutasi(devB);
+        expect(countA, 2);
+        expect(countB, 2);
+
+        // Putaran sync tambahan tidak menduplikasi baris register.
+        await syncBothDirections();
+        await syncBothDirections();
+        expect(await countMutasi(devA), countA);
+        expect(await countMutasi(devB), countB);
+        expect((await muat(devB)).saldoAkhir, 17);
+      },
+    );
   });
 }
+

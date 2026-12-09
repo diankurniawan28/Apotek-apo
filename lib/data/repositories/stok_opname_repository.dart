@@ -14,6 +14,7 @@ import '../../domain/utils/rbac_evaluator.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
+import 'mutasi_stok_writer.dart';
 import 'pengaturan_repository.dart';
 import 'sync_db_helper.dart';
 
@@ -945,11 +946,12 @@ class StokOpnameRepository {
             sourceDeviceId: hlcAlloc?.deviceId,
             hlcTimestamp: hlcAlloc?.hlc,
           );
-          await txn.insert(
-            'mutasi_stok',
-            mutasiMasuk.toDbMap(includeV5: hasV5),
+          final mutasiMasukMap = await insertMutasiStok(
+            txn,
+            mutasiMasuk,
+            includeV5: hasV5,
           );
-          createdMutasiMaps.add(mutasiMasuk.toDbMap(includeV5: true));
+          createdMutasiMaps.add(mutasiMasukMap);
         } else if (selisihQty < 0) {
           final absSelisih = selisihQty.abs();
           runningBatchSaldo -= absSelisih;
@@ -990,11 +992,12 @@ class StokOpnameRepository {
             sourceDeviceId: hlcAlloc?.deviceId,
             hlcTimestamp: hlcAlloc?.hlc,
           );
-          await txn.insert(
-            'mutasi_stok',
-            mutasiKeluar.toDbMap(includeV5: hasV5),
+          final mutasiKeluarMap = await insertMutasiStok(
+            txn,
+            mutasiKeluar,
+            includeV5: hasV5,
           );
-          createdMutasiMaps.add(mutasiKeluar.toDbMap(includeV5: true));
+          createdMutasiMaps.add(mutasiKeluarMap);
         }
 
         if (item.qtyFisikRusakEd > 0) {
@@ -1036,11 +1039,12 @@ class StokOpnameRepository {
             sourceDeviceId: hlcAlloc?.deviceId,
             hlcTimestamp: hlcAlloc?.hlc,
           );
-          await txn.insert(
-            'mutasi_stok',
-            mutasiKarantina.toDbMap(includeV5: hasV5),
+          final mutasiKarantinaMap = await insertMutasiStok(
+            txn,
+            mutasiKarantina,
+            includeV5: hasV5,
           );
-          createdMutasiMaps.add(mutasiKarantina.toDbMap(includeV5: true));
+          createdMutasiMaps.add(mutasiKarantinaMap);
         }
 
         // Update stok_opname_item SEBELUM mengunci header stok_opname menjadi 'final'.

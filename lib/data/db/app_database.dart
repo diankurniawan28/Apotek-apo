@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 7;
+  static const int schemaVersion = 8;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -82,6 +82,27 @@ class AppDatabase {
   static Future<void> _onOpen(Database db) async {
     await db.execute('PRAGMA foreign_keys = ON');
     await db.rawQuery('PRAGMA busy_timeout = 5000');
+    // Jaring kompatibilitas onOpen: basis data kandidat v7 (sebelum nilai
+    // 'retur_sebagian' dan kolom snapshot NPP) atau pemulihan backup lama
+    // tetap diperbaiki meski user_version sudah terbaca sebagai versi kini.
+    final versionRows = await db.rawQuery('PRAGMA user_version');
+    final userVersion = versionRows.isEmpty
+        ? 0
+        : ((versionRows.first.values.first as int?) ?? 0);
+    if (userVersion < schemaVersion) return;
+    final needsFix =
+        await _needsStatusBayarCompat(db) || await _needsNppSnapshotCompat(db);
+    if (!needsFix) return;
+    await db.execute('PRAGMA foreign_keys = OFF');
+    try {
+      await _ensureStatusBayarReturSebagian(db);
+      await _addNppSnapshotColumns(db);
+      for (final stmt in kSchemaV8NppIndexStatements) {
+        await db.execute(stmt);
+      }
+    } finally {
+      await db.execute('PRAGMA foreign_keys = ON');
+    }
   }
 
   static Future<void> _onCreate(Database db, int version) async {
@@ -105,6 +126,9 @@ class AppDatabase {
     }
     if (version >= 7) {
       await applyV7Schema(db);
+    }
+    if (version >= 8) {
+      await applyV8Schema(db);
     }
   }
 
@@ -130,6 +154,9 @@ class AppDatabase {
     }
     if (oldVersion < 7 && newVersion >= 7) {
       await applyV7Schema(db);
+    }
+    if (oldVersion < 8 && newVersion >= 8) {
+      await applyV8Schema(db);
     }
   }
 
@@ -570,37 +597,9 @@ class AppDatabase {
       );
     }
 
-    // 4e. Pastikan CHECK status_bayar mendukung 'retur_sebagian' pada basis data
-    // v7 yang dibuat sebelum nilai ini ada. Nilai lama disalin apa adanya.
-    final transaksiBaru = await db.rawQuery(
-      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaksi'",
-    );
-    final statusBayarSql = transaksiBaru.isNotEmpty
-        ? ((transaksiBaru.first['sql'] as String?) ?? '')
-        : '';
-    if (statusBayarSql.isNotEmpty &&
-        !statusBayarSql.contains(
-          "status_bayar IN ('belum_lunas', 'lunas', 'void', 'retur_sebagian')",
-        )) {
-      for (final stmt in kSchemaV7StatusBayarRebuildStatements) {
-        await db.execute(stmt);
-      }
-    }
-
-    // 4f. Selaraskan status_bayar lama: Tempo yang pernah diretur sebagian dan
-    // masih bersisa tagihan ditandai retur_sebagian. Trigger immutable menolak
-    // UPDATE pada transaksi dibatalkan/retur_penuh, jadi keduanya tidak disentuh.
-    await db.rawUpdate('''
-      UPDATE transaksi
-      SET status_bayar = CASE
-        WHEN metode_bayar = 'tempo'
-          AND sisa_piutang > 0
-          AND status_transaksi = 'retur_sebagian' THEN 'retur_sebagian'
-        WHEN metode_bayar = 'tempo' AND sisa_piutang > 0 THEN 'belum_lunas'
-        ELSE 'lunas'
-      END
-      WHERE status_transaksi IN ('selesai', 'retur_sebagian')
-    ''');
+    // 4e/4f dipindah ke helper bersama agar dipakai ulang oleh migrasi v8
+    // dan jaring kompatibilitas onOpen.
+    await _ensureStatusBayarReturSebagian(db);
 
     // Retur pelanggan menyimpan bagian nilai retur yang memotong piutang Tempo;
     // sisa nilainya adalah uang kembali (kas/transfer/QRIS).
@@ -652,6 +651,92 @@ class AppDatabase {
         'Migrasi skema v7 menemukan pelanggaran foreign_key_check: $fkViolations',
       );
     }
+  }
+
+  /// v8: Register NPP. Menutup temuan QA putaran 4 (langkah 4e/4f tidak pernah
+  /// berjalan pada basis data yang sudah user_version 7) dan menambah snapshot
+  /// immutable nama/bentuk/kekuatan/golongan pada buku mutasi stok.
+  static Future<void> applyV8Schema(DatabaseExecutor db) async {
+    await _ensureStatusBayarReturSebagian(db);
+    await _addNppSnapshotColumns(db);
+    for (final stmt in kSchemaV8NppIndexStatements) {
+      await db.execute(stmt);
+    }
+
+    final fkViolations = await db.rawQuery('PRAGMA foreign_key_check');
+    if (fkViolations.isNotEmpty) {
+      throw StateError(
+        'Migrasi skema v8 menemukan pelanggaran foreign_key_check: $fkViolations',
+      );
+    }
+  }
+
+  static Future<bool> _needsStatusBayarCompat(DatabaseExecutor db) async {
+    final rows = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaksi'",
+    );
+    final sql = rows.isEmpty ? '' : ((rows.first['sql'] as String?) ?? '');
+    return sql.isNotEmpty &&
+        !sql.contains(
+          "status_bayar IN ('belum_lunas', 'lunas', 'void', 'retur_sebagian')",
+        );
+  }
+
+  static Future<bool> _needsNppSnapshotCompat(DatabaseExecutor db) async {
+    final rows = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'mutasi_stok'",
+    );
+    if (rows.isEmpty) return false;
+    final cols = await db.rawQuery('PRAGMA table_info(mutasi_stok)');
+    return !cols.any((row) => row['name'] == 'nama_obat_snapshot');
+  }
+
+  static Future<void> _ensureStatusBayarReturSebagian(
+    DatabaseExecutor db,
+  ) async {
+    // 4e. Pastikan CHECK status_bayar mendukung 'retur_sebagian' pada basis data
+    // v7 yang dibuat sebelum nilai ini ada. Nilai lama disalin apa adanya.
+    if (await _needsStatusBayarCompat(db)) {
+      for (final stmt in kSchemaV7StatusBayarRebuildStatements) {
+        await db.execute(stmt);
+      }
+    }
+
+    // 4f. Selaraskan status_bayar lama: Tempo yang pernah diretur sebagian dan
+    // masih bersisa tagihan ditandai retur_sebagian. Trigger immutable menolak
+    // UPDATE pada transaksi dibatalkan/retur_penuh, jadi keduanya tidak disentuh.
+    await db.rawUpdate('''
+      UPDATE transaksi
+      SET status_bayar = CASE
+        WHEN metode_bayar = 'tempo'
+          AND sisa_piutang > 0
+          AND status_transaksi = 'retur_sebagian' THEN 'retur_sebagian'
+        WHEN metode_bayar = 'tempo' AND sisa_piutang > 0 THEN 'belum_lunas'
+        ELSE 'lunas'
+      END
+      WHERE status_transaksi IN ('selesai', 'retur_sebagian')
+    ''');
+  }
+
+  /// Tambah kolom snapshot NPP bila belum ada, backfill dari dokumen lama, lalu
+  /// pasang kembali trigger append-only yang sempat dilepas saat backfill.
+  static Future<bool> _addNppSnapshotColumns(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(mutasi_stok)');
+    final existing = cols.map((row) => row['name']).whereType<String>().toSet();
+    final missing = kSchemaV8NppSnapshotColumns.keys
+        .where((column) => !existing.contains(column))
+        .toList(growable: false);
+    if (missing.isEmpty) return false;
+
+    await db.execute('DROP TRIGGER IF EXISTS trg_mutasi_stok_no_update');
+    for (final column in missing) {
+      await db.execute(kSchemaV8NppSnapshotColumns[column]!);
+    }
+    for (final stmt in kSchemaV8NppBackfillStatements) {
+      await db.rawUpdate(stmt);
+    }
+    await db.execute(kTriggerMutasiStokNoUpdate);
+    return true;
   }
 
   static Future<bool> _addColumnIfMissing(

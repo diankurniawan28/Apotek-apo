@@ -88,8 +88,8 @@ void main() {
   }
 
   group('Regresi Hotfix v0.3.1+4 — Alokasi Diskon Nota, Pembulatan & Cap Retur', () {
-    test('Invarian kontrak: schemaVersion terkini (v7) & subtotal_item simpanPenjualan tetap gross - diskon_item', () async {
-      expect(AppDatabase.schemaVersion, 7);
+    test('Invarian kontrak: schemaVersion terkini (v8) & subtotal_item simpanPenjualan tetap gross - diskon_item', () async {
+      expect(AppDatabase.schemaVersion, 8);
       final ob = await seedObatDanStok(
         id: 'o-contract',
         sku: 'OBT-C01',

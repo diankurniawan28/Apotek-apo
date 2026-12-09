@@ -15,6 +15,7 @@ import '../../domain/utils/hlc_clock.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../../services/sync_client.dart';
 import '../db/app_database.dart';
+import 'mutasi_stok_writer.dart';
 import 'sync_db_helper.dart';
 
 class SyncRepository {
@@ -1697,8 +1698,7 @@ class SyncRepository {
           sourceDeviceId: hlcAlloc.deviceId,
           hlcTimestamp: hlcAlloc.hlc,
         );
-        final map = mutasi.toDbMap(includeV5: true);
-        await txn.insert('mutasi_stok', map);
+        final map = await insertMutasiStok(txn, mutasi, includeV5: true);
         mutasiMaps.add(map);
       }
 
@@ -1745,8 +1745,7 @@ class SyncRepository {
           sourceDeviceId: hlcAlloc.deviceId,
           hlcTimestamp: hlcAlloc.hlc,
         );
-        final map = mutasiKarantina.toDbMap(includeV5: true);
-        await txn.insert('mutasi_stok', map);
+        final map = await insertMutasiStok(txn, mutasiKarantina, includeV5: true);
         mutasiMaps.add(map);
       }
 
@@ -2992,12 +2991,86 @@ class SyncRepository {
       ..['batch_id'] = canonicalBatchId
       ..['synced_at'] = nowIso;
 
+    if (await hasNppSnapshotColumns(txn)) {
+      await _fillIncomingNppSnapshot(txn, toInsert);
+    }
+
     await txn.insert(
       'mutasi_stok',
       toInsert,
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
     touchedBatchIds.add(canonicalBatchId);
+  }
+
+  /// Lengkapi snapshot Register NPP untuk payload dari perangkat versi lama yang
+  /// belum mengirim kolom snapshot. Diambil dari master lokal saat penerimaan.
+  Future<void> _fillIncomingNppSnapshot(
+    Transaction txn,
+    Map<String, Object?> map,
+  ) async {
+    final obatId = map['obat_id'] as String?;
+    if (map['nama_obat_snapshot'] == null && obatId != null) {
+      final rows = await txn.query(
+        'obat',
+        columns: <String>[
+          'nama_obat',
+          'bentuk_sediaan',
+          'kekuatan',
+          'golongan_obat',
+          'jenis_sp',
+        ],
+        where: 'id = ?',
+        whereArgs: <Object?>[obatId],
+        limit: 1,
+      );
+      if (rows.isNotEmpty) {
+        final obat = rows.first;
+        map['nama_obat_snapshot'] = obat['nama_obat'];
+        map['bentuk_sediaan_snapshot'] = obat['bentuk_sediaan'];
+        map['kekuatan_snapshot'] = obat['kekuatan'];
+        map['golongan_obat_snapshot'] = obat['golongan_obat'];
+        map['jenis_sp_snapshot'] = obat['jenis_sp'];
+      }
+    }
+
+    final jenisRef = map['jenis_ref'] as String?;
+    final jenisMutasi = map['jenis_mutasi'] as String?;
+    final noDokumen = map['no_dokumen_ref'] as String?;
+    if (map['nomor_resep_snapshot'] == null) {
+      if (jenisRef == 'racikan' || jenisRef == 'pembatalan_racikan') {
+        map['nomor_resep_snapshot'] = noDokumen;
+      } else if (noDokumen != null) {
+        final rows = await txn.rawQuery('''
+          SELECT rs.nomor_resep
+          FROM transaksi t
+          JOIN resep rs ON rs.id = t.resep_id
+          WHERE t.nomor_nota = ?
+          LIMIT 1
+        ''', <Object?>[noDokumen]);
+        if (rows.isNotEmpty) {
+          map['nomor_resep_snapshot'] = rows.first['nomor_resep'];
+        }
+      }
+    }
+
+    if (map['pasien_snapshot'] == null) {
+      if (jenisRef == 'racikan' || jenisRef == 'pembatalan_racikan') {
+        final rows = await txn.query(
+          'resep',
+          columns: <String>['nama_pasien'],
+          where: 'nomor_resep = ?',
+          whereArgs: <Object?>[noDokumen],
+          limit: 1,
+        );
+        if (rows.isNotEmpty) {
+          map['pasien_snapshot'] = rows.first['nama_pasien'];
+        }
+      } else if (jenisMutasi == 'penjualan_dispensing' ||
+          jenisMutasi == 'retur_pelanggan_karantina') {
+        map['pasien_snapshot'] = map['sumber_atau_tujuan'];
+      }
+    }
   }
 
   Future<void> _applyRemoteTransaksiCreated(

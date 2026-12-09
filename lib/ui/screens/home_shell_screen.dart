@@ -5,6 +5,7 @@ import '../../data/repositories/obat_repository.dart';
 import '../../data/repositories/pembelian_repository.dart';
 import '../../data/repositories/pengaturan_repository.dart';
 import '../../data/repositories/pengguna_repository.dart';
+import '../../data/repositories/register_npp_repository.dart';
 import '../../data/repositories/resep_repository.dart';
 import '../../data/repositories/shift_repository.dart';
 import '../../data/repositories/stok_opname_repository.dart';
@@ -14,6 +15,7 @@ import '../../data/repositories/sync_repository.dart';
 import '../../data/repositories/transaksi_repository.dart';
 import '../../services/barcode_scanner_service.dart';
 import '../../services/document_printer_service.dart';
+import '../../services/register_npp_export_service.dart';
 import '../../services/thermal_printer_service.dart';
 import 'beranda_screen.dart';
 import 'kasir_screen.dart';
@@ -39,6 +41,8 @@ class HomeShellScreen extends StatefulWidget {
     this.resepRepository,
     this.keuanganRepository,
     this.syncRepository,
+    this.registerNppRepository,
+    this.registerNppExporter,
     this.thermalPrinterService,
     this.documentPrinterService,
     this.barcodeScanner,
@@ -58,6 +62,8 @@ class HomeShellScreen extends StatefulWidget {
   final ResepRepository? resepRepository;
   final KeuanganRepository? keuanganRepository;
   final SyncRepository? syncRepository;
+  final RegisterNppRepository? registerNppRepository;
+  final RegisterNppExporter? registerNppExporter;
   final ThermalPrinterService? thermalPrinterService;
   final DocumentPrinterService? documentPrinterService;
   final BarcodeScanLauncher? barcodeScanner;
@@ -125,6 +131,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             stokRepository: widget.stokRepository,
             stokOpnameRepository: widget.stokOpnameRepository,
             syncRepository: widget.syncRepository,
+            penggunaRepository: widget.penggunaRepository,
+            registerNppRepository: widget.registerNppRepository,
+            registerNppExporter: widget.registerNppExporter,
             documentPrinterService: _documentPrinterService,
             clock: widget.clock,
             barcodeScanner: widget.barcodeScanner,

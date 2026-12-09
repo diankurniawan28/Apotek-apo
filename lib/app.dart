@@ -5,6 +5,7 @@ import 'data/repositories/obat_repository.dart';
 import 'data/repositories/pembelian_repository.dart';
 import 'data/repositories/pengaturan_repository.dart';
 import 'data/repositories/pengguna_repository.dart';
+import 'data/repositories/register_npp_repository.dart';
 import 'data/repositories/resep_repository.dart';
 import 'data/repositories/shift_repository.dart';
 import 'data/repositories/stok_opname_repository.dart';
@@ -14,6 +15,7 @@ import 'data/repositories/sync_repository.dart';
 import 'data/repositories/transaksi_repository.dart';
 import 'services/barcode_scanner_service.dart';
 import 'services/document_printer_service.dart';
+import 'services/register_npp_export_service.dart';
 import 'services/thermal_printer_service.dart';
 import 'ui/screens/home_shell_screen.dart';
 import 'ui/theme/app_theme.dart';
@@ -33,6 +35,8 @@ class ApotekApp extends StatelessWidget {
     this.resepRepository,
     this.keuanganRepository,
     this.syncRepository,
+    this.registerNppRepository,
+    this.registerNppExporter,
     this.thermalPrinterService,
     this.documentPrinterService,
     this.barcodeScanner,
@@ -52,6 +56,8 @@ class ApotekApp extends StatelessWidget {
   final ResepRepository? resepRepository;
   final KeuanganRepository? keuanganRepository;
   final SyncRepository? syncRepository;
+  final RegisterNppRepository? registerNppRepository;
+  final RegisterNppExporter? registerNppExporter;
   final ThermalPrinterService? thermalPrinterService;
   final DocumentPrinterService? documentPrinterService;
   final BarcodeScanLauncher? barcodeScanner;
@@ -77,6 +83,8 @@ class ApotekApp extends StatelessWidget {
         resepRepository: resepRepository,
         keuanganRepository: keuanganRepository,
         syncRepository: syncRepository,
+        registerNppRepository: registerNppRepository,
+        registerNppExporter: registerNppExporter,
         thermalPrinterService: thermalPrinterService,
         documentPrinterService: documentPrinterService,
         barcodeScanner: barcodeScanner,

@@ -19,6 +19,7 @@ import '../../domain/utils/satuan_converter.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
+import 'mutasi_stok_writer.dart';
 import 'sync_db_helper.dart';
 
 class PembelianRepository {
@@ -1290,8 +1291,12 @@ class PembelianRepository {
           sourceDeviceId: hlcAlloc?.deviceId,
           hlcTimestamp: hlcAlloc?.hlc,
         );
-        await txn.insert('mutasi_stok', mutasi.toDbMap(includeV5: hasV5));
-        createdMutasiMaps.add(mutasi.toDbMap(includeV5: true));
+        final mutasiMap = await insertMutasiStok(
+          txn,
+          mutasi,
+          includeV5: hasV5,
+        );
+        createdMutasiMaps.add(mutasiMap);
 
         if (item.hppSatuanDasar > 0) {
           await txn.update(
@@ -1483,11 +1488,12 @@ class PembelianRepository {
           sourceDeviceId: hlcAlloc?.deviceId,
           hlcTimestamp: hlcAlloc?.hlc,
         );
-        await txn.insert(
-          'mutasi_stok',
-          reversalMutasi.toDbMap(includeV5: hasV5),
+        final reversalMutasiMap = await insertMutasiStok(
+          txn,
+          reversalMutasi,
+          includeV5: hasV5,
         );
-        reversalMutasiMaps.add(reversalMutasi.toDbMap(includeV5: true));
+        reversalMutasiMaps.add(reversalMutasiMap);
         itemReversalIds[item.id] = reversalId;
 
         // Isi mutasi_reversal_id SEBELUM status_faktur header diubah ke 'dibatalkan'.

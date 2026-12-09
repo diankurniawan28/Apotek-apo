@@ -24,6 +24,7 @@ import '../../domain/utils/satuan_converter.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
+import 'mutasi_stok_writer.dart';
 import 'pengaturan_repository.dart';
 import 'sync_db_helper.dart';
 
@@ -614,8 +615,12 @@ class TransaksiRepository {
             sourceDeviceId: hlcAlloc?.deviceId,
             hlcTimestamp: hlcAlloc?.hlc,
           );
-          await txn.insert('mutasi_stok', mutasi.toDbMap(includeV5: hasV5));
-          createdMutasiMaps.add(mutasi.toDbMap(includeV5: true));
+          final mutasiMap = await insertMutasiStok(
+            txn,
+            mutasi,
+            includeV5: hasV5,
+          );
+          createdMutasiMaps.add(mutasiMap);
           touchedBatches[alloc.batchSummary.batch.id] =
               alloc.batchSummary.batch.toDbMap();
 
@@ -936,8 +941,12 @@ class TransaksiRepository {
             sourceDeviceId: hlcAlloc?.deviceId,
             hlcTimestamp: hlcAlloc?.hlc,
           );
-          await txn.insert('mutasi_stok', mutasi.toDbMap(includeV5: hasV5));
-          voidMutasiMaps.add(mutasi.toDbMap(includeV5: true));
+          final mutasiMap = await insertMutasiStok(
+            txn,
+            mutasi,
+            includeV5: hasV5,
+          );
+          voidMutasiMaps.add(mutasiMap);
         }
       }
 
@@ -1240,8 +1249,12 @@ class TransaksiRepository {
           sourceDeviceId: hlcAlloc?.deviceId,
           hlcTimestamp: hlcAlloc?.hlc,
         );
-        await txn.insert('mutasi_stok', mutasi.toDbMap(includeV5: hasV5));
-        returMutasiMaps.add(mutasi.toDbMap(includeV5: true));
+        final mutasiMap = await insertMutasiStok(
+          txn,
+          mutasi,
+          includeV5: hasV5,
+        );
+        returMutasiMaps.add(mutasiMap);
 
         final returItem = ReturPenjualanItem(
           id: _uuid.v4(),

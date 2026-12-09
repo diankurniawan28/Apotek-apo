@@ -248,7 +248,7 @@ class KeuanganRepository {
         ],
         keterangan: 'Pembayaran utang ${pb.nomorFaktur}',
         noBukti: nomorReferensi,
-        dibuatOleh: aktorId,
+        dibuatOleh: aktor?.id,
         now: now,
       );
 
@@ -417,7 +417,7 @@ class KeuanganRepository {
         ],
         keterangan: 'Potongan retur PBF ${pb.nomorFaktur} (BA ${nomorBaRetur.trim()})',
         noBukti: nomorBaRetur.trim(),
-        dibuatOleh: aktorId,
+        dibuatOleh: aktor?.id,
         now: now,
       );
 

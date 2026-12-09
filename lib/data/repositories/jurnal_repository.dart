@@ -62,13 +62,12 @@ class JurnalBarisInput {
 /// dihitung ulang di sini sebelum transaksi selesai.
 class JurnalRepository {
   JurnalRepository(
-    this._appDb, {
+    AppDatabase appDb, {
     Uuid? uuid,
     DateTime Function()? clock,
   })  : _uuid = uuid ?? const Uuid(),
         _clock = clock ?? DateTime.now;
 
-  final AppDatabase _appDb;
   final Uuid _uuid;
   final DateTime Function() _clock;
 

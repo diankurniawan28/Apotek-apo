@@ -2256,3 +2256,327 @@ const List<String> kSchemaStatements = <String>[
   ...kSchemaV7TablesStatements,
   kTriggerTransaksiImmutableFieldsV7,
 ];
+
+/// v9: dasar akuntansi (Fase 5). Enam tabel baru, kolom PPN per satuan,
+/// ambang materialitas, trigger append-only jurnal, dan trigger atomisitas
+/// `jumlah_baris`. Tidak mengubah `mutasi_stok`, `transaksi`, atau `piutang`.
+const List<String> kSchemaV9TablesStatements = <String>[
+  '''
+  CREATE TABLE IF NOT EXISTS akun (
+    id TEXT PRIMARY KEY,
+    kode TEXT NOT NULL UNIQUE,
+    nama TEXT NOT NULL,
+    tipe TEXT NOT NULL CHECK (tipe IN ('aset', 'kewajiban', 'ekuitas', 'pendapatan', 'hpp', 'beban', 'pendapatan_lain', 'beban_lain')),
+    saldo_normal TEXT NOT NULL CHECK (saldo_normal IN ('debit', 'kredit')),
+    is_sistem INTEGER NOT NULL DEFAULT 0 CHECK (is_sistem IN (0, 1)),
+    is_aktif INTEGER NOT NULL DEFAULT 1 CHECK (is_aktif IN (0, 1)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS jurnal (
+    id TEXT PRIMARY KEY,
+    nomor_jurnal TEXT NOT NULL UNIQUE,
+    tanggal TEXT NOT NULL CHECK (length(tanggal) = 10),
+    tanggal_kas TEXT CHECK (tanggal_kas IS NULL OR length(tanggal_kas) = 10),
+    waktu_posting TEXT NOT NULL,
+    tipe_sumber TEXT NOT NULL CHECK (tipe_sumber IN ('penjualan', 'hpp_penjualan', 'pembelian', 'pembayaran_utang', 'potongan_retur_pbf', 'penyesuaian_batal', 'piutang', 'pelunasan_piutang', 'retur_penjualan', 'hpp_retur', 'void_penjualan', 'void_hpp', 'opname', 'pemusnahan', 'pemakaian_internal', 'penarikan_recall', 'batal_faktur_pbf', 'beban', 'modal', 'prive', 'aset_tetap', 'saldo_awal', 'koreksi')),
+    sumber_id TEXT,
+    kunci_idempoten TEXT NOT NULL UNIQUE,
+    jurnal_asal_id TEXT REFERENCES jurnal(id),
+    keterangan TEXT,
+    no_bukti TEXT,
+    jumlah_baris INTEGER NOT NULL CHECK (jumlah_baris >= 2),
+    total_debit INTEGER NOT NULL CHECK (total_debit >= 0),
+    total_kredit INTEGER NOT NULL CHECK (total_kredit >= 0),
+    CHECK (total_debit = total_kredit),
+    dibuat_oleh TEXT,
+    source_device_id TEXT,
+    synced_at TEXT,
+    created_at TEXT NOT NULL
+  )
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS jurnal_baris (
+    id TEXT PRIMARY KEY,
+    jurnal_id TEXT NOT NULL REFERENCES jurnal(id),
+    akun_id TEXT NOT NULL REFERENCES akun(id),
+    debit INTEGER NOT NULL CHECK (debit >= 0),
+    kredit INTEGER NOT NULL CHECK (kredit >= 0),
+    CHECK ((debit > 0 AND kredit = 0) OR (kredit > 0 AND debit = 0)),
+    memo TEXT,
+    urutan INTEGER NOT NULL DEFAULT 0
+  )
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS periode_akuntansi (
+    id TEXT PRIMARY KEY,
+    kode TEXT NOT NULL UNIQUE,
+    tanggal_awal TEXT NOT NULL CHECK (length(tanggal_awal) = 10),
+    tanggal_akhir TEXT NOT NULL CHECK (length(tanggal_akhir) = 10),
+    status TEXT NOT NULL DEFAULT 'terbuka' CHECK (status IN ('terbuka', 'menunggu_konfirmasi', 'ditutup')),
+    diminta_tutup_pada TEXT,
+    ditutup_pada TEXT,
+    ditutup_oleh TEXT,
+    created_at TEXT NOT NULL
+  )
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS periode_tutup_konfirmasi (
+    periode_id TEXT NOT NULL REFERENCES periode_akuntansi(id),
+    device_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'menunggu' CHECK (status IN ('menunggu', 'setuju', 'tolak')),
+    outbox_kosong INTEGER NOT NULL DEFAULT 0 CHECK (outbox_kosong IN (0, 1)),
+    konfirmasi_pada TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (periode_id, device_id)
+  )
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS saldo_awal_akun (
+    id TEXT PRIMARY KEY,
+    akun_id TEXT NOT NULL REFERENCES akun(id),
+    tanggal_bukti TEXT NOT NULL CHECK (length(tanggal_bukti) = 10),
+    nominal INTEGER NOT NULL CHECK (nominal >= 0),
+    no_bukti TEXT NOT NULL CHECK (length(trim(no_bukti)) > 0),
+    keterangan TEXT,
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'final')),
+    dibekukan_pada TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS jurnal_manual_draf (
+    id TEXT PRIMARY KEY,
+    template TEXT NOT NULL CHECK (template IN ('beban', 'modal', 'prive', 'aset_tetap', 'koreksi')),
+    akun_debit_id TEXT NOT NULL REFERENCES akun(id),
+    akun_kredit_id TEXT NOT NULL REFERENCES akun(id),
+    CHECK (akun_debit_id != akun_kredit_id),
+    nominal INTEGER NOT NULL CHECK (nominal > 0),
+    tanggal TEXT NOT NULL CHECK (length(tanggal) = 10),
+    no_bukti TEXT,
+    keterangan TEXT,
+    jurnal_asal_id TEXT REFERENCES jurnal(id),
+    status TEXT NOT NULL DEFAULT 'menunggu_otorisasi' CHECK (status IN ('menunggu_otorisasi', 'disetujui', 'ditolak')),
+    dibuat_oleh TEXT,
+    disetujui_oleh TEXT,
+    disetujui_pada TEXT,
+    jurnal_id TEXT REFERENCES jurnal(id),
+    source_device_id TEXT,
+    created_at TEXT NOT NULL
+  )
+  ''',
+];
+
+const List<String> kSchemaV9IndexStatements = <String>[
+  '''
+  CREATE INDEX IF NOT EXISTS idx_jurnal_tanggal_tipe
+  ON jurnal(tanggal, tipe_sumber)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_jurnal_sumber
+  ON jurnal(tipe_sumber, sumber_id)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_jurnal_baris_jurnal
+  ON jurnal_baris(jurnal_id, urutan)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_jurnal_baris_akun
+  ON jurnal_baris(akun_id)
+  ''',
+  '''
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_saldo_awal_final_per_akun
+  ON saldo_awal_akun(akun_id) WHERE status = 'final'
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_periode_konfirmasi_status
+  ON periode_tutup_konfirmasi(periode_id, status)
+  ''',
+];
+
+/// Trigger append-only dan atomisitas jurnal. `jumlah_baris` dijaga oleh
+/// trigger BEFORE INSERT: baris ke-N+1 ditolak bila kepala hanya menyatakan N.
+/// Kepala tanpa baris penuh tidak mungkin tersimpan karena aplikasi menghitung
+/// ulang jumlah baris sebelum commit dan rollback bila tidak sama.
+const List<String> kSchemaV9TriggerStatements = <String>[
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_jurnal_no_update
+  BEFORE UPDATE ON jurnal
+  BEGIN
+    SELECT RAISE(ABORT, 'jurnal append-only: UPDATE dilarang, pakai jurnal koreksi.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_jurnal_no_delete
+  BEFORE DELETE ON jurnal
+  BEGIN
+    SELECT RAISE(ABORT, 'jurnal append-only: DELETE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_jurnal_baris_no_update
+  BEFORE UPDATE ON jurnal_baris
+  BEGIN
+    SELECT RAISE(ABORT, 'jurnal_baris append-only: UPDATE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_jurnal_baris_no_delete
+  BEFORE DELETE ON jurnal_baris
+  BEGIN
+    SELECT RAISE(ABORT, 'jurnal_baris append-only: DELETE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_jurnal_baris_max_rows
+  BEFORE INSERT ON jurnal_baris
+  WHEN (
+    SELECT COUNT(*) FROM jurnal_baris WHERE jurnal_id = NEW.jurnal_id
+  ) >= (
+    SELECT jumlah_baris FROM jurnal WHERE id = NEW.jurnal_id
+  )
+  BEGIN
+    SELECT RAISE(ABORT, 'jumlah_baris kepala jurnal lebih kecil dari baris nyata.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_saldo_awal_final_no_update
+  BEFORE UPDATE ON saldo_awal_akun
+  WHEN OLD.status = 'final'
+  BEGIN
+    SELECT RAISE(ABORT, 'saldo_awal_akun final immutable: koreksi lewat jurnal koreksi.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_saldo_awal_final_no_delete
+  BEFORE DELETE ON saldo_awal_akun
+  WHEN OLD.status = 'final'
+  BEGIN
+    SELECT RAISE(ABORT, 'saldo_awal_akun final immutable: DELETE dilarang.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_jurnal_manual_draf_immutable
+  BEFORE UPDATE ON jurnal_manual_draf
+  WHEN OLD.status != 'menunggu_otorisasi'
+  BEGIN
+    SELECT RAISE(ABORT, 'jurnal_manual_draf sudah diputus: immutable.');
+  END
+  ''',
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_jurnal_manual_draf_no_delete
+  BEFORE DELETE ON jurnal_manual_draf
+  WHEN OLD.status != 'menunggu_otorisasi'
+  BEGIN
+    SELECT RAISE(ABORT, 'jurnal_manual_draf sudah diputus: DELETE dilarang.');
+  END
+  ''',
+  /// Retur baru wajib membagi nilai retur ke dpp/ppn/tuslah/pembulatan.
+  /// Pola lama (keempat kolom nol, sebelum pemisahan PPN) tetap diterima
+  /// supaya data lama dan penyimpanan lama tidak putus; pemisahan yang
+  /// tidak balance ditolak.
+  '''
+  CREATE TRIGGER IF NOT EXISTS trg_retur_nilai_retur_seimbang
+  AFTER INSERT ON retur_penjualan
+  WHEN NEW.dpp_retur + NEW.ppn_retur + NEW.tuslah_retur + NEW.pembulatan_retur
+       != NEW.total_nilai_retur
+   AND NOT (
+         NEW.dpp_retur = 0 AND NEW.ppn_retur = 0
+         AND NEW.tuslah_retur = 0 AND NEW.pembulatan_retur = 0
+       )
+  BEGIN
+    SELECT RAISE(ABORT, 'dpp_retur + ppn_retur + tuslah_retur + pembulatan_retur harus sama dengan total_nilai_retur.');
+  END
+  ''',
+];
+
+/// Kolom tambahan v9 pada tabel lama, ditambah via ALTER TABLE bila belum ada.
+const Map<String, Map<String, String>> kSchemaV9AlterColumns =
+    <String, Map<String, String>>{
+  'pengaturan_apotek': <String, String>{
+    'ambang_materialitas_persen':
+        'ALTER TABLE pengaturan_apotek ADD COLUMN ambang_materialitas_persen INTEGER NOT NULL DEFAULT 2 CHECK (ambang_materialitas_persen BETWEEN 1 AND 100)',
+  },
+  'retur_penjualan': <String, String>{
+    'dpp_retur':
+        'ALTER TABLE retur_penjualan ADD COLUMN dpp_retur INTEGER NOT NULL DEFAULT 0 CHECK (dpp_retur >= 0)',
+    'ppn_retur':
+        'ALTER TABLE retur_penjualan ADD COLUMN ppn_retur INTEGER NOT NULL DEFAULT 0 CHECK (ppn_retur >= 0)',
+    'tuslah_retur':
+        'ALTER TABLE retur_penjualan ADD COLUMN tuslah_retur INTEGER NOT NULL DEFAULT 0 CHECK (tuslah_retur >= 0)',
+    'pembulatan_retur':
+        'ALTER TABLE retur_penjualan ADD COLUMN pembulatan_retur INTEGER NOT NULL DEFAULT 0',
+  },
+  'pembelian_item': <String, String>{
+    'ppn_satuan_dasar':
+        'ALTER TABLE pembelian_item ADD COLUMN ppn_satuan_dasar INTEGER NOT NULL DEFAULT 0 CHECK (ppn_satuan_dasar >= 0)',
+  },
+  'batch_obat': <String, String>{
+    'ppn_satuan_dasar':
+        'ALTER TABLE batch_obat ADD COLUMN ppn_satuan_dasar INTEGER NOT NULL DEFAULT 0 CHECK (ppn_satuan_dasar >= 0)',
+    'hpp_tanpa_ppn':
+        'ALTER TABLE batch_obat ADD COLUMN hpp_tanpa_ppn INTEGER NOT NULL DEFAULT 0 CHECK (hpp_tanpa_ppn >= 0)',
+  },
+};
+
+/// Backfill idempoten: retur lama memindahkan seluruh nilai ke `dpp_retur`
+/// (label "valuasi lama tanpa pemisahan PPN" tampil di diagnostik), batch lama
+/// memakai biaya termasuk PPN (`ppn_satuan_dasar = 0`).
+const List<String> kSchemaV9BackfillStatements = <String>[
+  '''
+  UPDATE retur_penjualan
+  SET dpp_retur = total_nilai_retur,
+      ppn_retur = 0,
+      tuslah_retur = 0,
+      pembulatan_retur = 0
+  WHERE dpp_retur = 0 AND ppn_retur = 0 AND tuslah_retur = 0 AND pembulatan_retur = 0
+  ''',
+  '''
+  UPDATE batch_obat
+  SET ppn_satuan_dasar = 0,
+      hpp_tanpa_ppn = harga_beli_satuan_dasar
+  WHERE ppn_satuan_dasar = 0 AND hpp_tanpa_ppn = 0
+  ''',
+];
+
+/// Bagan akun awal (seed, `is_sistem = 1`). Id diturunkan deterministik dari
+/// urutan baris supaya sama di semua perangkat tanpa generator acak.
+const List<List<String>> kSchemaV9CoaSeedRows = <List<String>>[
+  <String>['1-1000', 'Kas', 'aset', 'debit'],
+  <String>['1-1100', 'Bank dan QRIS', 'aset', 'debit'],
+  <String>['1-1200', 'Piutang Usaha', 'aset', 'debit'],
+  <String>['1-1300', 'Persediaan Obat', 'aset', 'debit'],
+  <String>['1-1400', 'PPN Masukan', 'aset', 'debit'],
+  <String>['1-1500', 'Aset Tetap', 'aset', 'debit'],
+  <String>['2-1000', 'Utang PBF', 'kewajiban', 'kredit'],
+  <String>['2-1100', 'PPN Keluaran', 'kewajiban', 'kredit'],
+  <String>['2-1200', 'Utang Lain', 'kewajiban', 'kredit'],
+  <String>['2-1300', 'Saldo Pelanggan / Credit Note', 'kewajiban', 'kredit'],
+  <String>['3-1000', 'Modal Pemilik', 'ekuitas', 'kredit'],
+  <String>['3-1100', 'Prive', 'ekuitas', 'debit'],
+  <String>['3-2000', 'Saldo Awal / Laba Ditahan', 'ekuitas', 'kredit'],
+  <String>['4-1000', 'Penjualan Obat', 'pendapatan', 'kredit'],
+  <String>['4-1100', 'Tuslah dan Embalase', 'pendapatan', 'kredit'],
+  <String>['4-1200', 'Retur Penjualan', 'pendapatan', 'debit'],
+  <String>['4-1300', 'Diskon Penjualan', 'pendapatan', 'debit'],
+  <String>['4-1400', 'Pembulatan Penjualan', 'pendapatan', 'kredit'],
+  <String>['5-1000', 'HPP Penjualan', 'hpp', 'debit'],
+  <String>['6-1000', 'Beban Gaji', 'beban', 'debit'],
+  <String>['6-1100', 'Beban Sewa', 'beban', 'debit'],
+  <String>['6-1200', 'Beban Listrik dan Air', 'beban', 'debit'],
+  <String>['6-1300', 'Beban Operasional Lain', 'beban', 'debit'],
+  <String>['6-1400', 'Beban Pemakaian Internal', 'beban', 'debit'],
+  <String>['7-1000', 'Pendapatan Lain', 'pendapatan_lain', 'kredit'],
+  <String>['7-1100', 'Selisih Lebih Stok Opname', 'pendapatan_lain', 'kredit'],
+  <String>['8-1000', 'Beban Lain', 'beban_lain', 'debit'],
+  <String>['8-1100', 'Selisih Kurang Stok Opname', 'beban_lain', 'debit'],
+  <String>['8-1200', 'Beban Susut dan Pemusnahan', 'beban_lain', 'debit'],
+  <String>['8-1300', 'Beban Pajak dan Administrasi', 'beban_lain', 'debit'],
+];
+
+/// Id akun seed deterministik: urutan baris di `kSchemaV9CoaSeedRows`.
+String kSchemaV9CoaId(int index) =>
+    'c0a00000-0000-0000-0000-${(index + 1).toString().padLeft(12, '0')}';

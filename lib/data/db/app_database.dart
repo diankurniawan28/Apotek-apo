@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 8;
+  static const int schemaVersion = 9;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -92,13 +92,15 @@ class AppDatabase {
     if (userVersion < schemaVersion) return;
     final needsFix = await _needsStatusBayarCompat(db) ||
         await _needsV7CompatColumns(db) ||
-        await _needsNppSnapshotCompat(db);
+        await _needsNppSnapshotCompat(db) ||
+        await _needsV9Compat(db);
     if (!needsFix) return;
     await db.execute('PRAGMA foreign_keys = OFF');
     try {
       await _ensureV7CompatColumns(db);
       await _ensureStatusBayarReturSebagian(db);
       await _addNppSnapshotColumns(db);
+      await applyV9Schema(db);
       for (final stmt in kSchemaV8NppIndexStatements) {
         await db.execute(stmt);
       }
@@ -136,6 +138,9 @@ class AppDatabase {
     if (version >= 8) {
       await applyV8Schema(db);
     }
+    if (version >= 9) {
+      await applyV9Schema(db);
+    }
   }
 
   static Future<void> _onUpgrade(
@@ -163,6 +168,9 @@ class AppDatabase {
     }
     if (oldVersion < 8 && newVersion >= 8) {
       await applyV8Schema(db);
+    }
+    if (oldVersion < 9 && newVersion >= 9) {
+      await applyV9Schema(db);
     }
   }
 
@@ -515,6 +523,107 @@ class AppDatabase {
         'Migrasi skema v8 menemukan pelanggaran foreign_key_check: $fkViolations',
       );
     }
+  }
+
+  /// v9: dasar akuntansi Fase 5. Enam tabel baru + kolom PPN per satuan +
+  /// ambang materialitas + seed COA + trigger. Semua langkah idempoten supaya
+  /// bisa dipakai ulang sebagai jaring onOpen pada DB yang user_version-nya
+  /// sudah 9 tetapi tabel/kolom/seed-nya belum lengkap.
+  static Future<void> applyV9Schema(DatabaseExecutor db) async {
+    // Kolom dulu: ALTER TABLE tidak boleh menyentuh tabel yang belum ada.
+    for (final tableEntry in kSchemaV9AlterColumns.entries) {
+      final tableRows = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+        <Object?>[tableEntry.key],
+      );
+      if (tableRows.isEmpty) continue;
+      final cols = await db.rawQuery('PRAGMA table_info(${tableEntry.key})');
+      final existing =
+          cols.map((row) => row['name']).whereType<String>().toSet();
+      for (final columnEntry in tableEntry.value.entries) {
+        if (!existing.contains(columnEntry.key)) {
+          await db.execute(columnEntry.value);
+        }
+      }
+    }
+
+    for (final statement in kSchemaV9TablesStatements) {
+      await db.execute(statement);
+    }
+    for (final statement in kSchemaV9IndexStatements) {
+      await db.execute(statement);
+    }
+    for (final statement in kSchemaV9TriggerStatements) {
+      await db.execute(statement);
+    }
+
+    // Seed COA: INSERT OR IGNORE per kode, id deterministik per urutan baris
+    // sehingga sama di semua perangkat tanpa generator acak.
+    final nowIso = DateTime.now().toIso8601String();
+    for (var i = 0; i < kSchemaV9CoaSeedRows.length; i++) {
+      final row = kSchemaV9CoaSeedRows[i];
+      await db.rawInsert(
+        '''
+        INSERT OR IGNORE INTO akun (
+          id, kode, nama, tipe, saldo_normal, is_sistem, is_aktif,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?)
+        ''',
+        <Object?>[
+          kSchemaV9CoaId(i),
+          row[0],
+          row[1],
+          row[2],
+          row[3],
+          nowIso,
+          nowIso,
+        ],
+      );
+    }
+
+    for (final statement in kSchemaV9BackfillStatements) {
+      await db.rawUpdate(statement);
+    }
+
+    final fkViolations = await db.rawQuery('PRAGMA foreign_key_check');
+    if (fkViolations.isNotEmpty) {
+      throw StateError(
+        'Migrasi skema v9 menemukan pelanggaran foreign_key_check: $fkViolations',
+      );
+    }
+  }
+
+  /// True bila tabel/kolom/seed COA v9 belum lengkap pada DB yang sudah
+  /// membaca user_version 9 (jaring kompatibilitas onOpen).
+  static Future<bool> _needsV9Compat(DatabaseExecutor db) async {
+    const v9Tables = <String>[
+      'akun',
+      'jurnal',
+      'jurnal_baris',
+      'periode_akuntansi',
+      'periode_tutup_konfirmasi',
+      'saldo_awal_akun',
+      'jurnal_manual_draf',
+    ];
+    for (final table in v9Tables) {
+      final rows = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+        <Object?>[table],
+      );
+      if (rows.isEmpty) return true;
+    }
+    final pengaturanCols = await db.rawQuery(
+      'PRAGMA table_info(pengaturan_apotek)',
+    );
+    if (!pengaturanCols
+        .any((row) => row['name'] == 'ambang_materialitas_persen')) {
+      return true;
+    }
+    final coaCount = await db.rawQuery(
+      'SELECT COUNT(*) AS jumlah FROM akun WHERE is_sistem = 1',
+    );
+    return ((coaCount.first['jumlah'] as int?) ?? 0) <
+        kSchemaV9CoaSeedRows.length;
   }
 
   static Future<bool> _needsStatusBayarCompat(DatabaseExecutor db) async {

@@ -23,6 +23,7 @@ import android.os.ParcelFileDescriptor
 import java.io.FileOutputStream
 import android.os.Build
 import android.os.Handler
+import io.flutter.plugin.common.MethodCall
 import android.os.Looper
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -141,7 +142,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun saveCsv(call: MethodChannel.MethodCall, result: MethodChannel.Result) {
+    private fun saveCsv(call: MethodCall, result: MethodChannel.Result) {
         val fileName = call.argument<String>("fileName")?.trim().orEmpty()
         val content = call.argument<String>("content")
         if (fileName.isEmpty() || content == null) {

@@ -2290,11 +2290,11 @@ const List<String> kSchemaV9TablesStatements = <String>[
     jumlah_baris INTEGER NOT NULL CHECK (jumlah_baris >= 2),
     total_debit INTEGER NOT NULL CHECK (total_debit >= 0),
     total_kredit INTEGER NOT NULL CHECK (total_kredit >= 0),
-    CHECK (total_debit = total_kredit),
     dibuat_oleh TEXT,
     source_device_id TEXT,
     synced_at TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    CHECK (total_debit = total_kredit)
   )
   ''',
   '''
@@ -2304,9 +2304,9 @@ const List<String> kSchemaV9TablesStatements = <String>[
     akun_id TEXT NOT NULL REFERENCES akun(id),
     debit INTEGER NOT NULL CHECK (debit >= 0),
     kredit INTEGER NOT NULL CHECK (kredit >= 0),
-    CHECK ((debit > 0 AND kredit = 0) OR (kredit > 0 AND debit = 0)),
     memo TEXT,
-    urutan INTEGER NOT NULL DEFAULT 0
+    urutan INTEGER NOT NULL DEFAULT 0,
+    CHECK ((debit > 0 AND kredit = 0) OR (kredit > 0 AND debit = 0))
   )
   ''',
   '''
@@ -2353,7 +2353,6 @@ const List<String> kSchemaV9TablesStatements = <String>[
     template TEXT NOT NULL CHECK (template IN ('beban', 'modal', 'prive', 'aset_tetap', 'koreksi')),
     akun_debit_id TEXT NOT NULL REFERENCES akun(id),
     akun_kredit_id TEXT NOT NULL REFERENCES akun(id),
-    CHECK (akun_debit_id != akun_kredit_id),
     nominal INTEGER NOT NULL CHECK (nominal > 0),
     tanggal TEXT NOT NULL CHECK (length(tanggal) = 10),
     no_bukti TEXT,
@@ -2365,7 +2364,8 @@ const List<String> kSchemaV9TablesStatements = <String>[
     disetujui_pada TEXT,
     jurnal_id TEXT REFERENCES jurnal(id),
     source_device_id TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    CHECK (akun_debit_id != akun_kredit_id)
   )
   ''',
 ];

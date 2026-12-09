@@ -146,6 +146,7 @@ void main() {
       ],
       infoFarmasi: const InfoFarmasiInput(),
       metodeBayar: MetodeBayar.tunai,
+      nominalDiterima: 15000,
     );
     expect(detail.transaksi.totalBayar, 15000);
 
@@ -275,6 +276,7 @@ void main() {
       ],
       infoFarmasi: const InfoFarmasiInput(),
       metodeBayar: MetodeBayar.tunai,
+      nominalDiterima: 6050,
       pajakNominal: 550,
     );
 
@@ -331,7 +333,7 @@ void main() {
           tanggalEdInput: '12/2028',
           qtyBeliInput: 10,
           hargaBeliSatuan: 5000,
-          ppnMasukanItem: 500,
+          ppnMasukanItem: 5000,
         ),
       ],
     );

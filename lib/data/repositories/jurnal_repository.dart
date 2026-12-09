@@ -236,7 +236,7 @@ class JurnalRepository {
     );
     var urutan = ((countRows.first['c'] as int?) ?? 0) + 1;
     while (true) {
-      final candidate = '$prefix$urutan';
+      final candidate = '$prefix${urutan.toString().padLeft(3, '0')}';
       final exists = await txn.query(
         'jurnal',
         columns: <String>['id'],

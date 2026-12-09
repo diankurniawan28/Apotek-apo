@@ -4,6 +4,7 @@ import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
 import 'package:apotek_app/data/repositories/pengguna_repository.dart';
 import 'package:apotek_app/data/repositories/register_npp_repository.dart';
 import 'package:apotek_app/data/repositories/resep_repository.dart';
+import 'package:apotek_app/data/repositories/shift_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
 import 'package:apotek_app/data/repositories/transaksi_repository.dart';
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
@@ -28,6 +29,7 @@ void main() {
     late StokRepository stokRepo;
     late PenggunaRepository penggunaRepo;
     late ResepRepository resepRepo;
+    late ShiftRepository shiftRepo;
     late TransaksiRepository trxRepo;
     late RegisterNppRepository registerRepo;
 
@@ -41,6 +43,11 @@ void main() {
       stokRepo = StokRepository(appDb, clock: () => now);
       penggunaRepo = PenggunaRepository(appDb, clock: () => now);
       resepRepo = ResepRepository(appDb, clock: () => now);
+      shiftRepo = ShiftRepository(
+        appDb,
+        penggunaRepository: penggunaRepo,
+        clock: () => now,
+      );
       trxRepo = TransaksiRepository(
         appDb,
         pengaturanRepository: pengaturanRepo,
@@ -179,6 +186,7 @@ void main() {
       );
 
       now = DateTime(2026, 12, 6, 10, 0);
+      await shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 0);
       final trx = await trxRepo.simpanPenjualan(
         items: <CartItemRequest>[
           CartItemRequest(

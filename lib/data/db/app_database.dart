@@ -102,6 +102,10 @@ class AppDatabase {
       for (final stmt in kSchemaV8NppIndexStatements) {
         await db.execute(stmt);
       }
+      await db.execute(
+        'DROP TRIGGER IF EXISTS trg_transaksi_immutable_fields',
+      );
+      await db.execute(kTriggerTransaksiImmutableFieldsV7);
     } finally {
       await db.execute('PRAGMA foreign_keys = ON');
     }
@@ -475,7 +479,9 @@ class AppDatabase {
     await _ensureStatusBayarReturSebagian(db);
 
     // 5. Perbarui trigger immutable transaksi agar juga mengunci kolom v7.
-    await db.execute('DROP TRIGGER IF EXISTS trg_transaksi_immutable_fields');
+    await db.execute(
+      'DROP TRIGGER IF EXISTS trg_transaksi_immutable_fields',
+    );
     await db.execute(kTriggerTransaksiImmutableFieldsV7);
 
     final fkViolations = await db.rawQuery('PRAGMA foreign_key_check');
@@ -498,6 +504,10 @@ class AppDatabase {
     for (final stmt in kSchemaV8NppIndexStatements) {
       await db.execute(stmt);
     }
+    await db.execute(
+      'DROP TRIGGER IF EXISTS trg_transaksi_immutable_fields',
+    );
+    await db.execute(kTriggerTransaksiImmutableFieldsV7);
 
     final fkViolations = await db.rawQuery('PRAGMA foreign_key_check');
     if (fkViolations.isNotEmpty) {
@@ -619,7 +629,11 @@ class AppDatabase {
       }
     }
 
-    // 4c. Nilai default piutang untuk baris tanpa nilai wajar.
+    // 4c. Backfill boleh mengubah kolom finansial, jadi trigger immutable
+    // dilepas dulu dan dipasang lagi oleh pemanggil setelah semua repair.
+    await db.execute(
+      'DROP TRIGGER IF EXISTS trg_transaksi_immutable_fields',
+    );
     await db.rawUpdate(
       "UPDATE transaksi SET status_bayar = CASE WHEN metode_bayar = 'tempo' THEN 'belum_lunas' WHEN status_transaksi = 'dibatalkan' THEN 'void' ELSE 'lunas' END WHERE status_bayar IS NULL OR status_bayar = ''",
     );

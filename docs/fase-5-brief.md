@@ -28,7 +28,7 @@ Batas yang disengaja: laporan ini **bukan** laporan akuntansi formal yang lengka
 | K2 | Tanggal mulai pembukuan | Hari owner menyelesaikan saldo pembuka. Transaksi sebelum tanggal itu ditandai "pra-pembukuan" dan tidak masuk laporan. |
 | K3 | Periode tutup buku | Bulanan. Boleh dikosongkan selama owner belum butuh. |
 | K4 | Aset tetap | Hanya pencatatan perolehan aset tetap, tanpa penyusutan otomatis. |
-| K5 | Ambang materialitas | Pengaturan owner di aplikasi: pilihan 1%, 2%, 5%, atau isian angka sendiri. **Default 2% dari laba bersih periode.** Disimpan di pengaturan, bukan hardcode. Owner bisa mengubahnya kapan saja. |
+| K5 | Ambang materialitas | Pengaturan owner di aplikasi: pilihan 1%, 2%, 5%, atau isian angka sendiri. **Default 2% dari laba bersih periode sebelum beban pajak penghasilan.** Disimpan di pengaturan, bukan hardcode. Owner bisa mengubahnya kapan saja. |
 
 ### 2.2 Pilihan yang masih terbuka (tidak menghalangi revisi)
 
@@ -196,6 +196,12 @@ Konstrain jumlah baris: `AFTER INSERT` pada `jurnal_baris` menolak baris ke-N+1 
 | `source_device_id`, `created_at` | TEXT | |
 
 Trigger append-only: `jurnal`, `jurnal_baris`, `saldo_awal_akun` yang sudah `final` menolak UPDATE dan DELETE. `saldo_awal_akun` status `draft` masih boleh diedit sebelum dibekukan. `jurnal_manual_draf` boleh diedit selama `menunggu_otorisasi`; setelah `disetujui` atau `ditolak`, immutable.
+
+**Siklus `saldo_awal_akun`**:
+
+1. `draft`: baris boleh ditambah, diedit, dan dihapus. Belum menjadi jurnal, belum masuk laporan, dan tombol Final terkunci sampai total debit = total kredit dan semua `no_bukti` terisi.
+2. `final`: aplikasi menulis jurnal `saldo_awal` bertanggal `tanggal_bukti` dan mengisi `dibekukan_pada` dalam transaksi yang sama. Setelah itu trigger `trg_saldo_awal_final_no_update` menolak UPDATE dan `trg_saldo_awal_final_no_delete` menolak DELETE, termasuk perubahan nominal, tanggal bukti, dan status. Koreksi hanya lewat jurnal koreksi di periode terbuka dengan `jurnal_asal_id`.
+3. Tidak ada jalur "batal final". Bila saldo awal salah, buat jurnal koreksi; baris asal tetap tersimpan sebagai jejak audit.
 
 ### 4.4 Bagan akun awal (seed, `is_sistem = 1`)
 
@@ -417,7 +423,7 @@ Perlakuan khusus:
 - **Pemakaian internal** dan **recall** masuk beban, bukan pendapatan.
 - **Laba bersih** tidak dipindah ke laba ditahan lewat jurnal penutup. Neraca menghitung laba berjalan sebagai akumulasi `4-xxxx`, `5-xxxx`, `6-xxxx`, `7-xxxx`, `8-xxxx` sejak tanggal mulai.
 
-Ambang materialitas dipakai untuk menilai HPP batch tanpa biaya dan selisih subledger. Nilai ambang = `laba_bersih * ambang_materialitas_persen ~/ 100`, default 2%.
+Ambang materialitas dipakai untuk menilai HPP batch tanpa biaya dan selisih subledger. **Definisi `laba_bersih_periode`**: laba bersih periode **sebelum beban pajak penghasilan**, yaitu total `4-xxxx` (pendapatan neto) dikurangi total `5-xxxx` (HPP), `6-xxxx` (beban), `7-xxxx` (pendapatan/beban lain), dan `8-xxxx` (pajak PPN bukan bagian dari ini; PPN Keluaran adalah kewajiban, bukan beban). Nilai ambang = `laba_bersih_periode * ambang_materialitas_persen ~/ 100`, default 2%.
 
 ### 5.2 Arus Kas (basis kas, per periode)
 
@@ -521,6 +527,8 @@ Kebijakan final owner (K1): **FIFO per batch, biaya perolehan batch yang keluar 
 - Biaya batch diambil dari `batch_obat.harga_beli_satuan_dasar`, yang diisi dari `pembelian_item.hpp_satuan_dasar` saat penerimaan.
 - **Kebijakan PPN untuk persediaan** (satu kebijakan, dipilih berdasarkan `mode_pkp`):
   - **PKP**: persediaan dinilai DPP bersih tanpa PPN. `ppn_satuan_dasar` disimpan terpisah. HPP = `hpp_tanpa_ppn = hpp_satuan_dasar - ppn_satuan_dasar`. PPN Masukan diakui sebagai aset.
+- **Pilihan subledger vs jurnal (final)**: apotek PKP memakai valuasi persediaan **DPP bersih tanpa PPN** di jurnal. Nilai eksklusif-PPN dihitung dan disimpan per batch lewat kolom baru `ppn_satuan_dasar` dan `hpp_tanpa_ppn` di `batch_obat` dan `pembelian_item`; `mutasi_stok` tidak diubah dan tetap mencatat qty saja. `hpp_satuan_dasar` tetap tersimpan sebagai biaya total, jadi nilai faktur dan data lama tetap bisa ditelusuri. Dengan satu kebijakan ini, jurnal Persediaan dan subledger batch hanya bisa selisih maksimal 1 Rupiah (pembulatan), dan selisih itu dinilai dengan ambang materialitas.
+  - **Retur membalik PPN proporsional sesuai kebijakan ini**: `ppn_retur` dibagi proporsional per baris retur dari `ppn_satuan_dasar` batch yang kembali, dengan `BigInt` largest remainder sehingga `dpp_retur + ppn_retur + tuslah_retur + pembulatan_retur = total_nilai_retur` tepat. Non-PKP memakai kebijakan PPN-inklusif: seluruh nilai retur masuk `dpp_retur`, `ppn_retur = 0`.
   - **Non-PKP**: PPN masuk biaya perolehan. HPP = `hpp_satuan_dasar` (sudah termasuk PPN). Tidak ada akun PPN Masukan.
   - `hpp_satuan_dasar` tetap tersimpan sebagai biaya total per satuan, supaya data lama dan nilai faktur tetap bisa ditelusuri.
 - Batch tanpa biaya (0) dihitung 0 dan dihitung sebagai baris "HPP belum tersedia". Laporan menampilkan jumlah baris, qty, dan nilai HPP yang hilang. Bila nilai hilang lebih besar dari ambang materialitas, laba berlabel "HPP tidak lengkap" dan tutup buku diblokir. Bila dalam ambang, tampil sebagai "dalam ambang materialitas".
@@ -657,6 +665,13 @@ Contoh PKP untuk tes (mode_pkp = 1):
 - Persediaan naik 550.000 (DPP), PPN Masukan 55.000, Kas turun 605.000.
 - Jual 2 box @ 82.500 + PPN 8.250/box = 90.750/box: Kas +181.500, Pendapatan 165.000, PPN Keluaran 16.500, HPP 110.000 (`hpp_tanpa_ppn` 55.000 × 2), Persediaan -110.000.
 
+Contoh penyesuaian batal utang PBF untuk tes:
+
+- Faktur PBF 1.100.000 sudah diposting tempo. Faktur dibatalkan tanpa retur barang karena diskon kesepakatan gagal; stok tetap dipakai. Owner mengajukan `penyesuaian_batal` dengan alasan "penghapusan utang karena gagal kesepakatan" dan persetujuan APJ kedua.
+- Jurnal: Dr Utang PBF 1.100.000, Cr Pendapatan Lain 1.100.000 (penghapusan murni, tidak terkait retur).
+- Bila sebaliknya faktur batal karena barang diretur ke PBF: Dr Utang PBF 1.100.000, Cr Persediaan 1.000.000, Cr PPN Masukan 100.000 (bila PKP), dan stok batch dibalik lewat mutasi yang sama.
+- `penyesuaian_batal` tanpa alasan atau tanpa persetujuan APJ ditolak; tidak ada jalur lain yang mengubah Utang PBF.
+
 ## 13. Risiko dan batas verifikasi
 
 - **Data historis tidak lengkap**: transaksi sebelum tanggal mulai tidak dibukukan. Laporan awal hanya mencerminkan periode sejak saldo awal, dan harus berlabel parsial.
@@ -700,3 +715,13 @@ Contoh PKP untuk tes (mode_pkp = 1):
 | 4. Subledger biaya vs PPN, toleransi, pecahan status, label Parsial | Bagian 4.2 (kolom PPN per satuan), 5.3 (diagnostik per status dan ambang), 7 (satu kebijakan PPN, toleransi 1 Rupiah), 8 (label Parsial tanpa beban; hapus pemicu COA yang tidak terukur). |
 | 5. Nomor jurnal global, atomisitas, tutup buku semua perangkat, koreksi idempoten | Bagian 4.3 (UUID PK, jumlah_baris, tabel konfirmasi), 4.11 (nomor per perangkat), 6 (konfirmasi semua perangkat, konflik periode_tertutup), 11 (sync). |
 | 6. Kriteria tambahan | Bagian 12: kriteria 5-11, 15-20, contoh retur campuran, contoh PKP, rumus shift tunai + modal awal, otorisasi kedua. |
+
+## 17. Catatan revisi putaran 3 (kelengkapan dari Lead)
+
+| Permintaan | Penanganan di brief |
+| :--- | :--- |
+| 1. PPN vs subledger eksplisit | Bagian 7: PKP memakai valuasi DPP tanpa PPN lewat kolom `ppn_satuan_dasar` dan `hpp_tanpa_ppn` di `batch_obat`/`pembelian_item`, tanpa mengubah `mutasi_stok`; selisih jurnal vs subledger maksimal 1 Rupiah. Retur membalik PPN proporsional per batch dengan `BigInt` largest remainder. |
+| 2. Atomisitas jurnal | Bagian 4.3: `jumlah_baris` = jumlah baris nyata, dijaga trigger `AFTER INSERT` dan penghitungan ulang aplikasi sebelum commit; kepala tanpa baris penuh tidak mungkin tersimpan. |
+| 3. Definisi laba_bersih_periode | Bagian 5.1 dan K5: laba bersih periode **sebelum beban pajak penghasilan**; PPN Keluaran adalah kewajiban, bukan beban; ambang default 2% dari nilai itu, bisa diubah owner. |
+| 4. Siklus saldo_awal_akun | Bagian 4.3: draft boleh diedit; final menulis jurnal `saldo_awal`, membekukan baris, dan trigger menolak UPDATE/DELETE; koreksi hanya lewat jurnal koreksi. |
+| 5. Contoh penyesuaian_batal | Bagian 12: contoh penghapusan murni (Cr Pendapatan Lain) dan batal karena retur (Cr Persediaan + PPN Masukan), plus aturan posting di tabel Bagian 4.6. |

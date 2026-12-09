@@ -129,13 +129,14 @@ Dokumen ini adalah daftar uji fisik yang wajib dijalankan pada perangkat Android
   4. Coba PIN salah 5 kali: akun terkunci sesuai aturan PIN.
 - [ ] **Snapshot Immutable dan Isi Kolom:**
   1. Siapkan penjualan dummy Narkotika/Psikotropika dan Prekursor (dengan bentuk sediaan dan kekuatan terisi pada master).
-  2. Buka Register NPP dan pastikan baris memuat nama obat, bentuk sediaan, kekuatan, golongan, nomor batch, ED, jumlah, arah mutasi (Masuk/Keluar), tanggal, nomor dokumen (faktur/TRX/nomor resep), tujuan penyerahan, identitas pasien, petugas, dan saldo persediaan setelah transaksi.
+  2. Buka Register NPP dan pastikan baris memuat nama obat, bentuk sediaan, kekuatan, golongan, nomor batch, ED, jumlah, arah mutasi (Masuk/Keluar/Pindah Lokasi), tanggal, nomor dokumen (faktur/TRX/nomor resep), tujuan penyerahan, identitas pasien, petugas, serta saldo aktif, saldo karantina, dan total setelah transaksi.
   3. Ubah nama obat atau bentuk sediaan di master, lalu buka ulang register: baris lama **tidak berubah**.
   4. Pastikan transaksi baru setelah perubahan master memakai identitas obat yang baru.
 - [ ] **Filter Golongan dan Periode + Saldo:**
   1. Pilih filter **Narkotika**, **Psikotropika**, **Prekursor**, dan **Semua NPP**; pastikan tiap golongan hanya menampilkan obatnya.
-  2. Pilih periode yang dimulai setelah saldo awal; pastikan **Saldo Awal** sama dengan akumulasi mutasi sebelum periode dan **Saldo Akhir** konsisten dengan jumlah baris.
-  3. Pilih tanggal awal melebihi tanggal akhir: harus ditolak dengan pesan validasi.
+  2. Pilih periode yang dimulai setelah saldo awal; pastikan **Saldo Awal** dan **Saldo Akhir** masing-masing memisahkan aktif (layak guna), karantina, dan total penguasaan, serta konsisten dengan jumlah mutasi tiap lokasi.
+  3. Pindahkan satu unit batch dari aktif ke karantina; pastikan baris **Pindah ke Karantina** menampilkan jumlah pada kedua kolom mutasi, saldo aktif turun satu, saldo karantina naik satu, dan total tidak berubah. Retur pelanggan ke karantina juga harus menambah saldo karantina tanpa menambah saldo aktif.
+  4. Pilih tanggal awal melebihi tanggal akhir: harus ditolak dengan pesan validasi.
 - [ ] **Ekspor CSV:**
   1. Tekan **Ekspor CSV** dan simpan berkas lewat dialog Android.
   2. Buka di aplikasi spreadsheet: header memuat seluruh unsur Pasal 86 ayat (2), angka tanpa format desimal, dan nama obat bertanda koma/kutip tetap utuh (RFC 4180).

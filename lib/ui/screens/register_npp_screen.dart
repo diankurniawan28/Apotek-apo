@@ -220,6 +220,10 @@ class _RegisterNppScreenState extends State<RegisterNppScreen> {
       rows: const <RegisterNppRow>[],
       saldoAwal: 0,
       saldoAkhir: 0,
+      saldoAwalAktif: 0,
+      saldoAwalKarantina: 0,
+      saldoAkhirAktif: 0,
+      saldoAkhirKarantina: 0,
       dari: formatIsoDate(_dari),
       sampai: formatIsoDate(_sampai),
       kategori: _kategori,
@@ -467,21 +471,46 @@ class _RegisterNppScreenState extends State<RegisterNppScreen> {
   }
 
   Widget _buildSummary(RegisterNppResult result) {
-    return Row(
+    return Column(
       children: <Widget>[
-        Expanded(
-          child: _SaldoCard(
-            title: 'Saldo Awal',
-            value: result.saldoAwal,
-            color: AppTheme.brandBlue,
-          ),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: _SaldoCard(
+                title: 'Saldo Aktif',
+                value: result.saldoAkhirAktif,
+                color: AppTheme.brandBlue,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _SaldoCard(
+                title: 'Karantina',
+                value: result.saldoAkhirKarantina,
+                color: const Color(0xFFB45309),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _SaldoCard(
+                title: 'Total',
+                value: result.saldoAkhir,
+                color: const Color(0xFF0F766E),
+              ),
+            ),
+          ],
         ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _SaldoCard(
-            title: 'Saldo Akhir',
-            value: result.saldoAkhir,
-            color: const Color(0xFF0F766E),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            'Saldo awal periode: aktif ${result.saldoAwalAktif}, '
+            'karantina ${result.saldoAwalKarantina}, '
+            'total ${result.saldoAwal}',
+            style: const TextStyle(
+              fontSize: 12.5,
+              color: AppTheme.textSecondary,
+            ),
           ),
         ),
       ],
@@ -489,8 +518,9 @@ class _RegisterNppScreenState extends State<RegisterNppScreen> {
   }
 
   Widget _buildRowCard(RegisterNppRow row) {
-    final arahColor =
-        row.masuk ? const Color(0xFF0F766E) : AppTheme.dangerRed;
+    final arahColor = row.isPindahLokasiStok
+        ? const Color(0xFFB45309)
+        : (row.masuk ? const Color(0xFF0F766E) : AppTheme.dangerRed);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Card(
@@ -521,7 +551,7 @@ class _RegisterNppScreenState extends State<RegisterNppScreen> {
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
-                      '${row.masuk ? 'Masuk' : 'Keluar'} ${row.jumlahBertanda.abs()}',
+                      row.labelJumlah,
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -534,6 +564,7 @@ class _RegisterNppScreenState extends State<RegisterNppScreen> {
               const SizedBox(height: 3),
               Text(
                 <String>[
+                  row.jenisMutasiLabel,
                   row.golonganLabel,
                   if (row.sediaanKekuatan.isNotEmpty) row.sediaanKekuatan,
                 ].join(' | '),
@@ -550,7 +581,9 @@ class _RegisterNppScreenState extends State<RegisterNppScreen> {
                   _kv('Batch', row.nomorBatch),
                   _kv('ED', formatTanggalId(row.tanggalEd)),
                   _kv('Tanggal', formatTanggalId(row.tanggalMutasi)),
-                  _kv('Saldo', '${row.saldoSetelah}'),
+                  _kv('Aktif', '${row.saldoAktifSetelah}'),
+                  _kv('Karantina', '${row.saldoKarantinaSetelah}'),
+                  _kv('Total', '${row.saldoSetelah}'),
                 ],
               ),
               const SizedBox(height: 6),
@@ -626,12 +659,16 @@ class _SaldoCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 4),
-          Text(
-            '$value',
-            style: TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-              color: color,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              '$value',
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                color: color,
+              ),
             ),
           ),
         ],

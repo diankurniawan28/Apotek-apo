@@ -1364,6 +1364,8 @@ class PembelianRepository {
       // Mesin posting Fase 5: jurnal perolehan persediaan pada tanggal
       // terima. PKP memecah PPN Masukan sebagai aset; non-PKP memasukkan
       // seluruh nilai faktur ke persediaan (kebijakan satu PPN Bagian 7).
+      // Database legacy pra-v9 belum punya tabel jurnal: dilewati saja.
+      if (await hasV9AkuntansiSchema(txn)) {
       final pkpRows = await txn.query(
         'pengaturan_apotek',
         columns: <String>['mode_pkp'],
@@ -1413,6 +1415,7 @@ class PembelianRepository {
         dibuatOleh: aktorId,
         now: now,
       );
+      }
 
       if (hasV5) {
         final latestPembelianDetail =

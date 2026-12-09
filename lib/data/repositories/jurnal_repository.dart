@@ -39,6 +39,15 @@ abstract final class AkunKode {
   static const bebanPajakAdministrasi = '8-1300';
 }
 
+/// Skema akuntansi v9 tersedia bila tabel `jurnal` sudah ada; dipakai untuk
+/// menjaga kompatibilitas database legacy (pra-v9) yang masih dipakai uji.
+Future<bool> hasV9AkuntansiSchema(DatabaseExecutor executor) async {
+  final rows = await executor.rawQuery(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'jurnal' LIMIT 1",
+  );
+  return rows.isNotEmpty;
+}
+
 /// Satu baris jurnal yang akan diposting; tepat satu sisi harus > 0.
 class JurnalBarisInput {
   const JurnalBarisInput({

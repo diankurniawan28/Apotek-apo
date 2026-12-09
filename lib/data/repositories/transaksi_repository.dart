@@ -716,8 +716,11 @@ class TransaksiRepository {
         }
       }
 
+      if (hasV9) {
       // Mesin posting Fase 5: jurnal pendapatan dan HPP dalam transaksi yang
       // sama dengan penjualan, sehingga tidak ada jurnal tanpa dokumen penuh.
+      // Database legacy pra-v9 belum punya tabel jurnal: dilewati saja.
+      final hasV9 = await hasV9AkuntansiSchema(txn);
       final tanggalJurnal = waktuStr.substring(0, 10);
       final isTempo = metodeBayar == MetodeBayar.tempo;
       final akunTerima = metodeBayar == MetodeBayar.transfer ||
@@ -817,6 +820,7 @@ class TransaksiRepository {
           now: now,
         );
       }
+      }
 
       if (hasV5) {
         await enqueueOutboxEvent(
@@ -880,15 +884,19 @@ class TransaksiRepository {
     final idList = batchIds.toList();
     final placeholders = List.filled(idList.length, '?').join(', ');
     final rows = await txn.rawQuery(
-      'SELECT id, hpp_tanpa_ppn, hpp_satuan_dasar '
+      'SELECT id, hpp_tanpa_ppn, harga_beli_satuan_dasar '
       'FROM batch_obat WHERE id IN ($placeholders)',
       idList,
     );
+    int biayaSatuan(Map<String, Object?> row) {
+      final hppTanpaPpn = (row['hpp_tanpa_ppn'] as int?) ?? 0;
+      final hargaBeli = (row['harga_beli_satuan_dasar'] as int?) ?? 0;
+      if (modePkp) return hppTanpaPpn > 0 ? hppTanpaPpn : hargaBeli;
+      return hargaBeli;
+    }
+
     final costById = <String, int>{
-      for (final row in rows)
-        row['id'] as String: modePkp
-            ? ((row['hpp_tanpa_ppn'] as int?) ?? 0)
-            : ((row['hpp_satuan_dasar'] as int?) ?? 0),
+      for (final row in rows) row['id'] as String: biayaSatuan(row),
     };
     var total = 0;
     for (final d in itemDetails) {

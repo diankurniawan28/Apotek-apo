@@ -224,7 +224,8 @@ class KeuanganRepository {
       await txn.insert('pembelian_pembayaran', entry.toDbMap());
 
       // Mesin posting Fase 5: pembayaran utang mengurangi kewajiban dan kas
-      // pada tanggal pembayaran (tanggal_kas terisi).
+      // pada tanggal pembayaran (tanggal_kas terisi). Legacy pra-v9: lewati.
+      if (await hasV9AkuntansiSchema(txn)) {
       await _jurnalRepository.postInTxn(
         txn,
         tipeSumber: 'pembayaran_utang',
@@ -251,6 +252,7 @@ class KeuanganRepository {
         dibuatOleh: aktor?.id,
         now: now,
       );
+      }
 
       final sisaBaru = summary.sisaUtang - nominal;
       if (sisaBaru == 0 &&
@@ -397,6 +399,7 @@ class KeuanganRepository {
 
       // Mesin posting Fase 5: potongan retur PBF mengurangi utang dan
       // persediaan (barang dikembalikan ke PBF), bukan pendapatan.
+      if (await hasV9AkuntansiSchema(txn)) {
       await _jurnalRepository.postInTxn(
         txn,
         tipeSumber: 'potongan_retur_pbf',
@@ -420,6 +423,7 @@ class KeuanganRepository {
         dibuatOleh: aktor?.id,
         now: now,
       );
+      }
 
       final sisaBaru = summary.sisaUtang - nominal;
       if (sisaBaru == 0 &&
@@ -841,7 +845,8 @@ class KeuanganRepository {
       await txn.insert('piutang_pembayaran', payment.toDbMap());
 
       // Mesin posting Fase 5: pelunasan piutang memindahkan piutang ke
-      // kas/bank pada tanggal pembayaran.
+      // kas/bank pada tanggal pembayaran. Legacy pra-v9: lewati.
+      if (await hasV9AkuntansiSchema(txn)) {
       await _jurnalRepository.postInTxn(
         txn,
         tipeSumber: 'pelunasan_piutang',
@@ -868,6 +873,7 @@ class KeuanganRepository {
         dibuatOleh: kasirId,
         now: now,
       );
+      }
 
       final sisaBaru = sisaAktual - nominal;
       final statusBaru =

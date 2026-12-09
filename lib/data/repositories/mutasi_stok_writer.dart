@@ -102,9 +102,35 @@ Future<void> _fillNppSnapshot(
       if (resepRows.isNotEmpty) {
         map['pasien_snapshot'] = resepRows.first['nama_pasien'];
       }
-    } else if (mutasi.jenisMutasi == JenisMutasi.penjualanDispensing ||
-        mutasi.jenisMutasi == JenisMutasi.returPelangganKarantina) {
-      map['pasien_snapshot'] = mutasi.sumberAtauTujuan;
+    } else if (mutasi.jenisMutasi == JenisMutasi.penjualanDispensing) {
+      if (mutasi.noDokumenRef != null) {
+        final pasienRows = await txn.rawQuery('''
+          SELECT rs.nama_pasien
+          FROM transaksi t
+          JOIN resep rs ON rs.id = t.resep_id
+          WHERE t.nomor_nota = ?
+          LIMIT 1
+        ''', <Object?>[mutasi.noDokumenRef]);
+        if (pasienRows.isNotEmpty) {
+          map['pasien_snapshot'] = pasienRows.first['nama_pasien'];
+        }
+      }
+      map['pasien_snapshot'] ??= mutasi.sumberAtauTujuan;
+    } else if (mutasi.jenisMutasi == JenisMutasi.returPelangganKarantina) {
+      if (mutasi.noDokumenRef != null) {
+        final pasienRows = await txn.rawQuery('''
+          SELECT rs.nama_pasien
+          FROM retur_penjualan rp
+          JOIN transaksi t ON t.id = rp.transaksi_id
+          JOIN resep rs ON rs.id = t.resep_id
+          WHERE rp.nomor_retur = ?
+          LIMIT 1
+        ''', <Object?>[mutasi.noDokumenRef]);
+        if (pasienRows.isNotEmpty) {
+          map['pasien_snapshot'] = pasienRows.first['nama_pasien'];
+        }
+      }
+      map['pasien_snapshot'] ??= mutasi.sumberAtauTujuan;
     }
   }
 }

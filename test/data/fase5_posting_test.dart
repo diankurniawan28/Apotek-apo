@@ -1,0 +1,438 @@
+import 'package:apotek_app/data/db/app_database.dart';
+import 'package:apotek_app/data/repositories/jurnal_repository.dart';
+import 'package:apotek_app/data/repositories/keuangan_repository.dart';
+import 'package:apotek_app/data/repositories/obat_repository.dart';
+import 'package:apotek_app/data/repositories/pembelian_repository.dart';
+import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
+import 'package:apotek_app/data/repositories/pengguna_repository.dart';
+import 'package:apotek_app/data/repositories/shift_repository.dart';
+import 'package:apotek_app/data/repositories/stok_repository.dart';
+import 'package:apotek_app/data/repositories/supplier_repository.dart';
+import 'package:apotek_app/data/repositories/transaksi_repository.dart';
+import 'package:apotek_app/domain/enums/farmasi_enums.dart';
+import 'package:apotek_app/domain/enums/fase4_enums.dart';
+import 'package:apotek_app/domain/enums/kasir_enums.dart';
+import 'package:apotek_app/domain/enums/pembelian_enums.dart';
+import 'package:apotek_app/domain/models/domain_exceptions.dart';
+import 'package:apotek_app/domain/models/obat.dart';
+import 'package:apotek_app/domain/models/pembelian.dart';
+import 'package:apotek_app/domain/models/pengguna.dart';
+import 'package:apotek_app/domain/models/supplier.dart';
+import 'package:apotek_app/domain/models/transaksi.dart';
+import 'package:apotek_app/domain/utils/pin_hasher.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+/// Mesin posting Fase 5: penjualan/HPP/tempo/pelunasan/piutang/utang PBF.
+/// Semua jurnal seimbang, append-only, dan idempoten per peran sumber.
+void main() {
+  late AppDatabase appDb;
+  late ObatRepository obatRepo;
+  late StokRepository stokRepo;
+  late PenggunaRepository penggunaRepo;
+  late PengaturanRepository pengaturanRepo;
+  late ShiftRepository shiftRepo;
+  late TransaksiRepository trxRepo;
+  late KeuanganRepository keuanganRepo;
+  late SupplierRepository supplierRepo;
+  late PembelianRepository pembelianRepo;
+  late JurnalRepository jurnalRepo;
+  final now = DateTime(2026, 12, 6, 10, 0);
+
+  setUp(() async {
+    appDb = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    obatRepo = ObatRepository(appDb, clock: () => now);
+    stokRepo = StokRepository(appDb, clock: () => now);
+    penggunaRepo = PenggunaRepository(appDb, clock: () => now);
+    pengaturanRepo = PengaturanRepository(appDb, clock: () => now);
+    shiftRepo = ShiftRepository(
+      appDb,
+      penggunaRepository: penggunaRepo,
+      clock: () => now,
+    );
+    trxRepo = TransaksiRepository(
+      appDb,
+      pengaturanRepository: pengaturanRepo,
+      clock: () => now,
+    );
+    keuanganRepo = KeuanganRepository(appDb, clock: () => now);
+    supplierRepo = SupplierRepository(appDb, clock: () => now);
+    pembelianRepo = PembelianRepository(appDb, clock: () => now);
+    jurnalRepo = JurnalRepository(appDb, clock: () => now);
+  });
+
+  tearDown(() async {
+    await appDb.close();
+  });
+
+  Future<Pengguna> buatApj() {
+    return penggunaRepo.buatPengguna(
+      nama: 'Apt. Nadia Posting',
+      peran: PeranPengguna.apj,
+      pin: '123456',
+      nomorSipa: 'SIPA-POSTING-1',
+      sipaKadaluarsa: '2028-12-31',
+      pinIterationsOverride: PinHasher.minIterations,
+    );
+  }
+
+  Future<ObatWithSatuan> buatObatDenganStok({
+    String idSuffix = 'pst',
+    int hargaJual = 5000,
+    int hargaBeli = 500,
+    int qtyStok = 50,
+  }) async {
+    final obat = Obat(
+      id: 'obat-$idSuffix',
+      kodeSku: 'OBT-${idSuffix.toUpperCase()}',
+      namaObat: 'Obat Posting Uji $idSuffix',
+      golonganObat: GolonganObat.bebas,
+      jenisSp: JenisSp.reguler,
+      wajibResep: false,
+      lemariKhususNpp: false,
+      satuanDasar: 'Tablet',
+      hargaJualDasar: hargaJual,
+      hargaBeliReferensi: hargaBeli,
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+    );
+    final satuan = SatuanObat(
+      id: 'obat-$idSuffix-s1',
+      obatId: 'obat-$idSuffix',
+      namaSatuan: 'Tablet',
+      faktorKeDasar: 1,
+      isSatuanDasar: true,
+      hargaJual: hargaJual,
+      isSatuanJualDefault: true,
+    );
+    await obatRepo.saveObat(obat: obat, satuanList: <SatuanObat>[satuan]);
+    await stokRepo.catatStokMasuk(
+      obatId: obat.id,
+      jenisMutasi: JenisMutasi.saldoAwal,
+      nomorBatch: 'B-$idSuffix',
+      tanggalEdInput: '12/2028',
+      satuan: satuan,
+      qtyInput: qtyStok,
+      hargaBeliSatuanInput: hargaBeli,
+    );
+    return (await obatRepo.getObatWithSatuan(obat.id))!;
+  }
+
+  /// Baris jurnal gabungan akun: {kode: (debit, kredit)}.
+  Future<Map<String, List<int>>> barisJurnal(String jurnalId) async {
+    final rows = await appDb.db.rawQuery('''
+      SELECT a.kode AS kode, b.debit AS debit, b.kredit AS kredit
+      FROM jurnal_baris b JOIN akun a ON a.id = b.akun_id
+      WHERE b.jurnal_id = ?
+      ORDER BY b.urutan
+    ''', <Object?>[jurnalId]);
+    return <String, List<int>>{
+      for (final row in rows)
+        row['kode'] as String: <int>[
+          (row['debit'] as int?) ?? 0,
+          (row['kredit'] as int?) ?? 0,
+        ],
+    };
+  }
+
+  test('Penjualan tunai mempost jurnal pendapatan dan HPP seimbang',
+      () async {
+    final obat = await buatObatDenganStok();
+    final detail = await trxRepo.simpanPenjualan(
+      items: <CartItemRequest>[
+        CartItemRequest(obat: obat.obat, satuan: obat.satuanList.first, qtyInput: 3),
+      ],
+      infoFarmasi: const InfoFarmasiInput(),
+      metodeBayar: MetodeBayar.tunai,
+    );
+    expect(detail.transaksi.totalBayar, 15000);
+
+    final penjualan = (await appDb.db.query(
+      'jurnal',
+      where: 'tipe_sumber = ?',
+      whereArgs: <Object?>['penjualan'],
+    ))
+        .single;
+    expect(penjualan['total_debit'], 15000);
+    expect(penjualan['total_kredit'], 15000);
+    expect(penjualan['jumlah_baris'], 2);
+    expect(penjualan['tanggal'], '2026-12-06');
+    expect(penjualan['tanggal_kas'], '2026-12-06');
+    expect(penjualan['nomor_jurnal'], 'JU-2026-12-A-001');
+    final barisPenjualan = await barisJurnal(penjualan['id'] as String);
+    expect(barisPenjualan['1-1000'], <int>[15000, 0]);
+    expect(barisPenjualan['4-1000'], <int>[0, 15000]);
+
+    final hpp = (await appDb.db.query(
+      'jurnal',
+      where: 'tipe_sumber = ?',
+      whereArgs: <Object?>['hpp_penjualan'],
+    ))
+        .single;
+    expect(hpp['total_debit'], 1500);
+    final barisHpp = await barisJurnal(hpp['id'] as String);
+    expect(barisHpp['5-1000'], <int>[1500, 0]);
+    expect(barisHpp['1-1300'], <int>[0, 1500]);
+
+    // Semua jurnal di DB seimbang dan jumlah baris nyata = kepala.
+    for (final j in await appDb.db.query('jurnal')) {
+      expect(j['total_debit'], j['total_kredit']);
+      final count = await appDb.db.rawQuery(
+        'SELECT COUNT(*) AS c FROM jurnal_baris WHERE jurnal_id = ?',
+        <Object?>[j['id']],
+      );
+      expect(count.first['c'], j['jumlah_baris']);
+    }
+  });
+
+  test('Penjualan tempo mempost piutang tanpa tanggal kas; pelunasan piutang mempost kas',
+      () async {
+    final apj = await buatApj();
+    final obat = await buatObatDenganStok(idSuffix: 'tmp2');
+    final shift = await shiftRepo.bukaShift(
+      penggunaId: apj.id,
+      modalAwal: 10000,
+    );
+    final trx = await trxRepo.simpanPenjualan(
+      items: <CartItemRequest>[
+        CartItemRequest(obat: obat.obat, satuan: obat.satuanList.first, qtyInput: 1),
+      ],
+      infoFarmasi: const InfoFarmasiInput(),
+      metodeBayar: MetodeBayar.tempo,
+      shiftId: shift.id,
+      petugasId: apj.id,
+    );
+
+    final penjualan = (await appDb.db.query(
+      'jurnal',
+      where: 'tipe_sumber = ?',
+      whereArgs: <Object?>['penjualan'],
+    ))
+        .single;
+    expect(penjualan['tanggal_kas'], isNull);
+    final barisPenjualan = await barisJurnal(penjualan['id'] as String);
+    expect(barisPenjualan['1-1200'], <int>[5000, 0]);
+    expect(barisPenjualan['4-1000'], <int>[0, 5000]);
+
+    final piutang = await keuanganRepo.buatPiutangDariTransaksi(
+      transaksiId: trx.transaksi.id,
+      namaDebitur: 'Budi Posting',
+      noHpDebitur: '081234567890',
+      alamatDebitur: 'Jl. Posting No. 1',
+      jatuhTempoInput: '2026-12-31',
+      apotekerId: apj.id,
+    );
+    await keuanganRepo.catatPembayaranPiutang(
+      piutangId: piutang.piutang.id,
+      tanggalInput: '2026-12-07',
+      nominal: 2000,
+      metode: MetodeBayar.tunai,
+      kasirId: shift.penggunaId,
+      shiftId: shift.id,
+    );
+
+    final pelunasan = (await appDb.db.query(
+      'jurnal',
+      where: 'tipe_sumber = ?',
+      whereArgs: <Object?>['pelunasan_piutang'],
+    ))
+        .single;
+    expect(pelunasan['total_debit'], 2000);
+    expect(pelunasan['tanggal'], '2026-12-07');
+    expect(pelunasan['tanggal_kas'], '2026-12-07');
+    final barisPelunasan = await barisJurnal(pelunasan['id'] as String);
+    expect(barisPelunasan['1-1000'], <int>[2000, 0]);
+    expect(barisPelunasan['1-1200'], <int>[0, 2000]);
+  });
+
+  test('PKP: PPN Keluaran diakui dan HPP memakai biaya eksklusi PPN',
+      () async {
+    final pengaturan = await pengaturanRepo.getPengaturan();
+    await pengaturanRepo.savePengaturan(pengaturan.copyWith(modePkp: true));
+
+    final obat = await buatObatDenganStok(idSuffix: 'pkp', hargaJual: 5500);
+    final batchRows = await appDb.db.query(
+      'batch_obat',
+      where: 'obat_id = ?',
+      whereArgs: <Object?>[obat.obat.id],
+      limit: 1,
+    );
+    await appDb.db.update(
+      'batch_obat',
+      <String, Object?>{
+        'ppn_satuan_dasar': 50,
+        'hpp_tanpa_ppn': 450,
+      },
+      where: 'id = ?',
+      whereArgs: <Object?>[batchRows.first['id']],
+    );
+
+    await trxRepo.simpanPenjualan(
+      items: <CartItemRequest>[
+        CartItemRequest(obat: obat.obat, satuan: obat.satuanList.first, qtyInput: 1),
+      ],
+      infoFarmasi: const InfoFarmasiInput(),
+      metodeBayar: MetodeBayar.tunai,
+      pajakNominal: 550,
+    );
+
+    final penjualan = (await appDb.db.query(
+      'jurnal',
+      where: 'tipe_sumber = ?',
+      whereArgs: <Object?>['penjualan'],
+    ))
+        .single;
+    expect(penjualan['total_debit'], 6050);
+    final barisPenjualan = await barisJurnal(penjualan['id'] as String);
+    expect(barisPenjualan['1-1000'], <int>[6050, 0]);
+    expect(barisPenjualan['4-1000'], <int>[0, 5500]);
+    expect(barisPenjualan['2-1100'], <int>[0, 550]);
+
+    final hpp = (await appDb.db.query(
+      'jurnal',
+      where: 'tipe_sumber = ?',
+      whereArgs: <Object?>['hpp_penjualan'],
+    ))
+        .single;
+    expect(hpp['total_debit'], 450, reason: 'HPP PKP eksklusi PPN (450, bukan 500)');
+  });
+
+  test('Pembelian tempo PKP mempost persediaan DPP + PPN Masukan + utang; pembayaran utang mempost kas',
+      () async {
+    final pengaturan = await pengaturanRepo.getPengaturan();
+    await pengaturanRepo.savePengaturan(pengaturan.copyWith(modePkp: true));
+    await supplierRepo.saveSupplier(
+      const Supplier(
+        id: 'sup-pbf-post',
+        kodeSupplier: 'SUP-POST-1',
+        namaSupplier: 'PT PBF Posting',
+        jenisPemasok: JenisPemasok.pbfResmi,
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      ),
+    );
+    final obat = await buatObatDenganStok(idSuffix: 'beli', qtyStok: 1);
+
+    final draft = await pembelianRepo.saveDraftPembelian(
+      nomorFaktur: 'FAK-POST-1',
+      supplierId: 'sup-pbf-post',
+      tanggalFakturInput: '2026-12-06',
+      tanggalTerimaInput: '2026-12-06',
+      metodePembayaran: MetodePembayaranPembelian.tempo,
+      tanggalJatuhTempoInput: '2026-12-31',
+      verifikasiFisikSesuai: true,
+      items: <PembelianItemInput>[
+        PembelianItemInput(
+          obat: obat.obat,
+          satuan: obat.satuanList.first,
+          nomorBatch: 'B-BELI-1',
+          tanggalEdInput: '12/2028',
+          qtyBeliInput: 10,
+          hargaBeliSatuan: 5000,
+          ppnMasukanItem: 500,
+        ),
+      ],
+    );
+    await pembelianRepo.postingPembelian(draft.pembelian.id);
+
+    final pembelian = (await appDb.db.query(
+      'jurnal',
+      where: 'tipe_sumber = ?',
+      whereArgs: <Object?>['pembelian'],
+    ))
+        .single;
+    expect(pembelian['total_debit'], 55000);
+    expect(pembelian['tanggal_kas'], isNull);
+    final barisPembelian = await barisJurnal(pembelian['id'] as String);
+    expect(barisPembelian['1-1300'], <int>[50000, 0]);
+    expect(barisPembelian['1-1400'], <int>[5000, 0]);
+    expect(barisPembelian['2-1000'], <int>[0, 55000]);
+
+    await keuanganRepo.catatPembayaranUtangPbf(
+      pembelianId: draft.pembelian.id,
+      tanggalInput: '2026-12-20',
+      nominal: 20000,
+      metode: MetodeBayar.tunai,
+      nomorReferensi: 'BKK-POST-1',
+    );
+    final bayar = (await appDb.db.query(
+      'jurnal',
+      where: 'tipe_sumber = ?',
+      whereArgs: <Object?>['pembayaran_utang'],
+    ))
+        .single;
+    expect(bayar['total_debit'], 20000);
+    expect(bayar['tanggal_kas'], '2026-12-20');
+    final barisBayar = await barisJurnal(bayar['id'] as String);
+    expect(barisBayar['2-1000'], <int>[20000, 0]);
+    expect(barisBayar['1-1000'], <int>[0, 20000]);
+  });
+
+  test('Posting idempoten: kunci sama tidak membuat jurnal ganda', () async {
+    await appDb.db.transaction((txn) async {
+      final id1 = await jurnalRepo.postInTxn(
+        txn,
+        tipeSumber: 'beban',
+        sumberId: 'beban-uji-1',
+        peran: 'utama',
+        tanggal: '2026-12-06',
+        baris: <JurnalBarisInput>[
+          const JurnalBarisInput(kodeAkun: AkunKode.bebanGaji, debit: 1000),
+          const JurnalBarisInput(kodeAkun: AkunKode.kas, kredit: 1000),
+        ],
+      );
+      final id2 = await jurnalRepo.postInTxn(
+        txn,
+        tipeSumber: 'beban',
+        sumberId: 'beban-uji-1',
+        peran: 'utama',
+        tanggal: '2026-12-06',
+        baris: <JurnalBarisInput>[
+          const JurnalBarisInput(kodeAkun: AkunKode.bebanGaji, debit: 1000),
+          const JurnalBarisInput(kodeAkun: AkunKode.kas, kredit: 1000),
+        ],
+      );
+      expect(id2, id1);
+    });
+    final rows = await appDb.db.query('jurnal');
+    expect(rows.length, 1);
+    expect(rows.first['nomor_jurnal'], 'JU-2026-12-A-001');
+  });
+
+  test('Jurnal tidak seimbang dan baris tunggal ditolak', () async {
+    await expectLater(
+      appDb.db.transaction((txn) async {
+        await jurnalRepo.postInTxn(
+          txn,
+          tipeSumber: 'beban',
+          sumberId: 'beban-uji-2',
+          peran: 'utama',
+          tanggal: '2026-12-06',
+          baris: <JurnalBarisInput>[
+            const JurnalBarisInput(kodeAkun: AkunKode.bebanGaji, debit: 1000),
+            const JurnalBarisInput(kodeAkun: AkunKode.kas, kredit: 999),
+          ],
+        );
+      }),
+      throwsA(isA<DomainValidationException>()),
+    );
+    await expectLater(
+      appDb.db.transaction((txn) async {
+        await jurnalRepo.postInTxn(
+          txn,
+          tipeSumber: 'beban',
+          sumberId: 'beban-uji-3',
+          peran: 'utama',
+          tanggal: '2026-12-06',
+          baris: <JurnalBarisInput>[
+            const JurnalBarisInput(kodeAkun: AkunKode.bebanGaji, debit: 1000),
+          ],
+        );
+      }),
+      throwsA(isA<DomainValidationException>()),
+    );
+    expect((await appDb.db.query('jurnal')).isEmpty, isTrue);
+  });
+}

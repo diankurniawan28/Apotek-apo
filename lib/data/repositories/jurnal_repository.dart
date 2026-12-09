@@ -1,0 +1,243 @@
+import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../domain/models/domain_exceptions.dart';
+import '../db/app_database.dart';
+
+/// Kode akun bawaan (COA seed v9). Dipakai mesin posting untuk memetakan
+/// kejadian bisnis ke baris jurnal tanpa hardcode id UUID.
+abstract final class AkunKode {
+  static const kas = '1-1000';
+  static const bank = '1-1100';
+  static const piutang = '1-1200';
+  static const persediaan = '1-1300';
+  static const ppnMasukan = '1-1400';
+  static const asetTetap = '1-1500';
+  static const utangPbf = '2-1000';
+  static const ppnKeluaran = '2-1100';
+  static const utangLain = '2-1200';
+  static const saldoPelanggan = '2-1300';
+  static const modalPemilik = '3-1000';
+  static const prive = '3-1100';
+  static const saldoAwalLabaDitahan = '3-2000';
+  static const penjualanObat = '4-1000';
+  static const tuslahEmbalase = '4-1100';
+  static const returPenjualan = '4-1200';
+  static const diskonPenjualan = '4-1300';
+  static const pembulatanPenjualan = '4-1400';
+  static const hppPenjualan = '5-1000';
+  static const bebanGaji = '6-1000';
+  static const bebanSewa = '6-1100';
+  static const bebanListrikAir = '6-1200';
+  static const bebanOperasionalLain = '6-1300';
+  static const bebanPemakaianInternal = '6-1400';
+  static const pendapatanLain = '7-1000';
+  static const selisihLebihOpname = '7-1100';
+  static const bebanLain = '8-1000';
+  static const selisihKurangOpname = '8-1100';
+  static const bebanSusutPemusnahan = '8-1200';
+  static const bebanPajakAdministrasi = '8-1300';
+}
+
+/// Satu baris jurnal yang akan diposting; tepat satu sisi harus > 0.
+class JurnalBarisInput {
+  const JurnalBarisInput({
+    required this.kodeAkun,
+    int? debit,
+    int? kredit,
+    this.memo,
+  })  : debit = debit ?? 0,
+        kredit = kredit ?? 0;
+
+  final String kodeAkun;
+  final int debit;
+  final int kredit;
+  final String? memo;
+}
+
+/// Mesin posting jurnal (Fase 5). Semua jurnal ditulis append-only dengan
+/// kunci idempoten `<tipe_sumber>:<sumber_id>:<peran>` sehingga event yang
+/// sama yang diterapkan dua kali (lokal maupun sync) tidak membuat jurnal
+/// ganda. Jumlah baris dijaga trigger `trg_jurnal_baris_max_rows` dan
+/// dihitung ulang di sini sebelum transaksi selesai.
+class JurnalRepository {
+  JurnalRepository(
+    this._appDb, {
+    Uuid? uuid,
+    DateTime Function()? clock,
+  })  : _uuid = uuid ?? const Uuid(),
+        _clock = clock ?? DateTime.now;
+
+  final AppDatabase _appDb;
+  final Uuid _uuid;
+  final DateTime Function() _clock;
+
+  /// Posting satu jurnal di dalam transaksi pemanggil. Mengembalikan id
+  /// jurnal (yang baru, atau yang sudah ada bila kunci idempoten sama).
+  Future<String> postInTxn(
+    DatabaseExecutor txn, {
+    required String tipeSumber,
+    required String? sumberId,
+    required String peran,
+    required String tanggal,
+    String? tanggalKas,
+    required List<JurnalBarisInput> baris,
+    String? keterangan,
+    String? noBukti,
+    String? dibuatOleh,
+    DateTime? now,
+  }) async {
+    final kunciIdempoten = '$tipeSumber:${sumberId ?? '-'}:$peran';
+
+    final existing = await txn.query(
+      'jurnal',
+      columns: <String>['id'],
+      where: 'kunci_idempoten = ?',
+      whereArgs: <Object?>[kunciIdempoten],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) {
+      return existing.first['id'] as String;
+    }
+
+    final effectiveNow = now ?? _clock();
+    final nowIso = effectiveNow.toIso8601String();
+
+    // Baris bernilai 0 tidak punya muatan ekonomi dan ditolak CHECK tabel.
+    final barisAktif = baris
+        .where((b) => b.debit > 0 || b.kredit > 0)
+        .toList(growable: false);
+    if (barisAktif.length < 2) {
+      throw const DomainValidationException(
+        'Jurnal wajib memiliki minimal 2 baris bernilai.',
+      );
+    }
+
+    var totalDebit = 0;
+    var totalKredit = 0;
+    for (final b in barisAktif) {
+      totalDebit += b.debit;
+      totalKredit += b.kredit;
+    }
+    if (totalDebit != totalKredit) {
+      throw DomainValidationException(
+        'Jurnal tidak seimbang: debit $totalDebit vs kredit $totalKredit.',
+      );
+    }
+
+    final akunIds = await _resolveAkunIds(txn, barisAktif);
+
+    final deviceCode = await _deviceCodeInExecutor(txn);
+    final periode =
+        '${tanggal.substring(0, 4)}-${tanggal.substring(5, 7)}';
+    final nomorJurnal = await _generateNomorJurnal(txn, periode, deviceCode);
+
+    final jurnalId = _uuid.v4();
+    await txn.insert('jurnal', <String, Object?>{
+      'id': jurnalId,
+      'nomor_jurnal': nomorJurnal,
+      'tanggal': tanggal,
+      'tanggal_kas': tanggalKas,
+      'waktu_posting': nowIso,
+      'tipe_sumber': tipeSumber,
+      'sumber_id': sumberId,
+      'kunci_idempoten': kunciIdempoten,
+      'keterangan': keterangan,
+      'no_bukti': noBukti,
+      'jumlah_baris': barisAktif.length,
+      'total_debit': totalDebit,
+      'total_kredit': totalKredit,
+      'dibuat_oleh': dibuatOleh,
+      'created_at': nowIso,
+    });
+
+    for (var i = 0; i < barisAktif.length; i++) {
+      final b = barisAktif[i];
+      await txn.insert('jurnal_baris', <String, Object?>{
+        'id': _uuid.v4(),
+        'jurnal_id': jurnalId,
+        'akun_id': akunIds[b.kodeAkun],
+        'debit': b.debit,
+        'kredit': b.kredit,
+        'memo': b.memo,
+        'urutan': i + 1,
+      });
+    }
+
+    // Atomisitas: hitung ulang jumlah baris nyata; bila tidak sama dengan
+    // kepala, batalkan seluruh transaksi (throw melempar rollback pemanggil).
+    final recount = await txn.rawQuery(
+      'SELECT COUNT(*) AS c FROM jurnal_baris WHERE jurnal_id = ?',
+      <Object?>[jurnalId],
+    );
+    if (((recount.first['c'] as int?) ?? 0) != barisAktif.length) {
+      throw const DomainValidationException(
+        'Jumlah baris jurnal tidak sama dengan kepala; transaksi dibatalkan.',
+      );
+    }
+
+    return jurnalId;
+  }
+
+  Future<Map<String, String>> _resolveAkunIds(
+    DatabaseExecutor txn,
+    List<JurnalBarisInput> baris,
+  ) async {
+    final kodes = baris.map((b) => b.kodeAkun).toSet().toList();
+    final placeholders = List.filled(kodes.length, '?').join(', ');
+    final rows = await txn.rawQuery(
+      'SELECT id, kode FROM akun WHERE kode IN ($placeholders)',
+      kodes,
+    );
+    final byKode = <String, String>{
+      for (final row in rows) row['kode'] as String: row['id'] as String,
+    };
+    for (final kode in kodes) {
+      if (!byKode.containsKey(kode)) {
+        throw DomainValidationException(
+          'Akun dengan kode $kode tidak ditemukan di bagan akun.',
+        );
+      }
+    }
+    return byKode;
+  }
+
+  Future<String> _deviceCodeInExecutor(DatabaseExecutor txn) async {
+    final rows = await txn.query(
+      'sync_state',
+      columns: <String>['device_code'],
+      where: 'id = ?',
+      whereArgs: <Object?>['default'],
+      limit: 1,
+    );
+    if (rows.isEmpty) return 'A';
+    return (rows.first['device_code'] as String?) ?? 'A';
+  }
+
+  /// Nomor tampil `JU-YYYY-MM-<kode_perangkat>-<urutan>`; urutan dihitung
+  /// per perangkat per bulan. UNIQUE nomor_jurnal dijaga retry.
+  Future<String> _generateNomorJurnal(
+    DatabaseExecutor txn,
+    String periode,
+    String deviceCode,
+  ) async {
+    final prefix = 'JU-$periode-$deviceCode-';
+    final countRows = await txn.rawQuery(
+      'SELECT COUNT(*) AS c FROM jurnal WHERE nomor_jurnal LIKE ?',
+      <Object?>['$prefix%'],
+    );
+    var urutan = ((countRows.first['c'] as int?) ?? 0) + 1;
+    while (true) {
+      final candidate = '$prefix$urutan';
+      final exists = await txn.query(
+        'jurnal',
+        columns: <String>['id'],
+        where: 'nomor_jurnal = ?',
+        whereArgs: <Object?>[candidate],
+        limit: 1,
+      );
+      if (exists.isEmpty) return candidate;
+      urutan++;
+    }
+  }
+}

@@ -19,6 +19,7 @@ import '../../domain/utils/satuan_converter.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
+import 'jurnal_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'sync_db_helper.dart';
 
@@ -27,10 +28,12 @@ class PembelianRepository {
     this._appDb, {
     Uuid? uuid,
     DateTime Function()? clock,
-  })  : _uuid = uuid ?? const Uuid(),
+  })  : _jurnalRepository = JurnalRepository(_appDb, uuid: uuid, clock: clock),
+        _uuid = uuid ?? const Uuid(),
         _clock = clock ?? DateTime.now;
 
   final AppDatabase _appDb;
+  final JurnalRepository _jurnalRepository;
   final Uuid _uuid;
   final DateTime Function() _clock;
 
@@ -1356,6 +1359,59 @@ class PembelianRepository {
         },
         where: 'id = ?',
         whereArgs: <Object?>[header.id],
+      );
+
+      // Mesin posting Fase 5: jurnal perolehan persediaan pada tanggal
+      // terima. PKP memecah PPN Masukan sebagai aset; non-PKP memasukkan
+      // seluruh nilai faktur ke persediaan (kebijakan satu PPN Bagian 7).
+      final pkpRows = await txn.query(
+        'pengaturan_apotek',
+        columns: <String>['mode_pkp'],
+        limit: 1,
+      );
+      final modePkp =
+          pkpRows.isNotEmpty && ((pkpRows.first['mode_pkp'] as int?) ?? 0) == 1;
+      final dppBersih = header.totalFaktur - header.totalPpnMasukan;
+      final isPembelianTempo =
+          header.metodePembayaran == MetodePembayaranPembelian.tempo;
+      final tanggalJurnalPembelian = header.tanggalTerima.substring(0, 10);
+      final barisPembelian = <JurnalBarisInput>[
+        JurnalBarisInput(
+          kodeAkun: AkunKode.persediaan,
+          debit: modePkp ? dppBersih : header.totalFaktur,
+          memo: 'Persediaan ${header.nomorFaktur}',
+        ),
+        if (modePkp && header.totalPpnMasukan > 0)
+          JurnalBarisInput(
+            kodeAkun: AkunKode.ppnMasukan,
+            debit: header.totalPpnMasukan,
+            memo: 'PPN Masukan ${header.nomorFaktur}',
+          ),
+        if (isPembelianTempo)
+          JurnalBarisInput(
+            kodeAkun: AkunKode.utangPbf,
+            kredit: header.totalFaktur,
+            memo: 'Utang ${header.nomorFaktur}',
+          )
+        else
+          JurnalBarisInput(
+            kodeAkun: AkunKode.kas,
+            kredit: header.totalFaktur,
+            memo: 'Pembayaran ${header.nomorFaktur}',
+          ),
+      ];
+      await _jurnalRepository.postInTxn(
+        txn,
+        tipeSumber: 'pembelian',
+        sumberId: header.id,
+        peran: 'perolehan',
+        tanggal: tanggalJurnalPembelian,
+        tanggalKas: isPembelianTempo ? null : tanggalJurnalPembelian,
+        baris: barisPembelian,
+        keterangan: 'Pembelian ${header.nomorFaktur} dari ${supplier.namaSupplier}',
+        noBukti: header.nomorFaktur,
+        dibuatOleh: aktorId,
+        now: now,
       );
 
       if (hasV5) {

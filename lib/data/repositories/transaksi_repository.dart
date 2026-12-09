@@ -24,6 +24,7 @@ import '../../domain/utils/satuan_converter.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
+import 'jurnal_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'pengaturan_repository.dart';
 import 'sync_db_helper.dart';
@@ -36,11 +37,13 @@ class TransaksiRepository {
     DateTime Function()? clock,
   })  : _pengaturanRepository = pengaturanRepository ??
             PengaturanRepository(_appDb, clock: clock),
+        _jurnalRepository = JurnalRepository(_appDb, uuid: uuid, clock: clock),
         _uuid = uuid ?? const Uuid(),
         _clock = clock ?? DateTime.now;
 
   final AppDatabase _appDb;
   final PengaturanRepository _pengaturanRepository;
+  final JurnalRepository _jurnalRepository;
   final Uuid _uuid;
   final DateTime Function() _clock;
 
@@ -713,6 +716,108 @@ class TransaksiRepository {
         }
       }
 
+      // Mesin posting Fase 5: jurnal pendapatan dan HPP dalam transaksi yang
+      // sama dengan penjualan, sehingga tidak ada jurnal tanpa dokumen penuh.
+      final tanggalJurnal = waktuStr.substring(0, 10);
+      final isTempo = metodeBayar == MetodeBayar.tempo;
+      final akunTerima = metodeBayar == MetodeBayar.transfer ||
+              metodeBayar == MetodeBayar.qris
+          ? AkunKode.bank
+          : AkunKode.kas;
+      final barisPenjualan = <JurnalBarisInput>[
+        if (isTempo)
+          JurnalBarisInput(
+            kodeAkun: AkunKode.piutang,
+            debit: paymentSummary.totalBayar,
+            memo: 'Piutang $nomorNota',
+          )
+        else
+          JurnalBarisInput(
+            kodeAkun: akunTerima,
+            debit: paymentSummary.totalBayar,
+            memo: 'Penerimaan $nomorNota',
+          ),
+        if (paymentSummary.diskonNota > 0)
+          JurnalBarisInput(
+            kodeAkun: AkunKode.diskonPenjualan,
+            debit: paymentSummary.diskonNota,
+            memo: 'Diskon nota $nomorNota',
+          ),
+        JurnalBarisInput(
+          kodeAkun: AkunKode.penjualanObat,
+          kredit: pengaturan.modePkp
+              ? paymentSummary.subtotal
+              : paymentSummary.subtotal + paymentSummary.pajakNominal,
+          memo: 'Penjualan $nomorNota',
+        ),
+        if (paymentSummary.tuslahEmbalase > 0)
+          JurnalBarisInput(
+            kodeAkun: AkunKode.tuslahEmbalase,
+            kredit: paymentSummary.tuslahEmbalase,
+            memo: 'Tuslah $nomorNota',
+          ),
+        if (pengaturan.modePkp && paymentSummary.pajakNominal > 0)
+          JurnalBarisInput(
+            kodeAkun: AkunKode.ppnKeluaran,
+            kredit: paymentSummary.pajakNominal,
+            memo: 'PPN Keluaran $nomorNota',
+          ),
+        if (paymentSummary.pembulatanNominal > 0)
+          JurnalBarisInput(
+            kodeAkun: AkunKode.pembulatanPenjualan,
+            kredit: paymentSummary.pembulatanNominal,
+            memo: 'Pembulatan $nomorNota',
+          )
+        else if (paymentSummary.pembulatanNominal < 0)
+          JurnalBarisInput(
+            kodeAkun: AkunKode.pembulatanPenjualan,
+            debit: -paymentSummary.pembulatanNominal,
+            memo: 'Pembulatan $nomorNota',
+          ),
+      ];
+      await _jurnalRepository.postInTxn(
+        txn,
+        tipeSumber: 'penjualan',
+        sumberId: transaksiId,
+        peran: 'pendapatan',
+        tanggal: tanggalJurnal,
+        tanggalKas: isTempo ? null : tanggalJurnal,
+        baris: barisPenjualan,
+        keterangan: 'Penjualan kasir $nomorNota',
+        dibuatOleh: petugas?.id,
+        now: now,
+      );
+
+      final totalHpp = await _hitungHppPenjualanInTxn(
+        txn,
+        itemDetails: itemDetails,
+        modePkp: pengaturan.modePkp,
+      );
+      if (totalHpp > 0) {
+        await _jurnalRepository.postInTxn(
+          txn,
+          tipeSumber: 'hpp_penjualan',
+          sumberId: transaksiId,
+          peran: 'hpp',
+          tanggal: tanggalJurnal,
+          baris: <JurnalBarisInput>[
+            JurnalBarisInput(
+              kodeAkun: AkunKode.hppPenjualan,
+              debit: totalHpp,
+              memo: 'HPP $nomorNota',
+            ),
+            JurnalBarisInput(
+              kodeAkun: AkunKode.persediaan,
+              kredit: totalHpp,
+              memo: 'Persediaan keluar $nomorNota',
+            ),
+          ],
+          keterangan: 'HPP penjualan $nomorNota',
+          dibuatOleh: petugas?.id,
+          now: now,
+        );
+      }
+
       if (hasV5) {
         await enqueueOutboxEvent(
           txn,
@@ -756,6 +861,42 @@ class TransaksiRepository {
       }
     }
     throw StateError('Retry nomor nota tidak menghasilkan transaksi.');
+  }
+
+  /// Total HPP penjualan sesuai kebijakan PPN: PKP memakai biaya eksklusi
+  /// PPN (`hpp_tanpa_ppn`), non-PKP memakai biaya termasuk PPN
+  /// (`hpp_satuan_dasar`). Batch tanpa biaya dihitung 0 dan dilaporkan
+  /// sebagai "HPP belum tersedia" di luar mesin posting ini.
+  Future<int> _hitungHppPenjualanInTxn(
+    DatabaseExecutor txn, {
+    required List<TransaksiItemDetail> itemDetails,
+    required bool modePkp,
+  }) async {
+    final batchIds = <String>{
+      for (final d in itemDetails)
+        for (final b in d.batches) b.batchId,
+    };
+    if (batchIds.isEmpty) return 0;
+    final idList = batchIds.toList();
+    final placeholders = List.filled(idList.length, '?').join(', ');
+    final rows = await txn.rawQuery(
+      'SELECT id, hpp_tanpa_ppn, hpp_satuan_dasar '
+      'FROM batch_obat WHERE id IN ($placeholders)',
+      idList,
+    );
+    final costById = <String, int>{
+      for (final row in rows)
+        row['id'] as String: modePkp
+            ? ((row['hpp_tanpa_ppn'] as int?) ?? 0)
+            : ((row['hpp_satuan_dasar'] as int?) ?? 0),
+    };
+    var total = 0;
+    for (final d in itemDetails) {
+      for (final b in d.batches) {
+        total += b.qtyDasar * (costById[b.batchId] ?? 0);
+      }
+    }
+    return total;
   }
 
   Future<TransaksiDetail> batalkanTransaksi({

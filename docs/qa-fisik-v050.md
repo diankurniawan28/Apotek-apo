@@ -18,10 +18,10 @@ Dokumen ini adalah daftar uji fisik yang wajib dijalankan pada perangkat Android
   3. Cek di Pengaturan/Diagnostik bahwa versi skema menjadi `8`.
   4. Verifikasi data lama utuh: master obat, batch, saldo stok, transaksi, pembelian, SP, stok opname, resep, shift, utang, dan piutang.
   5. Pastikan tab **Resep**, **Keuangan**, dan **Shift** masih tampil, dan tombol **Register NPP** tersedia di Beranda.
-- [ ] **Temuan QA Putaran 4 (Status Bayar `retur_sebagian`):**
-  1. Pada database dummy kandidat `v7`, buat transaksi Tempo lalu retur sebagian sebelum upgrade (jika belum ada).
-  2. Setelah upgrade `v8`, simpan transaksi Tempo dengan retur sebagian: `status_bayar = 'retur_sebagian'` harus diterima, bukan ditolak `CHECK constraint`.
-  3. Pastikan transaksi Tempo tanpa retur tetap `belum_lunas` dan transaksi lunas/void tidak berubah.
+- [ ] **Temuan QA Putaran 4–6 (kompatibilitas kandidat v7):**
+  1. Upgrade fixture v7 lengkap dan dua fixture kandidat v7: putaran 1 tanpa `status_bayar`, `total_tagihan`, `dibayar_dp`, `sisa_piutang`; putaran 2/3 tanpa `piutang.retur_offset_awal`.
+  2. Pastikan aplikasi terbuka, semua kolom kompatibilitas tersedia, dan piutang/offset retur tetap benar setelah migrasi.
+  3. Pada data Tempo yang diretur sebagian, pastikan `status_bayar = 'retur_sebagian'` diterima, bukan ditolak `CHECK constraint`; transaksi Tempo tanpa retur tetap `belum_lunas`.
 - [ ] **Migrasi Ulang Aman (Idempoten):**
   1. Tutup lalu buka ulang aplikasi 2 kali.
   2. Pastikan trigger append-only `mutasi_stok` tetap aktif: percobaan edit/hapus baris mutasi dari database uji harus ditolak.

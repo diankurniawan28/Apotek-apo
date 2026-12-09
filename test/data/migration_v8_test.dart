@@ -358,5 +358,241 @@ void main() {
         contains("status_bayar IN ('belum_lunas', 'lunas', 'void', 'retur_sebagian')"),
       );
     });
+
+    /// Turunkan tabel ke bentuk kandidat v7 tanpa kolom [buang], mempertahankan
+    /// data dan nama tabel asli.
+    Future<void> turunkanTabel(
+      AppDatabase appDb,
+      String table,
+      Set<String> buang,
+    ) async {
+      final db = appDb.db;
+      final cols = (await db.rawQuery('PRAGMA table_info($table)'))
+          .map((row) => row['name'] as String)
+          .where((name) => !buang.contains(name))
+          .toList(growable: false);
+      final tmp = '${table}_baru';
+      await db.execute('PRAGMA foreign_keys = OFF');
+      await db.execute(
+        'CREATE TABLE $tmp AS SELECT ${cols.join(', ')} FROM $table',
+      );
+      await db.execute('DROP TABLE $table');
+      await db.execute('ALTER TABLE $tmp RENAME TO $table');
+      await db.execute('PRAGMA foreign_keys = ON');
+    }
+
+    test('DB kandidat v7 putaran 1 tanpa kolom pembayaran/piutang v7 '
+        'terbuka dan kolom terisi nilai benar (rebuild 4e aman)', () async {
+      final dbPath = p.join(tempDir.path, 'kandidat_putaran1.db');
+      final v7 = await openV7(dbPath);
+
+      // Bentuk pra-v7: tanpa shift_id, petugas_id, resep_id, tuslah_embalase,
+      // status_bayar, total_tagihan, dibayar_dp, sisa_piutang.
+      await v7.db.execute('PRAGMA foreign_keys = OFF');
+      await v7.db.execute('''
+        CREATE TABLE transaksi_baru (
+          id TEXT PRIMARY KEY,
+          nomor_nota TEXT NOT NULL UNIQUE,
+          waktu_transaksi TEXT NOT NULL,
+          status_transaksi TEXT NOT NULL DEFAULT 'selesai' CHECK (status_transaksi IN (
+            'selesai', 'dibatalkan', 'retur_sebagian', 'retur_penuh'
+          )),
+          subtotal INTEGER NOT NULL CHECK (subtotal >= 0),
+          diskon_nota INTEGER NOT NULL DEFAULT 0 CHECK (diskon_nota >= 0),
+          pajak_nominal INTEGER NOT NULL DEFAULT 0 CHECK (pajak_nominal >= 0),
+          pembulatan_nominal INTEGER NOT NULL DEFAULT 0,
+          total_bayar INTEGER NOT NULL CHECK (total_bayar >= 0),
+          metode_bayar TEXT NOT NULL CHECK (metode_bayar IN ('tunai', 'transfer', 'qris')),
+          nominal_diterima INTEGER NOT NULL CHECK (nominal_diterima >= 0),
+          kembalian INTEGER NOT NULL CHECK (kembalian >= 0),
+          referensi_pembayaran TEXT,
+          nama_kasir TEXT NOT NULL DEFAULT 'Owner',
+          catatan TEXT,
+          dibatalkan_pada TEXT,
+          alasan_batal TEXT,
+          dibatalkan_oleh TEXT,
+          created_at TEXT NOT NULL,
+          source_device_id TEXT,
+          synced_at TEXT
+        )
+      ''');
+      await v7.db.insert('transaksi_baru', <String, Object?>{
+        'id': 'trx-tunai',
+        'nomor_nota': 'TRX-TUNAI',
+        'waktu_transaksi': '2026-12-02 09:00:00',
+        'status_transaksi': 'selesai',
+        'subtotal': 10000,
+        'total_bayar': 10000,
+        'metode_bayar': 'tunai',
+        'nominal_diterima': 10000,
+        'kembalian': 0,
+        'nama_kasir': 'Kasir 1',
+        'created_at': '2026-12-02T09:00:00Z',
+      });
+      await v7.db.insert('transaksi_baru', <String, Object?>{
+        'id': 'trx-batal',
+        'nomor_nota': 'TRX-BATAL',
+        'waktu_transaksi': '2026-12-02 09:10:00',
+        'status_transaksi': 'dibatalkan',
+        'subtotal': 7000,
+        'total_bayar': 7000,
+        'metode_bayar': 'qris',
+        'nominal_diterima': 7000,
+        'kembalian': 0,
+        'nama_kasir': 'Kasir 1',
+        'dibatalkan_pada': '2026-12-02 09:20:00',
+        'alasan_batal': 'salah input',
+        'created_at': '2026-12-02T09:10:00Z',
+      });
+      await v7.db.execute('DROP TABLE transaksi');
+      await v7.db.execute('ALTER TABLE transaksi_baru RENAME TO transaksi');
+      await v7.db.execute('PRAGMA foreign_keys = ON');
+      await v7.close();
+
+      final reopened = await openLatest(dbPath);
+      addTearDown(reopened.close);
+
+      final cols = (await reopened.db.rawQuery('PRAGMA table_info(transaksi)'))
+          .map((row) => row['name'] as String)
+          .toSet();
+      expect(
+        cols.containsAll(<String>[
+          'shift_id',
+          'petugas_id',
+          'resep_id',
+          'tuslah_embalase',
+          'status_bayar',
+          'total_tagihan',
+          'dibayar_dp',
+          'sisa_piutang',
+        ]),
+        isTrue,
+      );
+
+      final tunai = (await reopened.db.query(
+        'transaksi',
+        where: 'id = ?',
+        whereArgs: <Object?>['trx-tunai'],
+      ))
+          .single;
+      expect(tunai['status_bayar'], 'lunas');
+      expect(tunai['total_tagihan'], 10000);
+      expect(tunai['dibayar_dp'], 10000);
+      expect(tunai['sisa_piutang'], 0);
+
+      final batal = (await reopened.db.query(
+        'transaksi',
+        where: 'id = ?',
+        whereArgs: <Object?>['trx-batal'],
+      ))
+          .single;
+      expect(batal['status_bayar'], 'void');
+
+      final schemaSql = (await reopened.db.rawQuery(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaksi'",
+      ))
+          .single['sql'] as String;
+      expect(schemaSql, contains("'tempo'"));
+      expect(
+        schemaSql,
+        contains("status_bayar IN ('belum_lunas', 'lunas', 'void', 'retur_sebagian')"),
+      );
+    });
+
+    test('DB kandidat v7 putaran 2/3 tanpa kolom 4d piutang/retur terbuka, '
+        'kolom terisi default, dan piutang lama tetap terhitung', () async {
+      final dbPath = p.join(tempDir.path, 'kandidat_putaran23.db');
+      final v7 = await openV7(dbPath);
+      await seedV7Data(v7);
+      await v7.db.insert('piutang', <String, Object?>{
+        'id': 'pi-1',
+        'nomor_piutang': 'PI-1',
+        'transaksi_id': 'trx-1',
+        'nama_debitur': 'Budi',
+        'no_hp_debitur': '0812',
+        'alamat_debitur': 'Jl. Uji',
+        'total_piutang': 5000,
+        'sisa_piutang': 5000,
+        'retur_offset_awal': 0,
+        'tanggal_piutang': '2026-12-02',
+        'jatuh_tempo': '2026-12-31',
+        'status': 'aktif',
+        'created_at': '2026-12-02T09:30:00Z',
+        'updated_at': '2026-12-02T09:30:00Z',
+      });
+      await v7.db.insert('piutang_pembayaran', <String, Object?>{
+        'id': 'pp-1',
+        'piutang_id': 'pi-1',
+        'tanggal': '2026-12-03',
+        'nominal': 1000,
+        'metode': 'tunai',
+        'diterima_oleh': 'kasir',
+        'created_at': '2026-12-03T09:00:00Z',
+      });
+      await v7.db.insert('retur_penjualan', <String, Object?>{
+        'id': 'rp-1',
+        'nomor_retur': 'RP-1',
+        'transaksi_id': 'trx-1',
+        'waktu_retur': '2026-12-03 10:00:00',
+        'alasan_retur': 'kemasan rusak',
+        'total_nilai_retur': 1000,
+        'petugas': 'Kasir 1',
+        'nilai_potong_piutang': 1000,
+        'created_at': '2026-12-03T10:00:00Z',
+      });
+
+      await turunkanTabel(
+        v7,
+        'piutang',
+        <String>{'retur_offset_awal', 'dibuat_oleh', 'voided_at'},
+      );
+      await turunkanTabel(v7, 'piutang_pembayaran', <String>{'diterima_oleh'});
+      await turunkanTabel(
+        v7,
+        'retur_penjualan',
+        <String>{'nilai_potong_piutang'},
+      );
+      await v7.db.execute('PRAGMA user_version = 8');
+      await v7.close();
+
+      final reopened = await openLatest(dbPath);
+      addTearDown(reopened.close);
+
+      final piutang = (await reopened.db.query(
+        'piutang',
+        where: 'id = ?',
+        whereArgs: <Object?>['pi-1'],
+      ))
+          .single;
+      expect(piutang['retur_offset_awal'], 0);
+      expect(piutang['dibuat_oleh'], isNull);
+      expect(piutang['voided_at'], isNull);
+
+      final bayar = (await reopened.db.query(
+        'piutang_pembayaran',
+        where: 'id = ?',
+        whereArgs: <Object?>['pp-1'],
+      ))
+          .single;
+      expect(bayar['diterima_oleh'], isNull);
+
+      final retur = (await reopened.db.query(
+        'retur_penjualan',
+        where: 'id = ?',
+        whereArgs: <Object?>['rp-1'],
+      ))
+          .single;
+      expect(retur['nilai_potong_piutang'], 0);
+      expect(retur['total_nilai_retur'], 1000);
+
+      final trx = (await reopened.db.query(
+        'transaksi',
+        where: 'id = ?',
+        whereArgs: <Object?>['trx-1'],
+      ))
+          .single;
+      expect(trx['status_bayar'], 'retur_sebagian');
+      expect(trx['sisa_piutang'], 5000);
+    });
   });
 }

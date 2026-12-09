@@ -581,9 +581,13 @@ class AppDatabase {
       );
     }
 
+    // Backfill retur menyentuh baris lama; trigger append-only retur dilepas
+    // sementara dan dipasang lagi setelah backfill selesai.
+    await db.execute('DROP TRIGGER IF EXISTS trg_retur_penjualan_no_update');
     for (final statement in kSchemaV9BackfillStatements) {
       await db.rawUpdate(statement);
     }
+    await db.execute(kTriggerReturPenjualanNoUpdate);
 
     final fkViolations = await db.rawQuery('PRAGMA foreign_key_check');
     if (fkViolations.isNotEmpty) {

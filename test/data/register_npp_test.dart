@@ -402,6 +402,7 @@ void main() {
 
       // Pemindahan aktif -> karantina juga tercatat, bukan efek net 0.
       final batch = (await stokRepo.listBatchSummaries(obat.obat.id)).single;
+      now = DateTime(2026, 12, 6, 12, 0);
       await stokRepo.catatMutasiBatchSpesifik(
         obatId: obat.obat.id,
         batchId: batch.batch.id,

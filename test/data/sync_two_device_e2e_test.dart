@@ -2299,6 +2299,9 @@ void main() {
           qtyInput: 20,
           hargaBeliSatuanInput: 18000,
         );
+        // Majukan jam agar waktu mutasi penjualan unik dan urutan register
+        // deterministik (stok awal dan penjualan tidak bertabrakan detiknya).
+        clockA = DateTime(2026, 12, 6, 10, 5);
         final trx = await devA.trxRepo.simpanPenjualan(
           items: const <CartItemRequest>[
             CartItemRequest(obat: obatNpp, satuan: sat, qtyInput: 3),

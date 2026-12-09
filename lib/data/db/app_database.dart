@@ -100,7 +100,7 @@ class AppDatabase {
       await _ensureV7CompatColumns(db);
       await _ensureStatusBayarReturSebagian(db);
       await _addNppSnapshotColumns(db);
-      await applyV9Schema(db);
+      await applyV9Schema(db, verifyForeignKeys: false);
       for (final stmt in kSchemaV8NppIndexStatements) {
         await db.execute(stmt);
       }
@@ -529,7 +529,10 @@ class AppDatabase {
   /// ambang materialitas + seed COA + trigger. Semua langkah idempoten supaya
   /// bisa dipakai ulang sebagai jaring onOpen pada DB yang user_version-nya
   /// sudah 9 tetapi tabel/kolom/seed-nya belum lengkap.
-  static Future<void> applyV9Schema(DatabaseExecutor db) async {
+  static Future<void> applyV9Schema(
+    DatabaseExecutor db, {
+    bool verifyForeignKeys = true,
+  }) async {
     // Kolom dulu: ALTER TABLE tidak boleh menyentuh tabel yang belum ada.
     for (final tableEntry in kSchemaV9AlterColumns.entries) {
       final tableRows = await db.rawQuery(
@@ -589,11 +592,16 @@ class AppDatabase {
     }
     await db.execute(kTriggerReturPenjualanNoUpdate);
 
-    final fkViolations = await db.rawQuery('PRAGMA foreign_key_check');
-    if (fkViolations.isNotEmpty) {
-      throw StateError(
-        'Migrasi skema v9 menemukan pelanggaran foreign_key_check: $fkViolations',
-      );
+    // Jalur jaring onOpen memakai verifyForeignKeys: false, konsisten dengan
+    // jaring v8 yang tidak memeriksa FK; DB kandidat rusak tetap harus bisa
+    // dibuka supaya perbaikan lainnya jalan.
+    if (verifyForeignKeys) {
+      final fkViolations = await db.rawQuery('PRAGMA foreign_key_check');
+      if (fkViolations.isNotEmpty) {
+        throw StateError(
+          'Migrasi skema v9 menemukan pelanggaran foreign_key_check: $fkViolations',
+        );
+      }
     }
   }
 

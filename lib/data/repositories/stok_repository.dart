@@ -12,6 +12,7 @@ import '../../domain/utils/rupiah.dart';
 import '../../domain/utils/satuan_converter.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
+import 'mutasi_stok_writer.dart';
 import 'sync_db_helper.dart';
 
 class StokRepository {
@@ -197,7 +198,7 @@ class StokRepository {
         hlcTimestamp: hlcAlloc?.hlc,
       );
 
-      await txn.insert('mutasi_stok', mutasi.toDbMap(includeV5: hasV5));
+      final mutasiMap = await insertMutasiStok(txn, mutasi, includeV5: hasV5);
 
       if (hasV5) {
         await enqueueOutboxEvent(
@@ -210,7 +211,7 @@ class StokRepository {
             'obat_id': obatId,
             'is_new_batch': isNewBatch,
             'batch': batch.toDbMap(),
-            'mutasi': mutasi.toDbMap(includeV5: true),
+            'mutasi': mutasiMap,
           },
           now: now,
           uuid: _uuid,
@@ -346,6 +347,7 @@ class StokRepository {
       // target, dan clamp saldo_akhir_obat >= 0 jika ada batch lain yang negatif.
       var runningObatSaldo = await _getSaldoAktifObat(txn, obatId);
       final created = <MutasiStok>[];
+      final createdMutasiMaps = <Map<String, Object?>>[];
       String? lastHlc;
 
       for (final item in preview.items) {
@@ -393,21 +395,25 @@ class StokRepository {
           sourceDeviceId: hlcAlloc?.deviceId,
           hlcTimestamp: hlcAlloc?.hlc,
         );
-        await txn.insert('mutasi_stok', mutasi.toDbMap(includeV5: hasV5));
+        final mutasiMap = await insertMutasiStok(
+          txn,
+          mutasi,
+          includeV5: hasV5,
+        );
         created.add(mutasi);
+        createdMutasiMaps.add(mutasiMap);
       }
 
-      if (hasV5 && created.isNotEmpty) {
+      if (hasV5 && createdMutasiMaps.isNotEmpty) {
         await enqueueOutboxEvent(
           txn,
           aggregateType: 'mutasi_stok',
-          aggregateId: created.first.id,
+          aggregateId: createdMutasiMaps.first['id'] as String,
           eventType: 'stok_keluar_fefo_recorded',
           hlcOverride: lastHlc,
           payload: <String, Object?>{
             'obat_id': obatId,
-            'mutasi_list':
-                created.map((m) => m.toDbMap(includeV5: true)).toList(),
+            'mutasi_list': createdMutasiMaps,
           },
           now: now,
           uuid: _uuid,
@@ -601,7 +607,7 @@ class StokRepository {
         hlcTimestamp: hlcAlloc?.hlc,
       );
 
-      await txn.insert('mutasi_stok', mutasi.toDbMap(includeV5: hasV5));
+      final mutasiMap = await insertMutasiStok(txn, mutasi, includeV5: hasV5);
 
       if (hasV5) {
         final latestBatchRows = await txn.query(
@@ -619,7 +625,7 @@ class StokRepository {
           payload: <String, Object?>{
             'obat_id': obatId,
             'batch': Map<String, Object?>.from(latestBatchRows.first),
-            'mutasi': mutasi.toDbMap(includeV5: true),
+            'mutasi': mutasiMap,
           },
           now: now,
           uuid: _uuid,

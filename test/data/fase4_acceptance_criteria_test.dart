@@ -46,6 +46,8 @@ Future<ObatWithSatuan> _siapkanObatDenganStok(
     id: 'obat-$idSuffix',
     kodeSku: 'OBT-${idSuffix.toUpperCase()}',
     namaObat: nama,
+    bentukSediaan: 'Tablet',
+    kekuatan: '500 mg',
     golonganObat: golongan,
     jenisSp: jenisSp,
     wajibResep: wajibResep,

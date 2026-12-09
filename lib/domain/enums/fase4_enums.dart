@@ -58,6 +58,10 @@ enum AksiRbac {
   buatPiutang(
     'Membuat piutang pasien dari transaksi bermetode Tempo',
     'APJ atau Apoteker Pendamping',
+  ),
+  registerNpp(
+    'Membuka & mengekspor Register NPP (obat terkendali)',
+    'APJ atau Apoteker Pendamping',
   );
 
   const AksiRbac(this.label, this.pihakBerwenang);
@@ -335,5 +339,20 @@ enum AgingBucketUtang {
 
   const AgingBucketUtang(this.label);
 
+  final String label;
+}
+
+/// Kategori golongan pada Register NPP (obat terkendali).
+/// `prekursor` diturunkan dari jenis SP karena golongan master prekursor adalah
+/// obat keras, bukan golongan tersendiri.
+enum RegisterNppKategori {
+  semua('semua', 'Semua NPP'),
+  narkotika('narkotika', 'Narkotika'),
+  psikotropika('psikotropika', 'Psikotropika'),
+  prekursor('prekursor', 'Prekursor');
+
+  const RegisterNppKategori(this.dbValue, this.label);
+
+  final String dbValue;
   final String label;
 }

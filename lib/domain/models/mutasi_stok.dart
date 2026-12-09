@@ -24,6 +24,13 @@ class MutasiStok {
     this.sumberAtauTujuan,
     this.petugas = 'Owner',
     this.catatan,
+    this.namaObatSnapshot,
+    this.bentukSediaanSnapshot,
+    this.kekuatanSnapshot,
+    this.golonganObatSnapshot,
+    this.jenisSpSnapshot,
+    this.nomorResepSnapshot,
+    this.pasienSnapshot,
     this.sourceDeviceId,
     this.hlcTimestamp,
     this.syncedAt,
@@ -51,11 +58,21 @@ class MutasiStok {
   final String? sumberAtauTujuan;
   final String petugas;
   final String? catatan;
+  final String? namaObatSnapshot;
+  final String? bentukSediaanSnapshot;
+  final String? kekuatanSnapshot;
+  final String? golonganObatSnapshot;
+  final String? jenisSpSnapshot;
+  final String? nomorResepSnapshot;
+  final String? pasienSnapshot;
   final String? sourceDeviceId;
   final String? hlcTimestamp;
   final String? syncedAt;
 
-  Map<String, Object?> toDbMap({bool includeV5 = true}) {
+  Map<String, Object?> toDbMap({
+    bool includeV5 = true,
+    bool includeV8 = false,
+  }) {
     return <String, Object?>{
       'id': id,
       'waktu_mutasi': waktuMutasi,
@@ -79,6 +96,15 @@ class MutasiStok {
       'sumber_atau_tujuan': _trimOrNull(sumberAtauTujuan),
       'petugas': petugas.trim().isEmpty ? 'Owner' : petugas.trim(),
       'catatan': _trimOrNull(catatan),
+      if (includeV8) ...<String, Object?>{
+        'nama_obat_snapshot': _trimOrNull(namaObatSnapshot),
+        'bentuk_sediaan_snapshot': _trimOrNull(bentukSediaanSnapshot),
+        'kekuatan_snapshot': _trimOrNull(kekuatanSnapshot),
+        'golongan_obat_snapshot': _trimOrNull(golonganObatSnapshot),
+        'jenis_sp_snapshot': _trimOrNull(jenisSpSnapshot),
+        'nomor_resep_snapshot': _trimOrNull(nomorResepSnapshot),
+        'pasien_snapshot': _trimOrNull(pasienSnapshot),
+      },
       if (includeV5) 'source_device_id': _trimOrNull(sourceDeviceId),
       if (includeV5) 'hlc_timestamp': _trimOrNull(hlcTimestamp),
       if (includeV5) 'synced_at': _trimOrNull(syncedAt),
@@ -109,6 +135,13 @@ class MutasiStok {
       sumberAtauTujuan: map['sumber_atau_tujuan'] as String?,
       petugas: map['petugas'] as String,
       catatan: map['catatan'] as String?,
+      namaObatSnapshot: map['nama_obat_snapshot'] as String?,
+      bentukSediaanSnapshot: map['bentuk_sediaan_snapshot'] as String?,
+      kekuatanSnapshot: map['kekuatan_snapshot'] as String?,
+      golonganObatSnapshot: map['golongan_obat_snapshot'] as String?,
+      jenisSpSnapshot: map['jenis_sp_snapshot'] as String?,
+      nomorResepSnapshot: map['nomor_resep_snapshot'] as String?,
+      pasienSnapshot: map['pasien_snapshot'] as String?,
       sourceDeviceId: map['source_device_id'] as String?,
       hlcTimestamp: map['hlc_timestamp'] as String?,
       syncedAt: map['synced_at'] as String?,

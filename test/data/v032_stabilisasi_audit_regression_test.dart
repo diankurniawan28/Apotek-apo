@@ -88,6 +88,8 @@ void main() {
       id: id,
       kodeSku: sku,
       namaObat: nama,
+      bentukSediaan: 'Tablet',
+      kekuatan: '500 mg',
       golonganObat: golongan,
       jenisSp: jenisSp,
       wajibResep: wajibResep ?? golongan.defaultWajibResep,

@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/obat_repository.dart';
+import '../../data/repositories/pengguna_repository.dart';
+import '../../data/repositories/register_npp_repository.dart';
 import '../../data/repositories/stok_opname_repository.dart';
 import '../../data/repositories/stok_repository.dart';
 import '../../data/repositories/sync_repository.dart';
@@ -15,11 +17,13 @@ import '../../domain/utils/rupiah.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../../services/barcode_scanner_service.dart';
 import '../../services/document_printer_service.dart';
+import '../../services/register_npp_export_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
 import 'obat_detail_screen.dart';
 import 'obat_form_screen.dart';
 import 'opname/stok_opname_list_screen.dart';
+import 'register_npp_screen.dart';
 import 'sync_reconciliation_screen.dart';
 
 class BerandaScreen extends StatefulWidget {
@@ -29,6 +33,9 @@ class BerandaScreen extends StatefulWidget {
     required this.stokRepository,
     this.stokOpnameRepository,
     this.syncRepository,
+    this.penggunaRepository,
+    this.registerNppRepository,
+    this.registerNppExporter,
     this.documentPrinterService,
     this.clock,
     this.barcodeScanner,
@@ -41,6 +48,9 @@ class BerandaScreen extends StatefulWidget {
   final StokRepository stokRepository;
   final StokOpnameRepository? stokOpnameRepository;
   final SyncRepository? syncRepository;
+  final PenggunaRepository? penggunaRepository;
+  final RegisterNppRepository? registerNppRepository;
+  final RegisterNppExporter? registerNppExporter;
   final DocumentPrinterService? documentPrinterService;
   final DateTime Function()? clock;
   final BarcodeScanLauncher? barcodeScanner;
@@ -198,6 +208,25 @@ class _BerandaScreenState extends State<BerandaScreen> {
     if (mutated == true) {
       widget.onDataMutated?.call();
     }
+  }
+
+  Future<void> _openRegisterNpp() async {
+    final repo = widget.registerNppRepository;
+    final penggunaRepo = widget.penggunaRepository;
+    if (repo == null || penggunaRepo == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => RegisterNppScreen(
+          registerNppRepository: repo,
+          penggunaRepository: penggunaRepo,
+          registerNppExporter: widget.registerNppExporter,
+          clock: widget.clock,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    await _loadData();
+    widget.onDataMutated?.call();
   }
 
   Future<void> _openTambahObat() async {
@@ -478,6 +507,15 @@ class _BerandaScreenState extends State<BerandaScreen> {
               onPressed: _openStokOpname,
               icon: const Icon(Icons.fact_check_outlined),
               label: const Text('Stok Opname'),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (widget.registerNppRepository != null &&
+              widget.penggunaRepository != null) ...<Widget>[
+            OutlinedButton.icon(
+              onPressed: _openRegisterNpp,
+              icon: const Icon(Icons.menu_book_outlined),
+              label: const Text('Register NPP'),
             ),
             const SizedBox(height: 12),
           ],

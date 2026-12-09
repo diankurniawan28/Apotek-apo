@@ -60,6 +60,23 @@ void validateObatDanSatuan({
     }
   }
 
+  // Register NPP (Pasal 86): master obat terkendali wajib menyimpan identitas
+  // sediaan agar snapshot mutasi memiliki nama, bentuk sediaan, dan kekuatan.
+  final wajibIdentitasNpp =
+      obat.golonganObat.isNpp || obat.jenisSp == JenisSp.prekursor;
+  if (wajibIdentitasNpp) {
+    if ((obat.bentukSediaan ?? '').trim().isEmpty) {
+      throw const DomainValidationException(
+        'Bentuk sediaan wajib diisi untuk Narkotika/Psikotropika/Prekursor (Register NPP).',
+      );
+    }
+    if ((obat.kekuatan ?? '').trim().isEmpty) {
+      throw const DomainValidationException(
+        'Kekuatan wajib diisi untuk Narkotika/Psikotropika/Prekursor (Register NPP).',
+      );
+    }
+  }
+
   if (obat.isOwa) {
     if (obat.golonganObat != GolonganObat.keras) {
       throw const DomainValidationException(

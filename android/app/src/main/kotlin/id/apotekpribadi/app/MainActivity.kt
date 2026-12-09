@@ -23,6 +23,7 @@ import android.os.ParcelFileDescriptor
 import java.io.FileOutputStream
 import android.os.Build
 import android.os.Handler
+import io.flutter.plugin.common.MethodCall
 import android.os.Looper
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -41,7 +42,9 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val PRINTER_CHANNEL = "id.apotekpribadi.app/thermal_printer"
         private const val DOCUMENT_PRINT_CHANNEL = "id.apotekpribadi.app/print_document"
+        private const val EXPORT_CHANNEL = "id.apotekpribadi.app/export_register_npp"
         private const val REQ_BLUETOOTH_PERMISSIONS = 4102
+        private const val REQ_CREATE_CSV = 4103
         private const val CONNECT_TIMEOUT_MS = 10_000L
         private const val WRITE_TIMEOUT_MS = 15_000L
         private const val WRITE_CHUNK_SIZE = 256
@@ -57,6 +60,8 @@ class MainActivity : FlutterActivity() {
 
     private var pendingPermissionAction: (() -> Unit)? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
+    private var pendingCsvResult: MethodChannel.Result? = null
+    private var pendingCsvBytes: ByteArray? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -125,6 +130,74 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            EXPORT_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "saveCsv" -> saveCsv(call, result)
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun saveCsv(call: MethodCall, result: MethodChannel.Result) {
+        val fileName = call.argument<String>("fileName")?.trim().orEmpty()
+        val content = call.argument<String>("content")
+        if (fileName.isEmpty() || content == null) {
+            result.error("INVALID_ARGUMENT", "Nama berkas dan isi CSV wajib diisi.", null)
+            return
+        }
+        if (pendingCsvResult != null) {
+            result.error("EXPORT_BUSY", "Ekspor lain sedang berjalan. Selesaikan dialog simpan terlebih dahulu.", null)
+            return
+        }
+        pendingCsvResult = result
+        pendingCsvBytes = content.toByteArray(Charsets.UTF_8)
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/csv"
+            putExtra(Intent.EXTRA_TITLE, fileName)
+        }
+        try {
+            startActivityForResult(intent, REQ_CREATE_CSV)
+        } catch (e: Exception) {
+            pendingCsvResult = null
+            pendingCsvBytes = null
+            result.error(
+                "EXPORT_UNAVAILABLE",
+                "Tidak dapat membuka dialog simpan berkas: ${e.message}",
+                null,
+            )
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_CREATE_CSV) return
+        val result = pendingCsvResult
+        val bytes = pendingCsvBytes
+        pendingCsvResult = null
+        pendingCsvBytes = null
+        if (result == null) return
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) {
+            result.success(null)
+            return
+        }
+        try {
+            contentResolver.openOutputStream(uri)?.use { stream ->
+                stream.write(bytes ?: ByteArray(0))
+                stream.flush()
+            }
+            result.success(uri.toString())
+        } catch (e: Exception) {
+            result.error(
+                "WRITE_FAILED",
+                "Gagal menulis berkas CSV: ${e.message}",
+                null,
+            )
         }
     }
 

@@ -16,6 +16,7 @@ import '../../domain/utils/rbac_evaluator.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
+import 'mutasi_stok_writer.dart';
 import 'sync_db_helper.dart';
 
 class ResepRepository {
@@ -903,8 +904,12 @@ class ResepRepository {
             sourceDeviceId: hlcMeta?.deviceId ?? localDevice,
             hlcTimestamp: hlcMeta?.hlc,
           );
-          await txn.insert('mutasi_stok', mutasi.toDbMap(includeV5: hasV5));
-          createdMutasiMaps.add(mutasi.toDbMap(includeV5: true));
+          final mutasiMap = await insertMutasiStok(
+            txn,
+            mutasi,
+            includeV5: hasV5,
+          );
+          createdMutasiMaps.add(mutasiMap);
           touchedBatchesById[alloc.batchSummary.batch.id] =
               alloc.batchSummary.batch.toDbMap();
 
@@ -1152,8 +1157,12 @@ class ResepRepository {
           sourceDeviceId: hlcMeta?.deviceId ?? localDevice,
           hlcTimestamp: hlcMeta?.hlc,
         );
-        await txn.insert('mutasi_stok', mutasi.toDbMap(includeV5: hasV5));
-        createdMutasi.add(mutasi.toDbMap(includeV5: true));
+        final mutasiMap = await insertMutasiStok(
+          txn,
+          mutasi,
+          includeV5: hasV5,
+        );
+        createdMutasi.add(mutasiMap);
       }
 
       await txn.update(

@@ -513,7 +513,7 @@ void main() {
 
     test('Mutasi pemindahan ke karantina tampil dengan qty tiap lokasi, '
         'bukan efek net 0', () {
-      final transfer = const RegisterNppRow(
+      const transfer = RegisterNppRow(
         id: 'm-2',
         waktuMutasi: '2026-12-07 10:00:00',
         jenisMutasiLabel: 'Pindah ke Karantina',

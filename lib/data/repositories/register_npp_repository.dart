@@ -86,7 +86,7 @@ class RegisterNppRow {
   String get labelJumlah {
     if (isPindahLokasiStok) {
       return efekKarantina > 0
-          ? 'Ke Karantina ${efekKarantina}'
+          ? 'Ke Karantina $efekKarantina'
           : 'Dari Karantina ${efekKarantina.abs()}';
     }
     return '${masuk ? 'Masuk' : 'Keluar'} ${jumlahBertanda.abs()}';

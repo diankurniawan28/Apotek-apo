@@ -310,6 +310,11 @@ void main() {
           "UPDATE pengaturan_apotek SET mode_pkp = 1 WHERE id = 'default'",
         );
         expect((await pengaturanRepo.getPengaturan()).modePkp, isTrue);
+
+        final obatSummary = await ObatRepository(migratedDb).getObatSummary('o-legacy');
+        expect(obatSummary, isNotNull);
+        expect(obatSummary!.totalStokLayakJual, startVersion == 1 ? 29 : 24);
+
         final trxPkp = await TransaksiRepository(
           migratedDb,
           pengaturanRepository: pengaturanRepo,
@@ -327,10 +332,6 @@ void main() {
           nominalDiterima: 1055,
         );
         expect(trxPkp.transaksi.pajakNominal, 55);
-
-        final obatSummary = await ObatRepository(migratedDb).getObatSummary('o-legacy');
-        expect(obatSummary, isNotNull);
-        expect(obatSummary!.totalStokLayakJual, startVersion == 1 ? 29 : 24);
 
         if (startVersion >= 2) {
           final returRows = await migratedDb.db.query(

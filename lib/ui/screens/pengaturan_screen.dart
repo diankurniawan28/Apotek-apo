@@ -669,10 +669,11 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                     },
                   ),
                   const SizedBox(height: 8),
-                  const InfoBannerBox(
+                  InfoBannerBox(
                     icon: Icons.account_balance_outlined,
-                    text:
-                        'Status Pajak: Non-PKP UMKM (PPN penjualan nonaktif per PMK 197/2013 jo. PMK 164/2023; dukungan PKP penuh disiapkan pada modul keuangan/pajak berikutnya).',
+                    text: current.modePkp
+                        ? 'Status Pajak: PKP (Pengusaha Kena Pajak). Jurnal memisahkan PPN Masukan dan PPN Keluaran; biaya persediaan dicatat eksklusi PPN.'
+                        : 'Status Pajak: Non-PKP UMKM (PPN penjualan nonaktif per PMK 197/2013 jo. PMK 164/2023). Aktifkan saklar Mode PKP bila apotek sudah ditetapkan PKP.',
                   ),
                   const SizedBox(height: 8),
                   TextFormField(

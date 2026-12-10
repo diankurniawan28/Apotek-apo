@@ -428,12 +428,13 @@ void main() {
       expect(find.textContaining('Rp 21.000'), findsOneWidget);
     });
 
-    testWidgets('Perbaikan 3: PengaturanScreen tanpa saklar Mode PKP, tampil info Non-PKP UMKM, & modePkp selalu false', (tester) async {
-      final savedForced = await pengaturanRepo.savePengaturan(
+    testWidgets('Perbaikan 3 (diperbarui Fase 5): saklar Mode PKP berfungsi, info pajak mengikuti mode', (tester) async {
+      final saved = await pengaturanRepo.savePengaturan(
         PengaturanApotek.defaultConfig(updatedAt: today.toIso8601String())
             .copyWith(modePkp: true),
       );
-      expect(savedForced.modePkp, isFalse);
+      expect(saved.modePkp, isTrue,
+          reason: 'Fase 5: mode_pkp disimpan apa adanya (owner: apotek PKP)');
 
       await tester.pumpWidget(
         MaterialApp(
@@ -446,15 +447,25 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Mode Pengusaha Kena Pajak (PKP)'), findsNothing);
-      final pkpInfo = find.textContaining('Non-PKP UMKM');
+      final saklar = find.byKey(const Key('pengaturan_mode_pkp_switch'));
       await tester.scrollUntilVisible(
-        pkpInfo,
+        saklar,
         250,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
+      expect(saklar, findsOneWidget);
+      final pkpInfo = find.textContaining('Status Pajak: PKP');
       expect(pkpInfo, findsOneWidget);
+
+      // Matikan saklar, simpan: banner kembali ke Non-PKP dan tersimpan.
+      await tester.tap(saklar);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Status Pajak: Non-PKP UMKM'), findsOneWidget);
+      await tester.tap(find.text('Simpan Pengaturan'));
+      await tester.pumpAndSettle();
+      final reloaded = await pengaturanRepo.getPengaturan();
+      expect(reloaded.modePkp, isFalse);
     });
 
     test('Perbaikan 4: MainActivity.kt memuat timeout Bluetooth 10.000 ms (PRINT_TIMEOUT) & single-reply AtomicBoolean', () {

@@ -187,6 +187,66 @@ class JurnalRepository {
     return jurnalId;
   }
 
+  /// Posting jurnal pembalikan dari jurnal sumber yang sudah ada: seluruh
+  /// baris sumber dibaca lalu debit/kreditnya ditukar. Dipakai untuk void
+  /// penjualan dan pembatalan faktur pembelian agar kebalikannya pasti
+  /// identik dengan jurnal asal (kebijakan brief Bagian 4.6).
+  Future<String?> postReversalInTxn(
+    DatabaseExecutor txn, {
+    required String tipeSumberSumber,
+    required String sumberId,
+    required String peranSumber,
+    required String tipeSumberBalik,
+    required String sumberIdBalik,
+    required String peranBalik,
+    required String tanggal,
+    String? tanggalKas,
+    String? keterangan,
+    String? dibuatOleh,
+    DateTime? now,
+  }) async {
+    final kunciSumber = '$tipeSumberSumber:$sumberId:$peranSumber';
+    final sumberRows = await txn.rawQuery(
+      'SELECT id, tanggal_kas FROM jurnal WHERE kunci_idempoten = ? LIMIT 1',
+      <Object?>[kunciSumber],
+    );
+    if (sumberRows.isEmpty) return null;
+    final jurnalSumberId = sumberRows.first['id'] as String;
+    final tanggalKasSumber = sumberRows.first['tanggal_kas'] as String?;
+
+    final barisRows = await txn.rawQuery(
+      'SELECT a.kode AS kode, b.debit AS debit, b.kredit AS kredit, b.memo AS memo '
+      'FROM jurnal_baris b JOIN akun a ON a.id = b.akun_id '
+      'WHERE b.jurnal_id = ? ORDER BY b.urutan',
+      <Object?>[jurnalSumberId],
+    );
+    final barisBalik = <JurnalBarisInput>[
+      for (final row in barisRows)
+        JurnalBarisInput(
+          kodeAkun: row['kode'] as String,
+          debit: (row['kredit'] as int?) ?? 0,
+          kredit: (row['debit'] as int?) ?? 0,
+          memo: row['memo'] as String?,
+        ),
+    ];
+    if (barisBalik.isEmpty) return null;
+
+    return postInTxn(
+      txn,
+      tipeSumber: tipeSumberBalik,
+      sumberId: sumberIdBalik,
+      peran: peranBalik,
+      tanggal: tanggal,
+      // Jurnal asal yang menyentuh kas/bank dibalik pada tanggal pembalikan,
+      // karena arus kasnya terjadi hari ini, bukan tanggal dokumen asal.
+      tanggalKas: tanggalKas ?? (tanggalKasSumber != null ? tanggal : null),
+      baris: barisBalik,
+      keterangan: keterangan,
+      dibuatOleh: dibuatOleh,
+      now: now,
+    );
+  }
+
   Future<Map<String, String>> _resolveAkunIds(
     DatabaseExecutor txn,
     List<JurnalBarisInput> baris,

@@ -281,3 +281,85 @@ HasilKalkulasiRetur hitungNilaiReturPenjualan({
     semuaBarisTanpaSisaCap: semuaBarisTanpaSisaCap,
   );
 }
+
+/// Pemisahan nilai retur menjadi komponen nota (brief Bagian 4.5).
+class KomponenNilaiRetur {
+  const KomponenNilaiRetur({
+    required this.dpp,
+    required this.ppn,
+    required this.tuslah,
+    required this.pembulatan,
+  });
+
+  final int dpp;
+  final int ppn;
+  final int tuslah;
+  final int pembulatan;
+
+  int get total => dpp + ppn + tuslah + pembulatan;
+}
+
+/// Membagi [totalNilaiRetur] proporsional ke komponen nota: DPP, PPN, Tuslah,
+/// dan Pembulatan (bertanda). Memakai BigInt largest-remainder dengan urutan
+/// deterministik agar `dpp + ppn + tuslah + pembulatan == totalNilaiRetur`
+/// tepat; residual maksimum 1 Rupiah per komponen. Pembulatan negatif dibalik
+/// di jurnal sebagai kredit, jadi tandanya dipertahankan.
+KomponenNilaiRetur hitungKomponenNilaiRetur({
+  required int totalNilaiRetur,
+  required int dppNota,
+  required int pajakNota,
+  required int tuslahNota,
+  required int pembulatanNota,
+}) {
+  if (totalNilaiRetur == 0) {
+    return const KomponenNilaiRetur(dpp: 0, ppn: 0, tuslah: 0, pembulatan: 0);
+  }
+  final parts = <int>[dppNota, pajakNota, tuslahNota, pembulatanNota];
+  final totalBayar = parts.fold<int>(0, (a, b) => a + b);
+  if (totalBayar == 0) {
+    return KomponenNilaiRetur(
+      dpp: totalNilaiRetur,
+      ppn: 0,
+      tuslah: 0,
+      pembulatan: 0,
+    );
+  }
+  final target = BigInt.from(totalNilaiRetur);
+  final denom = BigInt.from(totalBayar);
+  final base = List<int>.filled(4, 0);
+  final absRem = List<BigInt>.filled(4, BigInt.zero);
+  var sumBase = 0;
+  for (var i = 0; i < 4; i++) {
+    final num = target * BigInt.from(parts[i]);
+    base[i] = (num ~/ denom).toInt();
+    absRem[i] = num.remainder(denom).abs();
+    sumBase += base[i];
+  }
+  var r = totalNilaiRetur - sumBase;
+  if (r > 0) {
+    final order = List<int>.generate(4, (i) => i)
+      ..sort((a, b) {
+        final c = absRem[b].compareTo(absRem[a]);
+        return c != 0 ? c : a.compareTo(b);
+      });
+    var k = 0;
+    while (r > 0) {
+      base[order[k % 4]] += 1;
+      r -= 1;
+      k++;
+    }
+  } else if (r < 0) {
+    // Pembulatan tanpa CHECK boleh negatif: serap residual negatif di sana
+    // agar kolom dpp/ppn/tuslah tetap >= 0.
+    while (r < 0) {
+      base[3] -= 1;
+      r += 1;
+    }
+  }
+  return KomponenNilaiRetur(
+    dpp: base[0],
+    ppn: base[1],
+    tuslah: base[2],
+    pembulatan: base[3],
+  );
+}

@@ -907,6 +907,39 @@ class TransaksiRepository {
     return total;
   }
 
+  /// Total biaya batch yang diretur pelanggan (basis sama dengan HPP
+  /// penjualan): PKP memakai hpp_tanpa_ppn, non-PKP harga beli satuan dasar.
+  Future<int> _hitungHppReturInTxn(
+    DatabaseExecutor txn, {
+    required List<_PendingReturLine> pendingRows,
+    required bool modePkp,
+  }) async {
+    if (pendingRows.isEmpty) return 0;
+    final batchIds = <String>{for (final l in pendingRows) l.batch.id};
+    final idList = batchIds.toList();
+    final placeholders = List.filled(idList.length, '?').join(', ');
+    final rows = await txn.rawQuery(
+      'SELECT id, hpp_tanpa_ppn, harga_beli_satuan_dasar '
+      'FROM batch_obat WHERE id IN ($placeholders)',
+      idList,
+    );
+    int biayaSatuan(Map<String, Object?> row) {
+      final hppTanpaPpn = (row['hpp_tanpa_ppn'] as int?) ?? 0;
+      final hargaBeli = (row['harga_beli_satuan_dasar'] as int?) ?? 0;
+      if (modePkp) return hppTanpaPpn > 0 ? hppTanpaPpn : hargaBeli;
+      return hargaBeli;
+    }
+
+    final costById = <String, int>{
+      for (final row in rows) row['id'] as String: biayaSatuan(row),
+    };
+    var total = 0;
+    for (final l in pendingRows) {
+      total += l.qtyDasar * (costById[l.batch.id] ?? 0);
+    }
+    return total;
+  }
+
   Future<TransaksiDetail> batalkanTransaksi({
     required String transaksiId,
     required String alasanBatal,
@@ -1126,6 +1159,38 @@ class TransaksiRepository {
         );
       }
 
+      // Mesin posting Fase 5: void membalik penuh jurnal pendapatan dan HPP
+      // penjualan asal (kebijakan brief Bagian 4.6). Legacy pra-v9: lewati.
+      if (await hasV9AkuntansiSchema(txn)) {
+        final tanggalVoid = waktuStr.substring(0, 10);
+        await _jurnalRepository.postReversalInTxn(
+          txn,
+          tipeSumberSumber: 'penjualan',
+          sumberId: transaksiId,
+          peranSumber: 'pendapatan',
+          tipeSumberBalik: 'void_penjualan',
+          sumberIdBalik: transaksiId,
+          peranBalik: 'pendapatan',
+          tanggal: tanggalVoid,
+          keterangan: 'Void penjualan ${detail.transaksi.nomorNota}: $cleanAlasan',
+          dibuatOleh: aktorId,
+          now: now,
+        );
+        await _jurnalRepository.postReversalInTxn(
+          txn,
+          tipeSumberSumber: 'hpp_penjualan',
+          sumberId: transaksiId,
+          peranSumber: 'hpp',
+          tipeSumberBalik: 'void_hpp',
+          sumberIdBalik: transaksiId,
+          peranBalik: 'hpp',
+          tanggal: tanggalVoid,
+          keterangan: 'Void HPP ${detail.transaksi.nomorNota}',
+          dibuatOleh: aktorId,
+          now: now,
+        );
+      }
+
       if (hasV5) {
         await enqueueOutboxEvent(
           txn,
@@ -1279,6 +1344,8 @@ class TransaksiRepository {
       final totalNilaiRetur = kalkulasi.totalNilaiRetur;
 
       final hasV5 = await hasV5SyncSchema(txn);
+      final hasV9 = await hasV9AkuntansiSchema(txn);
+      final pengaturan = await _pengaturanRepository.getPengaturanInExecutor(txn);
       final syncState = hasV5 ? await getSyncStateInExecutor(txn) : null;
       final nomorRetur = await _generateNextDocNumber(
         txn,
@@ -1329,6 +1396,21 @@ class TransaksiRepository {
         effectiveMetodeRefund = diminta;
       }
 
+      // Pemisahan nilai retur per komponen nota (brief Bagian 4.5):
+      // dpp + ppn + tuslah + pembulatan = total retur tepat, pembulatan
+      // bertanda dipertahankan (kredit di jurnal bila negatif).
+      final komponenRetur = hitungKomponenNilaiRetur(
+        totalNilaiRetur: totalNilaiRetur,
+        dppNota: detail.transaksi.subtotal - detail.transaksi.diskonNota,
+        pajakNota: detail.transaksi.pajakNominal,
+        tuslahNota: detail.transaksi.tuslahEmbalase,
+        pembulatanNota: detail.transaksi.pembulatanNominal,
+      );
+      final dppReturFinal = komponenRetur.dpp;
+      final ppnRetur = komponenRetur.ppn;
+      final tuslahRetur = komponenRetur.tuslah;
+      final pembulatanRetur = komponenRetur.pembulatan;
+
       final returHeader = ReturPenjualan(
         id: returId,
         nomorRetur: nomorRetur,
@@ -1338,12 +1420,19 @@ class TransaksiRepository {
         totalNilaiRetur: totalNilaiRetur,
         nilaiPotongPiutang: nilaiPotongPiutang,
         metodeRefund: effectiveMetodeRefund,
+        dppRetur: dppReturFinal,
+        ppnRetur: ppnRetur,
+        tuslahRetur: tuslahRetur,
+        pembulatanRetur: pembulatanRetur,
         petugas: petugasFinal,
         catatan: catatan,
         sourceDeviceId: syncState?.deviceId,
         createdAt: nowIso,
       );
-      await txn.insert('retur_penjualan', returHeader.toDbMap(includeV5: hasV5));
+      await txn.insert(
+        'retur_penjualan',
+        returHeader.toDbMap(includeV5: hasV5, includeV9: hasV9),
+      );
 
       final returItemMaps = <Map<String, Object?>>[];
       final returMutasiMaps = <Map<String, Object?>>[];
@@ -1420,6 +1509,107 @@ class TransaksiRepository {
           returItem.toDbMap(includeV5: hasV5),
         );
         returItemMaps.add(returItem.toDbMap(includeV5: true));
+      }
+
+      // Jurnal Fase 5 (brief Bagian 4.6): nilai retur membalik pendapatan,
+      // PPN keluaran, tuslah, dan pembulatan secara proporsional, sisi kredit
+      // memotong piutang lebih dulu lalu kas/bank untuk refund. HPP retur
+      // mengembalikan persediaan seharga biaya batch yang diretur.
+      if (hasV9) {
+        final tanggalJurnal = waktuStr.substring(0, 10);
+        if (totalNilaiRetur > 0) {
+        final akunRefund =
+            effectiveMetodeRefund == MetodeBayar.transfer ||
+                effectiveMetodeRefund == MetodeBayar.qris
+            ? AkunKode.bank
+            : AkunKode.kas;
+        await _jurnalRepository.postInTxn(
+          txn,
+          tipeSumber: 'retur_penjualan',
+          sumberId: returId,
+          peran: 'nilai',
+          tanggal: tanggalJurnal,
+          tanggalKas: nilaiRefund > 0 ? tanggalJurnal : null,
+          baris: <JurnalBarisInput>[
+            if (dppReturFinal > 0)
+              JurnalBarisInput(
+                kodeAkun: AkunKode.returPenjualan,
+                debit: dppReturFinal,
+                memo: 'Retur ${detail.transaksi.nomorNota}',
+              ),
+            if (ppnRetur > 0)
+              JurnalBarisInput(
+                kodeAkun: AkunKode.ppnKeluaran,
+                debit: ppnRetur,
+                memo: 'PPN keluaran retur $nomorRetur',
+              ),
+            if (tuslahRetur > 0)
+              JurnalBarisInput(
+                kodeAkun: AkunKode.tuslahEmbalase,
+                debit: tuslahRetur,
+                memo: 'Tuslah retur $nomorRetur',
+              ),
+            if (pembulatanRetur > 0)
+              JurnalBarisInput(
+                kodeAkun: AkunKode.pembulatanPenjualan,
+                debit: pembulatanRetur,
+                memo: 'Pembulatan retur $nomorRetur',
+              )
+            else if (pembulatanRetur < 0)
+              JurnalBarisInput(
+                kodeAkun: AkunKode.pembulatanPenjualan,
+                kredit: -pembulatanRetur,
+                memo: 'Pembulatan retur $nomorRetur',
+              ),
+            if (nilaiPotongPiutang > 0)
+              JurnalBarisInput(
+                kodeAkun: AkunKode.piutang,
+                kredit: nilaiPotongPiutang,
+                memo: 'Potong piutang $nomorRetur',
+              ),
+            if (nilaiRefund > 0)
+              JurnalBarisInput(
+                kodeAkun: akunRefund,
+                kredit: nilaiRefund,
+                memo: 'Refund $nomorRetur',
+              ),
+          ],
+          keterangan:
+              'Retur penjualan ${detail.transaksi.nomorNota}: $cleanAlasan',
+          dibuatOleh: petugasFinal,
+          now: now,
+        );
+        }
+
+        final totalHppRetur = await _hitungHppReturInTxn(
+          txn,
+          pendingRows: pendingRows,
+          modePkp: pengaturan.modePkp,
+        );
+        if (totalHppRetur > 0) {
+          await _jurnalRepository.postInTxn(
+            txn,
+            tipeSumber: 'hpp_retur',
+            sumberId: returId,
+            peran: 'hpp',
+            tanggal: tanggalJurnal,
+            baris: <JurnalBarisInput>[
+              JurnalBarisInput(
+                kodeAkun: AkunKode.persediaan,
+                debit: totalHppRetur,
+                memo: 'Persediaan masuk karantina $nomorRetur',
+              ),
+              JurnalBarisInput(
+                kodeAkun: AkunKode.hppPenjualan,
+                kredit: totalHppRetur,
+                memo: 'Balik HPP $nomorRetur',
+              ),
+            ],
+            keterangan: 'HPP retur ${detail.transaksi.nomorNota}',
+            dibuatOleh: petugasFinal,
+            now: now,
+          );
+        }
       }
 
       final totalSoldDasar = detail.items.fold<int>(
@@ -1504,7 +1694,7 @@ class TransaksiRepository {
           eventType: 'retur_penjualan_created',
           hlcOverride: lastHlc,
           payload: <String, Object?>{
-            'retur': returHeader.toDbMap(includeV5: true),
+            'retur': returHeader.toDbMap(includeV5: true, includeV9: hasV9),
             'items': returItemMaps,
             'mutasi_list': returMutasiMaps,
             'transaksi_status': nextStatus.dbValue,

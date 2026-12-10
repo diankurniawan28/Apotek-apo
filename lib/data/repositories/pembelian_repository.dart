@@ -1622,6 +1622,24 @@ class PembelianRepository {
         whereArgs: <Object?>[header.id],
       );
 
+      // Jurnal Fase 5 (brief Bagian 4.6): pembatalan faktur terposting
+      // membalik penuh jurnal pembelian asal termasuk PPN Masukan.
+      if (await hasV9AkuntansiSchema(txn)) {
+        await _jurnalRepository.postReversalInTxn(
+          txn,
+          tipeSumberSumber: 'pembelian',
+          sumberId: pembelianId,
+          peranSumber: 'perolehan',
+          tipeSumberBalik: 'batal_faktur_pbf',
+          sumberIdBalik: pembelianId,
+          peranBalik: 'perolehan',
+          tanggal: waktuStr.substring(0, 10),
+          keterangan: 'Batal faktur ${header.nomorFaktur}: $cleanAlasan',
+          dibuatOleh: cleanUser,
+          now: now,
+        );
+      }
+
       if (hasV5) {
         await enqueueOutboxEvent(
           txn,

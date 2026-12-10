@@ -12,18 +12,30 @@ import '../../domain/utils/rupiah.dart';
 import '../../domain/utils/satuan_converter.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
+import 'jurnal_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'sync_db_helper.dart';
 
+/// Biaya satuan dasar batch untuk penilaian persediaan: batch PKP menyimpan
+/// `hpp_tanpa_ppn`, batch non-PKP memakai harga beli yang sudah termasuk PPN.
+int _biayaSatuanBatch(Map<String, Object?> row) {
+  final hppTanpaPpn = (row['hpp_tanpa_ppn'] as int?) ?? 0;
+  final hargaBeli = (row['harga_beli_satuan_dasar'] as int?) ?? 0;
+  return hppTanpaPpn > 0 ? hppTanpaPpn : hargaBeli;
+}
+
 class StokRepository {
   StokRepository(
-    this._appDb, {
+    AppDatabase appDb, {
     Uuid? uuid,
     DateTime Function()? clock,
-  })  : _uuid = uuid ?? const Uuid(),
-        _clock = clock ?? DateTime.now;
+  })  : _appDb = appDb,
+        _uuid = uuid ?? const Uuid(),
+        _clock = clock ?? DateTime.now,
+        _jurnalRepository = JurnalRepository(appDb, uuid: uuid, clock: clock);
 
   final AppDatabase _appDb;
+  final JurnalRepository _jurnalRepository;
   final Uuid _uuid;
   final DateTime Function() _clock;
 
@@ -404,6 +416,52 @@ class StokRepository {
         createdMutasiMaps.add(mutasiMap);
       }
 
+      // Jurnal Fase 5 (brief Bagian 4.6): pemakaian internal membebankan
+      // biaya batch yang keluar (FEFO) ke Beban Pemakaian Internal.
+      if (jenisMutasi == JenisMutasi.pemakaianInternal &&
+          created.isNotEmpty &&
+          await hasV9AkuntansiSchema(txn)) {
+        final tanggalJurnal = waktuStr.substring(0, 10);
+        final batchIds = <String>{for (final m in created) m.batchId}.toList();
+        final placeholders = List.filled(batchIds.length, '?').join(', ');
+        final costRows = await txn.rawQuery(
+          'SELECT id, hpp_tanpa_ppn, harga_beli_satuan_dasar '
+          'FROM batch_obat WHERE id IN ($placeholders)',
+          batchIds,
+        );
+        final costById = <String, int>{
+          for (final row in costRows)
+            row['id'] as String: _biayaSatuanBatch(row),
+        };
+        for (final m in created) {
+          final nilai = m.qtyKeluar * (costById[m.batchId] ?? 0);
+          if (nilai <= 0) continue;
+          await _jurnalRepository.postInTxn(
+            txn,
+            tipeSumber: 'pemakaian_internal',
+            sumberId: m.id,
+            peran: 'persediaan',
+            tanggal: tanggalJurnal,
+            baris: <JurnalBarisInput>[
+              JurnalBarisInput(
+                kodeAkun: AkunKode.bebanPemakaianInternal,
+                debit: nilai,
+                memo: 'Pemakaian internal ${obat.nama}',
+              ),
+              JurnalBarisInput(
+                kodeAkun: AkunKode.persediaan,
+                kredit: nilai,
+                memo: 'Persediaan keluar ${obat.nama}',
+              ),
+            ],
+            keterangan:
+                'Pemakaian internal ${obat.nama}: ${catatan ?? 'tanpa catatan'}',
+            dibuatOleh: petugas,
+            now: now,
+          );
+        }
+      }
+
       if (hasV5 && createdMutasiMaps.isNotEmpty) {
         await enqueueOutboxEvent(
           txn,
@@ -436,8 +494,21 @@ class StokRepository {
     String? sumberAtauTujuan,
     String petugas = 'Owner',
     String? catatan,
+    PerlakuanRecall? perlakuanRecall,
     DateTime? waktuMutasiOverride,
   }) async {
+    if (jenisMutasi == JenisMutasi.penarikanRecall &&
+        perlakuanRecall == null) {
+      throw const DomainValidationException(
+        'Penarikan / Recall wajib memilih perlakuan: Diganti PBF, Diganti Tunai, atau Tanpa Ganti.',
+      );
+    }
+    if (perlakuanRecall != null &&
+        jenisMutasi != JenisMutasi.penarikanRecall) {
+      throw const DomainValidationException(
+        'Perlakuan recall hanya berlaku untuk mutasi Penarikan / Recall.',
+      );
+    }
     if (!jenisMutasi.isManualBatchSpesifikAllowed) {
       final arahan = jenisMutasi == JenisMutasi.returPelangganKarantina
           ? 'Gunakan fitur Retur pada Riwayat Transaksi agar pengembalian uang dan rujukan nota tercatat utuh.'
@@ -608,6 +679,50 @@ class StokRepository {
       );
 
       final mutasiMap = await insertMutasiStok(txn, mutasi, includeV5: hasV5);
+
+      // Jurnal Fase 5 (brief Bagian 4.6): pemusnahan dan penarikan recall
+      // membebankan biaya batch; debit recall mengikuti perlakuan yang
+      // wajib dipilih (diganti PBF -> Utang PBF, tunai -> Kas, tanpa ganti
+      // -> Beban Susut). Retur PBF sudah dijurnal di potongan pembelian.
+      if ((jenisMutasi == JenisMutasi.pemusnahan ||
+              jenisMutasi == JenisMutasi.penarikanRecall) &&
+          await hasV9AkuntansiSchema(txn)) {
+        final nilai = qtyKeluar * _biayaSatuanBatch(batchRows.first);
+        if (nilai > 0) {
+          final isRecall = jenisMutasi == JenisMutasi.penarikanRecall;
+          final akunDebit = !isRecall
+              ? AkunKode.bebanSusutPemusnahan
+              : switch (perlakuanRecall!) {
+                  PerlakuanRecall.digantiPbf => AkunKode.utangPbf,
+                  PerlakuanRecall.tunai => AkunKode.kas,
+                  PerlakuanRecall.tanpaGanti =>
+                    AkunKode.bebanSusutPemusnahan,
+                };
+          await _jurnalRepository.postInTxn(
+            txn,
+            tipeSumber: isRecall ? 'penarikan_recall' : 'pemusnahan',
+            sumberId: mutasi.id,
+            peran: 'persediaan',
+            tanggal: waktuStr.substring(0, 10),
+            baris: <JurnalBarisInput>[
+              JurnalBarisInput(
+                kodeAkun: akunDebit,
+                debit: nilai,
+                memo: '${jenisMutasi.label} ${batch.nomorBatch}',
+              ),
+              JurnalBarisInput(
+                kodeAkun: AkunKode.persediaan,
+                kredit: nilai,
+                memo: 'Persediaan ${batch.nomorBatch}',
+              ),
+            ],
+            keterangan:
+                '${jenisMutasi.label} ${obat.nama} batch ${batch.nomorBatch}: ${catatan ?? jenisMutasi.label}',
+            dibuatOleh: petugas,
+            now: now,
+          );
+        }
+      }
 
       if (hasV5) {
         final latestBatchRows = await txn.query(

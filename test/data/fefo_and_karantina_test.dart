@@ -229,6 +229,7 @@ void main() {
         satuan: kapsul,
         qtyInput: 1,
         noDokumenRef: 'RCL-01',
+        perlakuanRecall: PerlakuanRecall.tanpaGanti,
       );
       expect(recall.efekStokAktif, -1);
 

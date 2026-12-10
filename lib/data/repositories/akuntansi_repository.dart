@@ -290,20 +290,33 @@ class AkuntansiRepository {
           tanggalKas: (akun.kode == AkunKode.kas || akun.kode == AkunKode.bank)
               ? b.tanggalBukti
               : null,
-          baris: <JurnalBarisInput>[
-            JurnalBarisInput(
-              kodeAkun: akun.kode,
-              debit: isDebit ? b.nominal : 0,
-              kredit: isDebit ? 0 : b.nominal,
-              memo: 'Saldo awal ${akun.nama}',
-            ),
-            JurnalBarisInput(
-              kodeAkun: AkunKode.saldoAwalLabaDitahan,
-              debit: isDebit ? 0 : b.nominal,
-              kredit: isDebit ? b.nominal : 0,
-              memo: 'Penyeimbang saldo awal ${akun.nama}',
-            ),
-          ],
+          // Baris debit selalu lebih dulu agar urutan jurnal konsisten
+          // untuk akun debit-normal maupun kredit-normal.
+          baris: isDebit
+              ? <JurnalBarisInput>[
+                  JurnalBarisInput(
+                    kodeAkun: akun.kode,
+                    debit: b.nominal,
+                    memo: 'Saldo awal ${akun.nama}',
+                  ),
+                  JurnalBarisInput(
+                    kodeAkun: AkunKode.saldoAwalLabaDitahan,
+                    kredit: b.nominal,
+                    memo: 'Penyeimbang saldo awal ${akun.nama}',
+                  ),
+                ]
+              : <JurnalBarisInput>[
+                  JurnalBarisInput(
+                    kodeAkun: AkunKode.saldoAwalLabaDitahan,
+                    debit: b.nominal,
+                    memo: 'Penyeimbang saldo awal ${akun.nama}',
+                  ),
+                  JurnalBarisInput(
+                    kodeAkun: akun.kode,
+                    kredit: b.nominal,
+                    memo: 'Saldo awal ${akun.nama}',
+                  ),
+                ],
           noBukti: b.noBukti,
           keterangan: b.keterangan,
           dibuatOleh: aktorId,
@@ -517,6 +530,7 @@ class AkuntansiRepository {
         noBukti: draf.noBukti,
         keterangan: draf.keterangan,
         dibuatOleh: draf.dibuatOleh,
+        jurnalAsalId: draf.jurnalAsalId,
         nowIso: nowIso,
         kunciIdempoten: '${draf.template.tipeSumberJurnal}:$drafId',
       );
@@ -661,6 +675,7 @@ class AkuntansiRepository {
     String? noBukti,
     String? keterangan,
     String? dibuatOleh,
+    String? jurnalAsalId,
     required String nowIso,
     String? kunciIdempoten,
   }) async {
@@ -675,6 +690,7 @@ class AkuntansiRepository {
       noBukti: noBukti,
       keterangan: keterangan,
       dibuatOleh: dibuatOleh,
+      jurnalAsalId: jurnalAsalId,
       kunciIdempoten: kunciIdempoten,
       now: DateTime.parse(nowIso),
     );

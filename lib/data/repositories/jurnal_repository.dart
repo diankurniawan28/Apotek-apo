@@ -93,6 +93,7 @@ class JurnalRepository {
     String? keterangan,
     String? noBukti,
     String? dibuatOleh,
+    String? jurnalAsalId,
     DateTime? now,
     String? kunciIdempoten,
   }) async {
@@ -151,6 +152,7 @@ class JurnalRepository {
       'tipe_sumber': tipeSumber,
       'sumber_id': sumberId,
       'kunci_idempoten': kunciFinal,
+      'jurnal_asal_id': jurnalAsalId,
       'keterangan': keterangan,
       'no_bukti': noBukti,
       'jumlah_baris': barisAktif.length,

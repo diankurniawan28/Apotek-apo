@@ -858,7 +858,7 @@ void main() {
         .where((c) => c.tipeKonflik == TipeKonflikSync.periodeTertutup)
         .toList();
     expect(tiket, hasLength(1));
-    expect(tiket.first.status, 'terbuka');
+    expect(tiket.first.status, StatusKonflikSync.terbuka);
     expect(await syncPendamping.countOpenConflicts(), 1);
   });
 }

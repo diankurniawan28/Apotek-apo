@@ -6487,6 +6487,19 @@ class SyncRepository {
       }
       final tanggalAsal = j['tanggal'] as String? ?? nowIso.substring(0, 10);
       final tanggalKasAsal = j['tanggal_kas'] as String?;
+      final jurnalAsalId = j['id'] as String?;
+      // Jurnal asal umumnya tidak pernah ditulis lokal (ditahan sebagai
+      // konflik), jadi FK jurnal_asal_id hanya boleh diisi bila barisnya
+      // benar-benar ada di perangkat ini.
+      final jurnalAsalAda = jurnalAsalId != null &&
+          (await txn.query(
+            'jurnal',
+            columns: <String>['id'],
+            where: 'id = ?',
+            whereArgs: <Object?>[jurnalAsalId],
+            limit: 1,
+          ))
+              .isNotEmpty;
       final kodeTujuan = tujuan.first['kode'] as String;
       final akhirTujuan = tujuan.first['tanggal_akhir'] as String;
       final hari = int.parse(tanggalAsal.substring(8, 10));
@@ -6533,7 +6546,7 @@ class SyncRepository {
         // Kas/Bank tidak masuk Arus Kas.
         tanggalKas: tanggalKasAsal != null ? tanggalTujuan : null,
         baris: barisInput,
-        jurnalAsalId: j['id'] as String?,
+        jurnalAsalId: jurnalAsalAda ? jurnalAsalId : null,
         keterangan:
             'Koreksi periode tertutup ${detail['periode_kode']}: $cleanAlasan',
         dibuatOleh: aktorId,

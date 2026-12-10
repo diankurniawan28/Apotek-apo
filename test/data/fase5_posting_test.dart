@@ -188,6 +188,119 @@ void main() {
     }
   });
 
+  test('PKP: PPN Keluaran diakui dan HPP memakai biaya eksklusi PPN',
+      () async {
+    final pengaturan = await pengaturanRepo.getPengaturan();
+    await pengaturanRepo.savePengaturan(pengaturan.copyWith(modePkp: true));
+
+    final obat = await buatObatDenganStok(idSuffix: 'pkp2', hargaJual: 5500);
+    final batchRows = await appDb.db.query(
+      'batch_obat',
+      where: 'obat_id = ?',
+      whereArgs: <Object?>[obat.obat.id],
+      limit: 1,
+    );
+    await appDb.db.update(
+      'batch_obat',
+      <String, Object?>{
+        'ppn_satuan_dasar': 50,
+        'hpp_tanpa_ppn': 450,
+      },
+      where: 'id = ?',
+      whereArgs: <Object?>[batchRows.first['id']],
+    );
+
+    final detail = await trxRepo.simpanPenjualan(
+      items: <CartItemRequest>[
+        CartItemRequest(obat: obat.obat, satuan: obat.satuanList.first, qtyInput: 1),
+      ],
+      infoFarmasi: const InfoFarmasiInput(),
+      metodeBayar: MetodeBayar.tunai,
+      nominalDiterima: 6050,
+      pajakNominal: 550,
+    );
+    expect(detail.transaksi.pajakNominal, 550);
+    expect(detail.transaksi.totalBayar, 6050);
+
+    final penjualan = (await appDb.db.query(
+      'jurnal',
+      where: 'tipe_sumber = ?',
+      whereArgs: <Object?>['penjualan'],
+    ))
+        .single;
+    expect(penjualan['total_debit'], 6050);
+    expect(penjualan['total_kredit'], 6050);
+    final barisPenjualan = await barisJurnal(penjualan['id'] as String);
+    expect(barisPenjualan['1-1000'], <int>[6050, 0]);
+    expect(barisPenjualan['4-1000'], <int>[0, 5500]);
+    expect(barisPenjualan['2-1100'], <int>[0, 550]);
+
+    final hpp = (await appDb.db.query(
+      'jurnal',
+      where: 'tipe_sumber = ?',
+      whereArgs: <Object?>['hpp_penjualan'],
+    ))
+        .single;
+    expect(hpp['total_debit'], 450,
+        reason: 'HPP PKP eksklusi PPN (450, bukan 500)');
+    final barisHpp = await barisJurnal(hpp['id'] as String);
+    expect(barisHpp['5-1000'], <int>[450, 0]);
+    expect(barisHpp['1-1300'], <int>[0, 450]);
+  });
+
+  test('Pembelian tempo PKP: persediaan DPP + PPN Masukan + utang PBF',
+      () async {
+    final pengaturan = await pengaturanRepo.getPengaturan();
+    await pengaturanRepo.savePengaturan(pengaturan.copyWith(modePkp: true));
+    await supplierRepo.saveSupplier(
+      const Supplier(
+        id: 'sup-pbf-post',
+        kodeSupplier: 'SUP-POST-1',
+        namaSupplier: 'PT PBF Posting',
+        jenisPemasok: JenisPemasok.pbfResmi,
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      ),
+    );
+    final obat = await buatObatDenganStok(idSuffix: 'beli2', qtyStok: 1);
+
+    final draft = await pembelianRepo.saveDraftPembelian(
+      nomorFaktur: 'FAK-POST-2',
+      supplierId: 'sup-pbf-post',
+      tanggalFakturInput: '2026-12-06',
+      tanggalTerimaInput: '2026-12-06',
+      metodePembayaran: MetodePembayaranPembelian.tempo,
+      tanggalJatuhTempoInput: '2026-12-31',
+      verifikasiFisikSesuai: true,
+      items: <PembelianItemInput>[
+        PembelianItemInput(
+          obat: obat.obat,
+          satuan: obat.satuanList.first,
+          nomorBatch: 'B-BELI-2',
+          tanggalEdInput: '12/2028',
+          qtyBeliInput: 10,
+          hargaBeliSatuan: 5000,
+          ppnMasukanItem: 5000,
+        ),
+      ],
+    );
+    await pembelianRepo.postingPembelian(draft.pembelian.id);
+
+    final pembelian = (await appDb.db.query(
+      'jurnal',
+      where: 'tipe_sumber = ?',
+      whereArgs: <Object?>['pembelian'],
+    ))
+        .single;
+    expect(pembelian['total_debit'], 55000);
+    expect(pembelian['tanggal_kas'], isNull);
+    final barisPembelian = await barisJurnal(pembelian['id'] as String);
+    expect(barisPembelian['1-1300'], <int>[50000, 0],
+        reason: 'PKP: persediaan senilai DPP bersih');
+    expect(barisPembelian['1-1400'], <int>[5000, 0]);
+    expect(barisPembelian['2-1000'], <int>[0, 55000]);
+  });
+
   test('Penjualan tempo mempost piutang tanpa tanggal kas; pelunasan piutang mempost kas',
       () async {
     final apj = await buatApj();

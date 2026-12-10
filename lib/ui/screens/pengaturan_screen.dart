@@ -221,7 +221,6 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
       nomorSipa: _sipaCtrl.text,
       clearNomorSipa: _sipaCtrl.text.trim().isEmpty,
       namaKasirDefault: _kasirCtrl.text.trim(),
-      modePkp: false,
       footerStruk: _footerCtrl.text.trim(),
       jamOperasional: _jamOperasionalCtrl.text.trim(),
       clearJamOperasional: _jamOperasionalCtrl.text.trim().isEmpty,
@@ -612,6 +611,18 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                     title: const Text('Tampilkan Batch & ED di Struk'),
                     subtitle: const Text(
                       'Default OFF agar struk ringkas; nyalakan bila ingin mencantumkan nomor batch & ED per item.',
+                    ),
+                  ),
+                  SwitchListTile(
+                    key: const Key('pengaturan_mode_pkp_switch'),
+                    contentPadding: EdgeInsets.zero,
+                    value: current.modePkp,
+                    onChanged: (v) => setState(
+                      () => _current = current.copyWith(modePkp: v),
+                    ),
+                    title: const Text('Mode PKP (PPN Masukan & Keluaran)'),
+                    subtitle: const Text(
+                      'Aktifkan bila apotek sudah ditetapkan PKP: jurnal memisahkan PPN Masukan dan PPN Keluaran, biaya batch eksklusi PPN.',
                     ),
                   ),
                   SwitchListTile(

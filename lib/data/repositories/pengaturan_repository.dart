@@ -30,7 +30,7 @@ class PengaturanRepository {
       limit: 1,
     );
     if (rows.isNotEmpty) {
-      return PengaturanApotek.fromDbMap(rows.first).copyWith(modePkp: false);
+      return PengaturanApotek.fromDbMap(rows.first);
     }
     final hasV7 = await hasV7Fase4Schema(executor);
     final fallback = PengaturanApotek.defaultConfig(
@@ -48,7 +48,7 @@ class PengaturanRepository {
       limit: 1,
     );
     return inserted.isNotEmpty
-        ? PengaturanApotek.fromDbMap(inserted.first).copyWith(modePkp: false)
+        ? PengaturanApotek.fromDbMap(inserted.first)
         : fallback;
   }
 
@@ -71,7 +71,6 @@ class PengaturanRepository {
 
     final now = _clock();
     final updated = input.copyWith(
-      modePkp: false,
       updatedAt: now.toUtc().toIso8601String(),
     );
 
@@ -92,8 +91,7 @@ class PengaturanRepository {
         final syncPayload = Map<String, Object?>.from(map)
           ..remove('printer_mac_address')
           ..remove('printer_nama')
-          ..remove('auto_cut_thermal')
-          ..['mode_pkp'] = 0;
+          ..remove('auto_cut_thermal');
         await enqueueOutboxEvent(
           txn,
           aggregateType: 'pengaturan_apotek',

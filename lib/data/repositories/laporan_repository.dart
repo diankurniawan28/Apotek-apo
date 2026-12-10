@@ -345,7 +345,14 @@ class LaporanRepository {
           kode.startsWith('7-') ||
           kode.startsWith('8-');
       if (isLabaRugi) {
-        labaBerjalan += info.neto;
+        // 4-xxxx dan 7-xxxx menambah laba; 5-xxxx (HPP), 6-xxxx (beban),
+        // dan 8-xxxx (beban lain) mengurangi. `neto` akun beban sudah
+        // positif di sisi normalnya, jadi harus dikurangkan.
+        if (kode.startsWith('4-') || kode.startsWith('7-')) {
+          labaBerjalan += info.neto;
+        } else {
+          labaBerjalan -= info.neto;
+        }
         continue;
       }
       final baris = BarisNeraca(

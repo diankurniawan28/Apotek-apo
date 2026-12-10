@@ -246,9 +246,12 @@ void main() {
     expect(laporan.totalAset, 9506000,
         reason: 'Kas 9.505.000 + Persediaan 1.000');
     expect(laporan.totalKewajiban, 0);
-    expect(laporan.labaBerjalan, -2495500);
+    expect(laporan.labaBerjalan, -2495500,
+        reason: 'Pendapatan 5.000 - HPP 500 - beban 2.500.000');
     expect(laporan.totalEkuitas, 9506000);
     expect(laporan.selisih, 0);
+    // Invarian utama neraca: aset = kewajiban + ekuitas.
+    expect(laporan.totalAset, laporan.totalKewajiban + laporan.totalEkuitas);
     expect(laporan.tanggalMulaiPembukuan, '2026-12-01');
     final persediaan = laporan.aset.singleWhere((b) => b.kode == '1-1300');
     expect(persediaan.saldo, 1000);

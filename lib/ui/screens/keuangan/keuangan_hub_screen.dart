@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../data/repositories/akuntansi_repository.dart';
 import '../../../data/repositories/keuangan_repository.dart';
+import '../../../data/repositories/laporan_repository.dart';
 import '../../../data/repositories/pengguna_repository.dart';
 import '../../../data/repositories/pengaturan_repository.dart';
 import '../../../data/repositories/shift_repository.dart';
@@ -19,6 +20,7 @@ import '../../../services/thermal_printer_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/farmasi_badges.dart';
 import 'jurnal_manual_screen.dart';
+import 'laporan_screen.dart';
 import 'saldo_awal_screen.dart';
 
 class KeuanganHubScreen extends StatefulWidget {
@@ -30,6 +32,7 @@ class KeuanganHubScreen extends StatefulWidget {
     this.shiftRepository,
     this.penggunaRepository,
     this.akuntansiRepository,
+    this.laporanRepository,
     this.thermalPrinterService,
     this.clock,
     this.refreshSignal,
@@ -42,6 +45,7 @@ class KeuanganHubScreen extends StatefulWidget {
   final ShiftRepository? shiftRepository;
   final PenggunaRepository? penggunaRepository;
   final AkuntansiRepository? akuntansiRepository;
+  final LaporanRepository? laporanRepository;
   final ThermalPrinterService? thermalPrinterService;
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
@@ -69,7 +73,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _tabController = TabController(length: 5, vsync: this);
     _tabController.addListener(() {
       if (!_tabController.indexIsChanging) setState(() {});
     });
@@ -827,11 +831,14 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
         ],
         bottom: TabBar(
           controller: _tabController,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
           tabs: const <Tab>[
             Tab(text: 'Utang PBF'),
             Tab(text: 'Piutang Pelanggan'),
             Tab(text: 'Saldo Awal'),
             Tab(text: 'Jurnal Manual'),
+            Tab(text: 'Laporan'),
           ],
         ),
       ),
@@ -911,11 +918,26 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
                           _buildPiutangTab(),
                           _buildSaldoAwalTab(),
                           _buildJurnalManualTab(),
+                          _buildLaporanTab(),
                         ],
                       ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildLaporanTab() {
+    final laporanRepo = widget.laporanRepository;
+    if (laporanRepo == null) {
+      return const _ModulBelumTerhubung(
+        pesan: 'Modul laporan belum terhubung pada sesi ini.',
+      );
+    }
+    return LaporanScreen(
+      laporanRepository: laporanRepo,
+      penggunaRepository: widget.penggunaRepository,
+      clock: widget.clock,
     );
   }
 

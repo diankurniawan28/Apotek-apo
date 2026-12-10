@@ -287,6 +287,9 @@ class AkuntansiRepository {
           sumberId: b.akunId,
           peran: 'saldo_awal',
           tanggal: b.tanggalBukti,
+          tanggalKas: (akun.kode == AkunKode.kas || akun.kode == AkunKode.bank)
+              ? b.tanggalBukti
+              : null,
           baris: <JurnalBarisInput>[
             JurnalBarisInput(
               kodeAkun: akun.kode,

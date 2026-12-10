@@ -57,7 +57,16 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
 
   Future<void> _openResolveDialog(SyncKonflik konflik) async {
     final bool? resolved;
-    if (konflik.tipeKonflik.requiresStockReconciliation &&
+    if (konflik.tipeKonflik == TipeKonflikSync.periodeTertutup) {
+      resolved = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _ReconcilePeriodeTertutupDialog(
+          konflik: konflik,
+          syncRepository: widget.syncRepository,
+        ),
+      );
+    } else if (konflik.tipeKonflik.requiresStockReconciliation &&
         konflik.batchId != null) {
       resolved = await showDialog<bool>(
         context: context,
@@ -83,8 +92,12 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
       widget.onReconciled?.call();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Berita Acara Rekonsiliasi Sync tersimpan.'),
+        SnackBar(
+          content: Text(
+            konflik.tipeKonflik == TipeKonflikSync.periodeTertutup
+                ? 'Jurnal telat diposting ulang ke periode tujuan.'
+                : 'Berita Acara Rekonsiliasi Sync tersimpan.',
+          ),
         ),
       );
     }
@@ -318,10 +331,12 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                     onPressed: () => _openResolveDialog(konflik),
                     icon: const Icon(Icons.assignment_turned_in_outlined),
                     label: Text(
-                      konflik.tipeKonflik.requiresStockReconciliation &&
-                              konflik.batchId != null
-                          ? 'Buat Berita Acara Rekonsiliasi'
-                          : 'Selesaikan Konflik Atribut',
+                      konflik.tipeKonflik == TipeKonflikSync.periodeTertutup
+                          ? 'Repost Jurnal ke Periode Terbuka'
+                          : konflik.tipeKonflik.requiresStockReconciliation &&
+                                  konflik.batchId != null
+                              ? 'Buat Berita Acara Rekonsiliasi'
+                              : 'Selesaikan Konflik Atribut',
                     ),
                   ),
                 ),
@@ -796,6 +811,186 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
           child: Text(_isSaving ? 'Menyimpan...' : 'Tandai Selesai'),
         ),
       ],
+      ),
+    );
+  }
+}
+
+class _ReconcilePeriodeTertutupDialog extends StatefulWidget {
+  const _ReconcilePeriodeTertutupDialog({
+    required this.konflik,
+    required this.syncRepository,
+  });
+
+  final SyncKonflik konflik;
+  final SyncRepository syncRepository;
+
+  @override
+  State<_ReconcilePeriodeTertutupDialog> createState() =>
+      _ReconcilePeriodeTertutupDialogState();
+}
+
+class _ReconcilePeriodeTertutupDialogState
+    extends State<_ReconcilePeriodeTertutupDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _alasanCtrl = TextEditingController();
+  final _aktorCtrl = TextEditingController();
+  List<({String id, String kode, String tanggalAkhir})> _periodeTerbuka =
+      const <({String id, String kode, String tanggalAkhir})>[];
+  String? _periodeTujuanId;
+  bool _isSaving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPeriode();
+  }
+
+  @override
+  void dispose() {
+    _alasanCtrl.dispose();
+    _aktorCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadPeriode() async {
+    try {
+      final periode = await widget.syncRepository.listPeriodeTerbuka();
+      if (!mounted) return;
+      setState(() {
+        _periodeTerbuka = periode;
+        _periodeTujuanId = periode.isEmpty ? null : periode.first.id;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = 'Gagal memuat periode terbuka: $e');
+    }
+  }
+
+  Future<void> _submit() async {
+    if (_isSaving) return;
+    if (!_formKey.currentState!.validate()) return;
+    if (_periodeTujuanId == null) return;
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+    try {
+      await widget.syncRepository.selesaikanKonflikPeriodeTertutup(
+        konflikId: widget.konflik.id,
+        periodeTujuanId: _periodeTujuanId!,
+        alasanRekonsiliasi: _alasanCtrl.text,
+        aktorId: _aktorCtrl.text,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on DomainValidationException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.message;
+        _isSaving = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Gagal menyelesaikan konflik: $e';
+        _isSaving = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !_isSaving,
+      child: AlertDialog(
+        title: const Text('Repost Jurnal ke Periode Terbuka'),
+        content: SizedBox(
+          width: 380,
+          child: SingleChildScrollView(
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    widget.konflik.ringkasan,
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                  const SizedBox(height: 12),
+                  if (_periodeTerbuka.isEmpty)
+                    const InfoBannerBox(
+                      isWarning: true,
+                      icon: Icons.event_busy_outlined,
+                      text:
+                          'Tidak ada periode terbuka. Buka periode berikutnya dulu sebelum repost.',
+                    )
+                  else
+                    DropdownButtonFormField<String>(
+                      key: const Key('reconcile_periode_tujuan'),
+                      initialValue: _periodeTujuanId,
+                      decoration: const InputDecoration(
+                        labelText: 'Periode Tujuan (terbuka) *',
+                      ),
+                      items: <DropdownMenuItem<String>>[
+                        for (final p in _periodeTerbuka)
+                          DropdownMenuItem<String>(
+                            value: p.id,
+                            child: Text(p.kode),
+                          ),
+                      ],
+                      onChanged: (val) => setState(() => _periodeTujuanId = val),
+                      validator: (val) =>
+                          val == null ? 'Periode tujuan wajib dipilih.' : null,
+                    ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    key: const Key('reconcile_alasan_periode'),
+                    controller: _alasanCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Keputusan / Catatan Verifikasi *',
+                    ),
+                    validator: (val) => (val ?? '').trim().isEmpty
+                        ? 'Catatan verifikasi wajib diisi.'
+                        : null,
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    key: const Key('reconcile_aktor_periode'),
+                    controller: _aktorCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nama Petugas (APJ) *',
+                    ),
+                    validator: (val) => (val ?? '').trim().isEmpty
+                        ? 'Nama petugas wajib diisi.'
+                        : null,
+                  ),
+                  if (_error != null) ...<Widget>[
+                    const SizedBox(height: 10),
+                    InfoBannerBox(
+                      isWarning: true,
+                      icon: Icons.error_outline,
+                      text: _error!,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: (_isSaving || _periodeTerbuka.isEmpty) ? null : _submit,
+            child: Text(_isSaving ? 'Menyimpan...' : 'Repost Jurnal'),
+          ),
+        ],
       ),
     );
   }

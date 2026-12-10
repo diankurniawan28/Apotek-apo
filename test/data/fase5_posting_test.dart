@@ -845,7 +845,7 @@ void main() {
   });
 
   test('Opname kurang mempost selisih kurang 8-1100 per item', () async {
-    final obat = await buatObatDenganStok(
+    await buatObatDenganStok(
       idSuffix: 'so1',
       hargaBeli: 800,
       qtyStok: 20,

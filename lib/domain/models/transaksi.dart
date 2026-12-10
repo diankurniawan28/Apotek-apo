@@ -201,7 +201,7 @@ class TransaksiItem {
   final int subtotalItem;
   final int urutanBaris;
 
-  Map<String, Object?> toDbMap({bool includeV5 = true, bool includeV9 = false}) {
+  Map<String, Object?> toDbMap({bool includeV5 = true}) {
     return <String, Object?>{
       'id': id,
       'transaksi_id': transaksiId,
@@ -459,7 +459,7 @@ class ReturPenjualan {
   final String? syncedAt;
   final String createdAt;
 
-  Map<String, Object?> toDbMap({bool includeV5 = true}) {
+  Map<String, Object?> toDbMap({bool includeV5 = true, bool includeV9 = false}) {
     return <String, Object?>{
       'id': id,
       'nomor_retur': nomorRetur,

@@ -446,16 +446,16 @@ class StokRepository {
               JurnalBarisInput(
                 kodeAkun: AkunKode.bebanPemakaianInternal,
                 debit: nilai,
-                memo: 'Pemakaian internal ${obat.nama}',
+                memo: 'Pemakaian internal ${obat.namaObat}',
               ),
               JurnalBarisInput(
                 kodeAkun: AkunKode.persediaan,
                 kredit: nilai,
-                memo: 'Persediaan keluar ${obat.nama}',
+                memo: 'Persediaan keluar ${obat.namaObat}',
               ),
             ],
             keterangan:
-                'Pemakaian internal ${obat.nama}: ${catatan ?? 'tanpa catatan'}',
+                'Pemakaian internal ${obat.namaObat}: ${catatan ?? 'tanpa catatan'}',
             dibuatOleh: petugas,
             now: now,
           );
@@ -717,7 +717,7 @@ class StokRepository {
               ),
             ],
             keterangan:
-                '${jenisMutasi.label} ${obat.nama} batch ${batch.nomorBatch}: ${catatan ?? jenisMutasi.label}',
+                '${jenisMutasi.label} ${obat.namaObat} batch ${batch.nomorBatch}: ${catatan ?? jenisMutasi.label}',
             dibuatOleh: petugas,
             now: now,
           );

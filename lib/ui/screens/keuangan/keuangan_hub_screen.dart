@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../data/repositories/akuntansi_repository.dart';
 import '../../../data/repositories/keuangan_repository.dart';
 import '../../../data/repositories/laporan_repository.dart';
+import '../../../data/repositories/tutup_buku_repository.dart';
 import '../../../data/repositories/pengguna_repository.dart';
 import '../../../data/repositories/pengaturan_repository.dart';
 import '../../../data/repositories/shift_repository.dart';
@@ -22,6 +23,7 @@ import '../../widgets/farmasi_badges.dart';
 import 'jurnal_manual_screen.dart';
 import 'laporan_screen.dart';
 import 'saldo_awal_screen.dart';
+import 'tutup_buku_screen.dart';
 
 class KeuanganHubScreen extends StatefulWidget {
   const KeuanganHubScreen({
@@ -33,6 +35,7 @@ class KeuanganHubScreen extends StatefulWidget {
     this.penggunaRepository,
     this.akuntansiRepository,
     this.laporanRepository,
+    this.tutupBukuRepository,
     this.thermalPrinterService,
     this.clock,
     this.refreshSignal,
@@ -46,6 +49,7 @@ class KeuanganHubScreen extends StatefulWidget {
   final PenggunaRepository? penggunaRepository;
   final AkuntansiRepository? akuntansiRepository;
   final LaporanRepository? laporanRepository;
+  final TutupBukuRepository? tutupBukuRepository;
   final ThermalPrinterService? thermalPrinterService;
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
@@ -73,7 +77,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 5, vsync: this);
+    _tabController = TabController(length: 6, vsync: this);
     _tabController.addListener(() {
       if (!_tabController.indexIsChanging) setState(() {});
     });
@@ -839,6 +843,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
             Tab(text: 'Saldo Awal'),
             Tab(text: 'Jurnal Manual'),
             Tab(text: 'Laporan'),
+            Tab(text: 'Tutup Buku'),
           ],
         ),
       ),
@@ -919,11 +924,26 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
                           _buildSaldoAwalTab(),
                           _buildJurnalManualTab(),
                           _buildLaporanTab(),
+                          _buildTutupBukuTab(),
                         ],
                       ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildTutupBukuTab() {
+    final tutupRepo = widget.tutupBukuRepository;
+    if (tutupRepo == null) {
+      return const _ModulBelumTerhubung(
+        pesan: 'Modul tutup buku belum terhubung pada sesi ini.',
+      );
+    }
+    return TutupBukuScreen(
+      tutupBukuRepository: tutupRepo,
+      penggunaRepository: widget.penggunaRepository,
+      clock: widget.clock,
     );
   }
 

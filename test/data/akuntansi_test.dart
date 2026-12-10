@@ -575,14 +575,13 @@ void main() {
     expect(kepala['kunci_idempoten'], 'koreksi:${drafKoreksi.id}');
 
     // Periode ditutup: draf baru dan persetujuan ditolak.
-    await appDb.db.insert('periode_akuntansi', <String, Object?>{
-      'id': 'periode-des-tutup',
-      'kode': '2026-12',
-      'tanggal_awal': '2026-12-01',
-      'tanggal_akhir': '2026-12-31',
-      'status': 'ditutup',
-      'created_at': '2026-12-06T10:00:00.000',
-    });
+    // Periode 2026-12 sudah dibuat otomatis saat jurnal pertama; tutup di sini.
+    await appDb.db.update(
+      'periode_akuntansi',
+      <String, Object?>{'status': 'ditutup'},
+      where: 'kode = ?',
+      whereArgs: <Object?>['2026-12'],
+    );
     await expectLater(
       akunRepo.buatJurnalManualDraf(
         template: TemplateJurnalManual.koreksi,

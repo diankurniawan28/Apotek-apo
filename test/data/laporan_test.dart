@@ -365,14 +365,13 @@ void main() {
       () async {
     await bangunSkenario();
     // Laporan tidak menulis, jadi periode tertutup tetap bisa dibuka.
-    await appDb.db.insert('periode_akuntansi', <String, Object?>{
-      'id': 'periode-lap-tutup',
-      'kode': '2026-12',
-      'tanggal_awal': '2026-12-01',
-      'tanggal_akhir': '2026-12-31',
-      'status': 'ditutup',
-      'created_at': '2026-12-06T10:00:00.000',
-    });
+    // Periode 2026-12 sudah dibuat otomatis saat jurnal pertama; tutup di sini.
+    await appDb.db.update(
+      'periode_akuntansi',
+      <String, Object?>{'status': 'ditutup'},
+      where: 'kode = ?',
+      whereArgs: <Object?>['2026-12'],
+    );
     final laporan = await laporanRepo.labaRugi(
       tanggalAwal: '2026-12-01',
       tanggalAkhir: '2026-12-31',

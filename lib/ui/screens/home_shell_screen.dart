@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/akuntansi_repository.dart';
 import '../../data/repositories/laporan_repository.dart';
+import '../../data/repositories/tutup_buku_repository.dart';
 import '../../data/repositories/keuangan_repository.dart';
 import '../../data/repositories/obat_repository.dart';
 import '../../data/repositories/pembelian_repository.dart';
@@ -44,6 +45,7 @@ class HomeShellScreen extends StatefulWidget {
     this.keuanganRepository,
     this.akuntansiRepository,
     this.laporanRepository,
+    this.tutupBukuRepository,
     this.syncRepository,
     this.registerNppRepository,
     this.registerNppExporter,
@@ -67,6 +69,7 @@ class HomeShellScreen extends StatefulWidget {
   final KeuanganRepository? keuanganRepository;
   final AkuntansiRepository? akuntansiRepository;
   final LaporanRepository? laporanRepository;
+  final TutupBukuRepository? tutupBukuRepository;
   final SyncRepository? syncRepository;
   final RegisterNppRepository? registerNppRepository;
   final RegisterNppExporter? registerNppExporter;
@@ -269,6 +272,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       keuanganRepository: repo,
       akuntansiRepository: widget.akuntansiRepository,
       laporanRepository: widget.laporanRepository,
+      tutupBukuRepository: widget.tutupBukuRepository,
       transaksiRepository: widget.transaksiRepository,
       pengaturanRepository: widget.pengaturanRepository,
       shiftRepository: widget.shiftRepository,

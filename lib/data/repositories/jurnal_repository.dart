@@ -143,6 +143,7 @@ class JurnalRepository {
     final nomorJurnal = await _generateNomorJurnal(txn, periode, deviceCode);
 
     final jurnalId = _uuid.v4();
+    await _pastikanPeriode(txn, tanggal, nowIso);
     await txn.insert('jurnal', <String, Object?>{
       'id': jurnalId,
       'nomor_jurnal': nomorJurnal,
@@ -271,6 +272,36 @@ class JurnalRepository {
       }
     }
     return byKode;
+  }
+
+  /// Periode akuntansi dibuat otomatis saat jurnal pertama di bulan itu
+  /// (brief Bagian 6). `INSERT OR IGNORE` agar retry idempoten.
+  Future<void> _pastikanPeriode(
+    DatabaseExecutor txn,
+    String tanggal,
+    String nowIso,
+  ) async {
+    final kode = tanggal.substring(0, 7);
+    final tahun = int.parse(kode.substring(0, 4));
+    final bulan = int.parse(kode.substring(5, 7));
+    final next = bulan == 12
+        ? DateTime(tahun + 1, 1, 1)
+        : DateTime(tahun, bulan + 1, 1);
+    final last = next.subtract(const Duration(days: 1));
+    final b = last.month.toString().padLeft(2, '0');
+    final d = last.day.toString().padLeft(2, '0');
+    await txn.insert(
+      'periode_akuntansi',
+      <String, Object?>{
+        'id': _uuid.v4(),
+        'kode': kode,
+        'tanggal_awal': '$kode-01',
+        'tanggal_akhir': '${last.year}-$b-$d',
+        'status': 'terbuka',
+        'created_at': nowIso,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
   }
 
   Future<String> _deviceCodeInExecutor(DatabaseExecutor txn) async {

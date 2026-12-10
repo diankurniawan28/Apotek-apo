@@ -354,15 +354,12 @@ class TutupBukuRepository {
       );
       var jumlah = 0;
       var setujuKosong = 0;
-      var lain = 0;
       for (final row in konf) {
         final c = (row['c'] as int?) ?? 0;
         jumlah += c;
         if (row['status'] == 'setuju' &&
             ((row['outbox_kosong'] as int?) ?? 0) == 1) {
           setujuKosong += c;
-        } else {
-          lain += c;
         }
       }
       semuaSetuju = jumlah > 0 && setujuKosong == jumlah;

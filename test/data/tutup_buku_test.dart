@@ -193,7 +193,6 @@ void main() {
 
   test('Tutup ditolak saat masih ada saldo awal draft', () async {
     final kas = await akunIdByKode('1-1000');
-    final modal = await akunIdByKode('3-1000');
     await akuntansiRepo.simpanSaldoAwalDraft(
       akunId: kas,
       tanggalBukti: '2026-12-01',

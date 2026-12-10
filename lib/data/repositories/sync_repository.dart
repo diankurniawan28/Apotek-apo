@@ -6086,6 +6086,18 @@ class SyncRepository {
       },
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
+    // INSERT OR IGNORE bisa mengabaikan kepala bila nomor_jurnal bentrok
+    // (mis. dua perangkat memakai device_code sama) atau CHECK tidak lolos.
+    // Tanpa kepala, baris tidak boleh ditulis supaya tidak ada jurnal
+    // tanpa baris dan tidak ada crash FK.
+    final afterInsert = await txn.query(
+      'jurnal',
+      columns: <String>['id'],
+      where: 'id = ?',
+      whereArgs: <Object?>[jurnalId],
+      limit: 1,
+    );
+    if (afterInsert.isEmpty) return;
     for (final b in _asMapList(payload['baris'])) {
       if (b['id'] == null) continue;
       await txn.insert(

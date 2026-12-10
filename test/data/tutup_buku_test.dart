@@ -51,6 +51,12 @@ void main() {
     return rows.first['device_id'] as String;
   }
 
+  /// Unit test ini tidak punya server sync; event akuntansi yang masuk
+  /// outbox dianggap sudah terkirim dengan mengosongkan outbox.
+  Future<void> kosongkanOutbox() async {
+    await appDb.db.delete('sync_outbox');
+  }
+
   /// Saldo awal seimbang yang sudah final: kas 10.000.000, modal 10.000.000.
   /// Tidak menyisakan draft, shift, atau outbox tertunda.
   Future<String> buatPeriodeDenganSaldoAwalFinal() async {
@@ -316,8 +322,8 @@ void main() {
 
   test('Tutup ditolak saat outbox belum kosong', () async {
     final periodeId = await buatPeriodeDenganSaldoAwalFinal();
+    await kosongkanOutbox();
     await appDb.db.insert('sync_outbox', <String, Object?>{
-      'id': 1,
       'event_id': 'evt-tb-1',
       'aggregate_type': 'jurnal',
       'aggregate_id': 'x',
@@ -368,17 +374,20 @@ void main() {
   test('Alur lengkap: minta tutup, setuju, tutup sukses; jurnal periode ditutup ditolak',
       () async {
     final periodeId = await buatPeriodeDenganSaldoAwalFinal();
+    await kosongkanOutbox();
     await tutupRepo.mintatTutup(
       periodeId: periodeId,
       aktorId: aktorApj1,
       aktorPeran: PeranPengguna.apj,
     );
+    await kosongkanOutbox();
     await tutupRepo.konfirmasiTutup(
       periodeId: periodeId,
       setuju: true,
       aktorId: aktorApj2,
       aktorPeran: PeranPengguna.apj,
     );
+    await kosongkanOutbox();
     await tutupRepo.tutupPeriode(
       periodeId: periodeId,
       aktorId: aktorApj1,
@@ -470,6 +479,7 @@ void main() {
   test('listPeriode dan pratinjauSyarat mengembalikan status dan syarat',
       () async {
     final periodeId = await buatPeriodeDenganSaldoAwalFinal();
+    await kosongkanOutbox();
     final daftar = await tutupRepo.listPeriode();
     expect(daftar.length, 1);
     expect(daftar.single.kode, '2026-12');

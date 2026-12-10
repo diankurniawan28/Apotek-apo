@@ -907,7 +907,7 @@ class _ReconcilePeriodeTertutupDialogState
       child: AlertDialog(
         title: const Text('Repost Jurnal ke Periode Terbuka'),
         content: SizedBox(
-          width: 440,
+          width: 380,
           child: SingleChildScrollView(
             child: Form(
               key: _formKey,
@@ -931,6 +931,7 @@ class _ReconcilePeriodeTertutupDialogState
                     DropdownButtonFormField<String>(
                       key: const Key('reconcile_periode_tujuan'),
                       initialValue: _periodeTujuanId,
+                      isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Periode Tujuan (terbuka) *',
                       ),
@@ -938,7 +939,12 @@ class _ReconcilePeriodeTertutupDialogState
                         for (final p in _periodeTerbuka)
                           DropdownMenuItem<String>(
                             value: p.id,
-                            child: Text('${p.kode} (s.d. ${p.tanggalAkhir})'),
+                            isExpanded: true,
+                            child: Text(
+                              '${p.kode} (s.d. ${p.tanggalAkhir})',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                       ],
                       onChanged: (val) => setState(() => _periodeTujuanId = val),

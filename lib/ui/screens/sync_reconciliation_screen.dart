@@ -930,7 +930,7 @@ class _ReconcilePeriodeTertutupDialogState
                   else
                     DropdownButtonFormField<String>(
                       key: const Key('reconcile_periode_tujuan'),
-                      value: _periodeTujuanId,
+                      initialValue: _periodeTujuanId,
                       decoration: const InputDecoration(
                         labelText: 'Periode Tujuan (terbuka) *',
                       ),

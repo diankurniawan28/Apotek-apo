@@ -42,6 +42,7 @@ class _NoopSyncClient implements SyncApiClient {
 
   @override
   Future<SyncPairingResult> claimPairingCode({
+    required String serverUrl,
     required String pairingCode,
     required String deviceId,
     required String deviceName,
@@ -68,8 +69,8 @@ class _NoopSyncClient implements SyncApiClient {
     required int sinceSeq,
     int limit = 100,
   }) async =>
-      const SyncPullResponse(
-        events: <SyncPullEvent>[],
+      SyncPullResponse(
+        events: const <SyncPullEvent>[],
         nextSeq: sinceSeq,
         latestServerSeq: 0,
         hasMore: false,

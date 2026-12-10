@@ -163,6 +163,7 @@ enum JenisMutasi {
   final String dbValue;
   final String label;
 
+
   bool get isStokMasukAktif =>
       this == saldoAwal ||
       this == pembelianPbf ||
@@ -258,3 +259,17 @@ const List<String> kBentukSediaanStandar = <String>[
   'Alkes / BMHP',
   'Lainnya',
 ];
+
+/// Perlakuan penarikan / recall wajib dipilih saat input (brief Bagian 4.6):
+/// menentukan sisi debit jurnal penarikan (Utang PBF, Kas, atau Beban Susut).
+enum PerlakuanRecall {
+  digantiPbf('diganti_pbf', 'Diganti PBF'),
+  tunai('tunai', 'Diganti Tunai'),
+  tanpaGanti('tanpa_ganti', 'Tanpa Ganti (Susut)');
+
+  const PerlakuanRecall(this.dbValue, this.label);
+
+  final String dbValue;
+  final String label;
+}
+

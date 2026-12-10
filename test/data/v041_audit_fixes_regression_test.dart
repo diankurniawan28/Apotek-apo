@@ -1623,9 +1623,11 @@ void main() {
 
       await utama.syncRepo.syncNow();
 
-      // Paksa pull paginasi 1 event per halaman: halaman 1 menerapkan penjualan Utama dan memajukan
-      // last_pulled_seq, lalu halaman 2 gagal jaringan.
-      pendampingClient.pullPageLimit = 1;
+      // Paksa pull paginasi kecil: satu penjualan kini menghasilkan 3 event
+      // (jurnal pendapatan, jurnal HPP, transaksi). Halaman 1 memuat ketiganya
+      // dan memajukan last_pulled_seq, lalu halaman 2 (obat_upserted) gagal
+      // jaringan.
+      pendampingClient.pullPageLimit = 3;
       pendampingClient.failOnPullCallNumber = pendampingClient.pullCalls + 2;
 
       await expectLater(

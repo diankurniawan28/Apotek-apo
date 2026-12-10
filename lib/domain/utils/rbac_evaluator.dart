@@ -132,6 +132,16 @@ class RbacEvaluator {
               'Ditolak: Peran ${aktor.peran.label} (${aktor.nama}) tidak berwenang "${aksi.label}". Hanya ${aksi.pihakBerwenang} yang dapat membuat piutang baru; TTK/Kasir hanya melihat piutang dan menerima pelunasan.',
         );
 
+      case AksiRbac.bacaLaporanKeuangan:
+        if (aktor.peran.isApoteker) {
+          return const RbacCheckResult(allowed: true);
+        }
+        return RbacCheckResult(
+          allowed: false,
+          reason:
+              'Ditolak: Peran ${aktor.peran.label} (${aktor.nama}) tidak berwenang "${aksi.label}". Kasir dan TTK tidak dapat membuka laporan keuangan; hanya ${aksi.pihakBerwenang}.',
+        );
+
       case AksiRbac.registerNpp:
         if (aktor.peran.isApoteker) {
           return const RbacCheckResult(allowed: true);

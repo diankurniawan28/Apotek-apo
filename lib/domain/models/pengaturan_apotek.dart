@@ -18,6 +18,7 @@ class PengaturanApotek {
     this.printerNama,
     this.modePkp = false,
     this.pembulatanTunaiKelipatan = 0,
+    this.ambangMaterialitasPersen = 2,
     this.wajibPinShift = false,
     this.wajibApjAksiSensitif = true,
     this.jamOperasional,
@@ -40,6 +41,10 @@ class PengaturanApotek {
   final String? printerNama;
   final bool modePkp;
   final int pembulatanTunaiKelipatan;
+
+  /// Ambang materialitas dalam persen laba bersih (brief Bagian 4.2),
+  /// dipakai untuk label Parsial, diagnostik subledger, dan tutup buku.
+  final int ambangMaterialitasPersen;
   final bool wajibPinShift;
   final bool wajibApjAksiSensitif;
   final String? jamOperasional;
@@ -86,6 +91,7 @@ class PengaturanApotek {
     bool clearPrinter = false,
     bool? modePkp,
     int? pembulatanTunaiKelipatan,
+    int? ambangMaterialitasPersen,
     bool? wajibPinShift,
     bool? wajibApjAksiSensitif,
     String? jamOperasional,
@@ -115,6 +121,8 @@ class PengaturanApotek {
       modePkp: modePkp ?? this.modePkp,
       pembulatanTunaiKelipatan:
           pembulatanTunaiKelipatan ?? this.pembulatanTunaiKelipatan,
+      ambangMaterialitasPersen:
+          ambangMaterialitasPersen ?? this.ambangMaterialitasPersen,
       wajibPinShift: wajibPinShift ?? this.wajibPinShift,
       wajibApjAksiSensitif: wajibApjAksiSensitif ?? this.wajibApjAksiSensitif,
       jamOperasional: clearJamOperasional
@@ -146,6 +154,7 @@ class PengaturanApotek {
       'printer_nama': _trimOrNull(printerNama),
       'mode_pkp': modePkp ? 1 : 0,
       'pembulatan_tunai_kelipatan': pembulatanTunaiKelipatan,
+      'ambang_materialitas_persen': ambangMaterialitasPersen,
       if (includeV7) 'wajib_pin_shift': wajibPinShift ? 1 : 0,
       if (includeV7) 'wajib_apj_aksi_sensitif': wajibApjAksiSensitif ? 1 : 0,
       if (includeV7) 'jam_operasional': _trimOrNull(jamOperasional),
@@ -173,6 +182,8 @@ class PengaturanApotek {
       printerNama: map['printer_nama'] as String?,
       modePkp: (map['mode_pkp'] as int) == 1,
       pembulatanTunaiKelipatan: map['pembulatan_tunai_kelipatan'] as int,
+      ambangMaterialitasPersen:
+          (map['ambang_materialitas_persen'] as int?) ?? 2,
       wajibPinShift: ((map['wajib_pin_shift'] as int?) ?? 0) == 1,
       wajibApjAksiSensitif: map.containsKey('wajib_apj_aksi_sensitif')
           ? ((map['wajib_apj_aksi_sensitif'] as int?) ?? 1) == 1

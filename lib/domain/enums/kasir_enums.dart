@@ -106,3 +106,17 @@ enum BarcodeKind {
   bpomQr,
   plain1dOrSku,
 }
+
+/// Tujuan pengembalian dana saat void transaksi Tempo yang sudah menerima
+/// pembayaran piutang (brief 4.8): selisih piutang yang sudah dibayar
+/// dikredit ke akun pilihan owner di layar void.
+enum TujuanRefundVoid {
+  kas('kas', 'Kas (uang kembali tunai)'),
+  bank('bank', 'Transfer Bank'),
+  saldoPelanggan('saldo_pelanggan', 'Saldo Pelanggan / Credit Note');
+
+  const TujuanRefundVoid(this.dbValue, this.label);
+
+  final String dbValue;
+  final String label;
+}

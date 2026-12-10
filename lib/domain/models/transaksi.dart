@@ -427,6 +427,10 @@ class ReturPenjualan {
     required this.totalNilaiRetur,
     this.nilaiPotongPiutang = 0,
     this.metodeRefund,
+    this.dppRetur = 0,
+    this.ppnRetur = 0,
+    this.tuslahRetur = 0,
+    this.pembulatanRetur = 0,
     this.petugas = 'Owner',
     this.catatan,
     this.sourceDeviceId,
@@ -442,13 +446,20 @@ class ReturPenjualan {
   final int totalNilaiRetur;
   final int nilaiPotongPiutang;
   final MetodeBayar? metodeRefund;
+
+  /// Pemisahan nilai retur per komponen nota (Fase 5, brief Bagian 4.5):
+  /// dpp + ppn + tuslah + pembulatan = total_nilai_retur tepat.
+  final int dppRetur;
+  final int ppnRetur;
+  final int tuslahRetur;
+  final int pembulatanRetur;
   final String petugas;
   final String? catatan;
   final String? sourceDeviceId;
   final String? syncedAt;
   final String createdAt;
 
-  Map<String, Object?> toDbMap({bool includeV5 = true}) {
+  Map<String, Object?> toDbMap({bool includeV5 = true, bool includeV9 = false}) {
     return <String, Object?>{
       'id': id,
       'nomor_retur': nomorRetur,
@@ -457,6 +468,10 @@ class ReturPenjualan {
       'alasan_retur': alasanRetur.trim(),
       'total_nilai_retur': totalNilaiRetur,
       'nilai_potong_piutang': nilaiPotongPiutang,
+      if (includeV9) 'dpp_retur': dppRetur,
+      if (includeV9) 'ppn_retur': ppnRetur,
+      if (includeV9) 'tuslah_retur': tuslahRetur,
+      if (includeV9) 'pembulatan_retur': pembulatanRetur,
       'metode_refund': metodeRefund?.dbValue,
       'petugas': petugas.trim().isEmpty ? 'Owner' : petugas.trim(),
       'catatan': _trimOrNull(catatan),
@@ -476,6 +491,10 @@ class ReturPenjualan {
       alasanRetur: map['alasan_retur'] as String,
       totalNilaiRetur: map['total_nilai_retur'] as int,
       nilaiPotongPiutang: (map['nilai_potong_piutang'] as int?) ?? 0,
+      dppRetur: (map['dpp_retur'] as int?) ?? 0,
+      ppnRetur: (map['ppn_retur'] as int?) ?? 0,
+      tuslahRetur: (map['tuslah_retur'] as int?) ?? 0,
+      pembulatanRetur: (map['pembulatan_retur'] as int?) ?? 0,
       metodeRefund:
           rawMetode == null ? null : MetodeBayar.fromDb(rawMetode),
       petugas: map['petugas'] as String,

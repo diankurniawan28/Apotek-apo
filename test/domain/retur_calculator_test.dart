@@ -484,4 +484,69 @@ void main() {
       }
     });
   });
+
+  group('hitungKomponenNilaiRetur (brief Bagian 4.5)', () {
+    test('retur penuh contoh brief: DPP 4, PPN 1, Tuslah 3, Pembulatan -1',
+        () {
+      final k = hitungKomponenNilaiRetur(
+        totalNilaiRetur: 7,
+        dppNota: 4,
+        pajakNota: 1,
+        tuslahNota: 3,
+        pembulatanNota: -1,
+      );
+      expect(k.dpp, 4);
+      expect(k.ppn, 1);
+      expect(k.tuslah, 3);
+      expect(k.pembulatan, -1);
+      expect(k.total, 7);
+    });
+
+    test('retur sebagian: total tepat, kolom non-negatif, pembulatan bertanda',
+        () {
+      for (var t = 0; t <= 7; t++) {
+        final k = hitungKomponenNilaiRetur(
+          totalNilaiRetur: t,
+          dppNota: 4,
+          pajakNota: 1,
+          tuslahNota: 3,
+          pembulatanNota: -1,
+        );
+        expect(k.total, t, reason: 'total retur $t harus terealisasi tepat');
+        expect(k.dpp, greaterThanOrEqualTo(0));
+        expect(k.ppn, greaterThanOrEqualTo(0));
+        expect(k.tuslah, greaterThanOrEqualTo(0));
+      }
+    });
+
+    test('nota tanpa komponen pajak/tuslah: seluruhnya DPP', () {
+      final k = hitungKomponenNilaiRetur(
+        totalNilaiRetur: 9000,
+        dppNota: 10000,
+        pajakNota: 0,
+        tuslahNota: 0,
+        pembulatanNota: 0,
+      );
+      expect(k.dpp, 9000);
+      expect(k.ppn, 0);
+      expect(k.tuslah, 0);
+      expect(k.pembulatan, 0);
+      expect(k.total, 9000);
+    });
+
+    test('retur nol menghasilkan semua nol', () {
+      final k = hitungKomponenNilaiRetur(
+        totalNilaiRetur: 0,
+        dppNota: 4,
+        pajakNota: 1,
+        tuslahNota: 3,
+        pembulatanNota: -1,
+      );
+      expect(k.total, 0);
+      expect(k.dpp, 0);
+      expect(k.ppn, 0);
+      expect(k.tuslah, 0);
+      expect(k.pembulatan, 0);
+    });
+  });
 }

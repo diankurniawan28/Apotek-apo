@@ -635,6 +635,7 @@ class _VoidTransaksiDialogState extends State<_VoidTransaksiDialog> {
   bool _konfirmasiFisikBelumKeluar = false;
   bool _submitting = false;
   String? _error;
+  TujuanRefundVoid _tujuanRefund = TujuanRefundVoid.kas;
 
   @override
   void dispose() {
@@ -654,6 +655,7 @@ class _VoidTransaksiDialogState extends State<_VoidTransaksiDialog> {
         transaksiId: widget.detail.transaksi.id,
         alasanBatal: _alasanController.text,
         konfirmasiFisikBelumKeluar: _konfirmasiFisikBelumKeluar,
+        tujuanRefund: _tujuanRefund,
       );
       succeeded = true;
       if (!mounted) return;
@@ -736,6 +738,28 @@ class _VoidTransaksiDialogState extends State<_VoidTransaksiDialog> {
                 style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
               ),
             ),
+            if (widget.detail.transaksi.metodeBayar == MetodeBayar.tempo) ...<Widget>[
+              const SizedBox(height: 4),
+              DropdownButtonFormField<TujuanRefundVoid>(
+                initialValue: _tujuanRefund,
+                enabled: !_submitting,
+                decoration: const InputDecoration(
+                  labelText: 'Tujuan pengembalian pembayaran piutang',
+                  helperText:
+                      'Pembayaran piutang yang sudah masuk dikembalikan sesuai pilihan ini.',
+                ),
+                items: <DropdownMenuItem<TujuanRefundVoid>>[
+                  for (final t in TujuanRefundVoid.values)
+                    DropdownMenuItem<TujuanRefundVoid>(
+                      value: t,
+                      child: Text(t.label),
+                    ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _tujuanRefund = v);
+                },
+              ),
+            ],
           ],
         ),
       ),

@@ -15,6 +15,7 @@ import '../../domain/utils/hlc_clock.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../../services/sync_client.dart';
 import '../db/app_database.dart';
+import 'jurnal_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'sync_db_helper.dart';
 
@@ -24,14 +25,20 @@ class SyncRepository {
     SyncApiClient? client,
     Uuid? uuid,
     DateTime Function()? clock,
+    JurnalRepository? jurnalRepository,
   })  : _client = client ?? HttpSyncClient(),
         _uuid = uuid ?? const Uuid(),
-        _clock = clock ?? DateTime.now;
+        _clock = clock ?? DateTime.now,
+        _jurnalRepository = jurnalRepository;
 
   final AppDatabase _appDb;
   final SyncApiClient _client;
   final Uuid _uuid;
   final DateTime Function() _clock;
+
+  /// Dipakai untuk menyelesaikan konflik `periode_tertutup`: jurnal telat
+  /// diposting ulang ke periode tujuan yang masih terbuka.
+  final JurnalRepository? _jurnalRepository;
 
   Database get _db => _appDb.db;
 
@@ -2335,6 +2342,30 @@ class SyncRepository {
           payload: p,
           nowIso: nowIso,
         );
+      case 'jurnal_posted':
+        await _applyRemoteJurnalPosted(
+          txn,
+          payload: p,
+          sourceDeviceId: event.sourceDeviceId,
+          nowIso: nowIso,
+        );
+      case 'saldo_awal_difinalisasi':
+        await _applyRemoteSaldoAwalDifinalisasi(txn, payload: p, nowIso: nowIso);
+      case 'jurnal_manual_draf_upserted':
+        await _applyRemoteJurnalManualDraf(
+          txn,
+          payload: p,
+          sourceDeviceId: event.sourceDeviceId,
+          nowIso: nowIso,
+        );
+      case 'periode_dibuka':
+        await _applyRemotePeriodeDibuka(txn, payload: p, nowIso: nowIso);
+      case 'periode_diminta_tutup':
+        await _applyRemotePeriodeDimintaTutup(txn, payload: p, nowIso: nowIso);
+      case 'periode_konfirmasi_perangkat':
+        await _applyRemotePeriodeKonfirmasi(txn, payload: p, nowIso: nowIso);
+      case 'periode_ditutup':
+        await _applyRemotePeriodeDitutup(txn, payload: p, nowIso: nowIso);
     }
   }
 
@@ -5971,5 +6002,547 @@ class SyncRepository {
         );
       }
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Fase 5: sync akuntansi (jurnal, saldo awal, draf manual, periode)
+  // ---------------------------------------------------------------------------
+
+  /// Jurnal append-only: perangkat penerima menulis kepala + baris persis
+  /// seperti di perangkat asal (id dan kunci idempoten sama), tanpa menghitung
+  /// ulang HPP/PPN. Jurnal yang tiba setelah periode ditutup tidak diposting;
+  /// ditahan sebagai konflik `periode_tertutup`.
+  Future<void> _applyRemoteJurnalPosted(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+    required String sourceDeviceId,
+    required String nowIso,
+  }) async {
+    if (!await hasV9AkuntansiSchema(txn)) return;
+    final j = _asMap(payload['jurnal']);
+    if (j == null) return;
+    final jurnalId = j['id'] as String?;
+    final kunci = j['kunci_idempoten'] as String?;
+    if (jurnalId == null || kunci == null) return;
+
+    final byId = await txn.query(
+      'jurnal',
+      columns: <String>['id'],
+      where: 'id = ?',
+      whereArgs: <Object?>[jurnalId],
+      limit: 1,
+    );
+    if (byId.isNotEmpty) return;
+    final byKunci = await txn.query(
+      'jurnal',
+      columns: <String>['id'],
+      where: 'kunci_idempoten = ?',
+      whereArgs: <Object?>[kunci],
+      limit: 1,
+    );
+    if (byKunci.isNotEmpty) return;
+
+    final tanggal = j['tanggal'] as String?;
+    final tanggalKas = j['tanggal_kas'] as String?;
+    final periodeKodeTertutup = await _periodeTertutupUntuk(
+      txn,
+      tanggal: tanggal,
+      tanggalKas: tanggalKas,
+    );
+    if (periodeKodeTertutup != null) {
+      await _catatKonflikPeriodeTertutup(
+        txn,
+        jurnalMap: j,
+        peran: (payload['peran'] as String?) ?? 'koreksi',
+        baris: _asMapList(payload['baris']),
+        periodeKode: periodeKodeTertutup,
+        sourceDeviceId: sourceDeviceId,
+        nowIso: nowIso,
+      );
+      return;
+    }
+
+    await txn.insert(
+      'jurnal',
+      <String, Object?>{
+        'id': jurnalId,
+        'nomor_jurnal': j['nomor_jurnal'],
+        'tanggal': tanggal,
+        'tanggal_kas': tanggalKas,
+        'waktu_posting': j['waktu_posting'],
+        'tipe_sumber': j['tipe_sumber'],
+        'sumber_id': j['sumber_id'],
+        'kunci_idempoten': kunci,
+        'jurnal_asal_id': j['jurnal_asal_id'],
+        'keterangan': j['keterangan'],
+        'no_bukti': j['no_bukti'],
+        'jumlah_baris': j['jumlah_baris'],
+        'total_debit': j['total_debit'],
+        'total_kredit': j['total_kredit'],
+        'dibuat_oleh': j['dibuat_oleh'],
+        'source_device_id': sourceDeviceId,
+        'synced_at': nowIso,
+        'created_at': j['created_at'],
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    // INSERT OR IGNORE bisa mengabaikan kepala bila nomor_jurnal bentrok
+    // (mis. dua perangkat memakai device_code sama) atau CHECK tidak lolos.
+    // Tanpa kepala, baris tidak boleh ditulis supaya tidak ada jurnal
+    // tanpa baris dan tidak ada crash FK.
+    final afterInsert = await txn.query(
+      'jurnal',
+      columns: <String>['id'],
+      where: 'id = ?',
+      whereArgs: <Object?>[jurnalId],
+      limit: 1,
+    );
+    if (afterInsert.isEmpty) return;
+    for (final b in _asMapList(payload['baris'])) {
+      if (b['id'] == null) continue;
+      await txn.insert(
+        'jurnal_baris',
+        <String, Object?>{
+          'id': b['id'],
+          'jurnal_id': b['jurnal_id'] ?? jurnalId,
+          'akun_id': b['akun_id'],
+          'debit': b['debit'],
+          'kredit': b['kredit'],
+          'memo': b['memo'],
+          'urutan': b['urutan'],
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
+  }
+
+  /// Kode periode yang sudah `ditutup` untuk tanggal jurnal (atau tanggal
+  /// kasnya), atau null bila aman diposting.
+  Future<String?> _periodeTertutupUntuk(
+    DatabaseExecutor txn, {
+    required String? tanggal,
+    required String? tanggalKas,
+  }) async {
+    for (final t in <String?>[tanggal, tanggalKas]) {
+      if (t == null || t.length < 7) continue;
+      final rows = await txn.query(
+        'periode_akuntansi',
+        columns: <String>['status'],
+        where: 'kode = ?',
+        whereArgs: <Object?>[t.substring(0, 7)],
+        limit: 1,
+      );
+      if (rows.isNotEmpty && rows.first['status'] == 'ditutup') {
+        return t.substring(0, 7);
+      }
+    }
+    return null;
+  }
+
+  Future<void> _catatKonflikPeriodeTertutup(
+    Transaction txn, {
+    required Map<String, Object?> jurnalMap,
+    required String peran,
+    required List<Map<String, Object?>> baris,
+    required String periodeKode,
+    required String sourceDeviceId,
+    required String nowIso,
+  }) async {
+    final jurnalId = jurnalMap['id'] as String?;
+    final existing = jurnalId == null
+        ? <Map<String, Object?>>[]
+        : await txn.query(
+            'sync_konflik',
+            columns: <String>['id'],
+            where: "tipe_konflik = 'periode_tertutup' AND entitas_id = ? "
+                "AND status = 'terbuka'",
+            whereArgs: <Object?>[jurnalId],
+            limit: 1,
+          );
+    if (existing.isNotEmpty) return;
+    await txn.insert(
+      'sync_konflik',
+      <String, Object?>{
+        'id': _uuid.v4(),
+        'tipe_konflik': 'periode_tertutup',
+        'tingkat': 'sedang',
+        'status': 'terbuka',
+        'entitas_id': jurnalId,
+        'ringkasan': 'Jurnal ${jurnalMap['nomor_jurnal']} untuk periode '
+            '$periodeKode tiba setelah periode ditutup; menunggu periode '
+            'tujuan dari APJ.',
+        'detail_json': jsonEncode(<String, Object?>{
+          'jurnal': jurnalMap,
+          'peran': peran,
+          'baris': baris,
+          'periode_kode': periodeKode,
+        }),
+        'source_device_id': sourceDeviceId,
+        'created_at': nowIso,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  }
+
+  Future<void> _applyRemoteSaldoAwalDifinalisasi(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+    required String nowIso,
+  }) async {
+    if (!await hasV9AkuntansiSchema(txn)) return;
+    final dibekukan =
+        (payload['dibekukan_pada'] as String?) ?? nowIso;
+    for (final b in _asMapList(payload['baris'])) {
+      if (b['id'] == null || b['akun_id'] == null) continue;
+      final existing = await txn.query(
+        'saldo_awal_akun',
+        columns: <String>['id', 'status'],
+        where: 'id = ?',
+        whereArgs: <Object?>[b['id']],
+        limit: 1,
+      );
+      if (existing.isEmpty) {
+        await txn.insert(
+          'saldo_awal_akun',
+          <String, Object?>{
+            'id': b['id'],
+            'akun_id': b['akun_id'],
+            'tanggal_bukti': b['tanggal_bukti'],
+            'nominal': b['nominal'],
+            'no_bukti': b['no_bukti'],
+            'keterangan': b['keterangan'],
+            'status': 'final',
+            'dibekukan_pada': dibekukan,
+            'created_at': b['created_at'] ?? nowIso,
+            'updated_at': nowIso,
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      } else if ((existing.first['status'] as String) != 'final') {
+        // Trigger trg_saldo_awal_final_no_update menolak UPDATE baris yang
+        // sudah final; event ulang tidak boleh menggagalkan sync.
+        await txn.update(
+          'saldo_awal_akun',
+          <String, Object?>{
+            'status': 'final',
+            'dibekukan_pada': dibekukan,
+            'updated_at': nowIso,
+          },
+          where: 'id = ?',
+          whereArgs: <Object?>[b['id']],
+        );
+      }
+    }
+  }
+
+  Future<void> _applyRemoteJurnalManualDraf(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+    required String sourceDeviceId,
+    required String nowIso,
+  }) async {
+    if (!await hasV9AkuntansiSchema(txn)) return;
+    final d = _asMap(payload['draf']);
+    if (d == null || d['id'] == null) return;
+    await txn.insert(
+      'jurnal_manual_draf',
+      <String, Object?>{
+        'id': d['id'],
+        'template': d['template'],
+        'akun_debit_id': d['akun_debit_id'],
+        'akun_kredit_id': d['akun_kredit_id'],
+        'nominal': d['nominal'],
+        'tanggal': d['tanggal'],
+        'no_bukti': d['no_bukti'],
+        'keterangan': d['keterangan'],
+        'jurnal_asal_id': d['jurnal_asal_id'],
+        'status': d['status'],
+        'dibuat_oleh': d['dibuat_oleh'],
+        'disetujui_oleh': d['disetujui_oleh'],
+        'disetujui_pada': d['disetujui_pada'],
+        'jurnal_id': d['jurnal_id'],
+        'source_device_id': sourceDeviceId,
+        'created_at': d['created_at'],
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> _applyRemotePeriodeDibuka(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+    required String nowIso,
+  }) async {
+    if (!await hasV9AkuntansiSchema(txn)) return;
+    final per = _asMap(payload['periode']);
+    if (per == null || per['id'] == null) return;
+    await txn.insert(
+      'periode_akuntansi',
+      <String, Object?>{
+        'id': per['id'],
+        'kode': per['kode'],
+        'tanggal_awal': per['tanggal_awal'],
+        'tanggal_akhir': per['tanggal_akhir'],
+        'status': per['status'] ?? 'terbuka',
+        'diminta_tutup_pada': per['diminta_tutup_pada'],
+        'ditutup_pada': per['ditutup_pada'],
+        'ditutup_oleh': per['ditutup_oleh'],
+        'created_at': per['created_at'] ?? nowIso,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  }
+
+  Future<void> _applyRemotePeriodeDimintaTutup(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+    required String nowIso,
+  }) async {
+    if (!await hasV9AkuntansiSchema(txn)) return;
+    final periodeId = payload['periode_id'] as String?;
+    if (periodeId == null) return;
+    final existing = await txn.query(
+      'periode_akuntansi',
+      columns: <String>['id', 'status'],
+      where: 'id = ?',
+      whereArgs: <Object?>[periodeId],
+      limit: 1,
+    );
+    if (existing.isEmpty) {
+      // Periode belum dikenal lokal (mis. dibuat di perangkat lain tanpa
+      // event; jaring: buat baris minim dari payload).
+      final kode = payload['kode'] as String?;
+      if (kode == null) return;
+      await txn.insert(
+        'periode_akuntansi',
+        <String, Object?>{
+          'id': periodeId,
+          'kode': kode,
+          'tanggal_awal': '$kode-01',
+          'tanggal_akhir': _akhirBulanDariKode(kode),
+          'status': 'menunggu_konfirmasi',
+          'diminta_tutup_pada': payload['diminta_tutup_pada'],
+          'created_at': nowIso,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    } else {
+      await txn.update(
+        'periode_akuntansi',
+        <String, Object?>{
+          'status': 'menunggu_konfirmasi',
+          'diminta_tutup_pada': payload['diminta_tutup_pada'],
+        },
+        where: 'id = ?',
+        whereArgs: <Object?>[periodeId],
+      );
+    }
+    // Perangkat lokal juga punya baris konfirmasi menunggu sendiri.
+    final localDevice = (await getSyncStateInExecutor(txn))?.deviceId;
+    if (localDevice != null) {
+      await txn.insert(
+        'periode_tutup_konfirmasi',
+        <String, Object?>{
+          'periode_id': periodeId,
+          'device_id': localDevice,
+          'status': 'menunggu',
+          'outbox_kosong': 0,
+          'created_at': nowIso,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
+  }
+
+  Future<void> _applyRemotePeriodeKonfirmasi(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+    required String nowIso,
+  }) async {
+    if (!await hasV9AkuntansiSchema(txn)) return;
+    final k = _asMap(payload['konfirmasi']);
+    if (k == null || k['periode_id'] == null || k['device_id'] == null) return;
+    await txn.insert(
+      'periode_tutup_konfirmasi',
+      <String, Object?>{
+        'periode_id': k['periode_id'],
+        'device_id': k['device_id'],
+        'status': k['status'],
+        'outbox_kosong': k['outbox_kosong'],
+        'konfirmasi_pada': k['konfirmasi_pada'],
+        'created_at': k['created_at'] ?? nowIso,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> _applyRemotePeriodeDitutup(
+    Transaction txn, {
+    required Map<String, Object?> payload,
+    required String nowIso,
+  }) async {
+    if (!await hasV9AkuntansiSchema(txn)) return;
+    final periodeId = payload['periode_id'] as String?;
+    if (periodeId == null) return;
+    await txn.update(
+      'periode_akuntansi',
+      <String, Object?>{
+        'status': 'ditutup',
+        'ditutup_pada': payload['ditutup_pada'],
+        'ditutup_oleh': payload['ditutup_oleh'],
+      },
+      where: 'id = ?',
+      whereArgs: <Object?>[periodeId],
+    );
+  }
+
+  String _akhirBulanDariKode(String kode) {
+    final tahun = int.parse(kode.substring(0, 4));
+    final bulan = int.parse(kode.substring(5, 7));
+    final next = bulan == 12
+        ? DateTime(tahun + 1, 1, 1)
+        : DateTime(tahun, bulan + 1, 1);
+    final last = next.subtract(const Duration(days: 1));
+    final b = last.month.toString().padLeft(2, '0');
+    final d = last.day.toString().padLeft(2, '0');
+    return '${last.year}-$b-$d';
+  }
+
+  /// Resolusi konflik `periode_tertutup` (brief 6): APJ memilih periode
+  /// tujuan yang masih terbuka, jurnal telat diposting ulang ke sana dengan
+  /// kunci idempoten `koreksi:<jurnal_asal_id>:<periode_tujuan>`, lalu tiket
+  /// konflik ditutup dengan catatan.
+  Future<void> selesaikanKonflikPeriodeTertutup({
+    required String konflikId,
+    required String periodeTujuanId,
+    required String alasanRekonsiliasi,
+    required String aktorId,
+  }) async {
+    final cleanAlasan = alasanRekonsiliasi.trim();
+    if (cleanAlasan.isEmpty) {
+      throw const DomainValidationException(
+        'Catatan penyelesaian konflik wajib diisi.',
+      );
+    }
+    final jurnalRepo = _jurnalRepository;
+    if (jurnalRepo == null) {
+      throw const DomainValidationException(
+        'Mesin jurnal belum terhubung; konflik periode tertutup belum bisa '
+        'diselesaikan pada sesi ini.',
+      );
+    }
+    final now = _clock();
+    final nowIso = now.toIso8601String();
+    await _db.transaction((txn) async {
+      final rows = await txn.query(
+        'sync_konflik',
+        where: 'id = ?',
+        whereArgs: <Object?>[konflikId],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw const DomainValidationException('Tiket konflik tidak ditemukan.');
+      }
+      if ((rows.first['tipe_konflik'] as String) != 'periode_tertutup') {
+        throw const DomainValidationException(
+          'Tiket ini bukan konflik periode tertutup.',
+        );
+      }
+      if ((rows.first['status'] as String) == 'selesai') {
+        throw const DomainValidationException('Konflik sudah selesai.');
+      }
+      final tujuan = await txn.query(
+        'periode_akuntansi',
+        where: 'id = ?',
+        whereArgs: <Object?>[periodeTujuanId],
+        limit: 1,
+      );
+      if (tujuan.isEmpty) {
+        throw const DomainValidationException('Periode tujuan tidak ditemukan.');
+      }
+      if ((tujuan.first['status'] as String) != 'terbuka') {
+        throw DomainValidationException(
+          'Periode ${tujuan.first['kode']} berstatus '
+          '${tujuan.first['status']}; pilih periode terbuka.',
+        );
+      }
+      final detailRaw = rows.first['detail_json'] as String?;
+      if (detailRaw == null) {
+        throw const DomainValidationException(
+          'Detail konflik tidak tersedia.',
+        );
+      }
+      final detail = jsonDecode(detailRaw) as Map<String, Object?>;
+      final j = _asMap(detail['jurnal']);
+      final barisList = _asMapList(detail['baris']);
+      if (j == null || barisList.isEmpty) {
+        throw const DomainValidationException(
+          'Detail jurnal pada konflik tidak lengkap.',
+        );
+      }
+      final tanggalAsal = j['tanggal'] as String? ?? nowIso.substring(0, 10);
+      final kodeTujuan = tujuan.first['kode'] as String;
+      final akhirTujuan = tujuan.first['tanggal_akhir'] as String;
+      final hari = int.parse(tanggalAsal.substring(8, 10));
+      final hariAkhir = int.parse(akhirTujuan.substring(8, 10));
+      final hariFinal = hari > hariAkhir ? hariAkhir : hari;
+      final tanggalTujuan =
+          '$kodeTujuan-${hariFinal.toString().padLeft(2, '0')}';
+
+      final barisInput = <JurnalBarisInput>[];
+      for (final b in barisList) {
+        final akunId = b['akun_id'] as String?;
+        if (akunId == null) continue;
+        final akunRows = await txn.query(
+          'akun',
+          columns: <String>['kode'],
+          where: 'id = ?',
+          whereArgs: <Object?>[akunId],
+          limit: 1,
+        );
+        if (akunRows.isEmpty) continue;
+        barisInput.add(
+          JurnalBarisInput(
+            kodeAkun: akunRows.first['kode'] as String,
+            debit: (b['debit'] as int?) ?? 0,
+            kredit: (b['kredit'] as int?) ?? 0,
+            memo: b['memo'] as String?,
+          ),
+        );
+      }
+      if (barisInput.length < 2) {
+        throw const DomainValidationException(
+          'Baris jurnal pada konflik tidak cukup untuk diposting ulang.',
+        );
+      }
+      await jurnalRepo.postInTxn(
+        txn,
+        tipeSumber: 'koreksi',
+        sumberId: j['sumber_id'] as String?,
+        peran: (detail['peran'] as String?) ?? 'koreksi',
+        tanggal: tanggalTujuan,
+        tanggalKas: null,
+        baris: barisInput,
+        jurnalAsalId: j['id'] as String?,
+        keterangan:
+            'Koreksi periode tertutup ${detail['periode_kode']}: $cleanAlasan',
+        dibuatOleh: aktorId,
+        now: now,
+        kunciIdempoten: 'koreksi:${j['id']}:$kodeTujuan',
+      );
+      await txn.update(
+        'sync_konflik',
+        <String, Object?>{
+          'status': 'selesai',
+          'alasan_rekonsiliasi': cleanAlasan,
+          'hasil_investigasi': 'Jurnal diposting ulang ke periode $kodeTujuan '
+              '($tanggalTujuan).',
+          'diselesaikan_oleh': aktorId,
+          'diselesaikan_pada': nowIso,
+        },
+        where: 'id = ?',
+        whereArgs: <Object?>[konflikId],
+      );
+    });
   }
 }

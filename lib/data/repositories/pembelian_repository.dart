@@ -19,18 +19,26 @@ import '../../domain/utils/satuan_converter.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
+import 'jurnal_repository.dart';
+import 'pengaturan_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'sync_db_helper.dart';
 
 class PembelianRepository {
   PembelianRepository(
     this._appDb, {
+    PengaturanRepository? pengaturanRepository,
     Uuid? uuid,
     DateTime Function()? clock,
-  })  : _uuid = uuid ?? const Uuid(),
+  })  : _pengaturanRepository = pengaturanRepository ??
+            PengaturanRepository(_appDb, clock: clock),
+        _jurnalRepository = JurnalRepository(_appDb, uuid: uuid, clock: clock),
+        _uuid = uuid ?? const Uuid(),
         _clock = clock ?? DateTime.now;
 
   final AppDatabase _appDb;
+  final PengaturanRepository _pengaturanRepository;
+  final JurnalRepository _jurnalRepository;
   final Uuid _uuid;
   final DateTime Function() _clock;
 
@@ -1358,6 +1366,59 @@ class PembelianRepository {
         whereArgs: <Object?>[header.id],
       );
 
+      // Mesin posting Fase 5: jurnal perolehan persediaan pada tanggal
+      // terima. PKP memecah PPN Masukan sebagai aset; non-PKP memasukkan
+      // seluruh nilai faktur ke persediaan (kebijakan satu PPN Bagian 7).
+      // Database legacy pra-v9 belum punya tabel jurnal: dilewati saja.
+      if (await hasV9AkuntansiSchema(txn)) {
+      // Gate mode_pkp mengikuti pembacaan pengaturan resmi (QA v0.2.0
+      // memaksa false sampai fitur PKP diaktifkan produk).
+      final modePkp =
+          (await _pengaturanRepository.getPengaturanInExecutor(txn)).modePkp;
+      final dppBersih = header.totalFaktur - header.totalPpnMasukan;
+      final isPembelianTempo =
+          header.metodePembayaran == MetodePembayaranPembelian.tempo;
+      final tanggalJurnalPembelian = header.tanggalTerima.substring(0, 10);
+      final barisPembelian = <JurnalBarisInput>[
+        JurnalBarisInput(
+          kodeAkun: AkunKode.persediaan,
+          debit: modePkp ? dppBersih : header.totalFaktur,
+          memo: 'Persediaan ${header.nomorFaktur}',
+        ),
+        if (modePkp && header.totalPpnMasukan > 0)
+          JurnalBarisInput(
+            kodeAkun: AkunKode.ppnMasukan,
+            debit: header.totalPpnMasukan,
+            memo: 'PPN Masukan ${header.nomorFaktur}',
+          ),
+        if (isPembelianTempo)
+          JurnalBarisInput(
+            kodeAkun: AkunKode.utangPbf,
+            kredit: header.totalFaktur,
+            memo: 'Utang ${header.nomorFaktur}',
+          )
+        else
+          JurnalBarisInput(
+            kodeAkun: AkunKode.kas,
+            kredit: header.totalFaktur,
+            memo: 'Pembayaran ${header.nomorFaktur}',
+          ),
+      ];
+      await _jurnalRepository.postInTxn(
+        txn,
+        tipeSumber: 'pembelian',
+        sumberId: header.id,
+        peran: 'perolehan',
+        tanggal: tanggalJurnalPembelian,
+        tanggalKas: isPembelianTempo ? null : tanggalJurnalPembelian,
+        baris: barisPembelian,
+        keterangan: 'Pembelian ${header.nomorFaktur} dari ${supplier.namaSupplier}',
+        noBukti: header.nomorFaktur,
+        dibuatOleh: aktorId,
+        now: now,
+      );
+      }
+
       if (hasV5) {
         final latestPembelianDetail =
             (await _getPembelianDetailInExecutor(txn, header.id))!;
@@ -1560,6 +1621,24 @@ class PembelianRepository {
         where: 'id = ?',
         whereArgs: <Object?>[header.id],
       );
+
+      // Jurnal Fase 5 (brief Bagian 4.6): pembatalan faktur terposting
+      // membalik penuh jurnal pembelian asal termasuk PPN Masukan.
+      if (await hasV9AkuntansiSchema(txn)) {
+        await _jurnalRepository.postReversalInTxn(
+          txn,
+          tipeSumberSumber: 'pembelian',
+          sumberId: pembelianId,
+          peranSumber: 'perolehan',
+          tipeSumberBalik: 'batal_faktur_pbf',
+          sumberIdBalik: pembelianId,
+          peranBalik: 'perolehan',
+          tanggal: waktuStr.substring(0, 10),
+          keterangan: 'Batal faktur ${header.nomorFaktur}: $cleanAlasan',
+          dibuatOleh: cleanUser,
+          now: now,
+        );
+      }
 
       if (hasV5) {
         await enqueueOutboxEvent(

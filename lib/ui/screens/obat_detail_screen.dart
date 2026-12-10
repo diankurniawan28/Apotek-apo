@@ -803,6 +803,7 @@ class _BatchActionDialogState extends State<_BatchActionDialog> {
   final _catatanController = TextEditingController();
   bool _submitting = false;
   late bool _dariKarantina;
+  PerlakuanRecall? _perlakuanRecall;
   String? _error;
 
   bool get _supportsKarantinaSource =>
@@ -835,6 +836,14 @@ class _BatchActionDialogState extends State<_BatchActionDialog> {
       return;
     }
 
+    final isRecall = widget.initialJenis == JenisMutasi.penarikanRecall;
+    if (isRecall && _perlakuanRecall == null) {
+      setState(
+        () => _error = 'Pilih perlakuan recall: Diganti PBF, Diganti Tunai, atau Tanpa Ganti.',
+      );
+      return;
+    }
+
     setState(() => _submitting = true);
     var succeeded = false;
     try {
@@ -848,6 +857,7 @@ class _BatchActionDialogState extends State<_BatchActionDialog> {
         noDokumenRef: _refController.text,
         sumberAtauTujuan: _tujuanController.text,
         catatan: _catatanController.text,
+        perlakuanRecall: isRecall ? _perlakuanRecall : null,
       );
       succeeded = true;
       if (!mounted) return;
@@ -878,6 +888,7 @@ class _BatchActionDialogState extends State<_BatchActionDialog> {
   @override
   Widget build(BuildContext context) {
     final isPemusnahan = widget.initialJenis == JenisMutasi.pemusnahan;
+    final isRecall = widget.initialJenis == JenisMutasi.penarikanRecall;
     final hasBothSources = _supportsKarantinaSource &&
         widget.batchSummary.saldoAktif > 0 &&
         widget.batchSummary.saldoKarantina > 0;
@@ -928,6 +939,27 @@ class _BatchActionDialogState extends State<_BatchActionDialog> {
               ),
             ),
             const SizedBox(height: 10),
+            if (isRecall) ...<Widget>[
+              DropdownButtonFormField<PerlakuanRecall>(
+                key: const Key('recall_perlakuan_dropdown'),
+                initialValue: _perlakuanRecall,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Perlakuan Recall *',
+                ),
+                items: <DropdownMenuItem<PerlakuanRecall>>[
+                  for (final p in PerlakuanRecall.values)
+                    DropdownMenuItem<PerlakuanRecall>(
+                      value: p,
+                      child: Text(p.label),
+                    ),
+                ],
+                onChanged: _submitting
+                    ? null
+                    : (v) => setState(() => _perlakuanRecall = v),
+              ),
+              const SizedBox(height: 10),
+            ],
             TextField(
               controller: _refController,
               decoration: InputDecoration(

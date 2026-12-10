@@ -304,15 +304,34 @@ void main() {
         );
         expect(trxNoTax.transaksi.pajakNominal, 0);
 
-        // Defense-in-depth: walau kolom DB dipaksa 1, getPengaturan tetap mengembalikan modePkp == false.
+        // Fase 5 (owner: apotek sudah PKP): gate mode_pkp dibuka. getPengaturan
+        // kini membaca kolom apa adanya; penjualan membebankan pajak saat PKP.
         await migratedDb.db.execute(
           "UPDATE pengaturan_apotek SET mode_pkp = 1 WHERE id = 'default'",
         );
-        expect((await pengaturanRepo.getPengaturan()).modePkp, isFalse);
+        expect((await pengaturanRepo.getPengaturan()).modePkp, isTrue);
 
         final obatSummary = await ObatRepository(migratedDb).getObatSummary('o-legacy');
         expect(obatSummary, isNotNull);
         expect(obatSummary!.totalStokLayakJual, startVersion == 1 ? 29 : 24);
+
+        final trxPkp = await TransaksiRepository(
+          migratedDb,
+          pengaturanRepository: pengaturanRepo,
+        ).simpanPenjualan(
+          items: <CartItemRequest>[
+            CartItemRequest(
+              obat: legacyDetail.obat,
+              satuan: legacyDetail.satuanList.first,
+              qtyInput: 1,
+            ),
+          ],
+          infoFarmasi: const InfoFarmasiInput(),
+          metodeBayar: MetodeBayar.tunai,
+          pajakNominal: 55,
+          nominalDiterima: 1055,
+        );
+        expect(trxPkp.transaksi.pajakNominal, 55);
 
         if (startVersion >= 2) {
           final returRows = await migratedDb.db.query(

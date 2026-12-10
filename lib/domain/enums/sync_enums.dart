@@ -47,7 +47,8 @@ enum TipeKonflikSync {
     'konflik_pembelian_lunas_vs_batal',
     'Faktur PBF Lunas vs Batal',
   ),
-  konflikOverRetur('konflik_over_retur', 'Over-Retur Offline Lintas Perangkat');
+  konflikOverRetur('konflik_over_retur', 'Over-Retur Offline Lintas Perangkat'),
+  periodeTertutup('periode_tertutup', 'Jurnal Periode Tertutup');
 
   const TipeKonflikSync(this.dbValue, this.label);
 

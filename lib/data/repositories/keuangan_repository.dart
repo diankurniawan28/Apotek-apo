@@ -13,6 +13,7 @@ import '../../domain/utils/rbac_evaluator.dart';
 import '../../domain/utils/utang_aging_calculator.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
+import 'jurnal_repository.dart';
 import 'sync_db_helper.dart';
 
 class KeuanganRepository {
@@ -20,10 +21,12 @@ class KeuanganRepository {
     this._appDb, {
     Uuid? uuid,
     DateTime Function()? clock,
-  })  : _uuid = uuid ?? const Uuid(),
+  })  : _jurnalRepository = JurnalRepository(_appDb, uuid: uuid, clock: clock),
+        _uuid = uuid ?? const Uuid(),
         _clock = clock ?? DateTime.now;
 
   final AppDatabase _appDb;
+  final JurnalRepository _jurnalRepository;
   final Uuid _uuid;
   final DateTime Function() _clock;
 
@@ -220,6 +223,37 @@ class KeuanganRepository {
       );
       await txn.insert('pembelian_pembayaran', entry.toDbMap());
 
+      // Mesin posting Fase 5: pembayaran utang mengurangi kewajiban dan kas
+      // pada tanggal pembayaran (tanggal_kas terisi). Legacy pra-v9: lewati.
+      if (await hasV9AkuntansiSchema(txn)) {
+      await _jurnalRepository.postInTxn(
+        txn,
+        tipeSumber: 'pembayaran_utang',
+        sumberId: entry.id,
+        peran: 'utang',
+        tanggal: cleanTanggal,
+        tanggalKas: cleanTanggal,
+        baris: <JurnalBarisInput>[
+          JurnalBarisInput(
+            kodeAkun: AkunKode.utangPbf,
+            debit: nominal,
+            memo: 'Pelunasan ${pb.nomorFaktur}',
+          ),
+          JurnalBarisInput(
+            kodeAkun: metode == MetodeBayar.tunai
+                ? AkunKode.kas
+                : AkunKode.bank,
+            kredit: nominal,
+            memo: 'Pembayaran ${pb.nomorFaktur}',
+          ),
+        ],
+        keterangan: 'Pembayaran utang ${pb.nomorFaktur}',
+        noBukti: nomorReferensi,
+        dibuatOleh: aktor?.id,
+        now: now,
+      );
+      }
+
       final sisaBaru = summary.sisaUtang - nominal;
       if (sisaBaru == 0 &&
           pb.statusPembayaran != StatusPembayaranPembelian.lunas) {
@@ -362,6 +396,34 @@ class KeuanganRepository {
         sourceDeviceId: state?.deviceId ?? 'local',
       );
       await txn.insert('pembelian_pembayaran', entry.toDbMap());
+
+      // Mesin posting Fase 5: potongan retur PBF mengurangi utang dan
+      // persediaan (barang dikembalikan ke PBF), bukan pendapatan.
+      if (await hasV9AkuntansiSchema(txn)) {
+      await _jurnalRepository.postInTxn(
+        txn,
+        tipeSumber: 'potongan_retur_pbf',
+        sumberId: entry.id,
+        peran: 'potongan',
+        tanggal: cleanTanggal,
+        baris: <JurnalBarisInput>[
+          JurnalBarisInput(
+            kodeAkun: AkunKode.utangPbf,
+            debit: nominal,
+            memo: 'Potongan retur ${pb.nomorFaktur}',
+          ),
+          JurnalBarisInput(
+            kodeAkun: AkunKode.persediaan,
+            kredit: nominal,
+            memo: 'Persediaan dikembalikan ${pb.nomorFaktur}',
+          ),
+        ],
+        keterangan: 'Potongan retur PBF ${pb.nomorFaktur} (BA ${nomorBaRetur.trim()})',
+        noBukti: nomorBaRetur.trim(),
+        dibuatOleh: aktor?.id,
+        now: now,
+      );
+      }
 
       final sisaBaru = summary.sisaUtang - nominal;
       if (sisaBaru == 0 &&
@@ -781,6 +843,37 @@ class KeuanganRepository {
         sourceDeviceId: state?.deviceId ?? 'local',
       );
       await txn.insert('piutang_pembayaran', payment.toDbMap());
+
+      // Mesin posting Fase 5: pelunasan piutang memindahkan piutang ke
+      // kas/bank pada tanggal pembayaran. Legacy pra-v9: lewati.
+      if (await hasV9AkuntansiSchema(txn)) {
+      await _jurnalRepository.postInTxn(
+        txn,
+        tipeSumber: 'pelunasan_piutang',
+        sumberId: payment.id,
+        peran: 'piutang',
+        tanggal: cleanTanggal,
+        tanggalKas: cleanTanggal,
+        baris: <JurnalBarisInput>[
+          JurnalBarisInput(
+            kodeAkun: metode == MetodeBayar.tunai
+                ? AkunKode.kas
+                : AkunKode.bank,
+            debit: nominal,
+            memo: 'Pelunasan ${piutang.nomorPiutang}',
+          ),
+          JurnalBarisInput(
+            kodeAkun: AkunKode.piutang,
+            kredit: nominal,
+            memo: 'Piutang ${piutang.nomorPiutang}',
+          ),
+        ],
+        keterangan: 'Pelunasan piutang ${piutang.nomorPiutang}',
+        noBukti: nomorReferensi,
+        dibuatOleh: kasirId,
+        now: now,
+      );
+      }
 
       final sisaBaru = sisaAktual - nominal;
       final statusBaru =

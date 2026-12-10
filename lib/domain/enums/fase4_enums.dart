@@ -59,6 +59,10 @@ enum AksiRbac {
     'Membuat piutang pasien dari transaksi bermetode Tempo',
     'APJ atau Apoteker Pendamping',
   ),
+  bacaLaporanKeuangan(
+    'Membuka laporan keuangan',
+    'APJ atau Apoteker Pendamping',
+  ),
   registerNpp(
     'Membuka & mengekspor Register NPP (obat terkendali)',
     'APJ atau Apoteker Pendamping',

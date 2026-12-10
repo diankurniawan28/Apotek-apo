@@ -14,23 +14,27 @@ import '../../domain/utils/rbac_evaluator.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
+import 'jurnal_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'pengaturan_repository.dart';
 import 'sync_db_helper.dart';
 
 class StokOpnameRepository {
   StokOpnameRepository(
-    this._appDb, {
+    AppDatabase appDb, {
     PengaturanRepository? pengaturanRepository,
     Uuid? uuid,
     DateTime Function()? clock,
-  })  : _pengaturanRepository = pengaturanRepository ??
-            PengaturanRepository(_appDb, clock: clock),
+  })  : _appDb = appDb,
+        _pengaturanRepository = pengaturanRepository ??
+            PengaturanRepository(appDb, clock: clock),
+        _jurnalRepository = JurnalRepository(appDb, uuid: uuid, clock: clock),
         _uuid = uuid ?? const Uuid(),
         _clock = clock ?? DateTime.now;
 
   final AppDatabase _appDb;
   final PengaturanRepository _pengaturanRepository;
+  final JurnalRepository _jurnalRepository;
   final Uuid _uuid;
   final DateTime Function() _clock;
 
@@ -718,6 +722,7 @@ class StokOpnameRepository {
       }
 
       final hasV5 = await hasV5SyncSchema(txn);
+      final hasV9 = await hasV9AkuntansiSchema(txn);
       final heldBatchIds = hasV5 ? await getHeldBatchIds(txn) : const <String>{};
 
       final apj = (namaApoteker ?? header.namaApoteker ?? '').trim();
@@ -1063,6 +1068,44 @@ class StokOpnameRepository {
           where: 'id = ?',
           whereArgs: <Object?>[item.id],
         );
+
+        // Jurnal Fase 5 (brief Bagian 4.6): selisih opname stok aktif dinilai
+        // seharga biaya batch (hppSatuanDasar snapshot), satu jurnal per item
+        // dengan kunci opname:<opname_id>:<item_id>.
+        if (hasV9 && selisihQty != 0) {
+          final nilaiJurnal = nilaiSelisih.abs();
+          if (nilaiJurnal > 0) {
+            final lebih = selisihQty > 0;
+            await _jurnalRepository.postInTxn(
+              txn,
+              tipeSumber: 'opname',
+              sumberId: header.id,
+              peran: item.id,
+              tanggal: waktuStr.substring(0, 10),
+              baris: <JurnalBarisInput>[
+                JurnalBarisInput(
+                  kodeAkun: lebih
+                      ? AkunKode.persediaan
+                      : AkunKode.selisihKurangOpname,
+                  debit: nilaiJurnal,
+                  memo: '${lebih ? 'Opname lebih' : 'Opname kurang'} '
+                      '${item.namaObatSnapshot}',
+                ),
+                JurnalBarisInput(
+                  kodeAkun: lebih
+                      ? AkunKode.selisihLebihOpname
+                      : AkunKode.persediaan,
+                  kredit: nilaiJurnal,
+                  memo: 'Penyesuaian opname ${header.nomorBa}',
+                ),
+              ],
+              keterangan:
+                  'Stok Opname ${header.nomorBa}: ${item.namaObatSnapshot} (${item.nomorBatchSnapshot})',
+              dibuatOleh: aktor?.id ?? header.petugas,
+              now: now,
+            );
+          }
+        }
       }
 
       if (adaSelisihTerkendali && (apj.isEmpty || sipa.isEmpty)) {

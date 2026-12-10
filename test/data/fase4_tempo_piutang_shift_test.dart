@@ -347,7 +347,8 @@ void main() {
     expect(trxSetelah.transaksi.sisaPiutang, 0);
   });
 
-  test('Void Tempo setelah ada pembayaran piutang ditolak', () async {
+  test('Void Tempo setelah pembayaran: piutang sisa dikredit, selisih refund',
+      () async {
     final apj = await buatApj();
     final obat = await buatObatDenganStok(hargaJual: 5000);
     final shift = await shiftRepo.bukaShift(
@@ -382,26 +383,121 @@ void main() {
       metode: MetodeBayar.tunai,
     );
 
-    await expectLater(
-      trxRepo.batalkanTransaksi(
-        transaksiId: trx.transaksi.id,
-        alasanBatal: 'Uji void setelah bayar',
-        konfirmasiFisikBelumKeluar: true,
-        petugas: apj.nama,
-        aktorId: apj.id,
-      ),
-      throwsA(
-        isA<DomainValidationException>().having(
-          (e) => e.message,
-          'pesan',
-          contains('tidak dapat di-void'),
-        ),
-      ),
+    // Brief 4.8: void tetap boleh; sisi penjualan dibalik penuh, Piutang
+    // hanya dikredit sebesar sisa, selisihnya jadi refund ke pilihan owner.
+    await trxRepo.batalkanTransaksi(
+      transaksiId: trx.transaksi.id,
+      alasanBatal: 'Uji void setelah bayar',
+      konfirmasiFisikBelumKeluar: true,
+      petugas: apj.nama,
+      aktorId: apj.id,
     );
     final piutangSetelah =
         await keuanganRepo.getPiutangDetail(piutang.piutang.id);
-    expect(piutangSetelah!.piutang.status, StatusPiutang.aktif);
-    expect(piutangSetelah.piutang.sisaPiutang, 9000);
+    expect(piutangSetelah!.piutang.status, StatusPiutang.dibatalkan);
+    expect(piutangSetelah.piutang.sisaPiutang, 0);
+
+    final voidPend = (await appDb.db.query(
+      'jurnal',
+      where: 'tipe_sumber = ?',
+      whereArgs: <Object?>['void_penjualan'],
+    ))
+        .single;
+    expect(voidPend['total_debit'], 10000);
+    final baris = <String, List<int>>{};
+    final barisRows = await appDb.db.rawQuery(
+      'SELECT a.kode AS kode, b.debit AS debit, b.kredit AS kredit '
+      'FROM jurnal_baris b JOIN akun a ON a.id = b.akun_id '
+      'WHERE b.jurnal_id = ?',
+      <Object?>[voidPend['id']],
+    );
+    for (final r in barisRows) {
+      baris[r['kode'] as String] = <int>[
+        (r['debit'] as int?) ?? 0,
+        (r['kredit'] as int?) ?? 0,
+      ];
+    }
+    expect(baris['4-1000'], <int>[10000, 0]);
+    expect(baris['1-1200'], <int>[0, 9000], reason: 'Piutang sisa 9000');
+    expect(baris['1-1000'], <int>[0, 1000], reason: 'Refund kas 1000');
+
+    final voidHpp = (await appDb.db.query(
+      'jurnal',
+      where: 'tipe_sumber = ?',
+      whereArgs: <Object?>['void_hpp'],
+    ))
+        .single;
+    expect(voidHpp['total_debit'], 1000);
+  });
+
+  test('Void Tempo setelah lunas: seluruh nilai jadi refund saldo pelanggan',
+      () async {
+    final apj = await buatApj();
+    final obat = await buatObatDenganStok(hargaJual: 5000);
+    final shift = await shiftRepo.bukaShift(
+      penggunaId: apj.id,
+      modalAwal: 0,
+    );
+    final trx = await trxRepo.simpanPenjualan(
+      items: <CartItemRequest>[
+        CartItemRequest(
+          obat: obat.obat,
+          satuan: obat.satuanList.first,
+          qtyInput: 2,
+        ),
+      ],
+      infoFarmasi: const InfoFarmasiInput(),
+      metodeBayar: MetodeBayar.tempo,
+      shiftId: shift.id,
+      petugasId: apj.id,
+    );
+    final piutang = await keuanganRepo.buatPiutangDariTransaksi(
+      transaksiId: trx.transaksi.id,
+      namaDebitur: 'Debitur Lunas Void',
+      noHpDebitur: '081200000005',
+      alamatDebitur: 'Jl. Void No. 5',
+      jatuhTempoInput: '2026-12-31',
+      apotekerId: apj.id,
+    );
+    await keuanganRepo.catatPembayaranPiutang(
+      piutangId: piutang.piutang.id,
+      tanggalInput: '2026-12-06',
+      nominal: 10000,
+      metode: MetodeBayar.tunai,
+    );
+
+    await trxRepo.batalkanTransaksi(
+      transaksiId: trx.transaksi.id,
+      alasanBatal: 'Uji void lunas via saldo pelanggan',
+      konfirmasiFisikBelumKeluar: true,
+      petugas: apj.nama,
+      aktorId: apj.id,
+      tujuanRefund: TujuanRefundVoid.saldoPelanggan,
+    );
+
+    final voidPend = (await appDb.db.query(
+      'jurnal',
+      where: 'tipe_sumber = ?',
+      whereArgs: <Object?>['void_penjualan'],
+    ))
+        .single;
+    expect(voidPend['total_debit'], 10000);
+    final barisRows = await appDb.db.rawQuery(
+      'SELECT a.kode AS kode, b.debit AS debit, b.kredit AS kredit '
+      'FROM jurnal_baris b JOIN akun a ON a.id = b.akun_id '
+      'WHERE b.jurnal_id = ?',
+      <Object?>[voidPend['id']],
+    );
+    final baris = <String, List<int>>{
+      for (final r in barisRows)
+        r['kode'] as String: <int>[
+          (r['debit'] as int?) ?? 0,
+          (r['kredit'] as int?) ?? 0,
+        ],
+    };
+    expect(baris['1-1200'], isNull, reason: 'Piutang lunas: tidak ada baris 0');
+    expect(baris['2-1300'], <int>[0, 10000]);
+    expect(baris['4-1000'], <int>[10000, 0]);
   });
 
   test(

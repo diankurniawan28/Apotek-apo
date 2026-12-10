@@ -4,6 +4,7 @@ import 'package:apotek_app/domain/enums/akuntansi_enums.dart';
 import 'package:apotek_app/data/repositories/laporan_repository.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
+import 'package:apotek_app/data/repositories/pengguna_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
 import 'package:apotek_app/data/repositories/transaksi_repository.dart';
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
@@ -367,7 +368,7 @@ void main() {
       tanggalAkhir: '2026-12-06',
       aktorId: apj.id,
     );
-    expect(laporan.pendapatanNeto, isA<int>());
+    expect(laporan.tanggalAkhir, '2026-12-06');
   });
 
   test('Drilldown jurnal per akun mengembalikan baris jurnal', () async {

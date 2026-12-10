@@ -229,7 +229,7 @@ void main() {
 
       // Dialog khusus memuat periode tujuan terbuka.
       expect(find.text('Repost Jurnal ke Periode Terbuka'), findsWidgets);
-      expect(find.text('2027-01 (s.d. 2027-01-31)'), findsOneWidget);
+      expect(find.text('2027-01'), findsOneWidget);
 
       // Validasi wajib: submit tanpa alasan/aktor gagal.
       await tester.tap(find.text('Repost Jurnal').last);

@@ -938,11 +938,7 @@ class _ReconcilePeriodeTertutupDialogState
                         for (final p in _periodeTerbuka)
                           DropdownMenuItem<String>(
                             value: p.id,
-                            child: Text(
-                              '${p.kode} (s.d. ${p.tanggalAkhir})',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                            child: Text(p.kode),
                           ),
                       ],
                       onChanged: (val) => setState(() => _periodeTujuanId = val),

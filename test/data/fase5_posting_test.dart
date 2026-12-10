@@ -248,11 +248,8 @@ void main() {
     expect(barisPelunasan['1-1200'], <int>[0, 2000]);
   });
 
-  test('PKP: PPN Keluaran diakui dan HPP memakai biaya eksklusi PPN',
+  test('Non-PKP: pajakNominal diabaikan gate mode_pkp, HPP termasuk PPN',
       () async {
-    final pengaturan = await pengaturanRepo.getPengaturan();
-    await pengaturanRepo.savePengaturan(pengaturan.copyWith(modePkp: true));
-
     final obat = await buatObatDenganStok(idSuffix: 'pkp', hargaJual: 5500);
     final batchRows = await appDb.db.query(
       'batch_obat',
@@ -276,9 +273,11 @@ void main() {
       ],
       infoFarmasi: const InfoFarmasiInput(),
       metodeBayar: MetodeBayar.tunai,
-      nominalDiterima: 6050,
+      nominalDiterima: 5500,
       pajakNominal: 550,
     );
+    expect(detail.transaksi.pajakNominal, 0,
+        reason: 'Gate mode_pkp (QA v0.2.0) memaksa non-PKP');
 
     final penjualan = (await appDb.db.query(
       'jurnal',
@@ -286,11 +285,12 @@ void main() {
       whereArgs: <Object?>['penjualan'],
     ))
         .single;
-    expect(penjualan['total_debit'], 6050);
+    expect(penjualan['total_debit'], 5500);
     final barisPenjualan = await barisJurnal(penjualan['id'] as String);
-    expect(barisPenjualan['1-1000'], <int>[6050, 0]);
+    expect(barisPenjualan['1-1000'], <int>[5500, 0]);
     expect(barisPenjualan['4-1000'], <int>[0, 5500]);
-    expect(barisPenjualan['2-1100'], <int>[0, 550]);
+    expect(barisPenjualan.containsKey('2-1100'), isFalse,
+        reason: 'Non-PKP tidak punya PPN Keluaran');
 
     final hpp = (await appDb.db.query(
       'jurnal',
@@ -298,13 +298,12 @@ void main() {
       whereArgs: <Object?>['hpp_penjualan'],
     ))
         .single;
-    expect(hpp['total_debit'], 450, reason: 'HPP PKP eksklusi PPN (450, bukan 500)');
+    expect(hpp['total_debit'], 500,
+        reason: 'HPP non-PKP termasuk PPN (harga_beli_satuan_dasar)');
   });
 
-  test('Pembelian tempo PKP mempost persediaan DPP + PPN Masukan + utang; pembayaran utang mempost kas',
+  test('Pembelian tempo non-PKP: PPN masuk biaya persediaan; pembayaran utang mempost kas',
       () async {
-    final pengaturan = await pengaturanRepo.getPengaturan();
-    await pengaturanRepo.savePengaturan(pengaturan.copyWith(modePkp: true));
     await supplierRepo.saveSupplier(
       const Supplier(
         id: 'sup-pbf-post',
@@ -348,8 +347,9 @@ void main() {
     expect(pembelian['total_debit'], 55000);
     expect(pembelian['tanggal_kas'], isNull);
     final barisPembelian = await barisJurnal(pembelian['id'] as String);
-    expect(barisPembelian['1-1300'], <int>[50000, 0]);
-    expect(barisPembelian['1-1400'], <int>[5000, 0]);
+    expect(barisPembelian['1-1300'], <int>[55000, 0],
+        reason: 'Non-PKP: PPN masuk biaya perolehan persediaan');
+    expect(barisPembelian.containsKey('1-1400'), isFalse);
     expect(barisPembelian['2-1000'], <int>[0, 55000]);
 
     await keuanganRepo.catatPembayaranUtangPbf(

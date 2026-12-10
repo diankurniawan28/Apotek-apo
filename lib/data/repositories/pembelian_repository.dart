@@ -20,19 +20,24 @@ import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
 import 'jurnal_repository.dart';
+import 'pengaturan_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'sync_db_helper.dart';
 
 class PembelianRepository {
   PembelianRepository(
     this._appDb, {
+    PengaturanRepository? pengaturanRepository,
     Uuid? uuid,
     DateTime Function()? clock,
-  })  : _jurnalRepository = JurnalRepository(_appDb, uuid: uuid, clock: clock),
+  })  : _pengaturanRepository = pengaturanRepository ??
+            PengaturanRepository(_appDb, clock: clock),
+        _jurnalRepository = JurnalRepository(_appDb, uuid: uuid, clock: clock),
         _uuid = uuid ?? const Uuid(),
         _clock = clock ?? DateTime.now;
 
   final AppDatabase _appDb;
+  final PengaturanRepository _pengaturanRepository;
   final JurnalRepository _jurnalRepository;
   final Uuid _uuid;
   final DateTime Function() _clock;
@@ -1366,13 +1371,10 @@ class PembelianRepository {
       // seluruh nilai faktur ke persediaan (kebijakan satu PPN Bagian 7).
       // Database legacy pra-v9 belum punya tabel jurnal: dilewati saja.
       if (await hasV9AkuntansiSchema(txn)) {
-      final pkpRows = await txn.query(
-        'pengaturan_apotek',
-        columns: <String>['mode_pkp'],
-        limit: 1,
-      );
+      // Gate mode_pkp mengikuti pembacaan pengaturan resmi (QA v0.2.0
+      // memaksa false sampai fitur PKP diaktifkan produk).
       final modePkp =
-          pkpRows.isNotEmpty && ((pkpRows.first['mode_pkp'] as int?) ?? 0) == 1;
+          (await _pengaturanRepository.getPengaturanInExecutor(txn)).modePkp;
       final dppBersih = header.totalFaktur - header.totalPpnMasukan;
       final isPembelianTempo =
           header.metodePembayaran == MetodePembayaranPembelian.tempo;

@@ -6326,6 +6326,11 @@ class SyncRepository {
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,
       );
+    } else if ((existing.first['status'] as String?) == 'ditutup') {
+      // Event lama dari perangkat offline: periode sudah ditutup final di
+      // perangkat ini. Jangan turunkan status ke menunggu_konfirmasi dan
+      // jangan sentuh ditutup_pada.
+      return;
     } else {
       await txn.update(
         'periode_akuntansi',
@@ -6481,6 +6486,7 @@ class SyncRepository {
         );
       }
       final tanggalAsal = j['tanggal'] as String? ?? nowIso.substring(0, 10);
+      final tanggalKasAsal = j['tanggal_kas'] as String?;
       final kodeTujuan = tujuan.first['kode'] as String;
       final akhirTujuan = tujuan.first['tanggal_akhir'] as String;
       final hari = int.parse(tanggalAsal.substring(8, 10));
@@ -6521,7 +6527,11 @@ class SyncRepository {
         sumberId: j['sumber_id'] as String?,
         peran: (detail['peran'] as String?) ?? 'koreksi',
         tanggal: tanggalTujuan,
-        tanggalKas: null,
+        // Jurnal asal menyentuh kas/bank: repost koreksi memakai tanggal
+        // kas periode tujuan agar koreksi arus kas ikut terbawa (pola
+        // postReversalInTxn). Tanpa ini tanggal_kas hilang dan baris
+        // Kas/Bank tidak masuk Arus Kas.
+        tanggalKas: tanggalKasAsal != null ? tanggalTujuan : null,
         baris: barisInput,
         jurnalAsalId: j['id'] as String?,
         keterangan:

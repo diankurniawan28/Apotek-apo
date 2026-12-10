@@ -595,6 +595,18 @@ class LaporanRepository {
     return rows.length;
   }
 
+  /// Ambang materialitas dari pengaturan (brief Bagian 4.2); default 2
+  /// bila baris pengaturan belum ada.
+  Future<int> bacaAmbangMaterialitasPersen() async {
+    final rows = await _db.query(
+      'pengaturan_apotek',
+      columns: <String>['ambang_materialitas_persen'],
+      limit: 1,
+    );
+    if (rows.isEmpty) return 2;
+    return ((rows.first['ambang_materialitas_persen'] as int?) ?? 2);
+  }
+
   Future<bool> _modePkp() async {
     final rows = await _db.query(
       'pengaturan_apotek',

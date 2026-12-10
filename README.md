@@ -15,6 +15,7 @@ Aplikasi operasional apotek pribadi **offline-first** berbasis **Flutter** dan *
 | **Hotfix & Audit Keandalan + Cetak Dokumen** | `v0.4.1+7` | Selesai | Perbaikan 8 temuan audit (F1-F4, B5-B8) & 4 carryover: snapshot sync kausal tanpa FK/konflik palsu, tahan batch negatif tanpa merusak batch sehat, hardening keamanan `sync_server/`, anti double-tap form/kasir, barcode GTIN-14/EAN-13 dua arah & QR BPOM, cetak dokumen PDF Android System Print (Nota 80 mm & A4 untuk printer Wi-Fi seperti HP DeskJet 2775), serta pembersihan izin Bluetooth Android 12+. |
 | **Fase 4 — Resep, Racikan, Shift & RBAC, Utang PBF, Piutang, Register NPP** | `v0.5.0+8` | Selesai | Skema SQLite `v8`, resep & racikan non-steril dengan skrining 3 aspek, BUD otomatis dan etiket, shift kasir + berita acara selisih, RBAC 4 peran dengan PIN PBKDF2, utang PBF tempo append-only + aging, piutang pelanggan, Register NPP baca-saja + ekspor CSV dengan snapshot immutable, serta 10 item backlog audit Fase 4. |
 | **Patch Register NPP — Rekonsiliasi Lokasi** | `v0.5.1+9` | Selesai | Register NPP menampilkan saldo aktif (layak guna), saldo karantina, dan total penguasaan secara terpisah; CSV memuat jenis mutasi, jumlah aktif/karantina, dan saldo aktif/karantina/total sehingga mutasi pemindahan ke karantina tidak lagi tampil sebagai efek net 0. |
+| **Fase 5 — Akuntansi: Laba Rugi, Arus Kas, Neraca, Tutup Buku** | `v0.6.0+10` | Selesai | Skema SQLite `v9` + seed COA, mesin posting append-only bernomor `JU-YYYY-MM-<perangkat>-<urutan>` dengan kunci idempoten, HPP FIFO/FEFO per batch, saldo awal final & beku, jurnal manual bertemplate dengan otorisasi kedua APJ, laporan Laba Rugi/Arus Kas/Neraca + drilldown + CSV + label Parsial dengan ambang materialitas, tutup buku dengan konfirmasi semua perangkat, dan RBAC akuntansi (lihat matriks di bawah). |
 
 ## Arsitektur & Invarian Inti
 
@@ -25,7 +26,7 @@ Aplikasi operasional apotek pribadi **offline-first** berbasis **Flutter** dan *
 5. Kewenangan farmasi ditegakkan berlapis: RBAC 4 peran di aplikasi, PIN PBKDF2-HMAC-SHA256 per pengguna, dan jejak audit append-only `audit_apotek`.
 6. Pengujian memakai data dummy, tanpa data pasien atau transaksi asli.
 
-## Cakupan Fitur (Fase 0 – Fase 4)
+## Cakupan Fitur (Fase 0 – Fase 5)
 
 ### Fase 0 (`v0.1.0+1`) — Master Obat, Batch FEFO, & Buku Mutasi Stok
 - **Master Obat (Standar Farmasi RI):** pemisahan `bentuk_sediaan` dan `kekuatan`, pemisahan `golongan_obat` (12 golongan) dan `jenis_sp` (5 jenis SP), kunci otomatis `wajib_resep` dan `lemari_khusus_npp` untuk Narkotika/Psikotropika, kondisi suhu penyimpanan FI VI, satuan bertingkat dengan `faktor_ke_dasar` integer, serta soft-archive (`is_aktif`) tanpa hard-delete.
@@ -96,12 +97,27 @@ Aplikasi operasional apotek pribadi **offline-first** berbasis **Flutter** dan *
   - Piutang pelanggan dibuat hanya dari transaksi `selesai`, mewajibkan nama, nomor HP, alamat, dan jatuh tempo yang tidak mendahului tanggal nota. Pembayaran parsial append-only, kelebihan bayar ditolak, dan status menjadi `lunas` saat sisa nol.
 - **Backlog Audit Fase 4 (10 item):** guard anti double-tap dan `PopScope` pada form/dialog baru, koneksi Bluetooth dengan timeout terpisah dan penulisan bertahap per chunk, `proguard-rules.pro` untuk build rilis, normalisasi satuan `mcgL`/`mcgm`, pengaturan auto-cut thermal, penghormatan header `Retry-After` dinamis pada sync client, serta rotasi backup harian dan verifikasi immutability di `sync_server/`.
 
+## Fase 5 (`v0.6.0+10`) — Akuntansi: Jurnal, Laporan Keuangan, & Tutup Buku
+- **Mesin posting:** setiap kejadian bisnis (penjualan tunai/tempo, HPP FIFO per batch dengan FEFO, pelunasan piutang, pembelian, utang PBF, retur campuran, void, opname, pemusnahan, pemakaian internal, recall, pembatalan faktur) menulis jurnal append-only dengan `total_debit = total_kredit` dan `jumlah_baris` yang dijaga trigger; nomor jurnal `JU-YYYY-MM-<kode_perangkat>-<urutan 3-digit>` dan kunci idempoten mencegah duplikat saat retry/sync.
+- **Saldo awal:** APJ mengisi nominal per akun (akun `3-2000` dikecualikan sebagai penyeimbang otomatis), pratinjau debit/kredit, final hanya bila seimbang dan semua `no_bukti` terisi; setelah final baris beku dan `tanggal_mulai_pembukuan` diturunkan dari `MIN(tanggal_bukti)`.
+- **Jurnal manual bertemplate:** Beban, Modal, Prive, Aset Tetap, Koreksi. Status `menunggu_otorisasi` tidak mengubah saldo; disetujui APJ kedua yang berbeda dari pembuat; penolakan wajib alasan dan tercatat di `keterangan`.
+- **Laporan:** Laba Rugi, Arus Kas (tunai/non-tunai), dan Neraca dengan drilldown per akun dan ekspor CSV (memuat kolom sumber & nomor dokumen). Semua nominal integer Rupiah. Label **Parsial** muncul bila ada HPP belum tersedia atau selisih subledger di atas `ambang_materialitas_persen` (default 2% laba bersih sebelum pajak, bisa diubah owner ke 1%/2%/5%/isian sendiri di Pengaturan > Akuntansi & Pelaporan).
+- **Tutup buku:** APJ meminta tutup (`menunggu_konfirmasi`), setiap perangkat aktif mengirim konfirmasi `setuju`/`tolak` dengan cek outbox kosong; semua setuju baru bisa ditutup. Satu tolak membatalkan permintaan. Jurnal baru pada periode `ditutup` ditolak; koreksi memakai `jurnal_asal_id` dan periode terbuka.
+- **RBAC akuntansi (matriks):**
+
+| Peran | Laporan | Saldo Awal | Jurnal Manual | Tutup Buku |
+| :--- | :--- | :--- | :--- | :--- |
+| APJ | lihat + ekspor | isi + final | buat + setujui | minta tutup + konfirmasi |
+| Apoteker Pendamping | lihat + ekspor | lihat | tidak | konfirmasi tutup |
+| TTK | tidak | tidak | tidak | tidak |
+| Kasir | tidak | tidak | tidak | tidak |
+
 ## Struktur Direktori
 - `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync/fase4, model data (termasuk `pengguna`, `shift_kasir`, `resep`, `keuangan`, `mutasi_stok`), aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), pembelian (`BigInt`), RBAC, BUD racikan, aging utang/piutang, builder CSV Register NPP, dan hasher PIN, serta pemformat struk ESC/POS dan layout PDF etiket/dokumen.
-- `lib/data/`: skema SQLite `v1–v8` + trigger append-only/immutable (`schema.dart`, `app_database.dart`), repository domain (`obat`, `stok`, `transaksi`, `pengaturan`, `supplier`, `pembelian`, `stok_opname`, `sync`, `pengguna`, `shift`, `resep`, `keuangan`, `register_npp`), penulis mutasi stok dengan snapshot NPP (`mutasi_stok_writer.dart`), helper sync DB/Fase 4, dan seeder data dummy.
+- `lib/data/`: skema SQLite `v1–v9` + trigger append-only/immutable (`schema.dart`, `app_database.dart`), repository domain (`obat`, `stok`, `transaksi`, `pengaturan`, `supplier`, `pembelian`, `stok_opname`, `sync`, `pengguna`, `shift`, `resep`, `keuangan`, `register_npp`, `akuntansi`, `laporan`, `tutup_buku`), penulis mutasi stok dengan snapshot NPP (`mutasi_stok_writer.dart`), helper sync DB/Fase 4, dan seeder data dummy.
 - `lib/services/`: layanan scanner barcode, printer thermal Bluetooth, layanan cetak dokumen PDF Android System Print (`document_printer_service.dart`, `receipt_pdf_layout.dart`), ekspor CSV Register NPP via Android `ACTION_CREATE_DOCUMENT` (`register_npp_export_service.dart`), dan `HttpSyncClient` (`dart:io`).
-- `docs/`: panduan pengujian fisik perangkat & printer (`docs/qa-fisik-v041.md`, `docs/qa-fisik-v050.md`).
-- `lib/ui/`: tema aplikasi, widget kepatuhan farmasi, shell 8 tab (`Kasir`, `Resep`, `Stok`, `Pembelian`, `Keuangan`, `Shift`, `Riwayat`, `Pengaturan`), hub Resep/Racikan, hub Shift & Pengguna (Shift, Pengguna, Jejak Otorisasi), hub Keuangan (Utang PBF, Piutang Pelanggan), layar Register NPP baca-saja (`register_npp_screen.dart`), layar `SyncScreen`, `SyncReconciliationScreen`, serta banner peringatan konflik sync.
+- `docs/`: panduan pengujian fisik perangkat & printer (`docs/qa-fisik-v041.md`, `docs/qa-fisik-v050.md`, `docs/qa-fisik-v060.md`).
+- `lib/ui/`: tema aplikasi, widget kepatuhan farmasi, shell 8 tab (`Kasir`, `Resep`, `Stok`, `Pembelian`, `Keuangan`, `Shift`, `Riwayat`, `Pengaturan`), hub Resep/Racikan, hub Shift & Pengguna (Shift, Pengguna, Jejak Otorisasi), hub Keuangan (Utang PBF, Piutang Pelanggan, Saldo Awal, Jurnal Manual, Laporan, Tutup Buku), layar Register NPP baca-saja (`register_npp_screen.dart`), layar `SyncScreen`, `SyncReconciliationScreen`, serta banner peringatan konflik sync.
 - `sync_server/`: server REST/JSON Python 3.12 stdlib murni (`server.py`, `storage.py`, `backup.py`), template deployment (`deploy/`), dan suite uji (`tests/test_sync_server.py`, `tests/test_backup.py`).
 - `test/`: unit test domain (`test/domain/`), integration test SQLite & sync 2 perangkat (`test/data/`), serta widget test (`test/ui/`).
 

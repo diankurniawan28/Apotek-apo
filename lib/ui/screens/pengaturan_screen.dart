@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/pengaturan_repository.dart';
+import '../../data/repositories/laporan_repository.dart';
 import '../../data/repositories/sync_repository.dart';
 import '../../domain/enums/sync_enums.dart';
 import '../../domain/models/domain_exceptions.dart';
@@ -20,6 +21,7 @@ class PengaturanScreen extends StatefulWidget {
     super.key,
     required this.pengaturanRepository,
     required this.thermalPrinterService,
+    this.laporanRepository,
     this.syncRepository,
     this.refreshSignal,
     this.clock,
@@ -28,6 +30,7 @@ class PengaturanScreen extends StatefulWidget {
 
   final PengaturanRepository pengaturanRepository;
   final ThermalPrinterService thermalPrinterService;
+  final LaporanRepository? laporanRepository;
   final SyncRepository? syncRepository;
   final ValueListenable<int>? refreshSignal;
   final DateTime Function()? clock;
@@ -48,6 +51,9 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
   final _kasirCtrl = TextEditingController();
   final _footerCtrl = TextEditingController();
   final _jamOperasionalCtrl = TextEditingController();
+  final _ambangCtrl = TextEditingController();
+  bool _ambangKustom = false;
+  int? _labaBersihBerjalan;
 
   bool _isLoading = true;
   bool _isSaving = false;
@@ -93,6 +99,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
     _kasirCtrl.dispose();
     _footerCtrl.dispose();
     _jamOperasionalCtrl.dispose();
+    _ambangCtrl.dispose();
     super.dispose();
   }
 
@@ -141,10 +148,30 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
           criticalOnly: true,
         );
       }
+      var labaBersih = 0;
+      final laporanRepo = widget.laporanRepository;
+      if (laporanRepo != null) {
+        final now = (widget.clock ?? DateTime.now)();
+        String two(int n) => n.toString().padLeft(2, '0');
+        try {
+          final lr = await laporanRepo.labaRugi(
+            tanggalAwal: '${now.year}-${two(now.month)}-01',
+            tanggalAkhir: '${now.year}-${two(now.month)}-${two(now.day)}',
+          );
+          labaBersih = lr.labaBersih;
+        } catch (_) {
+          // Laporan belum bisa dihitung; contoh nominal tampil sebagai rumus.
+          labaBersih = 0;
+        }
+      }
       if (!mounted) return;
       _applyToForm(cfg);
       setState(() {
         _current = cfg;
+        _labaBersihBerjalan = labaBersih;
+        _ambangKustom = !const <int>{1, 2, 5}
+            .contains(cfg.ambangMaterialitasPersen);
+        _ambangCtrl.text = cfg.ambangMaterialitasPersen.toString();
         _syncState = syncState;
         _pendingOutbox = pendingOutbox;
         _openConflicts = openConflicts;
@@ -224,6 +251,10 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
       footerStruk: _footerCtrl.text.trim(),
       jamOperasional: _jamOperasionalCtrl.text.trim(),
       clearJamOperasional: _jamOperasionalCtrl.text.trim().isEmpty,
+      ambangMaterialitasPersen: _ambangKustom
+          ? (int.tryParse(_ambangCtrl.text.trim()) ??
+              current.ambangMaterialitasPersen)
+          : current.ambangMaterialitasPersen,
     );
   }
 
@@ -686,6 +717,100 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
             ),
           ),
           const SizedBox(height: 14),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Text(
+                    'Akuntansi & Pelaporan',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.brandBlue,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Ambang Materialitas',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                  ),
+                  const SizedBox(height: 6),
+                  DropdownButtonFormField<int>(
+                    key: const Key('pengaturan_ambang_dropdown'),
+                    initialValue: _ambangKustom ? -1 : _current!.ambangMaterialitasPersen,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Ambang materialitas (% laba bersih)',
+                    ),
+                    items: const <DropdownMenuItem<int>>[
+                      DropdownMenuItem<int>(value: 1, child: Text('1%')),
+                      DropdownMenuItem<int>(value: 2, child: Text('2% (default)')),
+                      DropdownMenuItem<int>(value: 5, child: Text('5%')),
+                      DropdownMenuItem<int>(value: -1, child: Text('Isian sendiri')),
+                    ],
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setState(() {
+                        if (v == -1) {
+                          _ambangKustom = true;
+                        } else {
+                          _ambangKustom = false;
+                          _ambangCtrl.text = v.toString();
+                          _current = _current!
+                              .copyWith(ambangMaterialitasPersen: v);
+                        }
+                      });
+                    },
+                  ),
+                  if (_ambangKustom) ...<Widget>[
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      key: const Key('pengaturan_ambang_kustom_field'),
+                      controller: _ambangCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Isian sendiri (1-100)',
+                      ),
+                      validator: (v) {
+                        final n = int.tryParse(v?.trim() ?? '');
+                        if (n == null || n < 1 || n > 100) {
+                          return 'Isi angka 1 sampai 100.';
+                        }
+                        return null;
+                      },
+                      onChanged: (v) {
+                        final n = int.tryParse(v.trim());
+                        if (n != null && n >= 1 && n <= 100) {
+                          setState(
+                            () => _current = _current!
+                                .copyWith(ambangMaterialitasPersen: n),
+                          );
+                        }
+                      },
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  InfoBannerBox(
+                    icon: Icons.account_balance_wallet_outlined,
+                    text: (() {
+                      final laba = _labaBersihBerjalan ?? 0;
+                      final persen = _current!.ambangMaterialitasPersen;
+                      final contoh = laba * persen ~/ 100;
+                      return laba == 0
+                          ? 'Nilai ambang = laba bersih periode sebelum pajak '
+                              'x $persen%. Label Parsial, diagnostik subledger, '
+                              'dan tutup buku memakai ambang ini.'
+                          : 'Contoh: laba bersih berjalan Rp$laba, ambang '
+                              '$persen% = Rp$contoh. Label Parsial, diagnostik '
+                              'subledger, dan tutup buku memakai ambang ini.';
+                    })(),
+                  ),
+                ],
+              ),
+            ),
+          ),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),

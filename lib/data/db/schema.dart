@@ -496,6 +496,7 @@ Simpan obat sesuai petunjuk. Semoga lekas sembuh.',
     printer_nama TEXT,
     mode_pkp INTEGER NOT NULL DEFAULT 0 CHECK (mode_pkp IN (0, 1)),
     pembulatan_tunai_kelipatan INTEGER NOT NULL DEFAULT 0 CHECK (pembulatan_tunai_kelipatan IN (0, 100, 500)),
+    ambang_materialitas_persen INTEGER NOT NULL DEFAULT 2 CHECK (ambang_materialitas_persen BETWEEN 1 AND 100),
     updated_at TEXT NOT NULL
   )
   ''',

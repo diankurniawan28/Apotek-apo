@@ -49,6 +49,9 @@ class _LaporanScreenState extends State<LaporanScreen>
   // Arus kas: 0 = tunai, 1 = non-tunai, 2 = total.
   int _kasView = 2;
 
+  /// Ambang materialitas dari pengaturan (persen), dimuat bersama laporan.
+  int _ambangPersen = 2;
+
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
   RegisterNppExporter get _exporter =>
@@ -88,11 +91,6 @@ class _LaporanScreenState extends State<LaporanScreen>
     return nextMonth.difference(DateTime(dt.year, dt.month, 1)).inDays;
   }
 
-  int get _ambangPersen {
-    // Default brief: 2%. Nilai ambang penuh dihitung dari laba bersih.
-    return 2;
-  }
-
   Future<void> _muat() async {
     if (!mounted) return;
     setState(() {
@@ -120,13 +118,15 @@ class _LaporanScreenState extends State<LaporanScreen>
       final neraca = await widget.laporanRepository.neraca(
         tanggal: tanggalNeraca,
       );
+      final ambang =
+          await widget.laporanRepository.bacaAmbangMaterialitasPersen();
       final diagnostik = await widget.laporanRepository.diagnostikSubledger(
         tanggal: tanggalNeraca,
-        ambangPersen: _ambangPersen,
+        ambangPersen: ambang,
       );
       final label = await widget.laporanRepository.labelLaporan(
         tanggalAkhir: akhir,
-        ambangPersen: _ambangPersen,
+        ambangPersen: ambang,
       );
       if (!mounted) return;
       setState(() {
@@ -136,6 +136,7 @@ class _LaporanScreenState extends State<LaporanScreen>
         _neraca = neraca;
         _diagnostik = diagnostik;
         _label = label;
+        _ambangPersen = ambang;
         _loading = false;
       });
     } catch (e) {
@@ -287,7 +288,7 @@ class _LaporanScreenState extends State<LaporanScreen>
                       parsial
                           ? 'Parsial: ${label!.alasan.join('; ')}'
                           : 'Final: semua data lengkap dan dalam ambang '
-                              'materialitas',
+                              'materialitas ($_ambangPersen%)',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),

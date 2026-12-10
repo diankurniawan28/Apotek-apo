@@ -68,6 +68,12 @@ class PengaturanRepository {
         'Pembulatan tunai hanya mendukung 0, 100, atau 500.',
       );
     }
+    if (input.ambangMaterialitasPersen < 1 ||
+        input.ambangMaterialitasPersen > 100) {
+      throw const DomainValidationException(
+        'Ambang materialitas wajib 1 sampai 100 persen.',
+      );
+    }
 
     final now = _clock();
     final updated = input.copyWith(

@@ -174,6 +174,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           PengaturanScreen(
             pengaturanRepository: widget.pengaturanRepository,
             thermalPrinterService: _printerService,
+            laporanRepository: widget.laporanRepository,
             syncRepository: widget.syncRepository,
             refreshSignal: _refreshSignal,
             clock: widget.clock,

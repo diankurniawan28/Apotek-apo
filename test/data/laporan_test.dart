@@ -12,7 +12,6 @@ import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/enums/kasir_enums.dart';
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/models/obat.dart';
-import 'package:apotek_app/domain/models/pengguna.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
 import 'package:apotek_app/domain/utils/laporan_csv.dart';
 import 'package:apotek_app/domain/utils/pin_hasher.dart';

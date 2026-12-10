@@ -267,7 +267,7 @@ void main() {
       whereArgs: <Object?>[batchRows.first['id']],
     );
 
-    await trxRepo.simpanPenjualan(
+    final detail = await trxRepo.simpanPenjualan(
       items: <CartItemRequest>[
         CartItemRequest(obat: obat.obat, satuan: obat.satuanList.first, qtyInput: 1),
       ],

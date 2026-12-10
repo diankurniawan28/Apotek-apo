@@ -985,10 +985,18 @@ class TransaksiRepository {
       Piutang? piutangAktif;
       var sudahDibayarPiutang = 0;
       if (await hasV7Fase4Schema(txn)) {
+        // Sertakan piutang lunas: pembayaran penuh mengubah status ke
+        // 'lunas', tetapi void tetap wajib mengembalikan seluruh nilai
+        // (sisa 0) ke akun refund pilihan owner, bukan mengkredit ulang
+        // Piutang penuh (brief 4.8).
         final piutangRows = await txn.query(
           'piutang',
-          where: 'transaksi_id = ? AND status = ?',
-          whereArgs: <Object?>[transaksiId, StatusPiutang.aktif.dbValue],
+          where: 'transaksi_id = ? AND status IN (?, ?)',
+          whereArgs: <Object?>[
+            transaksiId,
+            StatusPiutang.aktif.dbValue,
+            StatusPiutang.lunas.dbValue,
+          ],
           limit: 1,
         );
         if (piutangRows.isNotEmpty) {

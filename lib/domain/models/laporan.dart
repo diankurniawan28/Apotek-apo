@@ -1,5 +1,6 @@
 /// Model laporan Fase 5: Laba Rugi, Arus Kas, Neraca, diagnostik subledger,
 /// dan label Parsial. Semua nominal integer Rupiah.
+library;
 
 class BarisLabaRugi {
   const BarisLabaRugi({

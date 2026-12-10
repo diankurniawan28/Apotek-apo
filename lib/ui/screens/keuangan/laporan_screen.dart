@@ -39,7 +39,6 @@ class _LaporanScreenState extends State<LaporanScreen>
 
   bool _loading = true;
   String? _error;
-  List<Pengguna> _apotekerList = const <Pengguna>[];
   String? _aktorId;
   LabelLaporan? _label;
   LaporanLabaRugi? _labaRugi;
@@ -131,7 +130,6 @@ class _LaporanScreenState extends State<LaporanScreen>
       );
       if (!mounted) return;
       setState(() {
-        _apotekerList = apoteker;
         _aktorId ??= apoteker.isEmpty ? null : apoteker.first.id;
         _labaRugi = labaRugi;
         _arusKas = arusKas;
@@ -157,8 +155,7 @@ class _LaporanScreenState extends State<LaporanScreen>
   }
 
   Future<void> _ekspor(String fileName, String csv) async {
-    final aktor = _aktor;
-    if (aktor == null) {
+    if (_aktorId == null) {
       _showSnack('Pilih pengguna apoteker terlebih dahulu.');
       return;
     }

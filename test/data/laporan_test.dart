@@ -1,5 +1,6 @@
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/akuntansi_repository.dart';
+import 'package:apotek_app/domain/enums/akuntansi_enums.dart';
 import 'package:apotek_app/data/repositories/laporan_repository.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/pengaturan_repository.dart';

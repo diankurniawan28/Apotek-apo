@@ -15,8 +15,6 @@ class LaporanRepository {
 
   Database get _db => _appDb.db;
 
-  static const _kasBankKode = <String>[AkunKode.kas, AkunKode.bank];
-
   static const _tipeOperasi = <String>{
     'penjualan',
     'hpp_penjualan',

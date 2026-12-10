@@ -364,6 +364,9 @@ class JurnalRepository {
       );
     }
     final refund = piutangDebit - sisaPiutang;
+    final refundKeKasBank =
+        refund > 0 &&
+        (kodeAkunRefund == AkunKode.kas || kodeAkunRefund == AkunKode.bank);
     if (sisaPiutang > 0) {
       barisBalik.add(
         JurnalBarisInput(
@@ -388,6 +391,9 @@ class JurnalRepository {
       sumberId: sumberId,
       peran: 'pendapatan',
       tanggal: tanggal,
+      // Refund ke Kas/Bank adalah arus kas pada hari void. Tanpa
+      // tanggalKas, baris Kas/Bank kredit tidak masuk Arus Kas (brief 4.8).
+      tanggalKas: refundKeKasBank ? tanggal : null,
       baris: barisBalik,
       keterangan: keterangan,
       dibuatOleh: dibuatOleh,

@@ -306,6 +306,95 @@ class JurnalRepository {
     );
   }
 
+  /// Void penjualan Tempo yang sudah menerima pembayaran piutang (brief 4.8):
+  /// sisi penjualan dibalik penuh, tetapi Piutang hanya dikredit sebesar
+  /// `sisaPiutang`; selisihnya dikredit ke akun refund pilihan owner
+  /// (Kas/Bank/Saldo Pelanggan). Kunci idempoten sama dengan pembalikan
+  /// biasa: `void_penjualan:<sumberId>:pendapatan`.
+  Future<String?> postVoidPendapatanSetelahBayarInTxn(
+    DatabaseExecutor txn, {
+    required String sumberId,
+    required String tanggal,
+    required int sisaPiutang,
+    required String kodeAkunRefund,
+    String? keterangan,
+    String? dibuatOleh,
+    DateTime? now,
+  }) async {
+    final kunciSumber = 'penjualan:$sumberId:pendapatan';
+    final sumberRows = await txn.rawQuery(
+      'SELECT id FROM jurnal WHERE kunci_idempoten = ? LIMIT 1',
+      <Object?>[kunciSumber],
+    );
+    if (sumberRows.isEmpty) return null;
+    final jurnalSumberId = sumberRows.first['id'] as String;
+
+    final barisRows = await txn.rawQuery(
+      'SELECT a.kode AS kode, b.debit AS debit, b.kredit AS kredit, b.memo AS memo '
+      'FROM jurnal_baris b JOIN akun a ON a.id = b.akun_id '
+      'WHERE b.jurnal_id = ? ORDER BY b.urutan',
+      <Object?>[jurnalSumberId],
+    );
+    if (barisRows.isEmpty) return null;
+
+    final barisBalik = <JurnalBarisInput>[];
+    var piutangDebit = 0;
+    for (final row in barisRows) {
+      final kode = row['kode'] as String;
+      final debit = (row['debit'] as int?) ?? 0;
+      final kredit = (row['kredit'] as int?) ?? 0;
+      if (kode == AkunKode.piutang && debit > 0) {
+        piutangDebit += debit;
+        continue;
+      }
+      barisBalik.add(
+        JurnalBarisInput(
+          kodeAkun: kode,
+          debit: kredit,
+          kredit: debit,
+          memo: row['memo'] as String?,
+        ),
+      );
+    }
+    if (piutangDebit == 0) return null;
+    if (sisaPiutang < 0 || sisaPiutang > piutangDebit) {
+      throw DomainValidationException(
+        'Sisa piutang $sisaPiutang tidak valid terhadap jurnal piutang '
+        '$piutangDebit.',
+      );
+    }
+    final refund = piutangDebit - sisaPiutang;
+    if (sisaPiutang > 0) {
+      barisBalik.add(
+        JurnalBarisInput(
+          kodeAkun: AkunKode.piutang,
+          kredit: sisaPiutang,
+          memo: 'Sisa piutang dibatalkan',
+        ),
+      );
+    }
+    if (refund > 0) {
+      barisBalik.add(
+        JurnalBarisInput(
+          kodeAkun: kodeAkunRefund,
+          kredit: refund,
+          memo: 'Refund pembayaran piutang',
+        ),
+      );
+    }
+    return postInTxn(
+      txn,
+      tipeSumber: 'void_penjualan',
+      sumberId: sumberId,
+      peran: 'pendapatan',
+      tanggal: tanggal,
+      baris: barisBalik,
+      keterangan: keterangan,
+      dibuatOleh: dibuatOleh,
+      now: now,
+    );
+  }
+
   Future<Map<String, String>> _resolveAkunIds(
     DatabaseExecutor txn,
     List<JurnalBarisInput> baris,

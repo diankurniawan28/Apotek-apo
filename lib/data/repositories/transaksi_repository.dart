@@ -947,6 +947,7 @@ class TransaksiRepository {
     String petugas = 'Owner',
     String? aktorId,
     DateTime? waktuBatalOverride,
+    TujuanRefundVoid tujuanRefund = TujuanRefundVoid.kas,
   }) async {
     final cleanAlasan = alasanBatal.trim();
     if (cleanAlasan.isEmpty) {
@@ -978,8 +979,11 @@ class TransaksiRepository {
         );
       }
 
-      // Void Tempo sebelum ada pembayaran membatalkan piutang (bukan diskon).
+      // Void Tempo: dibolehkan walau sudah ada pembayaran piutang (brief
+      // 4.8). Piutang hanya dikredit sebesar sisa saat void; selisihnya
+      // (sudah dibayar) dikembalikan ke tujuan pilihan owner di layar void.
       Piutang? piutangAktif;
+      var sudahDibayarPiutang = 0;
       if (await hasV7Fase4Schema(txn)) {
         final piutangRows = await txn.query(
           'piutang',
@@ -993,14 +997,7 @@ class TransaksiRepository {
             'SELECT COALESCE(SUM(nominal), 0) AS s FROM piutang_pembayaran WHERE piutang_id = ?',
             <Object?>[piutang.id],
           );
-          final sudahDibayar = (paidRows.first['s'] as int?) ?? 0;
-          if (sudahDibayar > 0) {
-            throw DomainValidationException(
-              'Transaksi Tempo ${detail.transaksi.nomorNota} sudah menerima pembayaran piutang '
-              'Rp $sudahDibayar sehingga tidak dapat di-void. Catat retur untuk mengembalikan barang; '
-              'kelebihan pembayaran menjadi uang kembali.',
-            );
-          }
+          sudahDibayarPiutang = (paidRows.first['s'] as int?) ?? 0;
           piutangAktif = piutang;
         }
       }
@@ -1042,6 +1039,10 @@ class TransaksiRepository {
           detail: <String, Object?>{
             'nomor_nota': detail.transaksi.nomorNota,
             'alasan': cleanAlasan,
+            if (piutangAktif != null && sudahDibayarPiutang > 0) ...<String, Object?>{
+              'sudah_dibayar_piutang': sudahDibayarPiutang,
+              'tujuan_refund': tujuanRefund.dbValue,
+            },
           },
           uuid: _uuid,
         );
@@ -1159,23 +1160,47 @@ class TransaksiRepository {
         );
       }
 
-      // Mesin posting Fase 5: void membalik penuh jurnal pendapatan dan HPP
-      // penjualan asal (kebijakan brief Bagian 4.6). Legacy pra-v9: lewati.
+      // Mesin posting Fase 5: void membalik jurnal pendapatan dan HPP
+      // penjualan asal (brief Bagian 4.6); bila ada pembayaran piutang,
+      // Piutang hanya dikredit sebesar sisa dan sisanya jadi refund
+      // (brief 4.8). Legacy pra-v9: lewati.
       if (await hasV9AkuntansiSchema(txn)) {
         final tanggalVoid = waktuStr.substring(0, 10);
-        await _jurnalRepository.postReversalInTxn(
-          txn,
-          tipeSumberSumber: 'penjualan',
-          sumberId: transaksiId,
-          peranSumber: 'pendapatan',
-          tipeSumberBalik: 'void_penjualan',
-          sumberIdBalik: transaksiId,
-          peranBalik: 'pendapatan',
-          tanggal: tanggalVoid,
-          keterangan: 'Void penjualan ${detail.transaksi.nomorNota}: $cleanAlasan',
-          dibuatOleh: aktorId,
-          now: now,
-        );
+        if (piutangAktif != null && sudahDibayarPiutang > 0) {
+          // Brief 4.8: piutang hanya dikredit sebesar sisa saat void;
+          // selisihnya (sudah dibayar) dikredit ke tujuan pilihan owner.
+          final kodeAkunRefund = switch (tujuanRefund) {
+            TujuanRefundVoid.kas => AkunKode.kas,
+            TujuanRefundVoid.bank => AkunKode.bank,
+            TujuanRefundVoid.saldoPelanggan => AkunKode.saldoPelanggan,
+          };
+          await _jurnalRepository.postVoidPendapatanSetelahBayarInTxn(
+            txn,
+            sumberId: transaksiId,
+            tanggal: tanggalVoid,
+            sisaPiutang: piutangAktif.sisaPiutang,
+            kodeAkunRefund: kodeAkunRefund,
+            keterangan:
+                'Void penjualan ${detail.transaksi.nomorNota}: $cleanAlasan',
+            dibuatOleh: aktorId,
+            now: now,
+          );
+        } else {
+          await _jurnalRepository.postReversalInTxn(
+            txn,
+            tipeSumberSumber: 'penjualan',
+            sumberId: transaksiId,
+            peranSumber: 'pendapatan',
+            tipeSumberBalik: 'void_penjualan',
+            sumberIdBalik: transaksiId,
+            peranBalik: 'pendapatan',
+            tanggal: tanggalVoid,
+            keterangan:
+                'Void penjualan ${detail.transaksi.nomorNota}: $cleanAlasan',
+            dibuatOleh: aktorId,
+            now: now,
+          );
+        }
         await _jurnalRepository.postReversalInTxn(
           txn,
           tipeSumberSumber: 'hpp_penjualan',
@@ -1211,6 +1236,11 @@ class TransaksiRepository {
               'piutang_void': <String, Object?>{
                 'id': piutangAktif.id,
                 'voided_at': waktuStr,
+                'sisa_piutang_dikredit': piutangAktif.sisaPiutang,
+                if (sudahDibayarPiutang > 0) ...<String, Object?>{
+                  'sudah_dibayar': sudahDibayarPiutang,
+                  'tujuan_refund': tujuanRefund.dbValue,
+                },
               },
           },
           now: now,

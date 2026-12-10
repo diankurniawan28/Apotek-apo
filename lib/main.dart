@@ -4,6 +4,7 @@ import 'app.dart';
 import 'data/db/app_database.dart';
 import 'data/repositories/keuangan_repository.dart';
 import 'data/repositories/akuntansi_repository.dart';
+import 'data/repositories/jurnal_repository.dart';
 import 'data/repositories/laporan_repository.dart';
 import 'data/repositories/tutup_buku_repository.dart';
 import 'data/repositories/obat_repository.dart';
@@ -37,7 +38,10 @@ Future<void> main() async {
     appDb,
     pengaturanRepository: pengaturanRepository,
   );
-  final syncRepository = SyncRepository(appDb);
+  final syncRepository = SyncRepository(
+    appDb,
+    jurnalRepository: JurnalRepository(appDb),
+  );
   final penggunaRepository = PenggunaRepository(appDb);
   final shiftRepository = ShiftRepository(
     appDb,

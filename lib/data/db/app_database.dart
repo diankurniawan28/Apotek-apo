@@ -528,7 +528,7 @@ class AppDatabase {
     }
   }
 
-  /// v9: dasar akuntansi Fase 5. Enam tabel baru + kolom PPN per satuan +
+  /// v9: dasar akuntansi Fase 5. Tujuh tabel baru + kolom PPN per satuan +
   /// ambang materialitas + seed COA + trigger. Semua langkah idempoten supaya
   /// bisa dipakai ulang sebagai jaring onOpen pada DB yang user_version-nya
   /// sudah 9 tetapi tabel/kolom/seed-nya belum lengkap.

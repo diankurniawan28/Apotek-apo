@@ -2260,7 +2260,7 @@ const List<String> kSchemaStatements = <String>[
   kTriggerTransaksiImmutableFieldsV7,
 ];
 
-/// v9: dasar akuntansi (Fase 5). Enam tabel baru, kolom PPN per satuan,
+/// v9: dasar akuntansi (Fase 5). Tujuh tabel baru, kolom PPN per satuan,
 /// ambang materialitas, trigger append-only jurnal, dan trigger atomisitas
 /// `jumlah_baris`. Tidak mengubah `mutasi_stok`, `transaksi`, atau `piutang`.
 const List<String> kSchemaV9TablesStatements = <String>[

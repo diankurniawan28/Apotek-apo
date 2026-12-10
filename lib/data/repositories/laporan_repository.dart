@@ -1,7 +1,11 @@
 import 'package:sqflite/sqflite.dart';
 
+import '../../domain/enums/fase4_enums.dart';
+import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/laporan.dart';
+import '../../domain/utils/rbac_evaluator.dart';
 import '../db/app_database.dart';
+import 'fase4_db_helper.dart';
 import 'jurnal_repository.dart';
 
 /// Laporan Fase 5 (brief Bagian 5): Laba Rugi (akrual), Arus Kas (basis kas),
@@ -39,10 +43,35 @@ class LaporanRepository {
   // Laba Rugi
   // ---------------------------------------------------------------------------
 
+  /// RBAC baca laporan (kriteria 21) ditekan di lapisan data: kasir dan TTK
+  /// tidak dapat membuka laporan walau memanggil repository langsung. Tidak
+  /// berlaku pada DB tanpa pengguna aktif (mis. tes/instalasi baru).
+  Future<void> _wajibBolehBacaLaporan(String? aktorId) async {
+    if (!await hasActivePenggunaInExecutor(_db)) return;
+    if (aktorId == null || aktorId.trim().isEmpty) {
+      throw const AuthorizationException(
+        'Laporan keuangan hanya dapat dibuka oleh APJ atau Apoteker '
+        'Pendamping. Pilih pengguna apoteker terlebih dahulu.',
+      );
+    }
+    final aktor = await loadPenggunaInExecutor(_db, aktorId);
+    if (aktor == null) {
+      throw const AuthorizationException(
+        'Petugas otorisasi laporan tidak ditemukan.',
+      );
+    }
+    RbacEvaluator.assertAllowed(
+      aktor: aktor,
+      aksi: AksiRbac.bacaLaporanKeuangan,
+    );
+  }
+
   Future<LaporanLabaRugi> labaRugi({
     required String tanggalAwal,
     required String tanggalAkhir,
+    String? aktorId,
   }) async {
+    await _wajibBolehBacaLaporan(aktorId);
     final saldo = await _agregatPerAkun(
       tanggalMulai: tanggalAwal,
       tanggalSampai: tanggalAkhir,
@@ -195,7 +224,9 @@ class LaporanRepository {
   Future<LaporanArusKas> arusKas({
     required String tanggalAwal,
     required String tanggalAkhir,
+    String? aktorId,
   }) async {
+    await _wajibBolehBacaLaporan(aktorId);
     // Saldo awal kas/bank: jurnal saldo_awal dengan tanggal_kas < awal.
     final saldoAwalRows = await _db.rawQuery(
       'SELECT a.kode AS kode, b.debit AS debit, b.kredit AS kredit '
@@ -324,7 +355,8 @@ class LaporanRepository {
   // Neraca
   // ---------------------------------------------------------------------------
 
-  Future<LaporanNeraca> neraca({required String tanggal}) async {
+  Future<LaporanNeraca> neraca({required String tanggal, String? aktorId}) async {
+    await _wajibBolehBacaLaporan(aktorId);
     final saldo = await _agregatPerAkun(tanggalSampai: tanggal);
     final tanggalMulai = await _tanggalMulaiPembukuan();
 
@@ -418,7 +450,9 @@ class LaporanRepository {
   Future<DiagnostikSubledger> diagnostikSubledger({
     required String tanggal,
     required int ambangPersen,
+    String? aktorId,
   }) async {
+    await _wajibBolehBacaLaporan(aktorId);
     final modePkp = await _modePkp();
     final saldo = await _agregatPerAkun(tanggalSampai: tanggal);
     final nilaiJurnalPersediaan = saldo.sisi('1-1300');
@@ -430,10 +464,12 @@ class LaporanRepository {
       'SELECT b.id AS id, m.efek_aktif AS efek_aktif, m.efek_karantina AS '
       'efek_karantina, b.status_batch AS status_batch, '
       'COALESCE(b.hpp_tanpa_ppn, 0) AS hpp_tanpa_ppn, '
-      'b.harga_beli_satuan_dasar AS harga_beli FROM ('
+      'b.harga_beli_satuan_dasar AS harga_beli, '
+      'COALESCE(o.harga_beli_referensi, 0) AS harga_beli_ref FROM ('
       'SELECT batch_id, SUM(efek_stok_aktif) AS efek_aktif, '
       'SUM(efek_stok_karantina) AS efek_karantina FROM mutasi_stok '
       'GROUP BY batch_id) m JOIN batch_obat b ON b.id = m.batch_id '
+      'JOIN obat o ON o.id = b.obat_id '
       'WHERE m.efek_aktif != 0 OR m.efek_karantina != 0',
     );
     var subledgerPersediaan = 0;
@@ -455,6 +491,9 @@ class LaporanRepository {
         if (qty > 0) {
           batchTanpaBiayaJumlah++;
           batchTanpaBiayaQty += qty;
+          // Estimasi nilai HPP yang hilang: qty x harga beli referensi obat.
+          batchTanpaBiayaNilai +=
+              qty * ((row['harga_beli_ref'] as int?) ?? 0);
         }
         continue;
       }
@@ -545,7 +584,9 @@ class LaporanRepository {
   Future<LabelLaporan> labelLaporan({
     required String tanggalAkhir,
     required int ambangPersen,
+    String? aktorId,
   }) async {
+    await _wajibBolehBacaLaporan(aktorId);
     final alasan = <String>[];
 
     final saldoAwalDraft = await _db.rawQuery(
@@ -572,6 +613,15 @@ class LaporanRepository {
     );
     if (diag.perluRekonsiliasi) {
       alasan.add('Selisih subledger di atas ambang materialitas');
+    }
+
+    // Kriteria 9: nilai batch terjual tanpa biaya di atas ambang
+    // materialitas membuat laba berlabel "HPP tidak lengkap".
+    if (diag.batchTanpaBiaya.nilaiHilang > diag.ambangMaterialitas) {
+      alasan.add(
+        'HPP tidak lengkap: nilai batch tanpa biaya '
+        '(${diag.batchTanpaBiaya.nilaiHilang}) melebihi ambang materialitas',
+      );
     }
 
     final jumlahBarisTidakKonsisten = await _hitungJumlahBarisTidakKonsisten();
@@ -646,7 +696,9 @@ class LaporanRepository {
     required List<String> akunKode,
     required String tanggalAwal,
     required String tanggalAkhir,
+    String? aktorId,
   }) async {
+    await _wajibBolehBacaLaporan(aktorId);
     if (akunKode.isEmpty) return const <BarisDrilldownJurnal>[];
     final placeholders = List.filled(akunKode.length, '?').join(', ');
     final rows = await _db.rawQuery(

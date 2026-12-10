@@ -104,33 +104,45 @@ class _LaporanScreenState extends State<LaporanScreen>
           : (await penggunaRepo.listPengguna(hanyaAktif: true))
               .where((u) => u.peran.isApoteker)
               .toList(growable: false);
+      // RBAC baca laporan (kriteria 21) ditekan di lapisan data: repository
+      // menolak bila pemanggil bukan APJ/Apoteker Pendamping.
+      if (mounted) {
+        setState(() {
+          _aktorId ??= apoteker.isEmpty ? null : apoteker.first.id;
+        });
+      }
+      final aktorId = _aktorId;
       final awal = _tanggalAwalC.text.trim();
       final akhir = _tanggalAkhirC.text.trim();
       final tanggalNeraca = _tanggalNeracaC.text.trim();
       final labaRugi = await widget.laporanRepository.labaRugi(
         tanggalAwal: awal,
         tanggalAkhir: akhir,
+        aktorId: aktorId,
       );
       final arusKas = await widget.laporanRepository.arusKas(
         tanggalAwal: awal,
         tanggalAkhir: akhir,
+        aktorId: aktorId,
       );
       final neraca = await widget.laporanRepository.neraca(
         tanggal: tanggalNeraca,
+        aktorId: aktorId,
       );
       final ambang =
           await widget.laporanRepository.bacaAmbangMaterialitasPersen();
       final diagnostik = await widget.laporanRepository.diagnostikSubledger(
         tanggal: tanggalNeraca,
         ambangPersen: ambang,
+        aktorId: aktorId,
       );
       final label = await widget.laporanRepository.labelLaporan(
         tanggalAkhir: akhir,
         ambangPersen: ambang,
+        aktorId: aktorId,
       );
       if (!mounted) return;
       setState(() {
-        _aktorId ??= apoteker.isEmpty ? null : apoteker.first.id;
         _labaRugi = labaRugi;
         _arusKas = arusKas;
         _neraca = neraca;
@@ -179,6 +191,7 @@ class _LaporanScreenState extends State<LaporanScreen>
       akunKode: baris.akunKode,
       tanggalAwal: _tanggalAwalC.text.trim(),
       tanggalAkhir: _tanggalAkhirC.text.trim(),
+      aktorId: _aktorId,
     );
     if (!mounted) return;
     await showModalBottomSheet<void>(

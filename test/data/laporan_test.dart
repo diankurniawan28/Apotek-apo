@@ -9,9 +9,12 @@ import 'package:apotek_app/data/repositories/transaksi_repository.dart';
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
 import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/enums/kasir_enums.dart';
+import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/models/obat.dart';
+import 'package:apotek_app/domain/models/pengguna.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
 import 'package:apotek_app/domain/utils/laporan_csv.dart';
+import 'package:apotek_app/domain/utils/pin_hasher.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -287,6 +290,42 @@ void main() {
     expect(label.jumlahBarisTidakKonsisten, 0);
   });
 
+  test('Label HPP tidak lengkap: batch tanpa biaya di atas ambang',
+      () async {
+    await bangunSkenario();
+    // Batch bernilai (stok 10) tanpa biaya: harga beli 0, HPP 0. Nilai
+    // hilang diestimasi dari harga beli referensi obat (10 x 1000).
+    final obat = await buatObatDenganStok(
+      idSuffix: 'hpp0',
+      hargaBeli: 1000,
+      qtyStok: 10,
+    );
+    await appDb.db.update(
+      'batch_obat',
+      <String, Object?>{'harga_beli_satuan_dasar': 0, 'hpp_tanpa_ppn': 0},
+      where: 'obat_id = ?',
+      whereArgs: <Object?>[obat.obat.id],
+    );
+
+    final diag = await laporanRepo.diagnostikSubledger(
+      tanggal: '2026-12-06',
+      ambangPersen: 2,
+    );
+    expect(diag.batchTanpaBiaya.jumlahBatch, 1);
+    expect(diag.batchTanpaBiaya.totalQty, 10);
+    expect(diag.batchTanpaBiaya.nilaiHilang, 10000);
+
+    final label = await laporanRepo.labelLaporan(
+      tanggalAkhir: '2026-12-06',
+      ambangPersen: 2,
+    );
+    expect(
+      label.alasan.where((a) => a.contains('HPP tidak lengkap')),
+      isNotEmpty,
+      reason: 'Nilai hilang 10.000 > ambang 0',
+    );
+  });
+
   test('Label Parsial: true saat saldo awal belum final', () async {
     // Database kosong: belum saldo awal final, belum beban.
     final label = await laporanRepo.labelLaporan(
@@ -296,6 +335,39 @@ void main() {
     expect(label.parsial, isTrue);
     expect(label.alasan, contains('Saldo awal belum final'));
     expect(label.alasan, contains('Belum ada jurnal beban non-kasir'));
+  });
+
+  test('RBAC baca laporan: kasir ditolak di lapisan data, APJ boleh',
+      () async {
+    final penggunaRepo = PenggunaRepository(appDb, clock: () => now);
+    final kasir = await penggunaRepo.buatPengguna(
+      nama: 'Kasir Laporan',
+      peran: PeranPengguna.kasir,
+      pin: '123456',
+      pinIterationsOverride: PinHasher.minIterations,
+    );
+    final apj = await penggunaRepo.buatPengguna(
+      nama: 'Apt. RBAC Laporan',
+      peran: PeranPengguna.apj,
+      pin: '123456',
+      nomorSipa: 'SIPA-LAP-1',
+      sipaKadaluarsa: '2028-12-31',
+      pinIterationsOverride: PinHasher.minIterations,
+    );
+    await expectLater(
+      laporanRepo.labaRugi(
+        tanggalAwal: '2026-12-01',
+        tanggalAkhir: '2026-12-06',
+        aktorId: kasir.id,
+      ),
+      throwsA(isA<AuthorizationException>()),
+    );
+    final laporan = await laporanRepo.labaRugi(
+      tanggalAwal: '2026-12-01',
+      tanggalAkhir: '2026-12-06',
+      aktorId: apj.id,
+    );
+    expect(laporan.pendapatanNeto, isA<int>());
   });
 
   test('Drilldown jurnal per akun mengembalikan baris jurnal', () async {

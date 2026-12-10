@@ -938,7 +938,6 @@ class _ReconcilePeriodeTertutupDialogState
                         for (final p in _periodeTerbuka)
                           DropdownMenuItem<String>(
                             value: p.id,
-                            isExpanded: true,
                             child: Text(
                               '${p.kode} (s.d. ${p.tanggalAkhir})',
                               maxLines: 1,

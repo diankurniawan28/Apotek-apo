@@ -6413,6 +6413,27 @@ class SyncRepository {
     return '${last.year}-$b-$d';
   }
 
+  /// Periode akuntansi berstatus terbuka, dipakai memilih periode tujuan
+  /// saat me-repost jurnal telat dari konflik `periode_tertutup`.
+  Future<List<({String id, String kode, String tanggalAkhir})>>
+      listPeriodeTerbuka() async {
+    final rows = await _db.query(
+      'periode_akuntansi',
+      columns: <String>['id', 'kode', 'tanggal_akhir'],
+      where: 'status = ?',
+      whereArgs: <Object?>['terbuka'],
+      orderBy: 'kode ASC',
+    );
+    return <({String id, String kode, String tanggalAkhir})>[
+      for (final row in rows)
+        (
+          id: row['id'] as String,
+          kode: row['kode'] as String,
+          tanggalAkhir: row['tanggal_akhir'] as String,
+        ),
+    ];
+  }
+
   /// Resolusi konflik `periode_tertutup` (brief 6): APJ memilih periode
   /// tujuan yang masih terbuka, jurnal telat diposting ulang ke sana dengan
   /// kunci idempoten `koreksi:<jurnal_asal_id>:<periode_tujuan>`, lalu tiket

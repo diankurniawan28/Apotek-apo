@@ -553,6 +553,63 @@ void main() {
     expect((await appDb.db.query('jurnal')).isEmpty, isTrue);
   });
 
+  test('Periode ditutup menolak jurnal baru pada tanggal maupun tanggal kas',
+      () async {
+    // Brief 4.10: periode yang sudah tutup buku tidak menerima jurnal baru,
+    // termasuk retur backdated lewat waktuReturOverride. Periode ditutup
+    // langsung di DB untuk mensimulasikan hasil tutup buku.
+    await appDb.db.insert('periode_akuntansi', <String, Object?>{
+      'id': 'periode-tutup-uji',
+      'kode': '2026-12',
+      'tanggal_awal': '2026-12-01',
+      'tanggal_akhir': '2026-12-31',
+      'status': 'ditutup',
+      'created_at': now.toIso8601String(),
+    });
+    await expectLater(
+      appDb.db.transaction((txn) async {
+        await jurnalRepo.postInTxn(
+          txn,
+          tipeSumber: 'retur_penjualan',
+          sumberId: 'retur-backdated-uji',
+          peran: 'pendapatan',
+          tanggal: '2026-12-15',
+          baris: <JurnalBarisInput>[
+            const JurnalBarisInput(kodeAkun: AkunKode.returPenjualan, debit: 1000),
+            const JurnalBarisInput(kodeAkun: AkunKode.kas, kredit: 1000),
+          ],
+        );
+      }),
+      throwsA(
+        isA<DomainValidationException>().having(
+          (e) => e.message,
+          'pesan',
+          contains('ditutup'),
+        ),
+      ),
+    );
+    // Tanggal di periode terbuka tetapi tanggal kas jatuh di periode
+    // ditutup: tetap ditolak karena arus kasnya masuk periode lampau.
+    await expectLater(
+      appDb.db.transaction((txn) async {
+        await jurnalRepo.postInTxn(
+          txn,
+          tipeSumber: 'pelunasan_piutang',
+          sumberId: 'pelunasan-backdated-uji',
+          peran: 'piutang',
+          tanggal: '2027-01-10',
+          tanggalKas: '2026-12-20',
+          baris: <JurnalBarisInput>[
+            const JurnalBarisInput(kodeAkun: AkunKode.kas, debit: 1000),
+            const JurnalBarisInput(kodeAkun: AkunKode.piutang, kredit: 1000),
+          ],
+        );
+      }),
+      throwsA(isA<DomainValidationException>()),
+    );
+    expect((await appDb.db.query('jurnal')).isEmpty, isTrue);
+  });
+
   test('Retur penjualan tunai mempost nilai retur dan HPP batch kembali',
       () async {
     final obat = await buatObatDenganStok(

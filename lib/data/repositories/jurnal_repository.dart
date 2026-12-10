@@ -143,6 +143,11 @@ class JurnalRepository {
         '${tanggal.substring(0, 4)}-${tanggal.substring(5, 7)}';
     final nomorJurnal = await _generateNomorJurnal(txn, periode, deviceCode);
 
+    await _wajibPeriodeTerbuka(txn, tanggal);
+    if (tanggalKas != null && tanggalKas != tanggal) {
+      await _wajibPeriodeTerbuka(txn, tanggalKas);
+    }
+
     final jurnalId = _uuid.v4();
     await _pastikanPeriode(txn, tanggal, nowIso);
     await txn.insert('jurnal', <String, Object?>{
@@ -352,6 +357,31 @@ class JurnalRepository {
       },
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
+  }
+
+  /// Periode tertutup tidak menerima jurnal baru (brief 4.10). Periode yang
+  /// belum ada dibiarkan; postInTxn membuatnya otomatis sebagai terbuka.
+  Future<void> _wajibPeriodeTerbuka(
+    DatabaseExecutor txn,
+    String tanggal,
+  ) async {
+    if (tanggal.length < 7) return;
+    final kode = tanggal.substring(0, 7);
+    final rows = await txn.query(
+      'periode_akuntansi',
+      columns: <String>['status'],
+      where: 'kode = ?',
+      whereArgs: <Object?>[kode],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final status = rows.first['status'] as String;
+    if (status != 'terbuka') {
+      throw DomainValidationException(
+        'Periode $kode berstatus $status; jurnal baru tidak dapat diposting. '
+        'Koreksi hanya pada periode terbuka.',
+      );
+    }
   }
 
   Future<String> _deviceCodeInExecutor(DatabaseExecutor txn) async {

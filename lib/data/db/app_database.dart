@@ -553,6 +553,21 @@ class AppDatabase {
       }
     }
 
+    // Jaring CHECK tipe_konflik 'periode_tertutup' (Fase 5) pada basis data
+    // yang sudah v8/v9 tetapi sync_konflik masih memakai CHECK lama.
+    final konflikMaster = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sync_konflik'",
+    );
+    final konflikSql = konflikMaster.isNotEmpty
+        ? ((konflikMaster.first['sql'] as String?) ?? '')
+        : '';
+    if (konflikSql.isNotEmpty &&
+        !konflikSql.contains("'periode_tertutup'")) {
+      for (final stmt in kSchemaV7SyncKonflikRebuildStatements) {
+        await db.execute(stmt);
+      }
+    }
+
     for (final statement in kSchemaV9TablesStatements) {
       await db.execute(statement);
     }

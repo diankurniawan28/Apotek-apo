@@ -7,6 +7,7 @@ import '../../domain/models/akuntansi.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../db/app_database.dart';
 import 'jurnal_repository.dart';
+import 'sync_db_helper.dart';
 
 /// Akuntansi Fase 5: saldo awal per akun (draft -> final) dan jurnal manual
 /// bertemplate dengan otorisasi kedua APJ. Semua operasi divalidasi RBAC di
@@ -335,6 +336,27 @@ class AkuntansiRepository {
         );
         jumlahBekukan++;
       }
+
+      // Saldo awal ikut sync: baris final dibekukan di perangkat lain juga.
+      if (await hasV5SyncSchema(txn)) {
+        final finalRows = await txn.query(
+          'saldo_awal_akun',
+          where: "status = 'final'",
+          orderBy: 'created_at',
+        );
+        await enqueueOutboxEvent(
+          txn,
+          aggregateType: 'saldo_awal',
+          aggregateId: 'final',
+          eventType: 'saldo_awal_difinalisasi',
+          payload: <String, Object?>{
+            'baris': finalRows,
+            'dibekukan_pada': nowIso,
+          },
+          now: _clock(),
+          uuid: _uuid,
+        );
+      }
       return jumlahBekukan;
     });
   }
@@ -452,6 +474,7 @@ class AkuntansiRepository {
         'dibuat_oleh': cleanDibuatOleh,
         'created_at': nowIso,
       });
+      await _enqueueDrafEvent(txn, drafId: id, nowIso: nowIso);
     });
 
     final saved = await _db.query(
@@ -545,6 +568,7 @@ class AkuntansiRepository {
         where: 'id = ?',
         whereArgs: <Object?>[drafId],
       );
+      await _enqueueDrafEvent(txn, drafId: drafId, nowIso: nowIso);
       return jurnalId;
     });
   }
@@ -612,7 +636,35 @@ class AkuntansiRepository {
         where: 'id = ?',
         whereArgs: <Object?>[drafId],
       );
+      await _enqueueDrafEvent(txn, drafId: drafId, nowIso: nowIso);
     });
+  }
+
+  /// Draf jurnal manual ikut sync agar status otorisasi terlihat di
+  /// perangkat lain. Jurnal postingnya sendiri disinkirkan lewat event
+  /// `jurnal_posted` dari mesin posting.
+  Future<void> _enqueueDrafEvent(
+    DatabaseExecutor txn, {
+    required String drafId,
+    required String nowIso,
+  }) async {
+    if (!await hasV5SyncSchema(txn)) return;
+    final rows = await txn.query(
+      'jurnal_manual_draf',
+      where: 'id = ?',
+      whereArgs: <Object?>[drafId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    await enqueueOutboxEvent(
+      txn,
+      aggregateType: 'jurnal_manual_draf',
+      aggregateId: drafId,
+      eventType: 'jurnal_manual_draf_upserted',
+      payload: <String, Object?>{'draf': rows.first},
+      now: _clock(),
+      uuid: _uuid,
+    );
   }
 
   // ---------------------------------------------------------------------------

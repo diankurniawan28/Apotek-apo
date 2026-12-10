@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../../domain/enums/fase4_enums.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../db/app_database.dart';
+import 'sync_db_helper.dart';
 
 /// Tutup buku bulanan (brief Bagian 6): APJ meminta tutup, status periode
 /// menjadi `menunggu_konfirmasi`, setiap perangkat aktif mengirim
@@ -123,6 +124,17 @@ class TutupBukuRepository {
       limit: 1,
     );
     final row = rows.first;
+    if (await hasV5SyncSchema(_db)) {
+      await enqueueOutboxEvent(
+        _db,
+        aggregateType: 'periode_akuntansi',
+        aggregateId: id,
+        eventType: 'periode_dibuka',
+        payload: <String, Object?>{'periode': row},
+        now: _clock(),
+        uuid: _uuid,
+      );
+    }
     return PeriodeInfo(
       id: row['id'] as String,
       kode: row['kode'] as String,
@@ -159,6 +171,21 @@ class TutupBukuRepository {
         where: 'id = ?',
         whereArgs: <Object?>[periodeId],
       );
+      if (await hasV5SyncSchema(txn)) {
+        await enqueueOutboxEvent(
+          txn,
+          aggregateType: 'periode_akuntansi',
+          aggregateId: periodeId,
+          eventType: 'periode_diminta_tutup',
+          payload: <String, Object?>{
+            'periode_id': periodeId,
+            'kode': periode['kode'],
+            'diminta_tutup_pada': nowIso,
+          },
+          now: _clock(),
+          uuid: _uuid,
+        );
+      }
       // Perangkat aktif: satu baris sync_state per database (aplikasi
       // offline-first satu perangkat aktif; perangkat lain masuk lewat sync).
       final devices = await txn.query(
@@ -210,18 +237,30 @@ class TutupBukuRepository {
       }
       final deviceId = await _deviceIdLokal(txn);
       final outboxKosong = await _outboxKosong(txn);
+      final konfirmasiRow = <String, Object?>{
+        'periode_id': periodeId,
+        'device_id': deviceId,
+        'status': setuju ? 'setuju' : 'tolak',
+        'outbox_kosong': outboxKosong ? 1 : 0,
+        'konfirmasi_pada': nowIso,
+        'created_at': nowIso,
+      };
       await txn.insert(
         'periode_tutup_konfirmasi',
-        <String, Object?>{
-          'periode_id': periodeId,
-          'device_id': deviceId,
-          'status': setuju ? 'setuju' : 'tolak',
-          'outbox_kosong': outboxKosong ? 1 : 0,
-          'konfirmasi_pada': nowIso,
-          'created_at': nowIso,
-        },
+        konfirmasiRow,
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
+      if (await hasV5SyncSchema(txn)) {
+        await enqueueOutboxEvent(
+          txn,
+          aggregateType: 'periode_tutup_konfirmasi',
+          aggregateId: '$periodeId:$deviceId',
+          eventType: 'periode_konfirmasi_perangkat',
+          payload: <String, Object?>{'konfirmasi': konfirmasiRow},
+          now: _clock(),
+          uuid: _uuid,
+        );
+      }
       if (!setuju) {
         await txn.update(
           'periode_akuntansi',
@@ -270,6 +309,21 @@ class TutupBukuRepository {
         where: 'id = ?',
         whereArgs: <Object?>[periodeId],
       );
+      if (await hasV5SyncSchema(txn)) {
+        await enqueueOutboxEvent(
+          txn,
+          aggregateType: 'periode_akuntansi',
+          aggregateId: periodeId,
+          eventType: 'periode_ditutup',
+          payload: <String, Object?>{
+            'periode_id': periodeId,
+            'ditutup_pada': nowIso,
+            'ditutup_oleh': aktorId.trim(),
+          },
+          now: _clock(),
+          uuid: _uuid,
+        );
+      }
     });
   }
 

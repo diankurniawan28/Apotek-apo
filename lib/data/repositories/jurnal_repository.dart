@@ -3,6 +3,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../domain/models/domain_exceptions.dart';
 import '../db/app_database.dart';
+import 'sync_db_helper.dart';
 
 /// Kode akun bawaan (COA seed v9). Dipakai mesin posting untuk memetakan
 /// kejadian bisnis ke baris jurnal tanpa hardcode id UUID.
@@ -163,10 +164,13 @@ class JurnalRepository {
       'created_at': nowIso,
     });
 
+    final barisIds = <String>[];
     for (var i = 0; i < barisAktif.length; i++) {
       final b = barisAktif[i];
+      final barisId = _uuid.v4();
+      barisIds.add(barisId);
       await txn.insert('jurnal_baris', <String, Object?>{
-        'id': _uuid.v4(),
+        'id': barisId,
         'jurnal_id': jurnalId,
         'akun_id': akunIds[b.kodeAkun],
         'debit': b.debit,
@@ -185,6 +189,52 @@ class JurnalRepository {
     if (((recount.first['c'] as int?) ?? 0) != barisAktif.length) {
       throw const DomainValidationException(
         'Jumlah baris jurnal tidak sama dengan kepala; transaksi dibatalkan.',
+      );
+    }
+
+    // Jurnal ikut sync append-only. Baris disertakan utuh supaya perangkat
+    // penerima menulis angka yang sama tanpa menghitung ulang HPP/PPN.
+    if (await hasV5SyncSchema(txn)) {
+      await enqueueOutboxEvent(
+        txn,
+        aggregateType: 'jurnal',
+        aggregateId: jurnalId,
+        eventType: 'jurnal_posted',
+        payload: <String, Object?>{
+          'jurnal': <String, Object?>{
+            'id': jurnalId,
+            'nomor_jurnal': nomorJurnal,
+            'tanggal': tanggal,
+            'tanggal_kas': tanggalKas,
+            'waktu_posting': nowIso,
+            'tipe_sumber': tipeSumber,
+            'sumber_id': sumberId,
+            'kunci_idempoten': kunciFinal,
+            'jurnal_asal_id': jurnalAsalId,
+            'keterangan': keterangan,
+            'no_bukti': noBukti,
+            'jumlah_baris': barisAktif.length,
+            'total_debit': totalDebit,
+            'total_kredit': totalKredit,
+            'dibuat_oleh': dibuatOleh,
+            'created_at': nowIso,
+          },
+          'peran': peran,
+          'baris': <Map<String, Object?>>[
+            for (var i = 0; i < barisAktif.length; i++)
+              <String, Object?>{
+                'id': barisIds[i],
+                'jurnal_id': jurnalId,
+                'akun_id': akunIds[barisAktif[i].kodeAkun],
+                'debit': barisAktif[i].debit,
+                'kredit': barisAktif[i].kredit,
+                'memo': barisAktif[i].memo,
+                'urutan': i + 1,
+              },
+          ],
+        },
+        now: effectiveNow,
+        uuid: _uuid,
       );
     }
 

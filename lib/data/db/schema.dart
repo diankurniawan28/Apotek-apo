@@ -1238,7 +1238,8 @@ const List<String> kSchemaV6TablesStatements = <String>[
       'konflik_atribut_obat',
       'konflik_barcode',
       'konflik_kode_unik',
-      'konflik_status_batch'
+      'konflik_status_batch',
+      'periode_tertutup'
     )),
     tingkat TEXT NOT NULL CHECK (tingkat IN ('sedang', 'kritis_terkendali')),
     status TEXT NOT NULL DEFAULT 'terbuka' CHECK (status IN ('terbuka', 'selesai')),
@@ -1571,7 +1572,8 @@ const List<String> kSchemaV7SyncKonflikRebuildStatements = <String>[
       'konflik_status_batch',
       'konflik_shift_ganda',
       'konflik_pembelian_lunas_vs_batal',
-      'konflik_over_retur'
+      'konflik_over_retur',
+      'periode_tertutup'
     )),
     tingkat TEXT NOT NULL CHECK (tingkat IN ('sedang', 'kritis_terkendali')),
     status TEXT NOT NULL DEFAULT 'terbuka' CHECK (status IN ('terbuka', 'selesai')),

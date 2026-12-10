@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app.dart';
 import 'data/db/app_database.dart';
 import 'data/repositories/keuangan_repository.dart';
+import 'data/repositories/akuntansi_repository.dart';
 import 'data/repositories/obat_repository.dart';
 import 'data/repositories/pembelian_repository.dart';
 import 'data/repositories/pengaturan_repository.dart';
@@ -42,6 +43,7 @@ Future<void> main() async {
   );
   final resepRepository = ResepRepository(appDb);
   final keuanganRepository = KeuanganRepository(appDb);
+  final akuntansiRepository = AkuntansiRepository(appDb);
   final registerNppRepository = RegisterNppRepository(appDb);
   final thermalPrinterService = MethodChannelThermalPrinterService();
   final registerNppExporter = MethodChannelRegisterNppExporter();
@@ -58,6 +60,7 @@ Future<void> main() async {
       shiftRepository: shiftRepository,
       resepRepository: resepRepository,
       keuanganRepository: keuanganRepository,
+      akuntansiRepository: akuntansiRepository,
       syncRepository: syncRepository,
       registerNppRepository: registerNppRepository,
       registerNppExporter: registerNppExporter,

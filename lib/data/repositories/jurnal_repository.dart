@@ -94,14 +94,15 @@ class JurnalRepository {
     String? noBukti,
     String? dibuatOleh,
     DateTime? now,
+    String? kunciIdempoten,
   }) async {
-    final kunciIdempoten = '$tipeSumber:${sumberId ?? '-'}:$peran';
+    final kunciFinal = kunciIdempoten ?? '$tipeSumber:${sumberId ?? '-'}:$peran';
 
     final existing = await txn.query(
       'jurnal',
       columns: <String>['id'],
       where: 'kunci_idempoten = ?',
-      whereArgs: <Object?>[kunciIdempoten],
+      whereArgs: <Object?>[kunciFinal],
       limit: 1,
     );
     if (existing.isNotEmpty) {
@@ -149,7 +150,7 @@ class JurnalRepository {
       'waktu_posting': nowIso,
       'tipe_sumber': tipeSumber,
       'sumber_id': sumberId,
-      'kunci_idempoten': kunciIdempoten,
+      'kunci_idempoten': kunciFinal,
       'keterangan': keterangan,
       'no_bukti': noBukti,
       'jumlah_baris': barisAktif.length,

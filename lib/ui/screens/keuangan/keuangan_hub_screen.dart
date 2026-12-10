@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../data/repositories/akuntansi_repository.dart';
 import '../../../data/repositories/keuangan_repository.dart';
 import '../../../data/repositories/pengguna_repository.dart';
 import '../../../data/repositories/pengaturan_repository.dart';
@@ -17,6 +18,8 @@ import '../../../domain/utils/rupiah.dart';
 import '../../../services/thermal_printer_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/farmasi_badges.dart';
+import 'jurnal_manual_screen.dart';
+import 'saldo_awal_screen.dart';
 
 class KeuanganHubScreen extends StatefulWidget {
   const KeuanganHubScreen({
@@ -26,6 +29,7 @@ class KeuanganHubScreen extends StatefulWidget {
     this.pengaturanRepository,
     this.shiftRepository,
     this.penggunaRepository,
+    this.akuntansiRepository,
     this.thermalPrinterService,
     this.clock,
     this.refreshSignal,
@@ -37,6 +41,7 @@ class KeuanganHubScreen extends StatefulWidget {
   final PengaturanRepository? pengaturanRepository;
   final ShiftRepository? shiftRepository;
   final PenggunaRepository? penggunaRepository;
+  final AkuntansiRepository? akuntansiRepository;
   final ThermalPrinterService? thermalPrinterService;
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
@@ -64,7 +69,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
     _tabController.addListener(() {
       if (!_tabController.indexIsChanging) setState(() {});
     });
@@ -825,6 +830,8 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
           tabs: const <Tab>[
             Tab(text: 'Utang PBF'),
             Tab(text: 'Piutang Pelanggan'),
+            Tab(text: 'Saldo Awal'),
+            Tab(text: 'Jurnal Manual'),
           ],
         ),
       ),
@@ -902,11 +909,43 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
                         children: <Widget>[
                           _buildUtangTab(),
                           _buildPiutangTab(),
+                          _buildSaldoAwalTab(),
+                          _buildJurnalManualTab(),
                         ],
                       ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildSaldoAwalTab() {
+    final akuntansiRepo = widget.akuntansiRepository;
+    if (akuntansiRepo == null) {
+      return const _ModulBelumTerhubung(
+        pesan: 'Modul saldo awal belum terhubung pada sesi ini.',
+      );
+    }
+    return SaldoAwalScreen(
+      akuntansiRepository: akuntansiRepo,
+      penggunaRepository: widget.penggunaRepository,
+      clock: widget.clock,
+      onDataMutated: widget.onDataMutated,
+    );
+  }
+
+  Widget _buildJurnalManualTab() {
+    final akuntansiRepo = widget.akuntansiRepository;
+    if (akuntansiRepo == null) {
+      return const _ModulBelumTerhubung(
+        pesan: 'Modul jurnal manual belum terhubung pada sesi ini.',
+      );
+    }
+    return JurnalManualScreen(
+      akuntansiRepository: akuntansiRepo,
+      penggunaRepository: widget.penggunaRepository,
+      clock: widget.clock,
+      onDataMutated: widget.onDataMutated,
     );
   }
 
@@ -1252,6 +1291,22 @@ class _PiutangDetailView extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+class _ModulBelumTerhubung extends StatelessWidget {
+  const _ModulBelumTerhubung({required this.pesan});
+
+  final String pesan;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Text(pesan, textAlign: TextAlign.center),
+      ),
     );
   }
 }

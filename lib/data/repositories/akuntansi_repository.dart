@@ -1,0 +1,679 @@
+import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../domain/enums/akuntansi_enums.dart';
+import '../../domain/enums/fase4_enums.dart';
+import '../../domain/models/akuntansi.dart';
+import '../../domain/models/domain_exceptions.dart';
+import '../db/app_database.dart';
+import 'jurnal_repository.dart';
+
+/// Akuntansi Fase 5: saldo awal per akun (draft -> final) dan jurnal manual
+/// bertemplate dengan otorisasi kedua APJ. Semua operasi divalidasi RBAC di
+/// sini supaya UI tidak bisa mem-bypass; periode yang sudah ditutup menolak
+/// jurnal baru.
+class AkuntansiRepository {
+  AkuntansiRepository(
+    AppDatabase appDb, {
+    Uuid? uuid,
+    DateTime Function()? clock,
+  })  : _appDb = appDb,
+        _uuid = uuid ?? const Uuid(),
+        _clock = clock ?? DateTime.now,
+        _jurnalRepo = JurnalRepository(appDb, uuid: uuid ?? const Uuid(),
+            clock: clock ?? DateTime.now);
+
+  final AppDatabase _appDb;
+  final Uuid _uuid;
+  final DateTime Function() _clock;
+  final JurnalRepository _jurnalRepo;
+
+  Database get _db => _appDb.db;
+
+  // ---------------------------------------------------------------------------
+  // Bagan akun
+  // ---------------------------------------------------------------------------
+
+  Future<List<Akun>> listAkun({bool hanyaAktif = true}) async {
+    final rows = await _db.query(
+      'akun',
+      where: hanyaAktif ? 'is_aktif = 1' : null,
+      orderBy: 'kode',
+    );
+    return rows.map(Akun.fromDb).toList();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Saldo awal
+  // ---------------------------------------------------------------------------
+
+  Future<List<SaldoAwalAkun>> listSaldoAwal() async {
+    final rows = await _db.query('saldo_awal_akun', orderBy: 'created_at');
+    return rows.map(SaldoAwalAkun.fromDb).toList();
+  }
+
+  /// Simpan (atau perbarui) satu baris saldo awal draft. Baris final tidak
+  /// bisa disentuh lagi; koreksi hanya lewat jurnal koreksi.
+  Future<SaldoAwalAkun> simpanSaldoAwalDraft({
+    required String akunId,
+    required String tanggalBukti,
+    required int nominal,
+    required String noBukti,
+    String? keterangan,
+    required String aktorId,
+    required PeranPengguna aktorPeran,
+  }) async {
+    _wajibApj(aktorPeran, 'mengisi saldo awal');
+    final cleanTanggal = tanggalBukti.trim();
+    final cleanNoBukti = noBukti.trim();
+    if (cleanTanggal.length != 10) {
+      throw const DomainValidationException(
+        'Tanggal bukti saldo awal wajib format YYYY-MM-DD.',
+      );
+    }
+    if (nominal < 0) {
+      throw const DomainValidationException(
+        'Nominal saldo awal tidak boleh negatif.',
+      );
+    }
+    if (cleanNoBukti.isEmpty) {
+      throw const DomainValidationException(
+        'Nomor bukti saldo awal wajib diisi (berita acara, rekening koran, '
+        'atau daftar aset).',
+      );
+    }
+    final nowIso = _clock().toIso8601String();
+
+    return _db.transaction((txn) async {
+      final akun = await _akunAktifById(txn, akunId);
+      if (akun.kode == AkunKode.saldoAwalLabaDitahan) {
+        throw const DomainValidationException(
+          'Akun 3-2000 (Saldo Awal / Laba Ditahan) adalah penyeimbang '
+          'otomatis dan tidak diisi manual.',
+        );
+      }
+      await _wajibPeriodeTerbuka(txn, cleanTanggal);
+
+      final existing = await txn.query(
+        'saldo_awal_akun',
+        where: 'akun_id = ?',
+        whereArgs: <Object?>[akunId],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) {
+        final lama = SaldoAwalAkun.fromDb(existing.first);
+        if (lama.status == StatusSaldoAwal.final_) {
+          throw const DomainValidationException(
+            'Saldo awal akun ini sudah final dan dibekukan; koreksi hanya '
+            'lewat jurnal koreksi di periode terbuka.',
+          );
+        }
+        await txn.update(
+          'saldo_awal_akun',
+          <String, Object?>{
+            'tanggal_bukti': cleanTanggal,
+            'nominal': nominal,
+            'no_bukti': cleanNoBukti,
+            'keterangan': keterangan?.trim(),
+            'updated_at': nowIso,
+          },
+          where: 'id = ?',
+          whereArgs: <Object?>[lama.id],
+        );
+        return SaldoAwalAkun(
+          id: lama.id,
+          akunId: akunId,
+          tanggalBukti: cleanTanggal,
+          nominal: nominal,
+          noBukti: cleanNoBukti,
+          keterangan: keterangan?.trim(),
+          status: StatusSaldoAwal.draft,
+          createdAt: lama.createdAt,
+          updatedAt: nowIso,
+        );
+      }
+
+      final id = _uuid.v4();
+      await txn.insert('saldo_awal_akun', <String, Object?>{
+        'id': id,
+        'akun_id': akunId,
+        'tanggal_bukti': cleanTanggal,
+        'nominal': nominal,
+        'no_bukti': cleanNoBukti,
+        'keterangan': keterangan?.trim(),
+        'status': StatusSaldoAwal.draft.value,
+        'created_at': nowIso,
+        'updated_at': nowIso,
+      });
+      return SaldoAwalAkun(
+        id: id,
+        akunId: akunId,
+        tanggalBukti: cleanTanggal,
+        nominal: nominal,
+        noBukti: cleanNoBukti,
+        keterangan: keterangan?.trim(),
+        status: StatusSaldoAwal.draft,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      );
+    });
+  }
+
+  Future<void> hapusSaldoAwalDraft({
+    required String akunId,
+    required String aktorId,
+    required PeranPengguna aktorPeran,
+  }) async {
+    _wajibApj(aktorPeran, 'menghapus saldo awal');
+    await _db.transaction((txn) async {
+      final rows = await txn.query(
+        'saldo_awal_akun',
+        where: 'akun_id = ?',
+        whereArgs: <Object?>[akunId],
+        limit: 1,
+      );
+      if (rows.isEmpty) return;
+      final baris = SaldoAwalAkun.fromDb(rows.first);
+      if (baris.status == StatusSaldoAwal.final_) {
+        throw const DomainValidationException(
+          'Saldo awal final tidak dapat dihapus.',
+        );
+      }
+      await txn.delete(
+        'saldo_awal_akun',
+        where: 'id = ?',
+        whereArgs: <Object?>[baris.id],
+      );
+    });
+  }
+
+  /// Pratinjau berjalan untuk layar Saldo Awal: sisi debit/kredit tiap akun
+  /// mengikuti saldo normal, total berjalan, dan status seimbang.
+  Future<PratinjauSaldoAwal> pratinjauSaldoAwal() async {
+    final rows = await _db.rawQuery(
+      'SELECT sa.akun_id AS akun_id, a.kode AS kode, a.nama AS nama, '
+      'a.saldo_normal AS saldo_normal, sa.nominal AS nominal '
+      'FROM saldo_awal_akun sa JOIN akun a ON a.id = sa.akun_id '
+      'ORDER BY a.kode',
+    );
+    var totalDebit = 0;
+    var totalKredit = 0;
+    final baris = <PratinjauSaldoAwalBaris>[];
+    for (final row in rows) {
+      final nominal = (row['nominal'] as int?) ?? 0;
+      final isDebit = (row['saldo_normal'] as String) == 'debit';
+      if (isDebit) {
+        totalDebit += nominal;
+      } else {
+        totalKredit += nominal;
+      }
+      baris.add(
+        PratinjauSaldoAwalBaris(
+          akunId: row['akun_id'] as String,
+          kode: row['kode'] as String,
+          nama: row['nama'] as String,
+          debit: isDebit ? nominal : 0,
+          kredit: isDebit ? 0 : nominal,
+        ),
+      );
+    }
+    return PratinjauSaldoAwal(
+      baris: baris,
+      totalDebit: totalDebit,
+      totalKredit: totalKredit,
+      seimbang: totalDebit == totalKredit,
+    );
+  }
+
+  /// Bekukan saldo awal: validasi seimbang dan bukti lengkap, posting jurnal
+  /// `saldo_awal` per akun (penyeimbang 3-2000), lalu bekukan baris dalam
+  /// satu transaksi. Setelah ini trigger menolak UPDATE/DELETE.
+  Future<int> finalisasiSaldoAwal({
+    required String aktorId,
+    required PeranPengguna aktorPeran,
+  }) async {
+    _wajibApj(aktorPeran, 'membekukan saldo awal');
+    final nowIso = _clock().toIso8601String();
+
+    return _db.transaction((txn) async {
+      final rows = await txn.query(
+        'saldo_awal_akun',
+        where: "status = 'draft'",
+        orderBy: 'created_at',
+      );
+      if (rows.isEmpty) {
+        throw const DomainValidationException(
+          'Belum ada baris saldo awal draft untuk dibekukan.',
+        );
+      }
+      final baris = rows.map(SaldoAwalAkun.fromDb).toList();
+      final akunByBaris = <String, Akun>{};
+      var totalDebit = 0;
+      var totalKredit = 0;
+      for (final b in baris) {
+        final akun = await _akunAktifById(txn, b.akunId);
+        akunByBaris[b.id] = akun;
+        if (b.nominal <= 0) {
+          throw DomainValidationException(
+            'Nominal saldo awal ${akun.nama} harus lebih dari 0.',
+          );
+        }
+        if (b.noBukti.trim().isEmpty) {
+          throw DomainValidationException(
+            'Nomor bukti saldo awal ${akun.nama} wajib diisi.',
+          );
+        }
+        await _wajibPeriodeTerbuka(txn, b.tanggalBukti);
+        if (akun.saldoNormal == 'debit') {
+          totalDebit += b.nominal;
+        } else {
+          totalKredit += b.nominal;
+        }
+      }
+      if (totalDebit != totalKredit) {
+        throw DomainValidationException(
+          'Saldo awal tidak seimbang: total debit $totalDebit vs total '
+          'kredit $totalKredit. Perbaiki draft sebelum final.',
+        );
+      }
+
+      var jumlahBekukan = 0;
+      for (final b in baris) {
+        final akun = akunByBaris[b.id]!;
+        final isDebit = akun.saldoNormal == 'debit';
+        await _jurnalPostFromAkunId(
+          txn,
+          tipeSumber: 'saldo_awal',
+          sumberId: b.akunId,
+          peran: 'saldo_awal',
+          tanggal: b.tanggalBukti,
+          baris: <JurnalBarisInput>[
+            JurnalBarisInput(
+              kodeAkun: akun.kode,
+              debit: isDebit ? b.nominal : 0,
+              kredit: isDebit ? 0 : b.nominal,
+              memo: 'Saldo awal ${akun.nama}',
+            ),
+            JurnalBarisInput(
+              kodeAkun: AkunKode.saldoAwalLabaDitahan,
+              debit: isDebit ? 0 : b.nominal,
+              kredit: isDebit ? b.nominal : 0,
+              memo: 'Penyeimbang saldo awal ${akun.nama}',
+            ),
+          ],
+          noBukti: b.noBukti,
+          keterangan: b.keterangan,
+          dibuatOleh: aktorId,
+          nowIso: nowIso,
+          kunciIdempoten: 'saldo_awal:${b.akunId}',
+        );
+        await txn.update(
+          'saldo_awal_akun',
+          <String, Object?>{
+            'status': StatusSaldoAwal.final_.value,
+            'dibekukan_pada': nowIso,
+            'updated_at': nowIso,
+          },
+          where: 'id = ?',
+          whereArgs: <Object?>[b.id],
+        );
+        jumlahBekukan++;
+      }
+      return jumlahBekukan;
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Jurnal manual bertemplate
+  // ---------------------------------------------------------------------------
+
+  Future<List<JurnalManualDraf>> listJurnalManualDraf({
+    StatusJurnalManualDraf? status,
+  }) async {
+    final rows = await _db.query(
+      'jurnal_manual_draf',
+      where: status != null ? 'status = ?' : null,
+      whereArgs: status != null ? <Object?>[status.value] : null,
+      orderBy: 'created_at DESC',
+    );
+    return rows.map(JurnalManualDraf.fromDb).toList();
+  }
+
+  Future<JurnalManualDraf> buatJurnalManualDraf({
+    required TemplateJurnalManual template,
+    required String akunDebitId,
+    required String akunKreditId,
+    required int nominal,
+    required String tanggal,
+    String? noBukti,
+    String? keterangan,
+    String? jurnalAsalId,
+    required String dibuatOleh,
+    required PeranPengguna aktorPeran,
+  }) async {
+    _wajibApj(aktorPeran, 'membuat jurnal manual');
+    final cleanTanggal = tanggal.trim();
+    final cleanNoBukti = noBukti?.trim();
+    final cleanKeterangan = keterangan?.trim();
+    final cleanDibuatOleh = dibuatOleh.trim();
+    if (cleanDibuatOleh.isEmpty) {
+      throw const DomainValidationException(
+        'Pembuat jurnal manual wajib tercatat.',
+      );
+    }
+    if (nominal <= 0) {
+      throw const DomainValidationException(
+        'Nominal jurnal manual harus lebih dari 0.',
+      );
+    }
+    if (cleanTanggal.length != 10) {
+      throw const DomainValidationException(
+        'Tanggal jurnal manual wajib format YYYY-MM-DD.',
+      );
+    }
+    if (template == TemplateJurnalManual.koreksi) {
+      if (jurnalAsalId == null || jurnalAsalId.trim().isEmpty) {
+        throw const DomainValidationException(
+          'Jurnal koreksi wajib merujuk jurnal asal (jurnal_asal_id).',
+        );
+      }
+      if (cleanNoBukti == null || cleanNoBukti.isEmpty) {
+        throw const DomainValidationException(
+          'Jurnal koreksi wajib nomor bukti.',
+        );
+      }
+      if (cleanKeterangan == null || cleanKeterangan.isEmpty) {
+        throw const DomainValidationException(
+          'Jurnal koreksi wajib keterangan alasan koreksi.',
+        );
+      }
+    } else if (jurnalAsalId != null) {
+      throw const DomainValidationException(
+        'Hanya template koreksi yang boleh merujuk jurnal asal.',
+      );
+    }
+
+    final nowIso = _clock().toIso8601String();
+    final id = _uuid.v4();
+    await _db.transaction((txn) async {
+      if (akunDebitId == akunKreditId) {
+        throw const DomainValidationException(
+          'Akun debit dan kredit jurnal manual wajib berbeda.',
+        );
+      }
+      final akunDebit = await _akunAktifById(txn, akunDebitId);
+      final akunKredit = await _akunAktifById(txn, akunKreditId);
+      await _wajibPeriodeTerbuka(txn, cleanTanggal);
+      if (jurnalAsalId != null) {
+        final asal = await txn.query(
+          'jurnal',
+          columns: <String>['id'],
+          where: 'id = ?',
+          whereArgs: <Object?>[jurnalAsalId],
+          limit: 1,
+        );
+        if (asal.isEmpty) {
+          throw const DomainValidationException(
+            'Jurnal asal koreksi tidak ditemukan.',
+          );
+        }
+      }
+      await txn.insert('jurnal_manual_draf', <String, Object?>{
+        'id': id,
+        'template': template.dbValue,
+        'akun_debit_id': akunDebit.id,
+        'akun_kredit_id': akunKredit.id,
+        'nominal': nominal,
+        'tanggal': cleanTanggal,
+        'no_bukti': (cleanNoBukti == null || cleanNoBukti.isEmpty)
+            ? null
+            : cleanNoBukti,
+        'keterangan': (cleanKeterangan == null || cleanKeterangan.isEmpty)
+            ? null
+            : cleanKeterangan,
+        'jurnal_asal_id': jurnalAsalId,
+        'status': StatusJurnalManualDraf.menungguOtorisasi.value,
+        'dibuat_oleh': cleanDibuatOleh,
+        'created_at': nowIso,
+      });
+    });
+
+    final saved = await _db.query(
+      'jurnal_manual_draf',
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+      limit: 1,
+    );
+    return JurnalManualDraf.fromDb(saved.first);
+  }
+
+  /// Otorisasi kedua: posting jurnal manual setelah disetujui APJ kedua yang
+  /// berbeda dari pembuat. Idempoten lewat kunci `<tipe_sumber>:<draf_id>`.
+  Future<String> setujuiJurnalManualDraf({
+    required String drafId,
+    required String disetujuiOleh,
+    required PeranPengguna aktorPeran,
+  }) async {
+    _wajibApj(aktorPeran, 'menyetujui jurnal manual');
+    final cleanPenyetuju = disetujuiOleh.trim();
+    if (cleanPenyetuju.isEmpty) {
+      throw const DomainValidationException(
+        'Penyetuju jurnal manual wajib tercatat.',
+      );
+    }
+    final nowIso = _clock().toIso8601String();
+
+    return _db.transaction((txn) async {
+      final rows = await txn.query(
+        'jurnal_manual_draf',
+        where: 'id = ?',
+        whereArgs: <Object?>[drafId],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw const DomainValidationException('Draf jurnal tidak ditemukan.');
+      }
+      final draf = JurnalManualDraf.fromDb(rows.first);
+      if (draf.status != StatusJurnalManualDraf.menungguOtorisasi) {
+        throw const DomainValidationException(
+          'Draf jurnal sudah diputus dan tidak dapat diproses lagi.',
+        );
+      }
+      if (draf.dibuatOleh != null && draf.dibuatOleh == cleanPenyetuju) {
+        throw const AuthorizationException(
+          'Pembuat jurnal manual tidak dapat menyetujui jurnalnya sendiri.',
+        );
+      }
+      await _wajibPeriodeTerbuka(txn, draf.tanggal);
+
+      final akunDebit = await _akunAktifById(txn, draf.akunDebitId);
+      final akunKredit = await _akunAktifById(txn, draf.akunKreditId);
+      final sentuhKas = akunDebit.kode == AkunKode.kas ||
+          akunDebit.kode == AkunKode.bank ||
+          akunKredit.kode == AkunKode.kas ||
+          akunKredit.kode == AkunKode.bank;
+      final jurnalId = await _jurnalPostFromAkunId(
+        txn,
+        tipeSumber: draf.template.tipeSumberJurnal,
+        sumberId: draf.id,
+        peran: 'manual',
+        tanggal: draf.tanggal,
+        tanggalKas: sentuhKas ? draf.tanggal : null,
+        baris: <JurnalBarisInput>[
+          JurnalBarisInput(
+            kodeAkun: akunDebit.kode,
+            debit: draf.nominal,
+            memo: draf.keterangan ?? draf.template.label,
+          ),
+          JurnalBarisInput(
+            kodeAkun: akunKredit.kode,
+            kredit: draf.nominal,
+            memo: draf.keterangan ?? draf.template.label,
+          ),
+        ],
+        noBukti: draf.noBukti,
+        keterangan: draf.keterangan,
+        dibuatOleh: draf.dibuatOleh,
+        nowIso: nowIso,
+        kunciIdempoten: '${draf.template.tipeSumberJurnal}:$drafId',
+      );
+      await txn.update(
+        'jurnal_manual_draf',
+        <String, Object?>{
+          'status': StatusJurnalManualDraf.disetujui.value,
+          'disetujui_oleh': cleanPenyetuju,
+          'disetujui_pada': nowIso,
+          'jurnal_id': jurnalId,
+        },
+        where: 'id = ?',
+        whereArgs: <Object?>[drafId],
+      );
+      return jurnalId;
+    });
+  }
+
+  Future<void> tolakJurnalManualDraf({
+    required String drafId,
+    required String alasan,
+    required String disetujuiOleh,
+    required PeranPengguna aktorPeran,
+  }) async {
+    _wajibApj(aktorPeran, 'menolak jurnal manual');
+    final cleanAlasan = alasan.trim();
+    final cleanPenyetuju = disetujuiOleh.trim();
+    if (cleanAlasan.isEmpty) {
+      throw const DomainValidationException(
+        'Penolakan jurnal manual wajib disertai alasan.',
+      );
+    }
+    if (cleanPenyetuju.isEmpty) {
+      throw const DomainValidationException(
+        'Penyetuju jurnal manual wajib tercatat.',
+      );
+    }
+    final nowIso = _clock().toIso8601String();
+
+    await _db.transaction((txn) async {
+      final rows = await txn.query(
+        'jurnal_manual_draf',
+        where: 'id = ?',
+        whereArgs: <Object?>[drafId],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw const DomainValidationException('Draf jurnal tidak ditemukan.');
+      }
+      final draf = JurnalManualDraf.fromDb(rows.first);
+      if (draf.status != StatusJurnalManualDraf.menungguOtorisasi) {
+        throw const DomainValidationException(
+          'Draf jurnal sudah diputus dan tidak dapat diproses lagi.',
+        );
+      }
+      if (draf.dibuatOleh != null && draf.dibuatOleh == cleanPenyetuju) {
+        throw const AuthorizationException(
+          'Pembuat jurnal manual tidak dapat menolak jurnalnya sendiri.',
+        );
+      }
+      // Keterangan diperbarui selagi masih menunggu otorisasi (masih boleh
+      // diedit) supaya alasan penolakan tercatat sebelum draf beku.
+      await txn.update(
+        'jurnal_manual_draf',
+        <String, Object?>{
+          'keterangan': '${draf.keterangan ?? ''}\nDitolak: $cleanAlasan'
+              .trim(),
+        },
+        where: 'id = ?',
+        whereArgs: <Object?>[drafId],
+      );
+      await txn.update(
+        'jurnal_manual_draf',
+        <String, Object?>{
+          'status': StatusJurnalManualDraf.ditolak.value,
+          'disetujui_oleh': cleanPenyetuju,
+          'disetujui_pada': nowIso,
+        },
+        where: 'id = ?',
+        whereArgs: <Object?>[drafId],
+      );
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Helper
+  // ---------------------------------------------------------------------------
+
+  void _wajibApj(PeranPengguna peran, String aksi) {
+    if (peran != PeranPengguna.apj) {
+      throw AuthorizationException('Hanya APJ yang dapat $aksi.');
+    }
+  }
+
+  Future<void> _wajibPeriodeTerbuka(
+    DatabaseExecutor txn,
+    String tanggal,
+  ) async {
+    final kode = tanggal.substring(0, 7);
+    final rows = await txn.query(
+      'periode_akuntansi',
+      columns: <String>['status'],
+      where: 'kode = ?',
+      whereArgs: <Object?>[kode],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final status = rows.first['status'] as String;
+    if (status != 'terbuka') {
+      throw DomainValidationException(
+        'Periode $kode berstatus $status; jurnal baru tidak dapat diposting. '
+        'Koreksi hanya pada periode terbuka.',
+      );
+    }
+  }
+
+  Future<Akun> _akunAktifById(DatabaseExecutor txn, String akunId) async {
+    final rows = await txn.query(
+      'akun',
+      where: 'id = ?',
+      whereArgs: <Object?>[akunId],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw DomainValidationException('Akun dengan id $akunId tidak ditemukan.');
+    }
+    final akun = Akun.fromDb(rows.first);
+    if (!akun.isAktif) {
+      throw DomainValidationException('Akun ${akun.kode} tidak aktif.');
+    }
+    return akun;
+  }
+
+  Future<String> _jurnalPostFromAkunId(
+    DatabaseExecutor txn, {
+    required String tipeSumber,
+    required String sumberId,
+    required String peran,
+    required String tanggal,
+    String? tanggalKas,
+    required List<JurnalBarisInput> baris,
+    String? noBukti,
+    String? keterangan,
+    String? dibuatOleh,
+    required String nowIso,
+    String? kunciIdempoten,
+  }) async {
+    return _jurnalRepo.postInTxn(
+      txn,
+      tipeSumber: tipeSumber,
+      sumberId: sumberId,
+      peran: peran,
+      tanggal: tanggal,
+      tanggalKas: tanggalKas,
+      baris: baris,
+      noBukti: noBukti,
+      keterangan: keterangan,
+      dibuatOleh: dibuatOleh,
+      kunciIdempoten: kunciIdempoten,
+      now: DateTime.parse(nowIso),
+    );
+  }
+}

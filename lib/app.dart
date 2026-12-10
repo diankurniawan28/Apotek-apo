@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'data/repositories/keuangan_repository.dart';
+import 'data/repositories/akuntansi_repository.dart';
 import 'data/repositories/obat_repository.dart';
 import 'data/repositories/pembelian_repository.dart';
 import 'data/repositories/pengaturan_repository.dart';
@@ -34,6 +35,7 @@ class ApotekApp extends StatelessWidget {
     this.shiftRepository,
     this.resepRepository,
     this.keuanganRepository,
+    this.akuntansiRepository,
     this.syncRepository,
     this.registerNppRepository,
     this.registerNppExporter,
@@ -55,6 +57,7 @@ class ApotekApp extends StatelessWidget {
   final ShiftRepository? shiftRepository;
   final ResepRepository? resepRepository;
   final KeuanganRepository? keuanganRepository;
+  final AkuntansiRepository? akuntansiRepository;
   final SyncRepository? syncRepository;
   final RegisterNppRepository? registerNppRepository;
   final RegisterNppExporter? registerNppExporter;
@@ -82,6 +85,7 @@ class ApotekApp extends StatelessWidget {
         shiftRepository: shiftRepository,
         resepRepository: resepRepository,
         keuanganRepository: keuanganRepository,
+        akuntansiRepository: akuntansiRepository,
         syncRepository: syncRepository,
         registerNppRepository: registerNppRepository,
         registerNppExporter: registerNppExporter,

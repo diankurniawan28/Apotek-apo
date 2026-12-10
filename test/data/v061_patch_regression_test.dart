@@ -128,7 +128,7 @@ class _InMemorySyncHub {
         .take(limit)
         .map(SyncPullEvent.fromJson)
         .toList();
-    final nextSeq = slice.isEmpty ? sinceSeq : slice.last.serverSeq as int;
+    final nextSeq = slice.isEmpty ? sinceSeq : slice.last.serverSeq;
     return SyncPullResponse(
       events: slice,
       nextSeq: nextSeq,
@@ -145,7 +145,7 @@ class _HubClient implements SyncApiClient {
 
   @override
   Future<SyncHealthResponse> checkHealth(String serverUrl) async =>
-      SyncHealthResponse(status: 'ok', latestServerSeq: 0);
+      const SyncHealthResponse(status: 'ok', latestServerSeq: 0);
 
   @override
   Future<SyncPairingResult> bootstrap({
@@ -214,7 +214,7 @@ void main() {
     SyncRepository,
     _InMemorySyncHub,
     String,
-  )> _makeCompanion({
+  )> makeCompanion({
     required String namaDb,
   }) async {
     final hub = _InMemorySyncHub();
@@ -257,7 +257,7 @@ void main() {
 
   test('Patch 1: repost koreksi periode tertutup membawa tanggal_kas', () async {
     final (pendamping, _, syncPendamping, hub, deviceIdUtama) =
-        await _makeCompanion(namaDb: 'Pendamping');
+        await makeCompanion(namaDb: 'Pendamping');
     // Periode 2026-12 sudah ditutup; 2027-01 terbuka sebagai tujuan repost.
     await pendamping.db.insert('periode_akuntansi', <String, Object?>{
       'id': 'periode-2026-12',
@@ -291,8 +291,8 @@ void main() {
       whereArgs: <Object?>[AkunKode.penjualanObat],
       limit: 1,
     );
-    final barisId1 = 'baris-asal-1';
-    final barisId2 = 'baris-asal-2';
+    const barisId1 = 'baris-asal-1';
+    const barisId2 = 'baris-asal-2';
     hub.injectEvent(
       eventType: 'jurnal_posted',
       sourceDeviceId: deviceIdUtama,
@@ -384,7 +384,7 @@ void main() {
   test('Patch 1b: repost tanpa tanggal_kas tetap tidak mengarang tanggal kas',
       () async {
     final (pendamping, _, syncPendamping, hub, deviceIdUtama) =
-        await _makeCompanion(namaDb: 'Pendamping');
+        await makeCompanion(namaDb: 'Pendamping');
     await pendamping.db.insert('periode_akuntansi', <String, Object?>{
       'id': 'periode-2026-12',
       'kode': '2026-12',
@@ -588,7 +588,7 @@ void main() {
   test('Patch 3: periode_diminta_tutup diabaikan bila periode sudah ditutup',
       () async {
     final (pendamping, _, syncPendamping, hub, deviceIdUtama) =
-        await _makeCompanion(namaDb: 'Pendamping');
+        await makeCompanion(namaDb: 'Pendamping');
     await pendamping.db.insert('periode_akuntansi', <String, Object?>{
       'id': 'periode-2026-11',
       'kode': '2026-11',
@@ -635,7 +635,7 @@ void main() {
   test('Patch 3b: periode terbuka tetap diturunkan ke menunggu_konfirmasi',
       () async {
     final (pendamping, _, syncPendamping, hub, deviceIdUtama) =
-        await _makeCompanion(namaDb: 'Pendamping');
+        await makeCompanion(namaDb: 'Pendamping');
     await pendamping.db.insert('periode_akuntansi', <String, Object?>{
       'id': 'periode-2026-10',
       'kode': '2026-10',
@@ -673,7 +673,7 @@ void main() {
   test('Sync v9: jurnal_posted idempoten, event dobel tidak menggandakan',
       () async {
     final (pendamping, _, syncPendamping, hub, deviceIdUtama) =
-        await _makeCompanion(namaDb: 'Pendamping');
+        await makeCompanion(namaDb: 'Pendamping');
     final akunKas = await pendamping.db.query(
       'akun',
       columns: <String>['id'],
@@ -774,7 +774,7 @@ void main() {
   test('Sync v9: jurnal_posted ke periode tertutup jadi konflik periode_tertutup',
       () async {
     final (pendamping, _, syncPendamping, hub, deviceIdUtama) =
-        await _makeCompanion(namaDb: 'Pendamping');
+        await makeCompanion(namaDb: 'Pendamping');
     await pendamping.db.insert('periode_akuntansi', <String, Object?>{
       'id': 'periode-2026-12',
       'kode': '2026-12',

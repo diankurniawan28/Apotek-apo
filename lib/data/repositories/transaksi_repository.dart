@@ -229,6 +229,17 @@ class TransaksiRepository {
         subtotalItems.add(gross - req.diskonItem);
       }
 
+      // Bug v0.6.3 #1: subtotal Rp0 (semua item harga 0 / gratis penuh) tidak
+      // punya muatan ekonomi dan jurnal nota minimal 2 baris bernilai akan
+      // menolaknya dengan pesan teknis. Tolak lebih awal dengan pesan yang
+      // jelas bagi kasir. Diskon nota 100% tetap boleh (subtotal > 0).
+      if (subtotalItems.fold<int>(0, (s, v) => s + v) == 0) {
+        throw const DomainValidationException(
+          'Penjualan ditolak: tidak ada item bernilai. Subtotal Rp0 '
+          '(semua item berharga 0) tidak dapat dicatat sebagai transaksi.',
+        );
+      }
+
       final evaluasi = evaluasiKepatuhanKeranjang(verifiedItems);
 
       final effectiveResepId = (resepId ?? infoFarmasi.resepId)?.trim();
@@ -372,13 +383,16 @@ class TransaksiRepository {
       );
 
       // PPN keluaran kasir mode PKP: harga jual sudah termasuk PPN, jadi bila
-      // kasir tidak mengisi pajak eksplisit, pecah subtotal sendiri
-      // (PPN = round(subtotal x 11/111), DPP = subtotal - PPN) tanpa mengubah
-      // total bayar. Pajak eksplisit > 0 tetap diperlakukan di atas subtotal.
+      // kasir tidak mengisi pajak eksplisit, pecah DPP nota sendiri
+      // (PPN = round(DPP x 11/111), DPP = subtotal - diskonNota) tanpa
+      // mengubah total bayar. Pajak eksplisit > 0 tetap diperlakukan di atas
+      // subtotal. Bug v0.6.3 #6: basisnya DPP nota setelah diskon nota, bukan
+      // subtotal sebelum diskon nota.
       final pkpPajakTermasukSubtotal =
           pengaturan.modePkp && paymentSummary.pajakNominal == 0;
+      final dppNota = paymentSummary.subtotal - paymentSummary.diskonNota;
       final pajakKeluaranFinal = pkpPajakTermasukSubtotal
-          ? hitungPpnKeluaranDariHargaTermasukPpn(paymentSummary.subtotal)
+          ? hitungPpnKeluaranDariHargaTermasukPpn(dppNota)
           : paymentSummary.pajakNominal;
 
       // Siapkan batch & validasi agregasi stok layak jual per obat_id sebelum alokasi FEFO.
@@ -578,12 +592,23 @@ class TransaksiRepository {
           );
         }).toList();
 
+        // Bug v0.6.3 #2: harga satuan dasar floor (subtotal ~/ qty) membuat
+        // total nilai mutasi item kurang sampai qtyDasar-1 rupiah. Harga dasar
+        // tetap floor untuk semua baris batch, dan sisa pembulatan nilai jual
+        // ditaruh di baris batch terakhir agar total nilai mutasi item
+        // menyamai subtotalItem (kecuali sisa tak habis dibagi qty baris
+        // terakhir, loss maksimal qty baris terakhir - 1).
         final hargaDasarEff = subtotalItem ~/ qtyDasar;
+        final sisaNilaiJual = subtotalItem - hargaDasarEff * qtyDasar;
         final batchLinks = <TransaksiItemBatch>[];
 
         for (var bIdx = 0; bIdx < preview.items.length; bIdx++) {
           final alloc = preview.items[bIdx];
           final take = alloc.qtyDasarDiambil;
+          final isBarisTerakhir = bIdx == preview.items.length - 1;
+          final hargaBaris = isBarisTerakhir
+              ? hargaDasarEff + sisaNilaiJual ~/ take
+              : hargaDasarEff;
           final nextObatSaldo = runningObatSaldo[obat.id]! - take;
           if (alloc.saldoSesudah < 0) {
             throw const InsufficientStockException(
@@ -617,7 +642,7 @@ class TransaksiRepository {
             satuanInput: rowSatuanInput,
             qtyInput: rowQtyInput,
             faktorKonversiInput: rowFaktor,
-            hargaSatuanDasar: hargaDasarEff,
+            hargaSatuanDasar: hargaBaris,
             saldoAkhirBatch: alloc.saldoSesudah < 0 ? 0 : alloc.saldoSesudah,
             saldoAkhirObat: nextObatSaldo < 0 ? 0 : nextObatSaldo,
             jenisRef: 'transaksi',
@@ -758,6 +783,10 @@ class TransaksiRepository {
           ),
         JurnalBarisInput(
           kodeAkun: AkunKode.penjualanObat,
+          // Bug v0.6.3 #6: PPN dihitung dari DPP (subtotal - diskon nota),
+          // bukan subtotal. Penjualan tetap subtotal - PPN agar jurnal
+          // seimbang; koreksi PPN menaikkan net penjualan, bukan mengubah
+          // total kas/piutang.
           kredit: pengaturan.modePkp
               ? (pkpPajakTermasukSubtotal
                     ? paymentSummary.subtotal - pajakKeluaranFinal
@@ -1085,7 +1114,13 @@ class TransaksiRepository {
             ? (obatRows.first['satuan_dasar'] as String)
             : item.satuanNamaSnapshot;
 
-        for (final batchAlloc in itemDetail.batches) {
+        // Bug v0.6.3 #2: sama dengan penjualan, sisa pembulatan nilai jual
+        // item ditaruh di baris batch terakhir agar total nilai mutasi void
+        // menyamai subtotalItem item asal.
+        final hargaDasarVoid = item.subtotalItem ~/ item.qtyDasar;
+        final sisaNilaiVoid = item.subtotalItem - hargaDasarVoid * item.qtyDasar;
+        for (var bIdx = 0; bIdx < itemDetail.batches.length; bIdx++) {
+          final batchAlloc = itemDetail.batches[bIdx];
           final batchRows = await txn.query(
             'batch_obat',
             where: 'id = ?',
@@ -1133,7 +1168,9 @@ class TransaksiRepository {
             satuanInput: mutasiSatuan,
             qtyInput: mutasiQtyInput,
             faktorKonversiInput: mutasiFaktor,
-            hargaSatuanDasar: item.subtotalItem ~/ item.qtyDasar,
+            hargaSatuanDasar: bIdx == itemDetail.batches.length - 1
+                ? hargaDasarVoid + sisaNilaiVoid ~/ batchAlloc.qtyDasar
+                : hargaDasarVoid,
             saldoAkhirBatch: (saldoBatchSebelum + take) < 0 ? 0 : (saldoBatchSebelum + take),
             saldoAkhirObat: (saldoObatSebelum + take) < 0 ? 0 : (saldoObatSebelum + take),
             jenisRef: 'void_transaksi',

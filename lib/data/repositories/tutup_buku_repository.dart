@@ -171,6 +171,14 @@ class TutupBukuRepository {
         where: 'id = ?',
         whereArgs: <Object?>[periodeId],
       );
+      // Bug v0.6.3 #3: baris konfirmasi dari putaran sebelumnya (setuju/tolak)
+      // tidak boleh ikut dihitung di putaran baru. Setiap permintaan tutup
+      // memulai putaran konfirmasi bersih.
+      await txn.delete(
+        'periode_tutup_konfirmasi',
+        where: 'periode_id = ?',
+        whereArgs: <Object?>[periodeId],
+      );
       if (await hasV5SyncSchema(txn)) {
         await enqueueOutboxEvent(
           txn,

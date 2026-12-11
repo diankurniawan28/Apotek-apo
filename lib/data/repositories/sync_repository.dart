@@ -6088,16 +6088,67 @@ class SyncRepository {
     );
     // INSERT OR IGNORE bisa mengabaikan kepala bila nomor_jurnal bentrok
     // (mis. dua perangkat memakai device_code sama) atau CHECK tidak lolos.
-    // Tanpa kepala, baris tidak boleh ditulis supaya tidak ada jurnal
-    // tanpa baris dan tidak ada crash FK.
-    final afterInsert = await txn.query(
+    // Bug v0.6.3 #4: bentrok nomor tidak boleh membuat jurnal hilang senyap.
+    // Coba nomor varian deterministik (<nomor>-S1..-S9); bila semuanya
+    // terpakai, gagal eksplisit agar masalah terlihat, bukan diabaikan.
+    var kepalaMasuk = await txn.query(
       'jurnal',
       columns: <String>['id'],
       where: 'id = ?',
       whereArgs: <Object?>[jurnalId],
       limit: 1,
     );
-    if (afterInsert.isEmpty) return;
+    if (kepalaMasuk.isEmpty) {
+      final nomorAsli = j['nomor_jurnal'] as String;
+      for (var n = 1; n <= 9 && kepalaMasuk.isEmpty; n++) {
+        final kandidat = '$nomorAsli-S$n';
+        final terpakai = await txn.query(
+          'jurnal',
+          columns: <String>['id'],
+          where: 'nomor_jurnal = ?',
+          whereArgs: <Object?>[kandidat],
+          limit: 1,
+        );
+        if (terpakai.isNotEmpty) continue;
+        await txn.insert(
+          'jurnal',
+          <String, Object?>{
+            'id': jurnalId,
+            'nomor_jurnal': kandidat,
+            'tanggal': tanggal,
+            'tanggal_kas': tanggalKas,
+            'waktu_posting': j['waktu_posting'],
+            'tipe_sumber': j['tipe_sumber'],
+            'sumber_id': j['sumber_id'],
+            'kunci_idempoten': kunci,
+            'jurnal_asal_id': j['jurnal_asal_id'],
+            'keterangan': j['keterangan'],
+            'no_bukti': j['no_bukti'],
+            'jumlah_baris': j['jumlah_baris'],
+            'total_debit': j['total_debit'],
+            'total_kredit': j['total_kredit'],
+            'dibuat_oleh': j['dibuat_oleh'],
+            'source_device_id': sourceDeviceId,
+            'synced_at': nowIso,
+            'created_at': j['created_at'],
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+        kepalaMasuk = await txn.query(
+          'jurnal',
+          columns: <String>['id'],
+          where: 'id = ?',
+          whereArgs: <Object?>[jurnalId],
+          limit: 1,
+        );
+      }
+    }
+    if (kepalaMasuk.isEmpty) {
+      throw DomainValidationException(
+        'Jurnal remote ${j['nomor_jurnal']} gagal diterapkan: nomor jurnal '
+        'bentrok dengan jurnal lokal dan tidak ada varian nomor bebas.',
+      );
+    }
     for (final b in _asMapList(payload['baris'])) {
       if (b['id'] == null) continue;
       await txn.insert(
@@ -6202,6 +6253,15 @@ class SyncRepository {
         limit: 1,
       );
       if (existing.isEmpty) {
+        // Bug v0.6.3 #5: draft lokal untuk akun yang sama (dibuat sebelum
+        // sync) tidak boleh ikut terhitung setelah baris final remote masuk,
+        // supaya saldo awal sama di kedua perangkat. Final remote menang
+        // secara deterministik; draft lokal dihapus (draft boleh dihapus).
+        await txn.delete(
+          'saldo_awal_akun',
+          where: "akun_id = ? AND status = 'draft'",
+          whereArgs: <Object?>[b['akun_id']],
+        );
         await txn.insert(
           'saldo_awal_akun',
           <String, Object?>{
@@ -6216,6 +6276,8 @@ class SyncRepository {
             'created_at': b['created_at'] ?? nowIso,
             'updated_at': nowIso,
           },
+          // Idempoten: event ulang / final lokal utk akun sama (id beda)
+          // diabaikan; baris final lokal tetap menang agar tidak dobel.
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
       } else if ((existing.first['status'] as String) != 'final') {
@@ -6342,6 +6404,18 @@ class SyncRepository {
         whereArgs: <Object?>[periodeId],
       );
     }
+    if ((existing.isNotEmpty) &&
+        (existing.first['status'] as String?) != 'ditutup') {
+      // Bug v0.6.3 #3: konfirmasi dari putaran sebelumnya (sebelum
+      // diminta_tutup_pada) tidak boleh dihitung di putaran baru.
+      final dimintaPada = payload['diminta_tutup_pada'] as String?;
+      await txn.delete(
+        'periode_tutup_konfirmasi',
+        where:
+            'periode_id = ? AND (konfirmasi_pada IS NULL OR konfirmasi_pada < ?)',
+        whereArgs: <Object?>[periodeId, dimintaPada],
+      );
+    }
     // Perangkat lokal juga punya baris konfirmasi menunggu sendiri.
     final localDevice = (await getSyncStateInExecutor(txn))?.deviceId;
     if (localDevice != null) {
@@ -6354,7 +6428,7 @@ class SyncRepository {
           'outbox_kosong': 0,
           'created_at': nowIso,
         },
-        conflictAlgorithm: ConflictAlgorithm.ignore,
+        conflictAlgorithm: ConflictAlgorithm.replace,
       );
     }
   }

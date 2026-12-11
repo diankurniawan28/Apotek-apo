@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 9;
+  static const int schemaVersion = 10;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -101,6 +101,7 @@ class AppDatabase {
       await _ensureStatusBayarReturSebagian(db);
       await _addNppSnapshotColumns(db);
       await applyV9Schema(db, verifyForeignKeys: false);
+      await applyV10Schema(db);
       for (final stmt in kSchemaV8NppIndexStatements) {
         await db.execute(stmt);
       }
@@ -141,6 +142,9 @@ class AppDatabase {
     if (version >= 9) {
       await applyV9Schema(db);
     }
+    if (version >= 10) {
+      await applyV10Schema(db);
+    }
   }
 
   static Future<void> _onUpgrade(
@@ -174,6 +178,9 @@ class AppDatabase {
       // (mis. tabel hasil rebuild tanpa PK) tidak menghalangi buka aplikasi;
       // pola sama dengan jaring onOpen.
       await applyV9Schema(db, verifyForeignKeys: false);
+    }
+    if (oldVersion < 10 && newVersion >= 10) {
+      await applyV10Schema(db);
     }
   }
 
@@ -620,6 +627,23 @@ class AppDatabase {
           'Migrasi skema v9 menemukan pelanggaran foreign_key_check: $fkViolations',
         );
       }
+    }
+  }
+
+  /// Backfill v10: batch lama dengan jejak pembelian ber-PPN dihitung ulang
+  /// jadi DPP per unit + PPN per unit (idempoten). Batch tanpa jejak
+  /// pembelian dibiarkan: fallback harga beli termasuk PPN, perilaku non-PKP.
+  /// Aman dipanggil pada DB yang kolomnya belum ditambahkan v9: skip saja,
+  /// jaring onOpen akan menjalankan ulang setelah applyV9Schema.
+  static Future<void> applyV10Schema(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(batch_obat)');
+    final names = cols.map((row) => row['name']).whereType<String>().toSet();
+    if (!names.contains('ppn_satuan_dasar') ||
+        !names.contains('hpp_tanpa_ppn')) {
+      return;
+    }
+    for (final statement in kSchemaV10BackfillStatements) {
+      await db.rawUpdate(statement);
     }
   }
 

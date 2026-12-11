@@ -122,6 +122,82 @@ void main() {
     return (await obatRepo.getObatWithSatuan(obat.id))!;
   }
 
+  /// Obat tanpa stok awal; stok diisi lewat [beliStokFaktur] supaya kolom
+  /// HPP batch lahir dari alur pembelian, bukan disemprot manual.
+  Future<ObatWithSatuan> buatObatTanpaStok({
+    String idSuffix = 'pst',
+    int hargaJual = 5000,
+    int hargaBeli = 500,
+  }) async {
+    final obat = Obat(
+      id: 'obat-$idSuffix',
+      kodeSku: 'OBT-${idSuffix.toUpperCase()}',
+      namaObat: 'Obat Posting Uji $idSuffix',
+      golonganObat: GolonganObat.bebas,
+      jenisSp: JenisSp.reguler,
+      wajibResep: false,
+      lemariKhususNpp: false,
+      satuanDasar: 'Tablet',
+      hargaJualDasar: hargaJual,
+      hargaBeliReferensi: hargaBeli,
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+    );
+    final satuan = SatuanObat(
+      id: 'obat-$idSuffix-s1',
+      obatId: 'obat-$idSuffix',
+      namaSatuan: 'Tablet',
+      faktorKeDasar: 1,
+      isSatuanDasar: true,
+      hargaJual: hargaJual,
+      isSatuanJualDefault: true,
+    );
+    await obatRepo.saveObat(obat: obat, satuanList: <SatuanObat>[satuan]);
+    return (await obatRepo.getObatWithSatuan(obat.id))!;
+  }
+
+  /// Penerimaan pembelian tempo via alur resmi (draft + posting).
+  Future<void> beliStokFaktur({
+    required ObatWithSatuan obat,
+    required String nomorFaktur,
+    required int qty,
+    required int hargaBeliSatuan,
+    int ppnMasukanItem = 0,
+    String nomorBatch = 'B-BELI-UJI',
+  }) async {
+    await supplierRepo.saveSupplier(
+      const Supplier(
+        id: 'sup-pbf-post',
+        kodeSupplier: 'SUP-POST-1',
+        namaSupplier: 'PT PBF Posting',
+        jenisPemasok: JenisPemasok.pbfResmi,
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      ),
+    );
+    final draft = await pembelianRepo.saveDraftPembelian(
+      nomorFaktur: nomorFaktur,
+      supplierId: 'sup-pbf-post',
+      tanggalFakturInput: '2026-12-06',
+      tanggalTerimaInput: '2026-12-06',
+      metodePembayaran: MetodePembayaranPembelian.tempo,
+      tanggalJatuhTempoInput: '2026-12-31',
+      verifikasiFisikSesuai: true,
+      items: <PembelianItemInput>[
+        PembelianItemInput(
+          obat: obat.obat,
+          satuan: obat.satuanList.first,
+          nomorBatch: nomorBatch,
+          tanggalEdInput: '12/2028',
+          qtyBeliInput: qty,
+          hargaBeliSatuan: hargaBeliSatuan,
+          ppnMasukanItem: ppnMasukanItem,
+        ),
+      ],
+    );
+    await pembelianRepo.postingPembelian(draft.pembelian.id);
+  }
+
   /// Baris jurnal gabungan akun: {kode: (debit, kredit)}.
   Future<Map<String, List<int>>> barisJurnal(String jurnalId) async {
     final rows = await appDb.db.rawQuery('''
@@ -195,21 +271,15 @@ void main() {
     final pengaturan = await pengaturanRepo.getPengaturan();
     await pengaturanRepo.savePengaturan(pengaturan.copyWith(modePkp: true));
 
-    final obat = await buatObatDenganStok(idSuffix: 'pkp2', hargaJual: 5500);
-    final batchRows = await appDb.db.query(
-      'batch_obat',
-      where: 'obat_id = ?',
-      whereArgs: <Object?>[obat.obat.id],
-      limit: 1,
-    );
-    await appDb.db.update(
-      'batch_obat',
-      <String, Object?>{
-        'ppn_satuan_dasar': 50,
-        'hpp_tanpa_ppn': 450,
-      },
-      where: 'id = ?',
-      whereArgs: <Object?>[batchRows.first['id']],
+    final obat = await buatObatTanpaStok(idSuffix: 'pkp2', hargaJual: 5500);
+    // Pembelian PKP: DPP 450/unit + PPN 50/unit. Batch harus otomatis
+    // membawa hpp_tanpa_ppn=450 dan ppn_satuan_dasar=50 dari alur pembelian.
+    await beliStokFaktur(
+      obat: obat,
+      nomorFaktur: 'FAK-PKP-2',
+      qty: 1,
+      hargaBeliSatuan: 450,
+      ppnMasukanItem: 50,
     );
 
     final detail = await trxRepo.simpanPenjualan(
@@ -365,21 +435,15 @@ void main() {
 
   test('Non-PKP: pajakNominal diabaikan gate mode_pkp, HPP termasuk PPN',
       () async {
-    final obat = await buatObatDenganStok(idSuffix: 'pkp', hargaJual: 5500);
-    final batchRows = await appDb.db.query(
-      'batch_obat',
-      where: 'obat_id = ?',
-      whereArgs: <Object?>[obat.obat.id],
-      limit: 1,
-    );
-    await appDb.db.update(
-      'batch_obat',
-      <String, Object?>{
-        'ppn_satuan_dasar': 50,
-        'hpp_tanpa_ppn': 450,
-      },
-      where: 'id = ?',
-      whereArgs: <Object?>[batchRows.first['id']],
+    final obat = await buatObatTanpaStok(idSuffix: 'npkp', hargaJual: 5500);
+    // Pembelian dengan PPN (DPP 450 + PPN 50) di mode non-PKP: biaya tetap
+    // termasuk PPN (500/unit) dan HPP non-PKP memakai harga_beli_satuan_dasar.
+    await beliStokFaktur(
+      obat: obat,
+      nomorFaktur: 'FAK-NPKP-1',
+      qty: 1,
+      hargaBeliSatuan: 450,
+      ppnMasukanItem: 50,
     );
 
     final detail = await trxRepo.simpanPenjualan(
@@ -673,22 +737,17 @@ void main() {
     final pengaturan = await pengaturanRepo.getPengaturan();
     await pengaturanRepo.savePengaturan(pengaturan.copyWith(modePkp: true));
 
-    final obat = await buatObatDenganStok(
+    final obat = await buatObatTanpaStok(
       idSuffix: 'returpkp',
       hargaJual: 5500,
-      hargaBeli: 500,
     );
-    final batchRows = await appDb.db.query(
-      'batch_obat',
-      where: 'obat_id = ?',
-      whereArgs: <Object?>[obat.obat.id],
-      limit: 1,
-    );
-    await appDb.db.update(
-      'batch_obat',
-      <String, Object?>{'ppn_satuan_dasar': 50, 'hpp_tanpa_ppn': 450},
-      where: 'id = ?',
-      whereArgs: <Object?>[batchRows.first['id']],
+    // Pembelian PKP: DPP 450 + PPN 50; batch otomatis eksklusi PPN.
+    await beliStokFaktur(
+      obat: obat,
+      nomorFaktur: 'FAK-RETUR-PKP',
+      qty: 1,
+      hargaBeliSatuan: 450,
+      ppnMasukanItem: 50,
     );
 
     final trx = await trxRepo.simpanPenjualan(

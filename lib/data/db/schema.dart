@@ -2545,6 +2545,44 @@ const List<String> kSchemaV9BackfillStatements = <String>[
   ''',
 ];
 
+/// Backfill idempoten v10: batch lama (pra-alur-pembelian-menulis-HPP) yang
+/// masih memakai biaya termasuk PPN dihitung ulang dari detail pembelian
+/// (ppn_masukan_item / qty_total_dasar). Batch tanpa jejak pembelian
+/// dibiarkan memakai fallback `harga_beli_satuan_dasar` (termasuk PPN).
+const List<String> kSchemaV10BackfillStatements = <String>[
+  '''
+  UPDATE batch_obat
+  SET ppn_satuan_dasar = (
+    SELECT pi.ppn_masukan_item / pi.qty_total_dasar
+    FROM pembelian_item pi
+    JOIN pembelian p ON p.id = pi.pembelian_id
+    WHERE pi.obat_id = batch_obat.obat_id
+      AND pi.nomor_batch = batch_obat.nomor_batch
+      AND pi.tanggal_ed = batch_obat.tanggal_ed
+      AND pi.ppn_masukan_item > 0
+      AND pi.qty_total_dasar > 0
+    ORDER BY p.created_at ASC, pi.urutan_baris ASC
+    LIMIT 1
+  )
+  WHERE ppn_satuan_dasar = 0
+    AND EXISTS (
+      SELECT 1
+      FROM pembelian_item pi2
+      WHERE pi2.obat_id = batch_obat.obat_id
+        AND pi2.nomor_batch = batch_obat.nomor_batch
+        AND pi2.tanggal_ed = batch_obat.tanggal_ed
+        AND pi2.ppn_masukan_item > 0
+    )
+  ''',
+  '''
+  UPDATE batch_obat
+  SET hpp_tanpa_ppn = harga_beli_satuan_dasar - ppn_satuan_dasar
+  WHERE ppn_satuan_dasar > 0
+    AND hpp_tanpa_ppn IN (0, harga_beli_satuan_dasar)
+    AND harga_beli_satuan_dasar >= ppn_satuan_dasar
+  ''',
+];
+
 /// Bagan akun awal (seed, `is_sistem = 1`). Id diturunkan deterministik dari
 /// urutan baris supaya sama di semua perangkat tanpa generator acak.
 const List<List<String>> kSchemaV9CoaSeedRows = <List<String>>[

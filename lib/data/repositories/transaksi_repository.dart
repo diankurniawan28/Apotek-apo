@@ -371,6 +371,16 @@ class TransaksiRepository {
         tuslahEmbalase: tuslahEmbalase,
       );
 
+      // PPN keluaran kasir mode PKP: harga jual sudah termasuk PPN, jadi bila
+      // kasir tidak mengisi pajak eksplisit, pecah subtotal sendiri
+      // (PPN = round(subtotal x 11/111), DPP = subtotal - PPN) tanpa mengubah
+      // total bayar. Pajak eksplisit > 0 tetap diperlakukan di atas subtotal.
+      final pkpPajakTermasukSubtotal =
+          pengaturan.modePkp && paymentSummary.pajakNominal == 0;
+      final pajakKeluaranFinal = pkpPajakTermasukSubtotal
+          ? hitungPpnKeluaranDariHargaTermasukPpn(paymentSummary.subtotal)
+          : paymentSummary.pajakNominal;
+
       // Siapkan batch & validasi agregasi stok layak jual per obat_id sebelum alokasi FEFO.
       final batchesByObat = <String, List<BatchStokSummary>>{};
       final obatById = <String, Obat>{};
@@ -428,7 +438,7 @@ class TransaksiRepository {
         statusTransaksi: StatusTransaksi.selesai,
         subtotal: paymentSummary.subtotal,
         diskonNota: paymentSummary.diskonNota,
-        pajakNominal: paymentSummary.pajakNominal,
+        pajakNominal: pajakKeluaranFinal,
         pembulatanNominal: paymentSummary.pembulatanNominal,
         tuslahEmbalase: paymentSummary.tuslahEmbalase,
         totalBayar: paymentSummary.totalBayar,
@@ -749,7 +759,9 @@ class TransaksiRepository {
         JurnalBarisInput(
           kodeAkun: AkunKode.penjualanObat,
           kredit: pengaturan.modePkp
-              ? paymentSummary.subtotal
+              ? (pkpPajakTermasukSubtotal
+                    ? paymentSummary.subtotal - pajakKeluaranFinal
+                    : paymentSummary.subtotal)
               : paymentSummary.subtotal + paymentSummary.pajakNominal,
           memo: 'Penjualan $nomorNota',
         ),
@@ -759,10 +771,10 @@ class TransaksiRepository {
             kredit: paymentSummary.tuslahEmbalase,
             memo: 'Tuslah $nomorNota',
           ),
-        if (pengaturan.modePkp && paymentSummary.pajakNominal > 0)
+        if (pengaturan.modePkp && pajakKeluaranFinal > 0)
           JurnalBarisInput(
             kodeAkun: AkunKode.ppnKeluaran,
-            kredit: paymentSummary.pajakNominal,
+            kredit: pajakKeluaranFinal,
             memo: 'PPN Keluaran $nomorNota',
           ),
         if (paymentSummary.pembulatanNominal > 0)
@@ -1437,10 +1449,25 @@ class TransaksiRepository {
       // Pemisahan nilai retur per komponen nota (brief Bagian 4.5):
       // dpp + ppn + tuslah + pembulatan = total retur tepat, pembulatan
       // bertanda dipertahankan (kredit di jurnal bila negatif).
+      // PPN kasir PKP bisa termasuk subtotal (kasir tidak mengisi pajak
+      // eksplisit): ditandai total_bayar yang sama persis dengan nilai nota
+      // tanpa pajak. Pajak eksplisit selalu menaikkan total_bayar sebesar
+      // pajak, jadi keduanya bisa dibedakan deterministik.
+      final pajakNotaTrx = detail.transaksi.pajakNominal;
+      final nilaiNotaTanpaPajak =
+          detail.transaksi.subtotal - detail.transaksi.diskonNota +
+          detail.transaksi.tuslahEmbalase + detail.transaksi.pembulatanNominal;
+      final pajakTermasukSubtotal =
+          pajakNotaTrx > 0 && detail.transaksi.totalBayar == nilaiNotaTanpaPajak;
+      final dppNotaKasir = pajakTermasukSubtotal
+          ? detail.transaksi.subtotal -
+                detail.transaksi.diskonNota -
+                pajakNotaTrx
+          : detail.transaksi.subtotal - detail.transaksi.diskonNota;
       final komponenRetur = hitungKomponenNilaiRetur(
         totalNilaiRetur: totalNilaiRetur,
-        dppNota: detail.transaksi.subtotal - detail.transaksi.diskonNota,
-        pajakNota: detail.transaksi.pajakNominal,
+        dppNota: dppNotaKasir < 0 ? 0 : dppNotaKasir,
+        pajakNota: pajakNotaTrx,
         tuslahNota: detail.transaksi.tuslahEmbalase,
         pembulatanNota: detail.transaksi.pembulatanNominal,
       );

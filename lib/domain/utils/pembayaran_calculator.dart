@@ -133,3 +133,18 @@ RingkasanPembayaran hitungRingkasanPembayaran({
     kembalian: kembalianFinal,
   );
 }
+
+/// PPN keluaran dari harga jual yang sudah termasuk PPN, dengan tarif yang
+/// sama dengan sisi pembelian (11%). PPN = pembulatan ke Rupiah terdekat dari
+/// `total x tarif / (100 + tarif)`; DPP = total - PPN.
+int hitungPpnKeluaranDariHargaTermasukPpn(int totalTermasukPpn) {
+  validateRupiah(totalTermasukPpn, fieldName: 'Harga termasuk PPN');
+  const tarifPersen = 11;
+  const penyebut = 100 + tarifPersen;
+  final pembilang =
+      BigInt.from(totalTermasukPpn) * BigInt.from(tarifPersen);
+  // Pembulatan ke terdekat: floor((2p + q) / 2q) == round(p / q) untuk p, q > 0.
+  return ((pembilang * BigInt.two + BigInt.from(penyebut)) ~/
+          BigInt.from(penyebut * 2))
+      .toInt();
+}

@@ -832,6 +832,7 @@ class PembelianRepository {
             ppnMasukanItem: req.ppnMasukanItem,
             totalBiayaItem: res.totalBiayaItem,
             hppSatuanDasar: res.hppSatuanDasar,
+            ppnSatuanDasar: res.ppnSatuanDasar,
             konfirmasiEdDekat: req.konfirmasiEdDekat,
             catatan: req.catatan,
             urutanBaris: i + 1,
@@ -1249,6 +1250,8 @@ class PembelianRepository {
             tanggalEd: item.tanggalEd,
             tanggalMasuk: nowIso,
             hargaBeliSatuanDasar: item.hppSatuanDasar,
+            hppTanpaPpn: item.hppSatuanDasar - item.ppnSatuanDasar,
+            ppnSatuanDasar: item.ppnSatuanDasar,
             statusBatch: StatusBatch.aktif,
             createdAt: nowIso,
           );

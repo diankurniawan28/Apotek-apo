@@ -227,6 +227,8 @@ void main() {
     late AppDatabase appDb;
     late ObatRepository obatRepo;
     late PengaturanRepository pengaturanRepo;
+    late SupplierRepository supplierRepo;
+    late PembelianRepository pembelianRepo;
     late TransaksiRepository trxRepo;
 
     setUp(() async {
@@ -239,6 +241,18 @@ void main() {
         appDb,
         pengaturanRepository: pengaturanRepo,
         clock: () => now,
+      );
+      supplierRepo = SupplierRepository(appDb, clock: () => now);
+      pembelianRepo = PembelianRepository(appDb, clock: () => now);
+      await supplierRepo.saveSupplier(
+        const Supplier(
+          id: 'sup-v063g',
+          kodeSupplier: 'SUP-V063G',
+          namaSupplier: 'PT PBF V063 Gratis',
+          jenisPemasok: JenisPemasok.pbfResmi,
+          createdAt: '2026-12-01T00:00:00Z',
+          updatedAt: '2026-12-01T00:00:00Z',
+        ),
       );
     });
 
@@ -336,6 +350,122 @@ void main() {
           nominalDiterima: 0,
         ),
         throwsA(isA<DomainValidationException>()),
+      );
+    });
+    test('Semua item gratis + tuslah 2.000 tetap boleh: total 2.000', () async {
+      const obat = Obat(
+        id: 'obat-gratis2',
+        kodeSku: 'OBT-GRATIS2',
+        namaObat: 'Obat Gratis Tuslah V063',
+        golonganObat: GolonganObat.bebas,
+        jenisSp: JenisSp.reguler,
+        wajibResep: false,
+        lemariKhususNpp: false,
+        satuanDasar: 'Tablet',
+        hargaJualDasar: 0,
+        hargaBeliReferensi: 0,
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      );
+      const satuan = SatuanObat(
+        id: 'obat-gratis2-s1',
+        obatId: 'obat-gratis2',
+        namaSatuan: 'Tablet',
+        faktorKeDasar: 1,
+        isSatuanDasar: true,
+        hargaJual: 0,
+        isSatuanJualDefault: true,
+      );
+      await obatRepo.saveObat(obat: obat, satuanList: <SatuanObat>[satuan]);
+
+      // Stok 1 unit dari pembelian resmi (harga beli 500 supaya jurnal
+      // pembelian bernilai dan bisa diposting); nilai jualnya 0, yang
+      // bernilai hanya tuslah/embalase. HPP 500 ikut sebagai jurnal HPP.
+      final draft = await pembelianRepo.saveDraftPembelian(
+        nomorFaktur: 'FAK-V063-G',
+        supplierId: 'sup-v063g',
+        tanggalFakturInput: '2026-12-06',
+        tanggalTerimaInput: '2026-12-06',
+        metodePembayaran: MetodePembayaranPembelian.tempo,
+        tanggalJatuhTempoInput: '2026-12-31',
+        verifikasiFisikSesuai: true,
+        items: <PembelianItemInput>[
+          const PembelianItemInput(
+            obat: obat,
+            satuan: satuan,
+            nomorBatch: 'B-V063-G',
+            tanggalEdInput: '12/2028',
+            qtyBeliInput: 1,
+            hargaBeliSatuan: 500,
+          ),
+        ],
+      );
+      await pembelianRepo.postingPembelian(draft.pembelian.id);
+
+      final detail = await trxRepo.simpanPenjualan(
+        items: <CartItemRequest>[
+          const CartItemRequest(
+            obat: obat,
+            satuan: satuan,
+            qtyInput: 1,
+          ),
+        ],
+        infoFarmasi: const InfoFarmasiInput(),
+        metodeBayar: MetodeBayar.tunai,
+        nominalDiterima: 2000,
+        tuslahEmbalase: 2000,
+      );
+      expect(detail.transaksi.subtotal, 0);
+      expect(detail.transaksi.totalBayar, 2000);
+
+      Future<int> sumAkun(String kode, String kolom) async {
+        final rows = await appDb.db.rawQuery(
+          'SELECT b.$kolom AS v FROM jurnal_baris b '
+          'JOIN akun a ON a.id = b.akun_id WHERE a.kode = ?',
+          <Object?>[kode],
+        );
+        return rows.fold<int>(0, (s, r) => s + ((r['v'] as int?) ?? 0));
+      }
+
+      // Jurnal penjualan: Kas debit 2.000 vs Tuslah kredit 2.000; baris
+      // Penjualan (kredit 0) tidak ikut baris bernilai. HPP 500 dari
+      // pembelian masuk jurnal terpisah, total tetap seimbang.
+      expect(await sumAkun(AkunKode.kas, 'debit'), 2000);
+      expect(await sumAkun(AkunKode.tuslahEmbalase, 'kredit'), 2000);
+      expect(await sumAkun(AkunKode.penjualanObat, 'kredit'), 0);
+      final seimbang = await appDb.db.rawQuery(
+        'SELECT SUM(debit) AS d, SUM(kredit) AS k FROM jurnal_baris',
+      );
+      expect(seimbang.single['d'], seimbang.single['k']);
+
+      // Retur penuh: tuslah ikut dikembalikan (fallback alokasi qty karena
+      // subtotal item 0), jurnal retur membalik Kas vs Tuslah dan tetap
+      // seimbang.
+      final itemDetail = detail.items.single;
+      final retur = await trxRepo.catatReturPenjualan(
+        transaksiId: detail.transaksi.id,
+        items: <ReturItemRequest>[
+          ReturItemRequest(
+            transaksiItemId: itemDetail.item.id,
+            batchId: itemDetail.batches.single.batchId,
+            qtyDasar: 1,
+          ),
+        ],
+        alasanRetur: 'Uji retur gratis + tuslah v0.6.3',
+        metodeRefund: MetodeBayar.tunai,
+      );
+      final returHeader = retur.returList.single.retur;
+      expect(returHeader.totalNilaiRetur, 2000);
+      expect(returHeader.tuslahRetur, 2000);
+      expect(returHeader.dppRetur, 0);
+      expect(returHeader.ppnRetur, 0);
+      final jurnalSetelahRetur = await appDb.db.rawQuery(
+        'SELECT SUM(debit) AS d, SUM(kredit) AS k FROM jurnal_baris',
+      );
+      expect(
+        jurnalSetelahRetur.single['d'],
+        jurnalSetelahRetur.single['k'],
+        reason: 'jurnal kas vs tuslah tetap seimbang setelah retur',
       );
     });
   });
@@ -965,6 +1095,183 @@ void main() {
           whereArgs: <Object?>[kasPendamping],
         );
         expect(rowsUlang.length, 1);
+      },
+    );
+
+    test(
+      'Draft lokal id sama diganti penuh nilainya oleh final remote '
+      '(nominal ikut), tidak dobel nilai beku',
+      () async {
+        final hub = _InMemorySyncHub();
+        final utama = await AppDatabase.openForTesting(
+          factory: databaseFactoryFfiNoIsolate,
+        );
+        final pendamping = await AppDatabase.openForTesting(
+          factory: databaseFactoryFfiNoIsolate,
+        );
+        addTearDown(utama.close);
+        addTearDown(pendamping.close);
+
+        final syncUtama = SyncRepository(
+          utama,
+          client: _HubClient(hub),
+          clock: () => now,
+          jurnalRepository: JurnalRepository(utama, clock: () => now),
+        );
+        await syncUtama.bootstrapAsPrimary(
+          serverUrl: 'https://apotek-sync.tailnet.ts.net',
+          bootstrapSecret: 'rahasia-uji',
+          deviceName: 'Utama',
+        );
+        final pcode = await syncUtama.createPairingCode();
+        final syncPendamping = SyncRepository(
+          pendamping,
+          client: _HubClient(hub),
+          clock: () => now,
+          jurnalRepository: JurnalRepository(pendamping, clock: () => now),
+        );
+        await syncPendamping.claimAsCompanion(
+          serverUrl: 'https://apotek-sync.tailnet.ts.net',
+          pairingCode: pcode.pairingCode,
+          deviceName: 'Pendamping',
+        );
+        final deviceIdUtama = (await syncUtama.getSyncState()).deviceId;
+
+        final kasPendamping = await pendamping.db
+            .query('akun', where: 'kode = ?', whereArgs: <Object?>['1-1000'])
+            .then((rows) => rows.single['id'] as String);
+        // Draft lokal pendamping memakai id deterministik sama dengan yang
+        // akan difinalisasi remote.
+        const idSama = 'sa-<akun>';
+        final idBaris = idSama.replaceFirst('<akun>', kasPendamping);
+        await pendamping.db.insert('saldo_awal_akun', <String, Object?>{
+          'id': idBaris,
+          'akun_id': kasPendamping,
+          'tanggal_bukti': '2026-12-01',
+          'nominal': 5000000,
+          'no_bukti': 'BA-KAS-LOKAL',
+          'status': 'draft',
+          'created_at': '2026-12-05T00:00:00.000Z',
+          'updated_at': '2026-12-05T00:00:00.000Z',
+        });
+
+        hub.injectEvent(
+          eventType: 'saldo_awal_difinalisasi',
+          sourceDeviceId: deviceIdUtama,
+          eventId: 'ev-saldo-awal-sama-v063',
+          payload: <String, Object?>{
+            'dibekukan_pada': '2026-12-10T09:00:00.000Z',
+            'baris': <Map<String, Object?>>[
+              <String, Object?>{
+                'id': idBaris,
+                'akun_id': kasPendamping,
+                'tanggal_bukti': '2026-12-01',
+                'nominal': 7000000,
+                'no_bukti': 'BA-KAS-REMOTE',
+                'keterangan': null,
+                'created_at': '2026-12-06T00:00:00.000Z',
+              },
+            ],
+          },
+        );
+        await syncPendamping.syncNow();
+
+        final rows = await pendamping.db.query(
+          'saldo_awal_akun',
+          where: 'akun_id = ?',
+          whereArgs: <Object?>[kasPendamping],
+        );
+        expect(rows.length, 1);
+        expect(rows.single['status'], 'final');
+        expect(rows.single['nominal'], 7000000,
+            reason: 'nominal draft lokal harus diganti nilai final remote');
+      },
+    );
+
+    test(
+      'Legacy: final lokal ber-id lain digantikan final remote (remote menang)',
+      () async {
+        final hub = _InMemorySyncHub();
+        final utama = await AppDatabase.openForTesting(
+          factory: databaseFactoryFfiNoIsolate,
+        );
+        final pendamping = await AppDatabase.openForTesting(
+          factory: databaseFactoryFfiNoIsolate,
+        );
+        addTearDown(utama.close);
+        addTearDown(pendamping.close);
+
+        final syncUtama = SyncRepository(
+          utama,
+          client: _HubClient(hub),
+          clock: () => now,
+          jurnalRepository: JurnalRepository(utama, clock: () => now),
+        );
+        await syncUtama.bootstrapAsPrimary(
+          serverUrl: 'https://apotek-sync.tailnet.ts.net',
+          bootstrapSecret: 'rahasia-uji',
+          deviceName: 'Utama',
+        );
+        final pcode = await syncUtama.createPairingCode();
+        final syncPendamping = SyncRepository(
+          pendamping,
+          client: _HubClient(hub),
+          clock: () => now,
+          jurnalRepository: JurnalRepository(pendamping, clock: () => now),
+        );
+        await syncPendamping.claimAsCompanion(
+          serverUrl: 'https://apotek-sync.tailnet.ts.net',
+          pairingCode: pcode.pairingCode,
+          deviceName: 'Pendamping',
+        );
+        final deviceIdUtama = (await syncUtama.getSyncState()).deviceId;
+
+        final kasPendamping = await pendamping.db
+            .query('akun', where: 'kode = ?', whereArgs: <Object?>['1-1000'])
+            .then((rows) => rows.single['id'] as String);
+        // Final lokal legacy (UUID) untuk akun sama.
+        await pendamping.db.insert('saldo_awal_akun', <String, Object?>{
+          'id': 'final-lokal-uuid',
+          'akun_id': kasPendamping,
+          'tanggal_bukti': '2026-12-01',
+          'nominal': 5000000,
+          'no_bukti': 'BA-KAS-LOKAL',
+          'status': 'final',
+          'dibekukan_pada': '2026-12-05T09:00:00.000Z',
+          'created_at': '2026-12-05T00:00:00.000Z',
+          'updated_at': '2026-12-05T00:00:00.000Z',
+        });
+
+        hub.injectEvent(
+          eventType: 'saldo_awal_difinalisasi',
+          sourceDeviceId: deviceIdUtama,
+          eventId: 'ev-saldo-awal-legacy-v063',
+          payload: <String, Object?>{
+            'dibekukan_pada': '2026-12-10T09:00:00.000Z',
+            'baris': <Map<String, Object?>>[
+              <String, Object?>{
+                'id': 'sa-$kasPendamping',
+                'akun_id': kasPendamping,
+                'tanggal_bukti': '2026-12-01',
+                'nominal': 7000000,
+                'no_bukti': 'BA-KAS-REMOTE',
+                'keterangan': null,
+                'created_at': '2026-12-06T00:00:00.000Z',
+              },
+            ],
+          },
+        );
+        await syncPendamping.syncNow();
+
+        final rows = await pendamping.db.query(
+          'saldo_awal_akun',
+          where: 'akun_id = ?',
+          whereArgs: <Object?>[kasPendamping],
+        );
+        expect(rows.length, 1,
+            reason: 'final lokal legacy diganti final remote, tidak dobel');
+        expect(rows.single['id'], 'sa-$kasPendamping');
+        expect(rows.single['nominal'], 7000000);
       },
     );
   });

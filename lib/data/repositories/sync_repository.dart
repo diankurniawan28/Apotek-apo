@@ -6252,11 +6252,18 @@ class SyncRepository {
         whereArgs: <Object?>[b['id']],
         limit: 1,
       );
-      if (existing.isEmpty) {
-        // Bug v0.6.3 #5: draft lokal untuk akun yang sama (dibuat sebelum
-        // sync) tidak boleh ikut terhitung setelah baris final remote masuk,
-        // supaya saldo awal sama di kedua perangkat. Final remote menang
-        // secara deterministik; draft lokal dihapus (draft boleh dihapus).
+      // Bila baris final ber-id sama sudah ada, event ulang diabaikan
+      // (final immutable, tidak boleh gagal). Selain itu finalisasi remote
+      // MENANG termasuk nominal. Draft lokal untuk akun sama (id sama dari
+      // pola sa-<akunId> maupun id lain) dihapus lebih dulu, lalu final
+      // remote diinsert dengan REPLACE: final lokal legacy ber-id lain ikut
+      // tergantikan lewat unique idx_saldo_awal_final_per_akun. Hasil akhir
+      // satu baris final ber-nominal sama di kedua perangkat. Draft boleh
+      // dihapus; trigger no_delete tidak menyala pada replace-delete
+      // (recursive triggers off) karena ini rekonsiliasi sync yang disengaja,
+      // bukan hapus manual pengguna.
+      if (existing.isEmpty ||
+          (existing.first['status'] as String) != 'final') {
         await txn.delete(
           'saldo_awal_akun',
           where: "akun_id = ? AND status = 'draft'",
@@ -6276,22 +6283,7 @@ class SyncRepository {
             'created_at': b['created_at'] ?? nowIso,
             'updated_at': nowIso,
           },
-          // Idempoten: event ulang / final lokal utk akun sama (id beda)
-          // diabaikan; baris final lokal tetap menang agar tidak dobel.
-          conflictAlgorithm: ConflictAlgorithm.ignore,
-        );
-      } else if ((existing.first['status'] as String) != 'final') {
-        // Trigger trg_saldo_awal_final_no_update menolak UPDATE baris yang
-        // sudah final; event ulang tidak boleh menggagalkan sync.
-        await txn.update(
-          'saldo_awal_akun',
-          <String, Object?>{
-            'status': 'final',
-            'dibekukan_pada': dibekukan,
-            'updated_at': nowIso,
-          },
-          where: 'id = ?',
-          whereArgs: <Object?>[b['id']],
+          conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }
     }

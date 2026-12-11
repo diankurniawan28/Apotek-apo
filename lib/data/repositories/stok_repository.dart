@@ -167,7 +167,18 @@ class StokRepository {
           statusBatch: StatusBatch.aktif,
           createdAt: nowIso,
         );
-        await txn.insert('batch_obat', batch.toDbMap());
+        final batchMap = batch.toDbMap();
+        // DB legacy (pra-v9) belum punya kolom HPP PKP; buang kunci yang
+        // tidak ada di tabel supaya seed/migrasi tetap bisa insert.
+        final batchCols = await txn.rawQuery(
+          'PRAGMA table_info(batch_obat)',
+        );
+        final batchColNames =
+            batchCols.map((row) => row['name']).whereType<String>().toSet();
+        batchMap.removeWhere(
+          (key, _) => !batchColNames.contains(key),
+        );
+        await txn.insert('batch_obat', batchMap);
       } else {
         batch = BatchObat.fromDbMap(existingBatchRows.first);
         if (batch.statusBatch.isBlockedForActiveUse) {

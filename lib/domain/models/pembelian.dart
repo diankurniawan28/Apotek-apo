@@ -205,6 +205,7 @@ class PembelianItem {
     this.ppnMasukanItem = 0,
     required this.totalBiayaItem,
     required this.hppSatuanDasar,
+    this.ppnSatuanDasar = 0,
     this.batchId,
     this.mutasiStokId,
     this.mutasiReversalId,
@@ -233,6 +234,9 @@ class PembelianItem {
   final int ppnMasukanItem;
   final int totalBiayaItem;
   final int hppSatuanDasar;
+
+  /// PPN masukan per unit satuan dasar (v9+); 0 pada baris lama.
+  final int ppnSatuanDasar;
   final String? batchId;
   final String? mutasiStokId;
   final String? mutasiReversalId;
@@ -262,6 +266,7 @@ class PembelianItem {
       'ppn_masukan_item': ppnMasukanItem,
       'total_biaya_item': totalBiayaItem,
       'hpp_satuan_dasar': hppSatuanDasar,
+      'ppn_satuan_dasar': ppnSatuanDasar,
       'batch_id': _trimOrNull(batchId),
       'mutasi_stok_id': _trimOrNull(mutasiStokId),
       'mutasi_reversal_id': _trimOrNull(mutasiReversalId),
@@ -293,6 +298,7 @@ class PembelianItem {
       ppnMasukanItem: map['ppn_masukan_item'] as int,
       totalBiayaItem: map['total_biaya_item'] as int,
       hppSatuanDasar: map['hpp_satuan_dasar'] as int,
+      ppnSatuanDasar: (map['ppn_satuan_dasar'] as int?) ?? 0,
       batchId: map['batch_id'] as String?,
       mutasiStokId: map['mutasi_stok_id'] as String?,
       mutasiReversalId: map['mutasi_reversal_id'] as String?,

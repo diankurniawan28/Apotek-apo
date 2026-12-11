@@ -29,6 +29,8 @@ class HppItemResult {
     required this.biayaBersihItem,
     required this.qtyTotalDasar,
     required this.hppSatuanDasar,
+    required this.hppSatuanDasarTanpaPpn,
+    required this.ppnSatuanDasar,
   });
 
   final int brutoItem;
@@ -39,6 +41,17 @@ class HppItemResult {
   final int biayaBersihItem;
   final int qtyTotalDasar;
   final int hppSatuanDasar;
+
+  /// HPP per unit satuan dasar eksklusi PPN (DPP bersih per unit). Dipakai
+  /// sebagai `batch_obat.hpp_tanpa_ppn`: di mode PKP, persediaan dibeli
+  /// senilai DPP dan PPN Masukan dicatat terpisah, jadi HPP penjualan,
+  /// retur, dan pemusnahan harus memakai nilai ini, bukan [hppSatuanDasar].
+  final int hppSatuanDasarTanpaPpn;
+
+  /// PPN masukan per unit satuan dasar; identitas
+  /// [hppSatuanDasar] = [hppSatuanDasarTanpaPpn] + [ppnSatuanDasar] selalu
+  /// berlaku per unit (pembulatan PPN diserap sisi [ppnSatuanDasar]).
+  final int ppnSatuanDasar;
 }
 
 class HppFakturCalculation {
@@ -164,6 +177,15 @@ HppFakturCalculation hitungFakturDanHpp({
     final hpp = ((BigInt.from(biayaBersih) + BigInt.from(qtyDasar ~/ 2)) ~/
             BigInt.from(qtyDasar))
         .toInt();
+    // DPP bersih = biaya bersih dikurangi PPN masukan item; PPN per unit
+    // dihitung sebagai selisih agar identitas hpp = dpp + ppn per unit
+    // tetap eksak meski keduanya dibulatkan.
+    final dppBersih = biayaBersih - items[i].ppnMasukanItem;
+    final hppTanpaPpn =
+        ((BigInt.from(dppBersih) + BigInt.from(qtyDasar ~/ 2)) ~/
+                BigInt.from(qtyDasar))
+            .toInt();
+    final ppnSatuanDasar = hpp - hppTanpaPpn;
     totalFaktur += biayaBersih;
     results.add(
       HppItemResult(
@@ -175,6 +197,8 @@ HppFakturCalculation hitungFakturDanHpp({
         biayaBersihItem: biayaBersih,
         qtyTotalDasar: qtyDasar,
         hppSatuanDasar: hpp,
+        hppSatuanDasarTanpaPpn: hppTanpaPpn,
+        ppnSatuanDasar: ppnSatuanDasar,
       ),
     );
   }

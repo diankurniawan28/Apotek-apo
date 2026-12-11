@@ -8,6 +8,8 @@ class BatchObat {
     required this.tanggalEd,
     required this.tanggalMasuk,
     this.hargaBeliSatuanDasar = 0,
+    this.hppTanpaPpn = 0,
+    this.ppnSatuanDasar = 0,
     this.statusBatch = StatusBatch.aktif,
     required this.createdAt,
   });
@@ -18,6 +20,13 @@ class BatchObat {
   final String tanggalEd;
   final String tanggalMasuk;
   final int hargaBeliSatuanDasar;
+
+  /// HPP per unit satuan dasar eksklusi PPN (DPP); 0 pada batch lama tanpa
+  /// data PPN (fallback memakai [hargaBeliSatuanDasar]).
+  final int hppTanpaPpn;
+
+  /// PPN masukan per unit satuan dasar; 0 = biaya termasuk PPN (non-PKP).
+  final int ppnSatuanDasar;
   final StatusBatch statusBatch;
   final String createdAt;
 
@@ -28,6 +37,8 @@ class BatchObat {
     String? tanggalEd,
     String? tanggalMasuk,
     int? hargaBeliSatuanDasar,
+    int? hppTanpaPpn,
+    int? ppnSatuanDasar,
     StatusBatch? statusBatch,
     String? createdAt,
   }) {
@@ -38,6 +49,8 @@ class BatchObat {
       tanggalEd: tanggalEd ?? this.tanggalEd,
       tanggalMasuk: tanggalMasuk ?? this.tanggalMasuk,
       hargaBeliSatuanDasar: hargaBeliSatuanDasar ?? this.hargaBeliSatuanDasar,
+      hppTanpaPpn: hppTanpaPpn ?? this.hppTanpaPpn,
+      ppnSatuanDasar: ppnSatuanDasar ?? this.ppnSatuanDasar,
       statusBatch: statusBatch ?? this.statusBatch,
       createdAt: createdAt ?? this.createdAt,
     );
@@ -51,6 +64,8 @@ class BatchObat {
       'tanggal_ed': tanggalEd,
       'tanggal_masuk': tanggalMasuk,
       'harga_beli_satuan_dasar': hargaBeliSatuanDasar,
+      'hpp_tanpa_ppn': hppTanpaPpn,
+      'ppn_satuan_dasar': ppnSatuanDasar,
       'status_batch': statusBatch.dbValue,
       'created_at': createdAt,
     };
@@ -64,6 +79,8 @@ class BatchObat {
       tanggalEd: map['tanggal_ed'] as String,
       tanggalMasuk: map['tanggal_masuk'] as String,
       hargaBeliSatuanDasar: map['harga_beli_satuan_dasar'] as int,
+      hppTanpaPpn: (map['hpp_tanpa_ppn'] as int?) ?? 0,
+      ppnSatuanDasar: (map['ppn_satuan_dasar'] as int?) ?? 0,
       statusBatch: StatusBatch.fromDb(map['status_batch'] as String),
       createdAt: map['created_at'] as String,
     );

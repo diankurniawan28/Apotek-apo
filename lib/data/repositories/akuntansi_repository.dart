@@ -134,7 +134,11 @@ class AkuntansiRepository {
         );
       }
 
-      final id = _uuid.v4();
+      // Bug v0.6.3 #5: id baris saldo awal baru deterministik per akun
+      // ('sa-<akun_id>') sehingga dua perangkat yang memfinalisasi sendiri
+      // menghasilkan baris dengan id sama; sync jadi idempoten dan saldo
+      // awal sama di kedua perangkat. Baris lama (UUID) tetap dipakai.
+      final id = 'sa-$akunId';
       await txn.insert('saldo_awal_akun', <String, Object?>{
         'id': id,
         'akun_id': akunId,

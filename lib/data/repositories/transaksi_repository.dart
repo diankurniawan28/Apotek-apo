@@ -233,7 +233,13 @@ class TransaksiRepository {
       // punya muatan ekonomi dan jurnal nota minimal 2 baris bernilai akan
       // menolaknya dengan pesan teknis. Tolak lebih awal dengan pesan yang
       // jelas bagi kasir. Diskon nota 100% tetap boleh (subtotal > 0).
-      if (subtotalItems.fold<int>(0, (s, v) => s + v) == 0) {
+      // Audit tambahan: bila totalBayar > 0 dari tuslah/embalase atau pajak
+      // eksplisit mode PKP, transaksi tetap sah (jasa bernilai) dan tidak
+      // ditolak.
+      final pajakEfektif = pengaturan.modePkp ? pajakNominal : 0;
+      if (subtotalItems.fold<int>(0, (s, v) => s + v) == 0 &&
+          tuslahEmbalase <= 0 &&
+          pajakEfektif <= 0) {
         throw const DomainValidationException(
           'Penjualan ditolak: tidak ada item bernilai. Subtotal Rp0 '
           '(semua item berharga 0) tidak dapat dicatat sebagai transaksi.',

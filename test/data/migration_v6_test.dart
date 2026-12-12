@@ -44,7 +44,7 @@ void main() {
     test(
       'Upgrade nyata v1/v2/v3/v4/v5 -> v6 idempoten, backfill urutan_baris & HLC, serta aktifkan ulang seluruh trigger immutable',
       () async {
-        expect(AppDatabase.schemaVersion, 12);
+        expect(AppDatabase.schemaVersion, 13);
 
         for (final startVersion in <int>[1, 2, 3, 4, 5]) {
           final dbPath = p.join(tempDir.path, 'legacy_v$startVersion.db');

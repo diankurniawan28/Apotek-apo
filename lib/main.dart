@@ -3,12 +3,15 @@ import 'package:material_ui/material_ui.dart';
 import 'app.dart';
 import 'data/db/app_database.dart';
 import 'data/repositories/keuangan_repository.dart';
+import 'data/repositories/absensi_repository.dart';
 import 'data/repositories/akuntansi_repository.dart';
 import 'data/repositories/akun_kas_repository.dart';
 import 'data/repositories/buku_kas_repository.dart';
 import 'data/repositories/defecta_repository.dart';
+import 'data/repositories/jadwal_shift_repository.dart';
 import 'data/repositories/jurnal_repository.dart';
 import 'data/repositories/laporan_repository.dart';
+import 'data/repositories/member_repository.dart';
 import 'data/repositories/rak_repository.dart';
 import 'data/repositories/tutup_buku_repository.dart';
 import 'data/repositories/obat_repository.dart';
@@ -22,6 +25,7 @@ import 'data/repositories/stok_opname_repository.dart';
 import 'data/repositories/stok_repository.dart';
 import 'data/repositories/supplier_repository.dart';
 import 'data/repositories/sync_repository.dart';
+import 'data/repositories/target_penjualan_repository.dart';
 import 'data/repositories/transaksi_repository.dart';
 import 'services/register_npp_export_service.dart';
 import 'services/thermal_printer_service.dart';
@@ -57,6 +61,10 @@ Future<void> main() async {
   final akunKasRepository = AkunKasRepository(appDb);
   final bukuKasRepository = BukuKasRepository(appDb);
   final rakRepository = RakRepository(appDb);
+  final absensiRepository = AbsensiRepository(appDb);
+  final jadwalShiftRepository = JadwalShiftRepository(appDb);
+  final targetPenjualanRepository = TargetPenjualanRepository(appDb);
+  final memberRepository = MemberRepository(appDb);
   final defectaRepository = DefectaRepository(appDb);
   final laporanRepository = LaporanRepository(appDb);
   final tutupBukuRepository = TutupBukuRepository(appDb);
@@ -79,6 +87,10 @@ Future<void> main() async {
       akuntansiRepository: akuntansiRepository,
       akunKasRepository: akunKasRepository,
       bukuKasRepository: bukuKasRepository,
+      absensiRepository: absensiRepository,
+      jadwalShiftRepository: jadwalShiftRepository,
+      targetPenjualanRepository: targetPenjualanRepository,
+      memberRepository: memberRepository,
       rakRepository: rakRepository,
       defectaRepository: defectaRepository,
       laporanRepository: laporanRepository,

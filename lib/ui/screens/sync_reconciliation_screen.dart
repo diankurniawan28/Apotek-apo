@@ -697,23 +697,51 @@ class _ReconcileKoreksiSaldoAwalDialogState
   final _formKey = GlobalKey<FormState>();
   final _nominalCtrl = TextEditingController();
   final _alasanCtrl = TextEditingController();
-  final _apjCtrl = TextEditingController();
-  final _sipaCtrl = TextEditingController();
+  List<Map<String, Object?>> _apjList = const <Map<String, Object?>>[];
+  String? _aktorId;
   bool _isSaving = false;
+  bool _memuatApj = true;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _muatApj();
+  }
+
+  Future<void> _muatApj() async {
+    try {
+      final list = await widget.syncRepository.listAkunApjAktif();
+      if (!mounted) return;
+      setState(() {
+        _apjList = list;
+        _aktorId = list.isEmpty ? null : (list.first['id'] as String?);
+        _memuatApj = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Gagal memuat daftar APJ: $e';
+        _memuatApj = false;
+      });
+    }
+  }
 
   @override
   void dispose() {
     _nominalCtrl.dispose();
     _alasanCtrl.dispose();
-    _apjCtrl.dispose();
-    _sipaCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
     if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
+    final aktorId = _aktorId;
+    if (aktorId == null || aktorId.isEmpty) {
+      setState(() => _error = 'Pilih APJ yang membuat jurnal koreksi.');
+      return;
+    }
     setState(() {
       _isSaving = true;
       _error = null;
@@ -721,10 +749,9 @@ class _ReconcileKoreksiSaldoAwalDialogState
     try {
       await widget.syncRepository.buatJurnalKoreksiSaldoAwalDariKonflik(
         konflikId: widget.konflik.id,
+        aktorId: aktorId,
         nominalBaru: int.parse(_nominalCtrl.text.trim()),
         alasan: _alasanCtrl.text,
-        namaApoteker: _apjCtrl.text,
-        nomorSipa: _sipaCtrl.text,
       );
       if (!mounted) return;
       Navigator.of(context).pop(true);
@@ -784,19 +811,38 @@ class _ReconcileKoreksiSaldoAwalDialogState
                     validator: (v) =>
                         (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
                   ),
-                  TextFormField(
-                    controller: _apjCtrl,
-                    decoration:
-                        const InputDecoration(labelText: 'Nama Apoteker *'),
-                    validator: (v) =>
-                        (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
-                  ),
-                  TextFormField(
-                    controller: _sipaCtrl,
-                    decoration: const InputDecoration(labelText: 'Nomor SIPA *'),
-                    validator: (v) =>
-                        (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
-                  ),
+                  const SizedBox(height: 10),
+                  if (_memuatApj)
+                    const Padding(
+                      padding: EdgeInsets.all(8),
+                      child: CircularProgressIndicator(),
+                    )
+                  else if (_apjList.isEmpty)
+                    const Text(
+                      'Belum ada akun APJ aktif. Tambahkan APJ di Pengguna '
+                      'sebelum membuat jurnal koreksi.',
+                      style: TextStyle(fontSize: 12.5),
+                    )
+                  else
+                    DropdownButtonFormField<String>(
+                      initialValue: _aktorId,
+                      decoration: const InputDecoration(
+                        labelText: 'APJ pembuat jurnal *',
+                      ),
+                      items: _apjList
+                          .map(
+                            (a) => DropdownMenuItem<String>(
+                              value: a['id'] as String,
+                              child: Text(
+                                '${a['nama']} · SIPA ${a['nomor_sipa'] ?? '-'}',
+                              ),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (v) => setState(() => _aktorId = v),
+                      validator: (v) =>
+                          (v == null || v.isEmpty) ? 'Pilih APJ' : null,
+                    ),
                   if (_error != null) ...<Widget>[
                     const SizedBox(height: 10),
                     InfoBannerBox(

@@ -70,9 +70,26 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
   Future<void> _loadRak() async {
     final repo = widget.rakRepository;
     final rakId = _obat.rakId;
-    if (repo == null || rakId == null) return;
+    if (rakId == null || rakId.trim().isEmpty) {
+      // NPP tanpa rak sama sekali juga wajib diperingatkan.
+      if (mounted) {
+        setState(() {
+          _namaRak = null;
+          _rakTerkunci = false;
+        });
+      }
+      return;
+    }
+    if (repo == null) return;
     final rak = await repo.getRakById(rakId);
-    if (!mounted || rak == null) return;
+    if (!mounted) return;
+    if (rak == null) {
+      setState(() {
+        _namaRak = null;
+        _rakTerkunci = false;
+      });
+      return;
+    }
     setState(() {
       _namaRak = rak.nama;
       _rakTerkunci = rak.isLemariTerkunci;

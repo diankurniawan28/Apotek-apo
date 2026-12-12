@@ -12,8 +12,10 @@ import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/akuntansi.dart';
 import '../../domain/models/mutasi_stok.dart';
 import '../../domain/models/obat.dart';
+import '../../domain/models/pengguna.dart';
 import '../../domain/models/sync_models.dart';
 import '../../domain/utils/hlc_clock.dart';
+import '../../domain/utils/rbac_evaluator.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../../services/sync_client.dart';
 import '../db/app_database.dart';
@@ -651,6 +653,96 @@ class SyncRepository {
           aggregateId: id,
           eventType: 'rak_upserted',
           payload: <String, Object?>{'rak': Map<String, Object?>.from(row)},
+        );
+      }
+
+      final absensiRows = await txn.query(
+        'absensi',
+        orderBy: 'tanggal ASC, id ASC',
+      );
+      for (final row in absensiRows) {
+        final id = row['id'] as String;
+        await enqueueIfNotExists(
+          txn,
+          eventId: 'init-$did-absensi-$id',
+          aggregateType: 'absensi',
+          aggregateId: id,
+          eventType: 'absensi_upserted',
+          payload: <String, Object?>{
+            'absensi': Map<String, Object?>.from(row),
+          },
+        );
+      }
+
+      final jadwalRows = await txn.query(
+        'jadwal_shift',
+        orderBy: 'tanggal ASC, id ASC',
+      );
+      for (final row in jadwalRows) {
+        final id = row['id'] as String;
+        await enqueueIfNotExists(
+          txn,
+          eventId: 'init-$did-jadwal-$id',
+          aggregateType: 'jadwal_shift',
+          aggregateId: id,
+          eventType: 'jadwal_shift_upserted',
+          payload: <String, Object?>{
+            'jadwal': Map<String, Object?>.from(row),
+          },
+        );
+      }
+
+      final targetRows = await txn.query(
+        'target_penjualan',
+        orderBy: 'periode ASC, id ASC',
+      );
+      for (final row in targetRows) {
+        final id = row['id'] as String;
+        await enqueueIfNotExists(
+          txn,
+          eventId: 'init-$did-target-$id',
+          aggregateType: 'target_penjualan',
+          aggregateId: id,
+          eventType: 'target_penjualan_upserted',
+          payload: <String, Object?>{
+            'target': Map<String, Object?>.from(row),
+          },
+        );
+      }
+
+      final memberRows = await txn.query(
+        'member',
+        orderBy: 'created_at ASC, id ASC',
+      );
+      for (final row in memberRows) {
+        final id = row['id'] as String;
+        await enqueueIfNotExists(
+          txn,
+          eventId: 'init-$did-member-$id',
+          aggregateType: 'member',
+          aggregateId: id,
+          eventType: 'member_upserted',
+          payload: <String, Object?>{
+            'member': Map<String, Object?>.from(row),
+          },
+        );
+      }
+
+      final poinRows = await txn.query(
+        'member_poin_mutasi',
+        orderBy: 'waktu ASC, id ASC',
+      );
+      for (final row in poinRows) {
+        final id = row['id'] as String;
+        await enqueueIfNotExists(
+          txn,
+          eventId: 'init-$did-member-poin-$id',
+          aggregateType: 'member_poin_mutasi',
+          aggregateId: id,
+          eventType: 'member_poin_recorded',
+          payload: <String, Object?>{
+            'mutasi': Map<String, Object?>.from(row),
+          },
         );
       }
 
@@ -1996,8 +2088,20 @@ class SyncRepository {
   /// Tindakan "buat jurnal koreksi" dari tiket konflik saldo awal. Baris
   /// final yang sudah beku tidak disentuh; selisih nilai diposting lewat
   /// jurnal koreksi resmi, lalu tiket ditutup dengan catatan alasan.
+  /// Daftar akun APJ aktif untuk pemilih petugas pada aksi koreksi.
+  Future<List<Map<String, Object?>>> listAkunApjAktif() async {
+    final rows = await _db.query(
+      'pengguna',
+      columns: <String>['id', 'nama', 'nomor_sipa'],
+      where: "peran = 'apj' AND is_aktif = 1",
+      orderBy: 'nama COLLATE NOCASE ASC',
+    );
+    return rows.map((r) => Map<String, Object?>.from(r)).toList();
+  }
+
   Future<KoreksiSaldoAwalResult> buatJurnalKoreksiSaldoAwalDariKonflik({
     required String konflikId,
+    required String aktorId,
     required int nominalBaru,
     required String alasan,
     String? namaApoteker,
@@ -2028,21 +2132,31 @@ class SyncRepository {
         'Tiket tidak memuat akun saldo awal yang dapat dikoreksi.',
       );
     }
-    final apjRows = await _db.query(
+    // Petugas pemanggil wajib APJ yang benar-benar ada dan aktif. Tidak lagi
+    // memakai APJ pertama di database, sehingga jejak jurnal dapat dipercaya.
+    final aktorRows = await _db.query(
       'pengguna',
-      columns: <String>['id', 'nama', 'nomor_sipa'],
-      where: "peran = 'apj' AND is_aktif = 1",
-      orderBy: 'created_at ASC',
+      where: 'id = ?',
+      whereArgs: <Object?>[aktorId.trim()],
       limit: 1,
     );
-    final apj = apjRows.isEmpty ? null : apjRows.first;
-    final aktorId = (apj?['id'] as String?) ?? 'sistem';
+    if (aktorRows.isEmpty) {
+      throw const AuthorizationException(
+        'Petugas yang membuat jurnal koreksi tidak ditemukan.',
+      );
+    }
+    final aktor = Pengguna.fromDbMap(aktorRows.first);
+    RbacEvaluator.assertAllowed(
+      aktor: aktor,
+      aksi: AksiRbac.finalisasiSelisihAtauVoidTerkendali,
+      now: _clock(),
+    );
     final result = await AkuntansiRepository(_appDb, clock: _clock)
         .buatJurnalKoreksiSaldoAwal(
       akunId: akunId,
       nominalBaru: nominalBaru,
       alasan: alasan,
-      aktorId: aktorId,
+      aktorId: aktor.id,
       aktorPeran: PeranPengguna.apj,
       tanggal: _clock().toIso8601String().substring(0, 10),
     );
@@ -2053,9 +2167,9 @@ class SyncRepository {
       hasilInvestigasi:
           'Nilai final lama ${result.nilaiLama} dikoreksi ke ${result.nilaiBaru} '
           'lewat jurnal, bukan dengan mengubah baris beku.',
-      namaApoteker: namaApoteker ?? (apj?['nama'] as String?),
-      nomorSipa: nomorSipa ?? (apj?['nomor_sipa'] as String?),
-      petugas: (apj?['nama'] as String?) ?? 'Owner',
+      namaApoteker: namaApoteker ?? aktor.nama,
+      nomorSipa: nomorSipa ?? aktor.nomorSipa,
+      petugas: aktor.nama,
     );
     return result;
   }
@@ -2278,6 +2392,69 @@ class SyncRepository {
             remoteCode: remoteCode,
             sourceDeviceId: event.sourceDeviceId,
             nowIso: nowIso,
+          );
+        }
+      case 'absensi_upserted':
+        final absensiMap = _asMap(p['absensi']);
+        if (absensiMap != null) {
+          await _applyRemoteAbsensi(
+            txn,
+            absensiMap: absensiMap,
+            nowIso: nowIso,
+          );
+        }
+      case 'jadwal_shift_upserted':
+        final jadwalMap = _asMap(p['jadwal']);
+        if (jadwalMap != null) {
+          await _applyRemoteJadwalShift(
+            txn,
+            jadwalMap: jadwalMap,
+            nowIso: nowIso,
+          );
+        }
+      case 'jadwal_shift_revisi_recorded':
+        final revisiMap = _asMap(p['revisi']);
+        if (revisiMap != null) {
+          await txn.insert(
+            'jadwal_shift_revisi',
+            revisiMap,
+            conflictAlgorithm: ConflictAlgorithm.ignore,
+          );
+        }
+      case 'target_penjualan_upserted':
+        final targetMap = _asMap(p['target']);
+        if (targetMap != null) {
+          await _applyRemoteTarget(
+            txn,
+            targetMap: targetMap,
+            nowIso: nowIso,
+          );
+        }
+      case 'target_penjualan_deleted':
+        final targetId = p['id'] as String?;
+        if (targetId != null) {
+          await txn.delete(
+            'target_penjualan',
+            where: 'id = ?',
+            whereArgs: <Object?>[targetId],
+          );
+        }
+      case 'member_upserted':
+        final memberMap = _asMap(p['member']);
+        if (memberMap != null) {
+          await _applyRemoteMember(
+            txn,
+            memberMap: memberMap,
+            nowIso: nowIso,
+          );
+        }
+      case 'member_poin_recorded':
+        final mutasiMap = _asMap(p['mutasi']);
+        if (mutasiMap != null) {
+          await txn.insert(
+            'member_poin_mutasi',
+            mutasiMap,
+            conflictAlgorithm: ConflictAlgorithm.ignore,
           );
         }
       case 'stok_masuk_recorded':
@@ -3166,6 +3343,119 @@ class SyncRepository {
         nowIso: nowIso,
       );
     }
+  }
+
+  Future<void> _applyRemoteAbsensi(
+    Transaction txn, {
+    required Map<String, Object?> absensiMap,
+    required String nowIso,
+  }) async {
+    final id = absensiMap['id'] as String?;
+    if (id == null) return;
+    final petugas = absensiMap['petugas_id'] as String?;
+    final tanggal = absensiMap['tanggal'] as String?;
+    final shift = absensiMap['shift_id'] as String?;
+    if (petugas == null || tanggal == null || shift == null) return;
+    final existing = await txn.query(
+      'absensi',
+      where: 'id = ? OR (petugas_id = ? AND tanggal = ? AND shift_id = ?)',
+      whereArgs: <Object?>[id, petugas, tanggal, shift],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) {
+      final localUpdated = (existing.first['updated_at'] as String?) ?? '';
+      final remoteUpdated = (absensiMap['updated_at'] as String?) ?? nowIso;
+      if (_compareUtcIso(remoteUpdated, localUpdated) < 0) return;
+    }
+    await txn.insert(
+      'absensi',
+      absensiMap,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> _applyRemoteJadwalShift(
+    Transaction txn, {
+    required Map<String, Object?> jadwalMap,
+    required String nowIso,
+  }) async {
+    final id = jadwalMap['id'] as String?;
+    if (id == null) return;
+    final tanggal = jadwalMap['tanggal'] as String?;
+    final petugas = jadwalMap['petugas_id'] as String?;
+    if (tanggal == null || petugas == null) return;
+    final existing = await txn.query(
+      'jadwal_shift',
+      where: 'id = ? OR (tanggal = ? AND petugas_id = ?)',
+      whereArgs: <Object?>[id, tanggal, petugas],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) {
+      final localUpdated = (existing.first['updated_at'] as String?) ?? '';
+      final remoteUpdated = (jadwalMap['updated_at'] as String?) ?? nowIso;
+      if (_compareUtcIso(remoteUpdated, localUpdated) < 0) return;
+    }
+    await txn.insert(
+      'jadwal_shift',
+      jadwalMap,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> _applyRemoteTarget(
+    Transaction txn, {
+    required Map<String, Object?> targetMap,
+    required String nowIso,
+  }) async {
+    final id = targetMap['id'] as String?;
+    if (id == null) return;
+    final existing = await txn.query(
+      'target_penjualan',
+      where: "id = ? OR (periode = ? AND sasaran = ? "
+          "AND COALESCE(petugas_id, '') = ?)",
+      whereArgs: <Object?>[
+        id,
+        targetMap['periode'],
+        targetMap['sasaran'],
+        (targetMap['petugas_id'] as String?) ?? '',
+      ],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) {
+      final localUpdated = (existing.first['updated_at'] as String?) ?? '';
+      final remoteUpdated = (targetMap['updated_at'] as String?) ?? nowIso;
+      if (_compareUtcIso(remoteUpdated, localUpdated) < 0) return;
+    }
+    await txn.insert(
+      'target_penjualan',
+      targetMap,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> _applyRemoteMember(
+    Transaction txn, {
+    required Map<String, Object?> memberMap,
+    required String nowIso,
+  }) async {
+    final id = memberMap['id'] as String?;
+    if (id == null) return;
+    final existing = await txn.query(
+      'member',
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) {
+      final localUpdated = (existing.first['updated_at'] as String?) ?? '';
+      final remoteUpdated = (memberMap['updated_at'] as String?) ?? nowIso;
+      if (_compareUtcIso(remoteUpdated, localUpdated) < 0) return;
+    }
+    await txn.insert(
+      'member',
+      memberMap,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
   Future<String> _upsertRemoteBatch(

@@ -1,10 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../data/repositories/absensi_repository.dart';
 import '../../data/repositories/akuntansi_repository.dart';
 import '../../data/repositories/akun_kas_repository.dart';
 import '../../data/repositories/buku_kas_repository.dart';
 import '../../data/repositories/defecta_repository.dart';
+import '../../data/repositories/jadwal_shift_repository.dart';
 import '../../data/repositories/laporan_repository.dart';
+import '../../data/repositories/member_repository.dart';
 import '../../data/repositories/rak_repository.dart';
 import '../../data/repositories/tutup_buku_repository.dart';
 import '../../data/repositories/keuangan_repository.dart';
@@ -19,6 +22,7 @@ import '../../data/repositories/stok_opname_repository.dart';
 import '../../data/repositories/stok_repository.dart';
 import '../../data/repositories/supplier_repository.dart';
 import '../../data/repositories/sync_repository.dart';
+import '../../data/repositories/target_penjualan_repository.dart';
 import '../../data/repositories/transaksi_repository.dart';
 import '../../services/barcode_scanner_service.dart';
 import '../../services/document_printer_service.dart';
@@ -31,7 +35,7 @@ import 'pembelian/pembelian_hub_screen.dart';
 import 'pengaturan_screen.dart';
 import 'resep/resep_list_screen.dart';
 import 'riwayat_screen.dart';
-import 'shift/shift_hub_screen.dart';
+import 'sdm/sdm_hub_screen.dart';
 
 class HomeShellScreen extends StatefulWidget {
   const HomeShellScreen({
@@ -50,6 +54,10 @@ class HomeShellScreen extends StatefulWidget {
     this.akuntansiRepository,
     this.akunKasRepository,
     this.bukuKasRepository,
+    this.absensiRepository,
+    this.jadwalShiftRepository,
+    this.targetPenjualanRepository,
+    this.memberRepository,
     this.rakRepository,
     this.defectaRepository,
     this.laporanRepository,
@@ -78,6 +86,10 @@ class HomeShellScreen extends StatefulWidget {
   final AkuntansiRepository? akuntansiRepository;
   final AkunKasRepository? akunKasRepository;
   final BukuKasRepository? bukuKasRepository;
+  final AbsensiRepository? absensiRepository;
+  final JadwalShiftRepository? jadwalShiftRepository;
+  final TargetPenjualanRepository? targetPenjualanRepository;
+  final MemberRepository? memberRepository;
   final RakRepository? rakRepository;
   final DefectaRepository? defectaRepository;
   final LaporanRepository? laporanRepository;
@@ -174,7 +186,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             onDataMutated: _notifyDataMutated,
           ),
           _buildKeuanganTab(),
-          _buildShiftTab(),
+          _buildSdmTab(),
           RiwayatScreen(
             transaksiRepository: widget.transaksiRepository,
             pengaturanRepository: widget.pengaturanRepository,
@@ -230,7 +242,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           NavigationDestination(
             icon: Icon(Icons.badge_outlined),
             selectedIcon: Icon(Icons.badge),
-            label: 'Shift',
+            label: 'SDM',
           ),
           NavigationDestination(
             icon: Icon(Icons.receipt_long_outlined),
@@ -301,18 +313,32 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     );
   }
 
-  Widget _buildShiftTab() {
+  Widget _buildSdmTab() {
     final shiftRepo = widget.shiftRepository;
     final penggunaRepo = widget.penggunaRepository;
-    if (shiftRepo == null || penggunaRepo == null) {
+    final absensiRepo = widget.absensiRepository;
+    final jadwalRepo = widget.jadwalShiftRepository;
+    final targetRepo = widget.targetPenjualanRepository;
+    final memberRepo = widget.memberRepository;
+    if (shiftRepo == null ||
+        penggunaRepo == null ||
+        absensiRepo == null ||
+        jadwalRepo == null ||
+        targetRepo == null ||
+        memberRepo == null) {
       return const _ModulBelumSiap(
-        title: 'Shift & Pengguna',
-        message: 'Modul shift dan pengguna belum terhubung pada sesi ini.',
+        title: 'SDM',
+        message: 'Modul SDM belum terhubung pada sesi ini.',
       );
     }
-    return ShiftHubScreen(
+    return SdmHubScreen(
       shiftRepository: shiftRepo,
       penggunaRepository: penggunaRepo,
+      absensiRepository: absensiRepo,
+      jadwalShiftRepository: jadwalRepo,
+      targetPenjualanRepository: targetRepo,
+      memberRepository: memberRepo,
+      exporter: widget.registerNppExporter,
       clock: widget.clock,
       refreshSignal: _refreshSignal,
       onDataMutated: _notifyDataMutated,

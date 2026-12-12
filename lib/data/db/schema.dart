@@ -2844,3 +2844,145 @@ const List<String> kSchemaV12IndexStatements = <String>[
   ON jurnal(tipe_sumber, sumber_id)
   ''',
 ];
+
+// ---------------------------------------------------------------------------
+// v13 (v0.8.0): absensi, jadwal kerja, target penjualan, member poin
+// ---------------------------------------------------------------------------
+
+const List<String> kSchemaV13TablesStatements = <String>[
+  '''
+  CREATE TABLE IF NOT EXISTS absensi (
+    id TEXT PRIMARY KEY,
+    petugas_id TEXT NOT NULL,
+    tanggal TEXT NOT NULL CHECK (length(tanggal) = 10),
+    shift_id TEXT NOT NULL,
+    jam_masuk TEXT,
+    jam_pulang TEXT,
+    catatan TEXT,
+    koreksi_oleh TEXT,
+    alasan_koreksi TEXT,
+    device_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    source_device_id TEXT,
+    synced_at TEXT
+  )
+  ''',
+  '''
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_absensi_petugas_tanggal_shift
+  ON absensi(petugas_id, tanggal, shift_id)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_absensi_tanggal
+  ON absensi(tanggal, shift_id)
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS jadwal_shift (
+    id TEXT PRIMARY KEY,
+    tanggal TEXT NOT NULL CHECK (length(tanggal) = 10),
+    shift_id TEXT NOT NULL,
+    petugas_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'draf' CHECK (status IN ('draf', 'final')),
+    dibuat_oleh TEXT,
+    disetujui_oleh TEXT,
+    catatan TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    source_device_id TEXT,
+    synced_at TEXT
+  )
+  ''',
+  '''
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_jadwal_shift_tanggal_petugas
+  ON jadwal_shift(tanggal, petugas_id)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_jadwal_shift_tanggal_shift
+  ON jadwal_shift(tanggal, shift_id)
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS jadwal_shift_revisi (
+    id TEXT PRIMARY KEY,
+    jadwal_id TEXT NOT NULL,
+    tanggal TEXT NOT NULL,
+    shift_id TEXT,
+    petugas_id TEXT,
+    status_sebelum TEXT NOT NULL,
+    status_sesudah TEXT NOT NULL,
+    catatan TEXT,
+    diubah_oleh TEXT,
+    waktu TEXT NOT NULL,
+    source_device_id TEXT,
+    synced_at TEXT
+  )
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_jadwal_shift_revisi_jadwal
+  ON jadwal_shift_revisi(jadwal_id, waktu)
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS target_penjualan (
+    id TEXT PRIMARY KEY,
+    periode TEXT NOT NULL CHECK (
+      length(periode) = 7 AND substr(periode, 5, 1) = '-'
+    ),
+    sasaran TEXT NOT NULL CHECK (sasaran IN ('toko', 'petugas')),
+    petugas_id TEXT,
+    nominal INTEGER NOT NULL CHECK (nominal >= 0),
+    dibuat_oleh TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    source_device_id TEXT,
+    synced_at TEXT,
+    CHECK (
+      (sasaran = 'toko' AND petugas_id IS NULL) OR
+      (sasaran = 'petugas' AND petugas_id IS NOT NULL)
+    )
+  )
+  ''',
+  '''
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_target_penjualan_unik
+  ON target_penjualan(periode, sasaran, COALESCE(petugas_id, ''))
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS member (
+    id TEXT PRIMARY KEY,
+    nama TEXT NOT NULL CHECK (length(trim(nama)) > 0),
+    telepon TEXT,
+    tanggal_daftar TEXT NOT NULL CHECK (length(tanggal_daftar) = 10),
+    aktif INTEGER NOT NULL DEFAULT 1 CHECK (aktif IN (0, 1)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    source_device_id TEXT,
+    synced_at TEXT
+  )
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_member_nama
+  ON member(aktif, nama COLLATE NOCASE)
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS member_poin_mutasi (
+    id TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL REFERENCES member(id),
+    tipe TEXT NOT NULL CHECK (tipe IN ('earn', 'redeem', 'koreksi')),
+    poin INTEGER NOT NULL CHECK (poin > 0),
+    rujukan_transaksi_id TEXT,
+    alasan TEXT,
+    dibuat_oleh TEXT,
+    waktu TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    source_device_id TEXT,
+    synced_at TEXT
+  )
+  ''',
+  '''
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_member_poin_earn_unik
+  ON member_poin_mutasi(rujukan_transaksi_id)
+  WHERE tipe = 'earn' AND rujukan_transaksi_id IS NOT NULL
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_member_poin_member
+  ON member_poin_mutasi(member_id, waktu)
+  ''',
+];

@@ -63,6 +63,10 @@ enum AksiRbac {
     'Membuka laporan keuangan',
     'APJ atau Apoteker Pendamping',
   ),
+  bacaUsulBelanja(
+    'Membuka Usul Belanja',
+    'APJ, Apoteker Pendamping, atau TTK/TVF',
+  ),
   registerNpp(
     'Membuka & mengekspor Register NPP (obat terkendali)',
     'APJ atau Apoteker Pendamping',

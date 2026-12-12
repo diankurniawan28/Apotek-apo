@@ -88,6 +88,7 @@ class RbacEvaluator {
               'Ditolak: Peran ${aktor.peran.label} (${aktor.nama}) tidak berwenang "${aksi.label}". Hanya ${aksi.pihakBerwenang} yang dapat menandatangani salinan resep/iter.',
         );
 
+      case AksiRbac.bacaUsulBelanja:
       case AksiRbac.siapkanEtiketStokEntri:
         if (aktor.peran.isTenagaKefarmasian) {
           return const RbacCheckResult(allowed: true);

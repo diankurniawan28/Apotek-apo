@@ -25,6 +25,7 @@ void main() {
 
   final now = DateTime(2026, 12, 12, 9, 0);
   late Pengguna analitikAktor;
+  late AksesLaporan aksesAnalitik;
   Future<ObatWithSatuan> buatObat(
     ObatRepository repo, {
     required String id,
@@ -90,6 +91,10 @@ void main() {
       pinIterationsOverride: PinHasher.minIterations,
     );
     analitikAktor = apj;
+    aksesAnalitik = await repo.verifikasiAksesLaporan(
+      penggunaId: apj.id,
+      pin: '123456',
+    );
   }
 
   group('Migrasi kolom analitik', () {
@@ -265,7 +270,7 @@ void main() {
       final hasil = await repo.hitung(
         tanggalAwal: '2026-12-01',
         tanggalAkhir: '2026-12-31',
-        aktorId: analitikAktor.id,
+        akses: aksesAnalitik,
       );
       expect(hasil.ringkasan.totalNilai, 400000);
       expect(hasil.ringkasan.totalQty, 17);
@@ -287,7 +292,7 @@ void main() {
       final hasil = await repo.hitung(
         tanggalAwal: '2025-01-01',
         tanggalAkhir: '2025-01-31',
-        aktorId: analitikAktor.id,
+        akses: aksesAnalitik,
       );
       expect(hasil.ringkasan.totalNilai, 0);
       expect(hasil.ringkasan.totalQty, 0);
@@ -307,7 +312,9 @@ void main() {
         repo.hitung(
           tanggalAwal: '2026-12-01',
           tanggalAkhir: '2026-12-31',
-          aktorId: kasir['id'] as String,
+          akses: await PenggunaRepository(appDb).verifikasiAksesLaporan(
+            penggunaId: kasir['id'] as String, pin: '123456',
+          ),
         ),
         throwsA(isA<AuthorizationException>()),
       );
@@ -407,7 +414,7 @@ void main() {
       final rekap = await repo.susun(
         hariIni: now,
         periodeHari: 30,
-        aktorId: analitikAktor.id,
+        akses: aksesAnalitik,
       );
       final fastItem = rekap.items.where((e) => e.obat.id == 'fast');
       expect(fastItem, hasLength(1));
@@ -429,14 +436,14 @@ void main() {
       final tigaPuluh = await repo.susun(
         hariIni: now,
         periodeHari: 30,
-        aktorId: analitikAktor.id,
+        akses: aksesAnalitik,
       );
       expect(tigaPuluh.items.single.usul, 70);
 
       final tujuh = await repo.susun(
         hariIni: now,
         periodeHari: 7,
-        aktorId: analitikAktor.id,
+        akses: aksesAnalitik,
       );
       expect(tujuh.items, isEmpty);
 
@@ -467,7 +474,7 @@ void main() {
       final denganOnOrder = await repo.susun(
         hariIni: now,
         periodeHari: 30,
-        aktorId: analitikAktor.id,
+        akses: aksesAnalitik,
       );
       expect(denganOnOrder.items.single.onOrder, 50);
       expect(denganOnOrder.items.single.usul, 20);
@@ -484,7 +491,7 @@ void main() {
       final rekap = await repo.susun(
         hariIni: now,
         periodeHari: 30,
-        aktorId: analitikAktor.id,
+        akses: aksesAnalitik,
       );
       expect(rekap.items.single.obat.id, 'minim');
       expect(rekap.items.single.usul, 12);
@@ -580,7 +587,7 @@ void main() {
     tearDown(() async => appDb.close());
 
     test('angka cocok dengan Laba Rugi periode sama, tanpa float', () async {
-      final hasil = await kpi.ringkasan(aktorId: analitikAktor.id);
+      final hasil = await kpi.ringkasan(akses: aksesAnalitik);
       final lr = await laporan.labaRugi(
         tanggalAwal: '2026-12-01',
         tanggalAkhir: '2026-12-12',
@@ -610,7 +617,9 @@ void main() {
         whereArgs: <Object?>['kasir'],
       )).single;
       await expectLater(
-        kpi.ringkasan(aktorId: kasir['id'] as String),
+        kpi.ringkasan(akses: await PenggunaRepository(appDb).verifikasiAksesLaporan(
+            penggunaId: kasir['id'] as String, pin: '123456',
+          )),
         throwsA(isA<AuthorizationException>()),
       );
     });

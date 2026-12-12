@@ -3,8 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../../data/repositories/analitik_pembelian_repository.dart';
 import '../../../data/repositories/pengguna_repository.dart';
 import '../../../domain/models/analitik.dart';
+import '../../../domain/models/domain_exceptions.dart';
 import '../../../domain/utils/rupiah.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/akses_laporan_prompt.dart';
 
 /// Analitik pembelian: ringkasan periode, Pareto obat dan supplier (80%
 /// nilai), serta tren nilai beli per bulan. Semua dihitung on the fly dari
@@ -30,9 +32,9 @@ class _AnalitikPembelianScreenState extends State<AnalitikPembelianScreen> {
   late final TextEditingController _awalCtrl;
   late final TextEditingController _akhirCtrl;
 
-  bool _loading = true;
+  bool _loading = false;
   String? _error;
-  String? _aktorId;
+  AksesLaporan? _akses;
   AnalitikPembelian? _data;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
@@ -48,7 +50,6 @@ class _AnalitikPembelianScreenState extends State<AnalitikPembelianScreen> {
     _akhirCtrl = TextEditingController(
       text: '${now.year}-${dua(now.month)}-${dua(_jumlahHari(now))}',
     );
-    _muat();
   }
 
   @override
@@ -61,21 +62,17 @@ class _AnalitikPembelianScreenState extends State<AnalitikPembelianScreen> {
   int _jumlahHari(DateTime d) => DateTime(d.year, d.month + 1, 0).day;
 
   Future<void> _muat() async {
+    final akses = _akses;
+    if (akses == null || _loading) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final penggunaRepo = widget.penggunaRepository;
-      if (_aktorId == null && penggunaRepo != null) {
-        final semua = await penggunaRepo.listPengguna(hanyaAktif: true);
-        final apoteker = semua.where((p) => p.peran.isApoteker).toList();
-        _aktorId = apoteker.isEmpty ? null : apoteker.first.id;
-      }
       final data = await widget.repository.hitung(
         tanggalAwal: _awalCtrl.text.trim(),
         tanggalAkhir: _akhirCtrl.text.trim(),
-        aktorId: _aktorId,
+        akses: akses,
       );
       if (!mounted) return;
       setState(() {
@@ -85,6 +82,10 @@ class _AnalitikPembelianScreenState extends State<AnalitikPembelianScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
+        if (e is AuthorizationException) {
+          _akses = null;
+          _data = null;
+        }
         _error = 'Gagal memuat analitik pembelian: $e';
         _loading = false;
       });
@@ -93,6 +94,17 @@ class _AnalitikPembelianScreenState extends State<AnalitikPembelianScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_akses == null) {
+      return AksesLaporanPrompt(
+        namaLaporan: 'Analitik Pembelian',
+        repository: widget.penggunaRepository,
+        error: _error,
+        onVerified: (akses) {
+          _akses = akses;
+          _muat();
+        },
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         title: const Text('Analitik Pembelian'),

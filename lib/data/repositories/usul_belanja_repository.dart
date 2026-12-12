@@ -3,10 +3,9 @@ import 'package:sqflite/sqflite.dart';
 import '../../domain/enums/fase4_enums.dart';
 import '../../domain/models/analitik.dart';
 import '../../domain/models/domain_exceptions.dart';
-import '../../domain/utils/rbac_evaluator.dart';
 import '../../domain/utils/usul_belanja_calculator.dart';
 import '../db/app_database.dart';
-import 'fase4_db_helper.dart';
+import 'pengguna_repository.dart';
 import 'obat_repository.dart';
 
 /// Usul belanja berbasis pemakaian (rumus Ibnu Sina):
@@ -29,12 +28,12 @@ class UsulBelanjaRepository {
   Future<RekapUsulBelanja> susun({
     DateTime? hariIni,
     int periodeHari = 30,
-    String? aktorId,
+    required AksesLaporan akses,
   }) async {
     if (periodeHari <= 0) {
       throw const DomainValidationException('Periode acuan harus lebih dari 0 hari.');
     }
-    await _wajibBolehLihat(aktorId);
+    await akses.wajibBerwenang(_db, AksiRbac.bacaUsulBelanja);
     final today = hariIni ?? _clock();
     final tanggal = _tanggalIso(today);
     final mulai = _tanggalIso(today.subtract(Duration(days: periodeHari - 1)));
@@ -140,24 +139,7 @@ class UsulBelanjaRepository {
     };
   }
 
-  Future<void> _wajibBolehLihat(String? aktorId) async {
-    if (!await hasActivePenggunaInExecutor(_db)) return;
-    if (aktorId == null || aktorId.trim().isEmpty) {
-      throw const AuthorizationException(
-        'Usul belanja hanya dapat dibuka oleh tenaga kefarmasian. '
-        'Pilih pengguna terlebih dahulu.',
-      );
-    }
-    final aktor = await loadPenggunaInExecutor(_db, aktorId);
-    if (aktor == null) {
-      throw const AuthorizationException('Petugas otorisasi tidak ditemukan.');
-    }
-    RbacEvaluator.assertAllowed(
-      aktor: aktor,
-      aksi: AksiRbac.siapkanEtiketStokEntri,
-      now: _clock(),
-    );
-  }
+
 
   String _tanggalIso(DateTime d) {
     String dua(int n) => n.toString().padLeft(2, '0');

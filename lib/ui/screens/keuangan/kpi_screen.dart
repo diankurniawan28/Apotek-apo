@@ -3,8 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../../data/repositories/kpi_repository.dart';
 import '../../../data/repositories/pengguna_repository.dart';
 import '../../../domain/models/analitik.dart';
+import '../../../domain/models/domain_exceptions.dart';
 import '../../../domain/utils/rupiah.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/akses_laporan_prompt.dart';
 
 /// Dashboard KPI: penjualan, margin kotor, nota, pergerakan obat, nilai
 /// stok, dan batch mendekati ED. Semua on the fly, tanpa snapshot.
@@ -25,30 +27,20 @@ class KpiScreen extends StatefulWidget {
 }
 
 class _KpiScreenState extends State<KpiScreen> {
-  bool _loading = true;
+  bool _loading = false;
   String? _error;
-  String? _aktorId;
+  AksesLaporan? _akses;
   KpiRingkasan? _data;
 
-  @override
-  void initState() {
-    super.initState();
-    _muat();
-  }
-
   Future<void> _muat() async {
+    final akses = _akses;
+    if (akses == null || _loading) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final penggunaRepo = widget.penggunaRepository;
-      if (_aktorId == null && penggunaRepo != null) {
-        final semua = await penggunaRepo.listPengguna(hanyaAktif: true);
-        final apoteker = semua.where((p) => p.peran.isApoteker).toList();
-        _aktorId = apoteker.isEmpty ? null : apoteker.first.id;
-      }
-      final data = await widget.repository.ringkasan(aktorId: _aktorId);
+      final data = await widget.repository.ringkasan(akses: akses);
       if (!mounted) return;
       setState(() {
         _data = data;
@@ -57,6 +49,10 @@ class _KpiScreenState extends State<KpiScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
+        if (e is AuthorizationException) {
+          _akses = null;
+          _data = null;
+        }
         _error = 'Gagal memuat KPI: $e';
         _loading = false;
       });
@@ -65,6 +61,17 @@ class _KpiScreenState extends State<KpiScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_akses == null) {
+      return AksesLaporanPrompt(
+        namaLaporan: 'KPI',
+        repository: widget.penggunaRepository,
+        error: _error,
+        onVerified: (akses) {
+          _akses = akses;
+          _muat();
+        },
+      );
+    }
     if (_loading) return const Center(child: CircularProgressIndicator());
     if (_error != null) {
       return Center(

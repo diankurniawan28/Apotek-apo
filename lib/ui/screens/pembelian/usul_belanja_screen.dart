@@ -3,9 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../../data/repositories/pengguna_repository.dart';
 import '../../../data/repositories/usul_belanja_repository.dart';
 import '../../../domain/models/analitik.dart';
+import '../../../domain/models/domain_exceptions.dart';
 import '../../../domain/utils/rupiah.dart';
 import '../../../domain/utils/usul_belanja_calculator.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/akses_laporan_prompt.dart';
 
 /// Usul belanja berbasis pemakaian. Rumus dan dasar hitungan ditampilkan per
 /// obat supaya apoteker bisa menilai, bukan angka misterius.
@@ -26,34 +28,24 @@ class UsulBelanjaScreen extends StatefulWidget {
 }
 
 class _UsulBelanjaScreenState extends State<UsulBelanjaScreen> {
-  bool _loading = true;
+  bool _loading = false;
   String? _error;
-  String? _aktorId;
+  AksesLaporan? _akses;
   int _periodeHari = 30;
   RekapUsulBelanja? _data;
 
-  @override
-  void initState() {
-    super.initState();
-    _muat();
-  }
-
   Future<void> _muat() async {
+    final akses = _akses;
+    if (akses == null || _loading) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final penggunaRepo = widget.penggunaRepository;
-      if (_aktorId == null && penggunaRepo != null) {
-        final semua = await penggunaRepo.listPengguna(hanyaAktif: true);
-        final tenaga = semua.where((p) => p.peran.isTenagaKefarmasian).toList();
-        _aktorId = tenaga.isEmpty ? null : tenaga.first.id;
-      }
       final data = await widget.repository.susun(
         hariIni: (widget.clock ?? DateTime.now)(),
         periodeHari: _periodeHari,
-        aktorId: _aktorId,
+        akses: akses,
       );
       if (!mounted) return;
       setState(() {
@@ -63,6 +55,10 @@ class _UsulBelanjaScreenState extends State<UsulBelanjaScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
+        if (e is AuthorizationException) {
+          _akses = null;
+          _data = null;
+        }
         _error = 'Gagal memuat usul belanja: $e';
         _loading = false;
       });
@@ -79,6 +75,17 @@ class _UsulBelanjaScreenState extends State<UsulBelanjaScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_akses == null) {
+      return AksesLaporanPrompt(
+        namaLaporan: 'Usul Belanja',
+        repository: widget.penggunaRepository,
+        error: _error,
+        onVerified: (akses) {
+          _akses = akses;
+          _muat();
+        },
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         title: const Text('Usul Belanja'),

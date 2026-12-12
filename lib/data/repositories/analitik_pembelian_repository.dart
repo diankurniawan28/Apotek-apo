@@ -2,11 +2,9 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../domain/enums/fase4_enums.dart';
 import '../../domain/models/analitik.dart';
-import '../../domain/models/domain_exceptions.dart';
 import '../../domain/utils/pareto_utils.dart';
-import '../../domain/utils/rbac_evaluator.dart';
 import '../db/app_database.dart';
-import 'fase4_db_helper.dart';
+import 'pengguna_repository.dart';
 
 /// Analitik pembelian (Pareto obat/supplier, ringkasan periode, tren harga).
 /// Semua angka dihitung langsung dari `pembelian` dan `pembelian_item` yang
@@ -21,9 +19,9 @@ class AnalitikPembelianRepository {
   Future<AnalitikPembelian> hitung({
     required String tanggalAwal,
     required String tanggalAkhir,
-    String? aktorId,
+    required AksesLaporan akses,
   }) async {
-    await _wajibBolehLihat(aktorId);
+    await akses.wajibBerwenang(_db, AksiRbac.bacaLaporanKeuangan);
     final pihak = await _db.rawQuery(
       '''
       SELECT p.id, p.supplier_id, s.nama_supplier, p.total_faktur
@@ -136,21 +134,5 @@ class AnalitikPembelianRepository {
     );
   }
 
-  Future<void> _wajibBolehLihat(String? aktorId) async {
-    if (!await hasActivePenggunaInExecutor(_db)) return;
-    if (aktorId == null || aktorId.trim().isEmpty) {
-      throw const AuthorizationException(
-        'Analitik pembelian hanya dapat dibuka oleh APJ atau Apoteker '
-        'Pendamping. Pilih pengguna apoteker terlebih dahulu.',
-      );
-    }
-    final aktor = await loadPenggunaInExecutor(_db, aktorId);
-    if (aktor == null) {
-      throw const AuthorizationException('Petugas otorisasi tidak ditemukan.');
-    }
-    RbacEvaluator.assertAllowed(
-      aktor: aktor,
-      aksi: AksiRbac.bacaLaporanKeuangan,
-    );
-  }
+
 }

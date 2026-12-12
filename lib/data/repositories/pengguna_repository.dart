@@ -302,6 +302,14 @@ class PenggunaRepository {
     return (await getPenggunaById(penggunaId))!;
   }
 
+  Future<AksesLaporan> verifikasiAksesLaporan({
+    required String penggunaId,
+    required String pin,
+  }) async {
+    final pengguna = await verifikasiPin(penggunaId: penggunaId, pin: pin);
+    return AksesLaporan._(_db, pengguna.id, pengguna.pinHash);
+  }
+
   /// Memverifikasi PIN 6 digit pengguna dengan kunci lokal 5 menit setelah 5 kali salah.
   /// Kunci hanya berlaku per pengguna (tidak mengunci seluruh aplikasi).
   Future<Pengguna> verifikasiPin({
@@ -387,5 +395,22 @@ class PenggunaRepository {
       limit: limit,
     );
     return rows.map(AuditApotekEntry.fromDbMap).toList(growable: false);
+  }
+}
+
+class AksesLaporan {
+  const AksesLaporan._(this._db, this._penggunaId, this._pinHash);
+
+  final Database _db;
+  final String _penggunaId;
+  final String _pinHash;
+
+  Future<void> wajibBerwenang(Database db, AksiRbac aksi) async {
+    final pengguna =
+        identical(db, _db) ? await loadPenggunaInExecutor(db, _penggunaId) : null;
+    if (pengguna == null || pengguna.pinHash != _pinHash) {
+      throw const AuthorizationException('Verifikasi ulang PIN petugas.');
+    }
+    RbacEvaluator.assertAllowed(aktor: pengguna, aksi: aksi);
   }
 }

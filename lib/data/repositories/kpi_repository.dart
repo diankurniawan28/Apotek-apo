@@ -2,10 +2,8 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../domain/enums/fase4_enums.dart';
 import '../../domain/models/analitik.dart';
-import '../../domain/models/domain_exceptions.dart';
-import '../../domain/utils/rbac_evaluator.dart';
 import '../db/app_database.dart';
-import 'fase4_db_helper.dart';
+import 'pengguna_repository.dart';
 
 /// KPI dashboard v0.9.0: semua angka dihitung on the fly dari jurnal,
 /// transaksi, dan saldo batch. Tidak ada snapshot tersimpan. Rumus
@@ -20,8 +18,8 @@ class KpiRepository {
 
   Database get _db => _appDb.db;
 
-  Future<KpiRingkasan> ringkasan({String? aktorId}) async {
-    await _wajibBolehLihat(aktorId);
+  Future<KpiRingkasan> ringkasan({required AksesLaporan akses}) async {
+    await akses.wajibBerwenang(_db, AksiRbac.bacaLaporanKeuangan);
     final now = _clock();
     final today = _tanggalIso(now);
     final awalBulan = _tanggalIso(DateTime(now.year, now.month, 1));
@@ -204,24 +202,7 @@ class KpiRepository {
     return List<TrenKpiBulanan>.unmodifiable(hasil);
   }
 
-  Future<void> _wajibBolehLihat(String? aktorId) async {
-    if (!await hasActivePenggunaInExecutor(_db)) return;
-    if (aktorId == null || aktorId.trim().isEmpty) {
-      throw const AuthorizationException(
-        'Dashboard KPI hanya dapat dibuka oleh APJ atau Apoteker Pendamping. '
-        'Pilih pengguna apoteker terlebih dahulu.',
-      );
-    }
-    final aktor = await loadPenggunaInExecutor(_db, aktorId);
-    if (aktor == null) {
-      throw const AuthorizationException('Petugas otorisasi tidak ditemukan.');
-    }
-    RbacEvaluator.assertAllowed(
-      aktor: aktor,
-      aksi: AksiRbac.bacaLaporanKeuangan,
-      now: _clock(),
-    );
-  }
+
 
   String _tanggalIso(DateTime d) {
     String dua(int n) => n.toString().padLeft(2, '0');

@@ -1,7 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/akuntansi_repository.dart';
+import '../../data/repositories/akun_kas_repository.dart';
+import '../../data/repositories/buku_kas_repository.dart';
+import '../../data/repositories/defecta_repository.dart';
 import '../../data/repositories/laporan_repository.dart';
+import '../../data/repositories/rak_repository.dart';
 import '../../data/repositories/tutup_buku_repository.dart';
 import '../../data/repositories/keuangan_repository.dart';
 import '../../data/repositories/obat_repository.dart';
@@ -44,6 +48,10 @@ class HomeShellScreen extends StatefulWidget {
     this.resepRepository,
     this.keuanganRepository,
     this.akuntansiRepository,
+    this.akunKasRepository,
+    this.bukuKasRepository,
+    this.rakRepository,
+    this.defectaRepository,
     this.laporanRepository,
     this.tutupBukuRepository,
     this.syncRepository,
@@ -68,6 +76,10 @@ class HomeShellScreen extends StatefulWidget {
   final ResepRepository? resepRepository;
   final KeuanganRepository? keuanganRepository;
   final AkuntansiRepository? akuntansiRepository;
+  final AkunKasRepository? akunKasRepository;
+  final BukuKasRepository? bukuKasRepository;
+  final RakRepository? rakRepository;
+  final DefectaRepository? defectaRepository;
   final LaporanRepository? laporanRepository;
   final TutupBukuRepository? tutupBukuRepository;
   final SyncRepository? syncRepository;
@@ -139,6 +151,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             obatRepository: widget.obatRepository,
             stokRepository: widget.stokRepository,
             stokOpnameRepository: widget.stokOpnameRepository,
+            rakRepository: widget.rakRepository,
             syncRepository: widget.syncRepository,
             penggunaRepository: widget.penggunaRepository,
             registerNppRepository: widget.registerNppRepository,
@@ -154,6 +167,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             supplierRepository: widget.supplierRepository,
             obatRepository: widget.obatRepository,
             pengaturanRepository: widget.pengaturanRepository,
+            defectaRepository: widget.defectaRepository,
             documentPrinterService: _documentPrinterService,
             clock: widget.clock,
             refreshSignal: _refreshSignal,
@@ -272,6 +286,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     return KeuanganHubScreen(
       keuanganRepository: repo,
       akuntansiRepository: widget.akuntansiRepository,
+      akunKasRepository: widget.akunKasRepository,
+      bukuKasRepository: widget.bukuKasRepository,
       laporanRepository: widget.laporanRepository,
       tutupBukuRepository: widget.tutupBukuRepository,
       transaksiRepository: widget.transaksiRepository,

@@ -151,6 +151,36 @@ class RbacEvaluator {
           reason:
               'Ditolak: Peran ${aktor.peran.label} (${aktor.nama}) tidak berwenang "${aksi.label}". Register obat terkendali hanya dapat dibuka/diekspor oleh ${aksi.pihakBerwenang}.',
         );
+
+      case AksiRbac.kelolaAkunKas:
+        if (aktor.peran == PeranPengguna.apj) {
+          return const RbacCheckResult(allowed: true);
+        }
+        return RbacCheckResult(
+          allowed: false,
+          reason:
+              'Ditolak: Peran ${aktor.peran.label} (${aktor.nama}) tidak berwenang "${aksi.label}". Hanya ${aksi.pihakBerwenang} yang dapat menambah/mengubah akun kas.',
+        );
+
+      case AksiRbac.kelolaRak:
+        if (aktor.peran == PeranPengguna.apj) {
+          return const RbacCheckResult(allowed: true);
+        }
+        return RbacCheckResult(
+          allowed: false,
+          reason:
+              'Ditolak: Peran ${aktor.peran.label} (${aktor.nama}) tidak berwenang "${aksi.label}". Hanya ${aksi.pihakBerwenang} yang dapat menambah/mengubah master rak.',
+        );
+
+      case AksiRbac.bacaBukuKas:
+        if (aktor.peran.isApoteker) {
+          return const RbacCheckResult(allowed: true);
+        }
+        return RbacCheckResult(
+          allowed: false,
+          reason:
+              'Ditolak: Peran ${aktor.peran.label} (${aktor.nama}) tidak berwenang "${aksi.label}". Kasir/TTK tidak dapat membuka buku kas; hanya ${aksi.pihakBerwenang}.',
+        );
     }
   }
 

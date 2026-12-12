@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../data/repositories/akuntansi_repository.dart';
+import '../../../data/repositories/akun_kas_repository.dart';
+import '../../../data/repositories/buku_kas_repository.dart';
 import '../../../data/repositories/keuangan_repository.dart';
 import '../../../data/repositories/laporan_repository.dart';
 import '../../../data/repositories/tutup_buku_repository.dart';
@@ -20,6 +22,8 @@ import '../../../domain/utils/rupiah.dart';
 import '../../../services/thermal_printer_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/farmasi_badges.dart';
+import 'akun_kas_screen.dart';
+import 'buku_kas_screen.dart';
 import 'jurnal_manual_screen.dart';
 import 'laporan_screen.dart';
 import 'saldo_awal_screen.dart';
@@ -36,6 +40,8 @@ class KeuanganHubScreen extends StatefulWidget {
     this.akuntansiRepository,
     this.laporanRepository,
     this.tutupBukuRepository,
+    this.akunKasRepository,
+    this.bukuKasRepository,
     this.thermalPrinterService,
     this.clock,
     this.refreshSignal,
@@ -50,6 +56,8 @@ class KeuanganHubScreen extends StatefulWidget {
   final AkuntansiRepository? akuntansiRepository;
   final LaporanRepository? laporanRepository;
   final TutupBukuRepository? tutupBukuRepository;
+  final AkunKasRepository? akunKasRepository;
+  final BukuKasRepository? bukuKasRepository;
   final ThermalPrinterService? thermalPrinterService;
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
@@ -77,7 +85,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 6, vsync: this);
+    _tabController = TabController(length: 8, vsync: this);
     _tabController.addListener(() {
       if (!_tabController.indexIsChanging) setState(() {});
     });
@@ -844,6 +852,8 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
             Tab(text: 'Jurnal Manual'),
             Tab(text: 'Laporan'),
             Tab(text: 'Tutup Buku'),
+            Tab(text: 'Akun Kas'),
+            Tab(text: 'Buku Kas'),
           ],
         ),
       ),
@@ -870,7 +880,8 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
                       _loadData();
                     },
                   )
-                : DropdownButtonFormField<String>(
+                : tabIdx == 1
+                ? DropdownButtonFormField<String>(
                     key: ValueKey<String>(_statusPiutangValue),
                     initialValue: _statusPiutangValue,
                     decoration: const InputDecoration(
@@ -897,7 +908,8 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
                       });
                       _loadData();
                     },
-                  ),
+                  )
+                : const SizedBox.shrink(),
           ),
           Expanded(
             child: _loading
@@ -925,11 +937,40 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
                           _buildJurnalManualTab(),
                           _buildLaporanTab(),
                           _buildTutupBukuTab(),
+                          _buildAkunKasTab(),
+                          _buildBukuKasTab(),
                         ],
                       ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildAkunKasTab() {
+    final repo = widget.akunKasRepository;
+    if (repo == null) {
+      return const _ModulBelumTerhubung(
+        pesan: 'Modul akun kas belum terhubung pada sesi ini.',
+      );
+    }
+    return AkunKasScreen(
+      akunKasRepository: repo,
+      penggunaRepository: widget.penggunaRepository,
+    );
+  }
+
+  Widget _buildBukuKasTab() {
+    final repo = widget.bukuKasRepository;
+    if (repo == null) {
+      return const _ModulBelumTerhubung(
+        pesan: 'Modul buku kas belum terhubung pada sesi ini.',
+      );
+    }
+    return BukuKasScreen(
+      bukuKasRepository: repo,
+      penggunaRepository: widget.penggunaRepository,
+      clock: widget.clock,
     );
   }
 

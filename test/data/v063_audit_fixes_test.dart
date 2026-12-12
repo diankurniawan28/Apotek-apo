@@ -1269,9 +1269,16 @@ void main() {
           whereArgs: <Object?>[kasPendamping],
         );
         expect(rows.length, 1,
-            reason: 'final lokal legacy diganti final remote, tidak dobel');
-        expect(rows.single['id'], 'sa-$kasPendamping');
-        expect(rows.single['nominal'], 7000000);
+            reason: 'final lokal legacy dipertahankan, tidak dobel');
+        expect(rows.single['id'], 'final-lokal-uuid');
+        expect(rows.single['nominal'], 5000000,
+            reason: 'nominal final beku tidak boleh diubah finalisasi remote');
+        final konflik = await pendamping.db.query(
+          'sync_konflik',
+          where: "tipe_konflik = 'konflik_saldo_awal_nominal'",
+        );
+        expect(konflik.length, 1,
+            reason: 'finalisasi remote dengan nominal beda dicatat sebagai konflik');
       },
     );
   });

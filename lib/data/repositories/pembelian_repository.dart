@@ -77,6 +77,7 @@ class PembelianRepository {
     String? nomorSipa,
     String? catatan,
     required List<SuratPesananItemInput> items,
+    String? kunciIdempoten,
   }) async {
     final cleanNomor = nomorSp.trim();
     if (cleanNomor.isEmpty) {
@@ -91,6 +92,23 @@ class PembelianRepository {
       throw const DomainValidationException(
         'SP Narkotika wajib berisi tepat 1 baris item obat sesuai Permenkes 5/2023.',
       );
+    }
+
+    // Idempotensi "Jadikan SP": kunci yang sama tidak boleh membuat SP kedua.
+    // Bila SP berkunci ini sudah ada (termasuk sisa percobaan sebelumnya),
+    // kembalikan detail yang ada tanpa menulis ulang.
+    final cleanKunci = kunciIdempoten?.trim();
+    if (id == null && cleanKunci != null && cleanKunci.isNotEmpty) {
+      final existing = await _db.query(
+        'surat_pesanan',
+        columns: <String>['id'],
+        where: 'kunci_idempoten = ?',
+        whereArgs: <Object?>[cleanKunci],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) {
+        return (await getSuratPesananDetail(existing.first['id'] as String))!;
+      }
     }
 
     final tanggalSpIso = parseTanggalEd(tanggalSpInput);
@@ -204,6 +222,9 @@ class PembelianRepository {
         );
         final map = sp.toDbMap(includeV5: hasV5);
         if (id == null) {
+          if (cleanKunci != null && cleanKunci.isNotEmpty) {
+            map['kunci_idempoten'] = cleanKunci;
+          }
           await txn.insert('surat_pesanan', map);
         } else {
           map.remove('created_at');

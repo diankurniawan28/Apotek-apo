@@ -48,6 +48,15 @@ class StokOpnameRepository {
   }
 
   Future<List<String>> listLokasiRakAktif() async {
+    // Master rak v11 menjadi sumber utama. Bila tabel rak belum berisi data
+    // (basis data lama sebelum backfill), jatuh ke nilai teks lama.
+    final rakRows = await _db.rawQuery('''
+      SELECT nama FROM rak
+      WHERE is_aktif = 1
+      ORDER BY nama COLLATE NOCASE ASC
+    ''');
+    final namaRak = rakRows.map((r) => r['nama'] as String).toList();
+    if (namaRak.isNotEmpty) return namaRak;
     final rows = await _db.rawQuery('''
       SELECT DISTINCT trim(lokasi_rak) AS rak
       FROM obat

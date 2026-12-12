@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../data/repositories/defecta_repository.dart';
 import '../../../data/repositories/obat_repository.dart';
 import '../../../data/repositories/pembelian_repository.dart';
 import '../../../data/repositories/pengaturan_repository.dart';
@@ -19,6 +20,7 @@ import '../../../domain/utils/tanggal_ed_parser.dart';
 import '../../../services/document_printer_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/farmasi_badges.dart';
+import 'defecta_screen.dart';
 import 'pembelian_detail_screen.dart';
 import 'pembelian_form_screen.dart';
 import 'supplier_form_screen.dart';
@@ -32,6 +34,7 @@ class PembelianHubScreen extends StatefulWidget {
     required this.supplierRepository,
     required this.obatRepository,
     required this.pengaturanRepository,
+    this.defectaRepository,
     this.syncRepository,
     this.documentPrinterService,
     this.clock,
@@ -43,6 +46,7 @@ class PembelianHubScreen extends StatefulWidget {
   final SupplierRepository supplierRepository;
   final ObatRepository obatRepository;
   final PengaturanRepository pengaturanRepository;
+  final DefectaRepository? defectaRepository;
   final SyncRepository? syncRepository;
   final DocumentPrinterService? documentPrinterService;
   final DateTime Function()? clock;
@@ -219,6 +223,21 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
   }
 
   @override
+  void _openDefecta() {
+    final repo = widget.defectaRepository;
+    if (repo == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => DefectaScreen(
+          defectaRepository: repo,
+          supplierRepository: widget.supplierRepository,
+          pembelianRepository: widget.pembelianRepository,
+          clock: widget.clock,
+        ),
+      ),
+    );
+  }
+
   Widget build(BuildContext context) {
     final tabIdx = _tabController.index;
     final fabLabel = tabIdx == 0
@@ -232,6 +251,12 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
       appBar: AppBar(
         title: const Text('Pembelian PBF'),
         actions: <Widget>[
+          if (widget.defectaRepository != null)
+            IconButton(
+              tooltip: 'Defecta (daftar belanja)',
+              onPressed: _openDefecta,
+              icon: const Icon(Icons.playlist_add_check_outlined),
+            ),
           IconButton(
             tooltip: 'Muat Ulang',
             onPressed: _loadData,

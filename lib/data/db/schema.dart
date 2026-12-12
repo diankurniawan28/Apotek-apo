@@ -2621,3 +2621,188 @@ const List<List<String>> kSchemaV9CoaSeedRows = <List<String>>[
 /// Id akun seed deterministik: urutan baris di `kSchemaV9CoaSeedRows`.
 String kSchemaV9CoaId(int index) =>
     'c0a00000-0000-0000-0000-${(index + 1).toString().padLeft(12, '0')}';
+
+// ---------------------------------------------------------------------------
+// v11 (v0.7.0): akun kas, master rak, kunci idempoten SP, tipe konflik baru
+// ---------------------------------------------------------------------------
+
+/// Tabel master v11.
+const List<String> kSchemaV11TablesStatements = <String>[
+  '''
+  CREATE TABLE IF NOT EXISTS akun_kas (
+    id TEXT PRIMARY KEY,
+    akun_id TEXT NOT NULL REFERENCES akun(id),
+    kode TEXT NOT NULL UNIQUE,
+    nama TEXT NOT NULL CHECK (length(trim(nama)) > 0),
+    jenis TEXT NOT NULL CHECK (jenis IN (
+      'kas_kecil', 'kas_tokoh', 'qris', 'rekening_bank'
+    )),
+    is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+    is_aktif INTEGER NOT NULL DEFAULT 1 CHECK (is_aktif IN (0, 1)),
+    source_device_id TEXT,
+    synced_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )
+  ''',
+  '''
+  CREATE TABLE IF NOT EXISTS rak (
+    id TEXT PRIMARY KEY,
+    kode TEXT NOT NULL UNIQUE,
+    nama TEXT NOT NULL CHECK (length(trim(nama)) > 0),
+    zona_suhu TEXT CHECK (zona_suhu IS NULL OR zona_suhu IN (
+      'suhu_ruang', 'sejuk', 'dingin', 'beku'
+    )),
+    is_aktif INTEGER NOT NULL DEFAULT 1 CHECK (is_aktif IN (0, 1)),
+    source_device_id TEXT,
+    synced_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )
+  ''',
+];
+
+const List<String> kSchemaV11IndexStatements = <String>[
+  '''
+  CREATE INDEX IF NOT EXISTS idx_akun_kas_aktif_nama
+  ON akun_kas(is_aktif, nama)
+  ''',
+  '''
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_akun_kas_default
+  ON akun_kas(is_default) WHERE is_default = 1
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_rak_aktif_nama
+  ON rak(is_aktif, nama)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_obat_rak
+  ON obat(rak_id)
+  ''',
+  '''
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_surat_pesanan_kunci_idempoten
+  ON surat_pesanan(kunci_idempoten) WHERE kunci_idempoten IS NOT NULL
+  ''',
+];
+
+/// Rebuild sync_konflik saat CHECK tipe_konflik belum mendukung tipe baru
+/// v11 (konflik_saldo_awal_nominal, jurnal_beracun). Semua baris disalin
+/// apa adanya; hanya definisi CHECK yang diganti.
+const List<String> kSchemaV11SyncKonflikRebuildStatements = <String>[
+  '''
+  CREATE TABLE sync_konflik_v11 (
+    id TEXT PRIMARY KEY,
+    nomor_rekonsiliasi TEXT UNIQUE,
+    tipe_konflik TEXT NOT NULL CHECK (tipe_konflik IN (
+      'stok_negatif_gabungan',
+      'konflik_batch_identik',
+      'duplikat_faktur_pbf',
+      'konflik_atribut_obat',
+      'konflik_barcode',
+      'konflik_kode_unik',
+      'konflik_status_batch',
+      'konflik_shift_ganda',
+      'konflik_pembelian_lunas_vs_batal',
+      'konflik_over_retur',
+      'periode_tertutup',
+      'konflik_saldo_awal_nominal',
+      'jurnal_beracun'
+    )),
+    tingkat TEXT NOT NULL CHECK (tingkat IN ('sedang', 'kritis_terkendali')),
+    status TEXT NOT NULL DEFAULT 'terbuka' CHECK (status IN ('terbuka', 'selesai')),
+    obat_id TEXT,
+    batch_id TEXT,
+    entitas_id TEXT,
+    is_obat_terkendali INTEGER NOT NULL DEFAULT 0 CHECK (is_obat_terkendali IN (0, 1)),
+    saldo_gabungan INTEGER,
+    ringkasan TEXT NOT NULL,
+    detail_json TEXT,
+    kategori_temuan TEXT CHECK (kategori_temuan IS NULL OR kategori_temuan IN (
+      'selisih_administratif_sync',
+      'kehilangan_fisik_terkonfirmasi',
+      'resolusi_atribut'
+    )),
+    qty_fisik_aktual INTEGER CHECK (qty_fisik_aktual IS NULL OR qty_fisik_aktual >= 0),
+    alasan_rekonsiliasi TEXT,
+    hasil_investigasi TEXT,
+    nama_apoteker TEXT,
+    nomor_sipa TEXT,
+    mutasi_koreksi_id TEXT REFERENCES mutasi_stok(id),
+    diselesaikan_oleh TEXT,
+    diselesaikan_pada TEXT,
+    source_device_id TEXT,
+    created_at TEXT NOT NULL
+  )
+  ''',
+  '''
+  INSERT INTO sync_konflik_v11 (
+    id, nomor_rekonsiliasi, tipe_konflik, tingkat, status, obat_id, batch_id,
+    entitas_id, is_obat_terkendali, saldo_gabungan, ringkasan, detail_json,
+    kategori_temuan, qty_fisik_aktual, alasan_rekonsiliasi, hasil_investigasi,
+    nama_apoteker, nomor_sipa, mutasi_koreksi_id, diselesaikan_oleh,
+    diselesaikan_pada, source_device_id, created_at
+  )
+  SELECT
+    id, nomor_rekonsiliasi, tipe_konflik, tingkat, status, obat_id, batch_id,
+    entitas_id, is_obat_terkendali, saldo_gabungan, ringkasan, detail_json,
+    kategori_temuan, qty_fisik_aktual, alasan_rekonsiliasi, hasil_investigasi,
+    nama_apoteker, nomor_sipa, mutasi_koreksi_id, diselesaikan_oleh,
+    diselesaikan_pada, source_device_id, created_at
+  FROM sync_konflik
+  ''',
+  'DROP TABLE sync_konflik',
+  'ALTER TABLE sync_konflik_v11 RENAME TO sync_konflik',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_sync_konflik_status_batch
+  ON sync_konflik(status, batch_id)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_sync_konflik_status_tingkat
+  ON sync_konflik(status, tingkat)
+  ''',
+];
+
+/// Backfill idempoten v11: tiap nilai `lokasi_rak` unik pada obat menjadi
+/// satu baris rak (1:1). Id dan kode rak diturunkan deterministik dari
+/// nilai teks sehingga sama di semua perangkat tanpa generator acak.
+const List<String> kSchemaV11RakBackfillStatements = <String>[
+  '''
+  INSERT OR IGNORE INTO rak (
+    id, kode, nama, zona_suhu, is_aktif, created_at, updated_at
+  )
+  SELECT
+    'rak-' || lower(hex(trim(o.lokasi_rak))),
+    'RAK-' || printf('%03d', (
+      SELECT COUNT(DISTINCT trim(o2.lokasi_rak))
+      FROM obat o2
+      WHERE o2.lokasi_rak IS NOT NULL
+        AND length(trim(o2.lokasi_rak)) > 0
+        AND trim(o2.lokasi_rak) <= trim(o.lokasi_rak)
+    )),
+    trim(o.lokasi_rak),
+    NULL,
+    1,
+    o.created_at,
+    o.updated_at
+  FROM obat o
+  WHERE o.lokasi_rak IS NOT NULL
+    AND length(trim(o.lokasi_rak)) > 0
+  ''',
+  '''
+  UPDATE obat
+  SET rak_id = (
+    SELECT r.id FROM rak r WHERE r.nama = trim(obat.lokasi_rak) LIMIT 1
+  )
+  WHERE rak_id IS NULL
+    AND lokasi_rak IS NOT NULL
+    AND length(trim(lokasi_rak)) > 0
+  ''',
+];
+
+/// Seed akun kas bawaan: `Kas Kecil` memetakan akun `1-1000` (Kas) sebagai
+/// default penerimaan tunai, `Bank dan QRIS` memetakan akun `1-1100`.
+/// INSERT OR IGNORE sehingga aman dijalankan berulang.
+const List<List<String>> kSchemaV11AkunKasSeedRows = <List<String>>[
+  <String>['akunkas-kas-kecil', 'KAS-01', 'Kas Kecil', 'kas_kecil', '1', '1-1000'],
+  <String>['akunkas-bank', 'BNK-01', 'Bank dan QRIS', 'rekening_bank', '0', '1-1100'],
+];

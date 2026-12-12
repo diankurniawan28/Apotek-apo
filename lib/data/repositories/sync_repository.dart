@@ -617,6 +617,40 @@ class SyncRepository {
         );
       }
 
+      final akunKasRows = await txn.query(
+        'akun_kas',
+        orderBy: 'created_at ASC, id ASC',
+      );
+      for (final row in akunKasRows) {
+        final id = row['id'] as String;
+        await enqueueIfNotExists(
+          txn,
+          eventId: 'init-$did-akun_kas-$id',
+          aggregateType: 'akun_kas',
+          aggregateId: id,
+          eventType: 'akun_kas_upserted',
+          payload: <String, Object?>{
+            'akun_kas': Map<String, Object?>.from(row),
+          },
+        );
+      }
+
+      final rakRows = await txn.query(
+        'rak',
+        orderBy: 'created_at ASC, id ASC',
+      );
+      for (final row in rakRows) {
+        final id = row['id'] as String;
+        await enqueueIfNotExists(
+          txn,
+          eventId: 'init-$did-rak-$id',
+          aggregateType: 'rak',
+          aggregateId: id,
+          eventType: 'rak_upserted',
+          payload: <String, Object?>{'rak': Map<String, Object?>.from(row)},
+        );
+      }
+
       // 4. Surat Pesanan non-draft.
       final spRows = await txn.query(
         'surat_pesanan',
@@ -1301,6 +1335,7 @@ class SyncRepository {
     var pulledCount = 0;
     var appliedCount = 0;
     var skippedCount = 0;
+    var failedCount = 0;
     var latestServerSeq = startState.lastPulledSeq;
 
     try {
@@ -1390,21 +1425,31 @@ class SyncRepository {
             for (final event in pullRes.events) {
               pulledCount++;
               final eventTouched = <String, String>{};
-              final outcome = await _applyRemoteEventInTransaction(
-                event,
-                deferNegativeCheck: true,
-                touchedBatchesOut: eventTouched,
-              );
-              if (outcome == 'applied') {
-                appliedCount++;
-                if (eventTouched.isNotEmpty) {
-                  pullTouchedBatches.addAll(eventTouched);
-                  if (event.eventId.startsWith('init-')) {
-                    snapshotTouchedBatchIds.addAll(eventTouched.keys);
+              try {
+                final outcome = await _applyRemoteEventInTransaction(
+                  event,
+                  deferNegativeCheck: true,
+                  touchedBatchesOut: eventTouched,
+                );
+                if (outcome == 'applied') {
+                  appliedCount++;
+                  if (eventTouched.isNotEmpty) {
+                    pullTouchedBatches.addAll(eventTouched);
+                    if (event.eventId.startsWith('init-')) {
+                      snapshotTouchedBatchIds.addAll(eventTouched.keys);
+                    }
                   }
+                } else {
+                  skippedCount++;
                 }
-              } else {
-                skippedCount++;
+              } catch (e) {
+                // Satu event "beracun" (mis. jurnal bentrok/CHECK gagal) tidak
+                // boleh menggagalkan seluruh halaman dan mengulang selamanya.
+                // Catat tiket konflik dengan sebab sebenarnya, tandai event
+                // sudah diproses, lalu lanjut ke event berikutnya sehingga
+                // last_pulled_seq tetap maju.
+                failedCount++;
+                await _catatEventGagal(event, e);
               }
             }
           }
@@ -1484,6 +1529,7 @@ class SyncRepository {
         pulledCount: pulledCount,
         appliedCount: appliedCount,
         skippedCount: skippedCount,
+        failedCount: failedCount,
         openConflictCount: openCount,
         openCriticalConflictCount: openCriticalCount,
         latestServerSeq: latestServerSeq,
@@ -2042,6 +2088,61 @@ class SyncRepository {
     });
   }
 
+  /// Menandai satu event pull yang gagal diterapkan: tiket konflik
+  /// `jurnal_beracun` (idempoten per event) plus baris `sync_applied_events`
+  /// berstatus `gagal` agar event tidak direplay tanpa akhir. Sebab diambil
+  /// dari pesan exception sebenarnya, bukan tebakan "nomor jurnal bentrok".
+  Future<void> _catatEventGagal(SyncPullEvent event, Object error) async {
+    final nowIso = _clock().toIso8601String();
+    final sebab = error is DomainValidationException
+        ? error.message
+        : error.toString();
+    final sudahAda = await _db.query(
+      'sync_konflik',
+      columns: <String>['id'],
+      where: "tipe_konflik = 'jurnal_beracun' AND entitas_id = ? "
+          "AND status = 'terbuka'",
+      whereArgs: <Object?>[event.eventId],
+      limit: 1,
+    );
+    if (sudahAda.isEmpty) {
+      await _db.insert(
+        'sync_konflik',
+        <String, Object?>{
+          'id': _uuid.v4(),
+          'tipe_konflik': 'jurnal_beracun',
+          'tingkat': 'sedang',
+          'status': 'terbuka',
+          'entitas_id': event.eventId,
+          'is_obat_terkendali': 0,
+          'ringkasan':
+              'Event ${event.eventType} (seq ${event.serverSeq}) dari perangkat '
+              '${event.sourceDeviceId} gagal diterapkan: $sebab',
+          'detail_json': jsonEncode(<String, Object?>{
+            'event_type': event.eventType,
+            'server_seq': event.serverSeq,
+            'source_device_id': event.sourceDeviceId,
+            'error': sebab,
+          }),
+          'source_device_id': event.sourceDeviceId,
+          'created_at': nowIso,
+        },
+      );
+    }
+    await _db.insert(
+      'sync_applied_events',
+      <String, Object?>{
+        'event_id': event.eventId,
+        'server_seq': event.serverSeq,
+        'source_device_id': event.sourceDeviceId,
+        'event_type': event.eventType,
+        'applied_at': nowIso,
+        'status': 'gagal',
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  }
+
   Future<void> _dispatchRemoteEvent(
     Transaction txn, {
     required SyncPullEvent event,
@@ -2082,6 +2183,28 @@ class SyncRepository {
           await _applyRemoteSupplier(
             txn,
             supMap: supMap,
+            remoteCode: remoteCode,
+            sourceDeviceId: event.sourceDeviceId,
+            nowIso: nowIso,
+          );
+        }
+      case 'akun_kas_upserted':
+        final akKasMap = _asMap(p['akun_kas']);
+        if (akKasMap != null) {
+          await _applyRemoteAkunKas(
+            txn,
+            akunKasMap: akKasMap,
+            remoteCode: remoteCode,
+            sourceDeviceId: event.sourceDeviceId,
+            nowIso: nowIso,
+          );
+        }
+      case 'rak_upserted':
+        final rakMap = _asMap(p['rak']);
+        if (rakMap != null) {
+          await _applyRemoteRak(
+            txn,
+            rakMap: rakMap,
             remoteCode: remoteCode,
             sourceDeviceId: event.sourceDeviceId,
             nowIso: nowIso,
@@ -2350,7 +2473,12 @@ class SyncRepository {
           nowIso: nowIso,
         );
       case 'saldo_awal_difinalisasi':
-        await _applyRemoteSaldoAwalDifinalisasi(txn, payload: p, nowIso: nowIso);
+        await _applyRemoteSaldoAwalDifinalisasi(
+          txn,
+          payload: p,
+          sourceDeviceId: event.sourceDeviceId,
+          nowIso: nowIso,
+        );
       case 'jurnal_manual_draf_upserted':
         await _applyRemoteJurnalManualDraf(
           txn,
@@ -2826,6 +2954,144 @@ class SyncRepository {
         entitasId: supId,
         ringkasan:
             'Bentrok Kode Supplier "$incomingCode" (${supMap['nama_supplier']}): diubah sementara menjadi "${resolved.value}".',
+        sourceDeviceId: sourceDeviceId,
+        nowIso: nowIso,
+      );
+    }
+  }
+
+  Future<void> _applyRemoteAkunKas(
+    Transaction txn, {
+    required Map<String, Object?> akunKasMap,
+    required String remoteCode,
+    required String sourceDeviceId,
+    required String nowIso,
+  }) async {
+    final id = akunKasMap['id'] as String?;
+    final akunId = akunKasMap['akun_id'] as String?;
+    if (id == null || akunId == null) return;
+    final akunRows = await txn.query(
+      'akun',
+      columns: <String>['id'],
+      where: 'id = ?',
+      whereArgs: <Object?>[akunId],
+      limit: 1,
+    );
+    if (akunRows.isEmpty) return;
+
+    final existing = await txn.query(
+      'akun_kas',
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) {
+      final localUpdated = existing.first['updated_at'] as String;
+      final remoteUpdated = (akunKasMap['updated_at'] as String?) ?? nowIso;
+      if (_compareUtcIso(remoteUpdated, localUpdated) < 0) return;
+    }
+
+    final resolved = await _resolveUniqueCode(
+      txn,
+      table: 'akun_kas',
+      column: 'kode',
+      candidate: (akunKasMap['kode'] as String? ?? '').trim(),
+      excludeId: id,
+      remoteCode: remoteCode,
+    );
+    final sanitized = Map<String, Object?>.from(akunKasMap)
+      ..['kode'] = resolved.value;
+    if ((sanitized['is_default'] as int? ?? 0) == 1) {
+      await txn.update(
+        'akun_kas',
+        <String, Object?>{'is_default': 0},
+        where: 'is_default = 1 AND id != ?',
+        whereArgs: <Object?>[id],
+      );
+    }
+    if (existing.isEmpty) {
+      await txn.insert('akun_kas', sanitized);
+    } else {
+      await txn.update(
+        'akun_kas',
+        sanitized,
+        where: 'id = ?',
+        whereArgs: <Object?>[id],
+      );
+    }
+    if (resolved.conflicted) {
+      await _insertConflictTicket(
+        txn,
+        tipe: TipeKonflikSync.konflikKodeUnik,
+        tingkat: TingkatKonflikSync.sedang,
+        isObatTerkendali: false,
+        entitasId: id,
+        ringkasan:
+            'Bentrok kode akun kas "${akunKasMap['kode']}" (${akunKasMap['nama']}): '
+            'diubah sementara menjadi "${resolved.value}".',
+        sourceDeviceId: sourceDeviceId,
+        nowIso: nowIso,
+      );
+    }
+  }
+
+  Future<void> _applyRemoteRak(
+    Transaction txn, {
+    required Map<String, Object?> rakMap,
+    required String remoteCode,
+    required String sourceDeviceId,
+    required String nowIso,
+  }) async {
+    final id = rakMap['id'] as String?;
+    if (id == null) return;
+    final existing = await txn.query(
+      'rak',
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) {
+      final localUpdated = existing.first['updated_at'] as String;
+      final remoteUpdated = (rakMap['updated_at'] as String?) ?? nowIso;
+      if (_compareUtcIso(remoteUpdated, localUpdated) < 0) return;
+    }
+    final resolved = await _resolveUniqueCode(
+      txn,
+      table: 'rak',
+      column: 'kode',
+      candidate: (rakMap['kode'] as String? ?? '').trim(),
+      excludeId: id,
+      remoteCode: remoteCode,
+    );
+    final sanitized = Map<String, Object?>.from(rakMap)
+      ..['kode'] = resolved.value;
+    if (existing.isEmpty) {
+      await txn.insert('rak', sanitized);
+    } else {
+      await txn.update(
+        'rak',
+        sanitized,
+        where: 'id = ?',
+        whereArgs: <Object?>[id],
+      );
+      // Pertahankan teks lama agar filter opname/FEFO konsisten.
+      await txn.update(
+        'obat',
+        <String, Object?>{'lokasi_rak': sanitized['nama']},
+        where: 'rak_id = ?',
+        whereArgs: <Object?>[id],
+      );
+    }
+    if (resolved.conflicted) {
+      await _insertConflictTicket(
+        txn,
+        tipe: TipeKonflikSync.konflikKodeUnik,
+        tingkat: TingkatKonflikSync.sedang,
+        isObatTerkendali: false,
+        entitasId: id,
+        ringkasan:
+            'Bentrok kode rak "${rakMap['kode']}" (${rakMap['nama']}): '
+            'diubah sementara menjadi "${resolved.value}".',
         sourceDeviceId: sourceDeviceId,
         nowIso: nowIso,
       );
@@ -6062,28 +6328,29 @@ class SyncRepository {
       return;
     }
 
+    final headMap = <String, Object?>{
+      'id': jurnalId,
+      'nomor_jurnal': j['nomor_jurnal'],
+      'tanggal': tanggal,
+      'tanggal_kas': tanggalKas,
+      'waktu_posting': j['waktu_posting'],
+      'tipe_sumber': j['tipe_sumber'],
+      'sumber_id': j['sumber_id'],
+      'kunci_idempoten': kunci,
+      'jurnal_asal_id': j['jurnal_asal_id'],
+      'keterangan': j['keterangan'],
+      'no_bukti': j['no_bukti'],
+      'jumlah_baris': j['jumlah_baris'],
+      'total_debit': j['total_debit'],
+      'total_kredit': j['total_kredit'],
+      'dibuat_oleh': j['dibuat_oleh'],
+      'source_device_id': sourceDeviceId,
+      'synced_at': nowIso,
+      'created_at': j['created_at'],
+    };
     await txn.insert(
       'jurnal',
-      <String, Object?>{
-        'id': jurnalId,
-        'nomor_jurnal': j['nomor_jurnal'],
-        'tanggal': tanggal,
-        'tanggal_kas': tanggalKas,
-        'waktu_posting': j['waktu_posting'],
-        'tipe_sumber': j['tipe_sumber'],
-        'sumber_id': j['sumber_id'],
-        'kunci_idempoten': kunci,
-        'jurnal_asal_id': j['jurnal_asal_id'],
-        'keterangan': j['keterangan'],
-        'no_bukti': j['no_bukti'],
-        'jumlah_baris': j['jumlah_baris'],
-        'total_debit': j['total_debit'],
-        'total_kredit': j['total_kredit'],
-        'dibuat_oleh': j['dibuat_oleh'],
-        'source_device_id': sourceDeviceId,
-        'synced_at': nowIso,
-        'created_at': j['created_at'],
-      },
+      headMap,
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
     // INSERT OR IGNORE bisa mengabaikan kepala bila nomor_jurnal bentrok
@@ -6112,26 +6379,7 @@ class SyncRepository {
         if (terpakai.isNotEmpty) continue;
         await txn.insert(
           'jurnal',
-          <String, Object?>{
-            'id': jurnalId,
-            'nomor_jurnal': kandidat,
-            'tanggal': tanggal,
-            'tanggal_kas': tanggalKas,
-            'waktu_posting': j['waktu_posting'],
-            'tipe_sumber': j['tipe_sumber'],
-            'sumber_id': j['sumber_id'],
-            'kunci_idempoten': kunci,
-            'jurnal_asal_id': j['jurnal_asal_id'],
-            'keterangan': j['keterangan'],
-            'no_bukti': j['no_bukti'],
-            'jumlah_baris': j['jumlah_baris'],
-            'total_debit': j['total_debit'],
-            'total_kredit': j['total_kredit'],
-            'dibuat_oleh': j['dibuat_oleh'],
-            'source_device_id': sourceDeviceId,
-            'synced_at': nowIso,
-            'created_at': j['created_at'],
-          },
+          <String, Object?>{...headMap, 'nomor_jurnal': kandidat},
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
         kepalaMasuk = await txn.query(
@@ -6144,9 +6392,39 @@ class SyncRepository {
       }
     }
     if (kepalaMasuk.isEmpty) {
+      final nomorAsli = (j['nomor_jurnal'] as String?) ?? '(tanpa nomor)';
+      final nomorBentrok = await txn.query(
+        'jurnal',
+        columns: <String>['id'],
+        where: 'nomor_jurnal = ?',
+        whereArgs: <Object?>[nomorAsli],
+        limit: 1,
+      );
+      String sebab;
+      if (nomorBentrok.isNotEmpty) {
+        sebab = 'nomor jurnal "$nomorAsli" sudah dipakai jurnal lokal lain '
+            'dan semua varian -S1..-S9 juga terpakai';
+      } else {
+        // Cari sebab sesungguhnya (CHECK total tidak seimbang, jumlah_baris,
+        // tipe_sumber versi lebih baru, tanggal invalid) lewat percobaan tulis
+        // dalam SAVEPOINT supaya transaksi utama tetap utuh.
+        sebab = 'ditolak CHECK basis data';
+        await txn.execute('SAVEPOINT diagnosa_jurnal');
+        try {
+          await txn.insert(
+            'jurnal',
+            headMap,
+            conflictAlgorithm: ConflictAlgorithm.abort,
+          );
+          await txn.execute('RELEASE diagnosa_jurnal');
+        } on DatabaseException catch (e) {
+          await txn.execute('ROLLBACK TO diagnosa_jurnal');
+          await txn.execute('RELEASE diagnosa_jurnal');
+          sebab = e.toString();
+        }
+      }
       throw DomainValidationException(
-        'Jurnal remote ${j['nomor_jurnal']} gagal diterapkan: nomor jurnal '
-        'bentrok dengan jurnal lokal dan tidak ada varian nomor bebas.',
+        'Jurnal remote "$nomorAsli" gagal diterapkan: $sebab',
       );
     }
     for (final b in _asMapList(payload['baris'])) {
@@ -6238,6 +6516,7 @@ class SyncRepository {
   Future<void> _applyRemoteSaldoAwalDifinalisasi(
     Transaction txn, {
     required Map<String, Object?> payload,
+    required String sourceDeviceId,
     required String nowIso,
   }) async {
     if (!await hasV9AkuntansiSchema(txn)) return;
@@ -6245,6 +6524,66 @@ class SyncRepository {
         (payload['dibekukan_pada'] as String?) ?? nowIso;
     for (final b in _asMapList(payload['baris'])) {
       if (b['id'] == null || b['akun_id'] == null) continue;
+      final rowsAkun = await txn.query(
+        'saldo_awal_akun',
+        columns: <String>['id', 'status', 'nominal'],
+        where: 'akun_id = ?',
+        whereArgs: <Object?>[b['akun_id']],
+      );
+      final remoteNominal = (b['nominal'] as int?) ?? 0;
+
+      // Final lokal yang sudah beku (id berbeda) TIDAK PERNAH diubah, walau
+      // finalisasi remote datang belakangan. Nominal berbeda => tolak
+      // finalisasi remote sebagai konflik tercatat (idempoten per akun).
+      // Nominal sama => frozen lokal dipertahankan apa adanya, event remote
+      // diabaikan tanpa tiket. Jurnal saldo awal di kedua perangkat tetap
+      // konsisten dengan baris final masing-masing.
+      final frozenLain = rowsAkun.where(
+        (r) =>
+            r['id'] != b['id'] && (r['status'] as String) == 'final',
+      ).toList();
+      final frozenBedaNominal = frozenLain.any(
+        (r) => ((r['nominal'] as int?) ?? 0) != remoteNominal,
+      );
+      if (frozenBedaNominal) {
+        final existingTicket = await txn.query(
+          'sync_konflik',
+          columns: <String>['id'],
+          where: "tipe_konflik = 'konflik_saldo_awal_nominal' "
+              "AND entitas_id = ? AND status = 'terbuka'",
+          whereArgs: <Object?>[b['akun_id']],
+          limit: 1,
+        );
+        if (existingTicket.isEmpty) {
+          final frozenNominal = frozenLain
+              .map((r) => (r['nominal'] as int?) ?? 0)
+              .toList();
+          await _insertConflictTicket(
+            txn,
+            tipe: TipeKonflikSync.konflikSaldoAwalNominal,
+            tingkat: TingkatKonflikSync.sedang,
+            isObatTerkendali: false,
+            entitasId: b['akun_id'] as String,
+            ringkasan:
+                'Finalisasi saldo awal remote (nominal $remoteNominal) tidak '
+                'diterapkan karena sudah ada final beku lain '
+                '(nominal $frozenNominal) untuk akun yang sama. Baris final '
+                'lokal tidak diubah; samakan secara manual atau buat jurnal '
+                'koreksi.',
+            detail: <String, Object?>{
+              'akun_id': b['akun_id'],
+              'remote_nominal': remoteNominal,
+              'frozen_nominal': frozenNominal,
+              'remote_final_id': b['id'],
+            },
+            sourceDeviceId: sourceDeviceId,
+            nowIso: nowIso,
+          );
+        }
+        continue;
+      }
+      if (frozenLain.isNotEmpty) continue;
+
       final existing = await txn.query(
         'saldo_awal_akun',
         columns: <String>['id', 'status'],
@@ -6254,14 +6593,8 @@ class SyncRepository {
       );
       // Bila baris final ber-id sama sudah ada, event ulang diabaikan
       // (final immutable, tidak boleh gagal). Selain itu finalisasi remote
-      // MENANG termasuk nominal. Draft lokal untuk akun sama (id sama dari
-      // pola sa-<akunId> maupun id lain) dihapus lebih dulu, lalu final
-      // remote diinsert dengan REPLACE: final lokal legacy ber-id lain ikut
-      // tergantikan lewat unique idx_saldo_awal_final_per_akun. Hasil akhir
-      // satu baris final ber-nominal sama di kedua perangkat. Draft boleh
-      // dihapus; trigger no_delete tidak menyala pada replace-delete
-      // (recursive triggers off) karena ini rekonsiliasi sync yang disengaja,
-      // bukan hapus manual pengguna.
+      // diterima: draft lokal untuk akun sama dihapus lebih dulu, lalu final
+      // remote diinsert.
       if (existing.isEmpty ||
           (existing.first['status'] as String) != 'final') {
         await txn.delete(

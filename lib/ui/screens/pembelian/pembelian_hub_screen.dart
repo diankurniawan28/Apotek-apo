@@ -3,12 +3,15 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../data/repositories/analitik_pembelian_repository.dart';
 import '../../../data/repositories/defecta_repository.dart';
 import '../../../data/repositories/obat_repository.dart';
 import '../../../data/repositories/pembelian_repository.dart';
 import '../../../data/repositories/pengaturan_repository.dart';
+import '../../../data/repositories/pengguna_repository.dart';
 import '../../../data/repositories/supplier_repository.dart';
 import '../../../data/repositories/sync_repository.dart';
+import '../../../data/repositories/usul_belanja_repository.dart';
 import '../../../domain/enums/farmasi_enums.dart';
 import '../../../domain/enums/pembelian_enums.dart';
 import '../../../domain/enums/sync_enums.dart';
@@ -20,12 +23,14 @@ import '../../../domain/utils/tanggal_ed_parser.dart';
 import '../../../services/document_printer_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/farmasi_badges.dart';
+import 'analitik_pembelian_screen.dart';
 import 'defecta_screen.dart';
 import 'pembelian_detail_screen.dart';
 import 'pembelian_form_screen.dart';
 import 'supplier_form_screen.dart';
 import 'surat_pesanan_detail_screen.dart';
 import 'surat_pesanan_form_screen.dart';
+import 'usul_belanja_screen.dart';
 
 class PembelianHubScreen extends StatefulWidget {
   const PembelianHubScreen({
@@ -35,6 +40,9 @@ class PembelianHubScreen extends StatefulWidget {
     required this.obatRepository,
     required this.pengaturanRepository,
     this.defectaRepository,
+    this.analitikPembelianRepository,
+    this.usulBelanjaRepository,
+    this.penggunaRepository,
     this.syncRepository,
     this.documentPrinterService,
     this.clock,
@@ -47,6 +55,9 @@ class PembelianHubScreen extends StatefulWidget {
   final ObatRepository obatRepository;
   final PengaturanRepository pengaturanRepository;
   final DefectaRepository? defectaRepository;
+  final AnalitikPembelianRepository? analitikPembelianRepository;
+  final UsulBelanjaRepository? usulBelanjaRepository;
+  final PenggunaRepository? penggunaRepository;
   final SyncRepository? syncRepository;
   final DocumentPrinterService? documentPrinterService;
   final DateTime Function()? clock;
@@ -80,7 +91,7 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 5, vsync: this);
     _tabController.addListener(() {
       if (!_tabController.indexIsChanging) {
         setState(() {});
@@ -269,15 +280,19 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
             Tab(text: 'Faktur PBF'),
             Tab(text: 'Surat Pesanan'),
             Tab(text: 'Supplier'),
+            Tab(text: 'Analitik'),
+            Tab(text: 'Usul Belanja'),
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'fab_pembelian_hub',
-        onPressed: fabAction,
-        icon: const Icon(Icons.add),
-        label: Text(fabLabel),
-      ),
+      floatingActionButton: tabIdx <= 2
+          ? FloatingActionButton.extended(
+              heroTag: 'fab_pembelian_hub',
+              onPressed: fabAction,
+              icon: const Icon(Icons.add),
+              label: Text(fabLabel),
+            )
+          : null,
       body: Column(
         children: <Widget>[
           Padding(
@@ -324,6 +339,8 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
                           _buildFakturTab(),
                           _buildSpTab(),
                           _buildSupplierTab(),
+                          _buildAnalitikTab(),
+                          _buildUsulBelanjaTab(),
                         ],
                       ),
           ),
@@ -541,6 +558,30 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
             );
           }),
       ],
+    );
+  }
+
+  Widget _buildAnalitikTab() {
+    final repo = widget.analitikPembelianRepository;
+    if (repo == null) {
+      return const Center(child: Text('Modul analitik belum terhubung.'));
+    }
+    return AnalitikPembelianScreen(
+      repository: repo,
+      penggunaRepository: widget.penggunaRepository,
+      clock: widget.clock,
+    );
+  }
+
+  Widget _buildUsulBelanjaTab() {
+    final repo = widget.usulBelanjaRepository;
+    if (repo == null) {
+      return const Center(child: Text('Modul usul belanja belum terhubung.'));
+    }
+    return UsulBelanjaScreen(
+      repository: repo,
+      penggunaRepository: widget.penggunaRepository,
+      clock: widget.clock,
     );
   }
 

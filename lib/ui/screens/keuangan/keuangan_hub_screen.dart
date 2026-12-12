@@ -5,6 +5,7 @@ import '../../../data/repositories/akuntansi_repository.dart';
 import '../../../data/repositories/akun_kas_repository.dart';
 import '../../../data/repositories/buku_kas_repository.dart';
 import '../../../data/repositories/keuangan_repository.dart';
+import '../../../data/repositories/kpi_repository.dart';
 import '../../../data/repositories/laporan_repository.dart';
 import '../../../data/repositories/tutup_buku_repository.dart';
 import '../../../data/repositories/pengguna_repository.dart';
@@ -25,6 +26,7 @@ import '../../widgets/farmasi_badges.dart';
 import 'akun_kas_screen.dart';
 import 'buku_kas_screen.dart';
 import 'jurnal_manual_screen.dart';
+import 'kpi_screen.dart';
 import 'laporan_screen.dart';
 import 'saldo_awal_screen.dart';
 import 'tutup_buku_screen.dart';
@@ -39,6 +41,7 @@ class KeuanganHubScreen extends StatefulWidget {
     this.penggunaRepository,
     this.akuntansiRepository,
     this.laporanRepository,
+    this.kpiRepository,
     this.tutupBukuRepository,
     this.akunKasRepository,
     this.bukuKasRepository,
@@ -55,6 +58,7 @@ class KeuanganHubScreen extends StatefulWidget {
   final PenggunaRepository? penggunaRepository;
   final AkuntansiRepository? akuntansiRepository;
   final LaporanRepository? laporanRepository;
+  final KpiRepository? kpiRepository;
   final TutupBukuRepository? tutupBukuRepository;
   final AkunKasRepository? akunKasRepository;
   final BukuKasRepository? bukuKasRepository;
@@ -85,7 +89,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 8, vsync: this);
+    _tabController = TabController(length: 9, vsync: this);
     _tabController.addListener(() {
       if (!_tabController.indexIsChanging) setState(() {});
     });
@@ -854,6 +858,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
             Tab(text: 'Tutup Buku'),
             Tab(text: 'Akun Kas'),
             Tab(text: 'Buku Kas'),
+            Tab(text: 'KPI'),
           ],
         ),
       ),
@@ -939,6 +944,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
                           _buildTutupBukuTab(),
                           _buildAkunKasTab(),
                           _buildBukuKasTab(),
+                          _buildKpiTab(),
                         ],
                       ),
           ),
@@ -957,6 +963,20 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
     return AkunKasScreen(
       akunKasRepository: repo,
       penggunaRepository: widget.penggunaRepository,
+    );
+  }
+
+  Widget _buildKpiTab() {
+    final repo = widget.kpiRepository;
+    if (repo == null) {
+      return const _ModulBelumTerhubung(
+        pesan: 'Dashboard KPI belum terhubung pada sesi ini.',
+      );
+    }
+    return KpiScreen(
+      repository: repo,
+      penggunaRepository: widget.penggunaRepository,
+      clock: widget.clock,
     );
   }
 

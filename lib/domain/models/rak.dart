@@ -33,12 +33,17 @@ class Rak {
     required this.createdAt,
     required this.updatedAt,
     this.zonaSuhu,
+    this.isLemariTerkunci = false,
   });
 
   final String id;
   final String kode;
   final String nama;
   final ZonaSuhuRak? zonaSuhu;
+
+  /// True bila rak/lemari ini terkunci dan layak menyimpan Narkotika/
+  /// Psikotropika (v0.7.1). NPP di rak biasa masuk daftar "perlu dirapikan".
+  final bool isLemariTerkunci;
   final bool isAktif;
   final String createdAt;
   final String updatedAt;
@@ -49,6 +54,7 @@ class Rak {
       kode: map['kode'] as String,
       nama: map['nama'] as String,
       zonaSuhu: ZonaSuhuRak.fromDb(map['zona_suhu'] as String?),
+      isLemariTerkunci: (map['is_lemari_terkunci'] as int? ?? 0) == 1,
       isAktif: (map['is_aktif'] as int? ?? 1) == 1,
       createdAt: map['created_at'] as String,
       updatedAt: map['updated_at'] as String,
@@ -61,6 +67,7 @@ class Rak {
       'kode': kode,
       'nama': nama,
       'zona_suhu': zonaSuhu?.dbValue,
+      'is_lemari_terkunci': isLemariTerkunci ? 1 : 0,
       'is_aktif': isAktif ? 1 : 0,
       'created_at': createdAt,
       'updated_at': updatedAt,

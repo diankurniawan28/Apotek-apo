@@ -1,7 +1,7 @@
 name: apotek_app
 description: Aplikasi manajemen stok dan master obat apotek pribadi offline-first.
 publish_to: 'none'
-version: 0.7.0+14
+version: 0.7.1+15
 
 environment:
   sdk: ^3.10.0

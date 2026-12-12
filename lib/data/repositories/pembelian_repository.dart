@@ -341,7 +341,7 @@ class PembelianRepository {
 
       final apj = (namaApoteker ?? sp.namaApoteker ?? '').trim();
       final sipa = (nomorSipa ?? sp.nomorSipa ?? '').trim();
-      if (sp.jenisSp != JenisSp.reguler && (apj.isEmpty || sipa.isEmpty)) {
+      if (apj.isEmpty || sipa.isEmpty) {
         throw DomainValidationException(
           'SP ${sp.jenisSp.label} wajib mencantumkan Nama Apoteker dan Nomor SIPA sebelum dikirim.',
         );

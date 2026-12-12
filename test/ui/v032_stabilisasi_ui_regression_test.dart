@@ -397,7 +397,11 @@ void main() {
           ),
         ],
       );
-      await pembelianRepo.kirimSuratPesanan(sp.suratPesanan.id);
+      await pembelianRepo.kirimSuratPesanan(
+        sp.suratPesanan.id,
+        namaApoteker: 'apt. Uji',
+        nomorSipa: 'SIPA-UJI-01',
+      );
       final draft = await pembelianRepo.saveDraftPembelian(
         nomorFaktur: 'FAK-UI-LINKED',
         supplierId: pbf.id,

@@ -568,7 +568,11 @@ void main() {
             SuratPesananItemInput(obat: obatA, satuan: satA, qtyPesanInput: 10),
           ],
         );
-        await devA.pembelianRepo.kirimSuratPesanan(spDraftA.suratPesanan.id);
+        await devA.pembelianRepo.kirimSuratPesanan(
+          spDraftA.suratPesanan.id,
+          namaApoteker: 'apt. Uji',
+          nomorSipa: 'SIPA-UJI-01',
+        );
 
         // Transaksi & Retur di A.
         final trxA = await devA.trxRepo.simpanPenjualan(

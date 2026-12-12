@@ -2832,3 +2832,15 @@ const List<List<String>> kSchemaV11AkunKasSeedRows = <List<String>>[
   <String>['akunkas-kas-kecil', 'KAS-01', 'Kas Kecil', 'kas_kecil', '1', '1-1000'],
   <String>['akunkas-bank', 'BNK-01', 'Bank dan QRIS', 'rekening_bank', '0', '1-1100'],
 ];
+
+/// Index bantu v12 untuk laporan kas berbasis `tanggal_kas`.
+const List<String> kSchemaV12IndexStatements = <String>[
+  '''
+  CREATE INDEX IF NOT EXISTS idx_jurnal_tanggal_kas
+  ON jurnal(tanggal_kas)
+  ''',
+  '''
+  CREATE INDEX IF NOT EXISTS idx_jurnal_tipe_sumber_id
+  ON jurnal(tipe_sumber, sumber_id)
+  ''',
+];

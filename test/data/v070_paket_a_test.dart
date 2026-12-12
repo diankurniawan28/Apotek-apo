@@ -475,7 +475,7 @@ void main() {
       expect(csv, contains('Buku Kas,Kas Kecil,1-1000'));
       expect(csv, contains('Saldo awal,0'));
       expect(csv, contains('"Setor tunai, kasir A"'));
-      expect(csv, contains('TOTAL,,,,500000,0,500000'));
+      expect(csv, contains('TOTAL,,,,,,,,500000,0,500000'));
       expect(buildBukuKasCsv(rekap).startsWith('\uFEFF'), isTrue);
     });
 
@@ -696,6 +696,7 @@ void main() {
             tanggal: now,
             supplierId: 'sup-def',
             items: items,
+            jenisSp: JenisSp.reguler,
           ),
         ],
       );

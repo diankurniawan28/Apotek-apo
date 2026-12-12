@@ -3,10 +3,12 @@ import 'package:uuid/uuid.dart';
 
 import '../../domain/enums/fase4_enums.dart';
 import '../../domain/models/domain_exceptions.dart';
+import '../../domain/models/obat.dart';
 import '../../domain/models/rak.dart';
 import '../../domain/utils/rbac_evaluator.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
+import 'obat_repository.dart';
 import 'sync_db_helper.dart';
 
 /// Master rak penyimpanan obat. Menggantikan teks bebas `obat.lokasi_rak`
@@ -65,6 +67,30 @@ class RakRepository {
     return '$prefix${(maxNum + 1).toString().padLeft(4, '0')}';
   }
 
+  /// Obat NPP yang raknya kosong atau bukan lemari terkunci. Dipakai layar
+  /// Master Rak sebagai daftar kerja "obat perlu dirapikan" (v0.7.1).
+  Future<List<ObatPerluDirapikan>> listObatPerluDirapikan() async {
+    final rows = await _db.rawQuery('''
+      SELECT o.*, r.nama AS rak_nama
+      FROM obat o
+      LEFT JOIN rak r ON r.id = o.rak_id
+      WHERE o.is_aktif = 1
+        AND o.golongan_obat IN ('psikotropika', 'narkotika')
+        AND (o.rak_id IS NULL OR COALESCE(r.is_lemari_terkunci, 0) = 0)
+      ORDER BY o.nama_obat ASC, o.id ASC
+    ''');
+    return <ObatPerluDirapikan>[
+      for (final row in rows)
+        ObatPerluDirapikan(
+          obat: Obat.fromDbMap(row),
+          namaRak: row['rak_nama'] as String?,
+          alasan: row['rak_id'] == null
+              ? 'Belum ditentukan raknya'
+              : 'Rak ${(row['rak_nama'] as String?) ?? '-'} bukan lemari terkunci',
+        ),
+    ];
+  }
+
   Future<Rak> saveRak(Rak rak, {String? aktorId}) async {
     await _wajibApj(aktorId);
     final kode = rak.kode.trim();
@@ -81,6 +107,7 @@ class RakRepository {
       kode: kode,
       nama: nama,
       zonaSuhu: rak.zonaSuhu,
+      isLemariTerkunci: rak.isLemariTerkunci,
       isAktif: rak.isAktif,
       createdAt: rak.createdAt,
       updatedAt: nowIso,

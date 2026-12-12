@@ -139,6 +139,8 @@ void main() {
     await akuntansiRepo.finalisasiSaldoAwal(
       aktorId: aktorApj2,
       aktorPeran: PeranPengguna.apj,
+      namaApoteker: 'Apt. Uji APJ',
+      nomorSipa: 'SIPA-UJI-01',
     );
 
     final obat = await buatObatDenganStok();

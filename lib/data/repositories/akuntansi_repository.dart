@@ -236,9 +236,35 @@ class AkuntansiRepository {
   Future<int> finalisasiSaldoAwal({
     required String aktorId,
     required PeranPengguna aktorPeran,
+    String? namaApoteker,
+    String? nomorSipa,
   }) async {
     _wajibApj(aktorPeran, 'membekukan saldo awal');
     final nowIso = _clock().toIso8601String();
+    var apjNama = (namaApoteker ?? '').trim();
+    var apjSipa = (nomorSipa ?? '').trim();
+    if (apjNama.isEmpty || apjSipa.isEmpty) {
+      final aktorRows = await _db.query(
+        'pengguna',
+        columns: <String>['nama', 'nomor_sipa'],
+        where: 'id = ?',
+        whereArgs: <Object?>[aktorId],
+        limit: 1,
+      );
+      if (aktorRows.isNotEmpty) {
+        if (apjNama.isEmpty) {
+          apjNama = ((aktorRows.first['nama'] as String?) ?? '').trim();
+        }
+        if (apjSipa.isEmpty) {
+          apjSipa = ((aktorRows.first['nomor_sipa'] as String?) ?? '').trim();
+        }
+      }
+    }
+    if (apjNama.isEmpty || apjSipa.isEmpty) {
+      throw const DomainValidationException(
+        'Nama apoteker dan nomor SIPA wajib terisi saat finalisasi saldo awal.',
+      );
+    }
 
     return _db.transaction((txn) async {
       final rows = await txn.query(
@@ -333,6 +359,8 @@ class AkuntansiRepository {
           <String, Object?>{
             'status': StatusSaldoAwal.final_.value,
             'dibekukan_pada': nowIso,
+            'nama_apoteker': apjNama,
+            'nomor_sipa': apjSipa,
             'updated_at': nowIso,
           },
           where: 'id = ?',
@@ -674,6 +702,115 @@ class AkuntansiRepository {
   // ---------------------------------------------------------------------------
   // Helper
   // ---------------------------------------------------------------------------
+
+  /// Jurnal koreksi resmi untuk saldo awal yang sudah final. Baris final
+  /// tidak pernah diubah: selisih nilai lama vs baru diposting sebagai
+  /// jurnal `koreksi` yang seimbang, lengkap dengan alasan dan petugas.
+  /// Neraca otomatis ikut berubah karena saldo diturunkan dari jurnal.
+  Future<KoreksiSaldoAwalResult> buatJurnalKoreksiSaldoAwal({
+    required String akunId,
+    required int nominalBaru,
+    required String alasan,
+    required String aktorId,
+    required PeranPengguna aktorPeran,
+    String? tanggal,
+    String? noBukti,
+  }) async {
+    _wajibApj(aktorPeran, 'membuat jurnal koreksi saldo awal');
+    final cleanAlasan = alasan.trim();
+    if (cleanAlasan.isEmpty) {
+      throw const DomainValidationException(
+        'Alasan koreksi saldo awal wajib diisi.',
+      );
+    }
+    if (nominalBaru < 0) {
+      throw const DomainValidationException(
+        'Nominal koreksi saldo awal tidak boleh negatif.',
+      );
+    }
+    final now = _clock();
+    final nowIso = now.toIso8601String();
+    final tanggalJurnal = (tanggal == null || tanggal.trim().isEmpty)
+        ? nowIso.substring(0, 10)
+        : tanggal.trim();
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(tanggalJurnal)) {
+      throw const DomainValidationException(
+        'Tanggal koreksi harus berformat YYYY-MM-DD.',
+      );
+    }
+
+    return _db.transaction((txn) async {
+      final rows = await txn.query(
+        'saldo_awal_akun',
+        where: "akun_id = ? AND status = 'final'",
+        orderBy: 'dibekukan_pada DESC, created_at DESC',
+        limit: 1,
+        whereArgs: <Object?>[akunId],
+      );
+      if (rows.isEmpty) {
+        throw const DomainValidationException(
+          'Saldo awal final untuk akun ini belum ada. Koreksi hanya berlaku '
+          'setelah saldo awal dibekukan.',
+        );
+      }
+      final lama = SaldoAwalAkun.fromDb(rows.first);
+      final delta = nominalBaru - lama.nominal;
+      if (delta == 0) {
+        throw const DomainValidationException(
+          'Nominal baru sama dengan nilai final; tidak ada koreksi.',
+        );
+      }
+      final akun = await _akunAktifById(txn, akunId);
+      final isDebit = akun.saldoNormal == 'debit';
+      final naik = delta > 0;
+      final nominal = delta.abs();
+      final baris = <JurnalBarisInput>[
+        JurnalBarisInput(
+          kodeAkun: akun.kode,
+          debit: isDebit == naik ? nominal : 0,
+          kredit: isDebit == naik ? 0 : nominal,
+          memo: 'Koreksi saldo awal ${akun.nama}',
+        ),
+        JurnalBarisInput(
+          kodeAkun: AkunKode.saldoAwalLabaDitahan,
+          debit: isDebit == naik ? 0 : nominal,
+          kredit: isDebit == naik ? nominal : 0,
+          memo: 'Penyeimbang koreksi saldo awal ${akun.nama}',
+        ),
+      ];
+      final jurnalId = await _jurnalPostFromAkunId(
+        txn,
+        tipeSumber: 'koreksi',
+        sumberId: akunId,
+        peran: 'koreksi_saldo_awal',
+        tanggal: tanggalJurnal,
+        tanggalKas: (akun.kode == AkunKode.kas || akun.kode == AkunKode.bank)
+            ? tanggalJurnal
+            : null,
+        baris: baris,
+        noBukti: (noBukti == null || noBukti.trim().isEmpty)
+            ? null
+            : noBukti.trim(),
+        keterangan:
+            'Koreksi saldo awal ${akun.nama}: nilai lama ${lama.nominal} -> '
+            'nilai baru $nominalBaru. Alasan: $cleanAlasan',
+        dibuatOleh: aktorId,
+        nowIso: nowIso,
+        kunciIdempoten: 'koreksi_saldo_awal:$akunId:$nowIso',
+      );
+      return KoreksiSaldoAwalResult(
+        jurnalId: jurnalId,
+        akunId: akunId,
+        saldoAwalId: lama.id,
+        nilaiLama: lama.nominal,
+        nilaiBaru: nominalBaru,
+        selisih: delta,
+        tanggal: tanggalJurnal,
+        alasan: cleanAlasan,
+        dibuatOleh: aktorId,
+      );
+    });
+  }
 
   void _wajibApj(PeranPengguna peran, String aksi) {
     if (peran != PeranPengguna.apj) {

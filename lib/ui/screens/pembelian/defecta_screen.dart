@@ -81,18 +81,13 @@ class _DefectaScreenState extends State<DefectaScreen> {
       );
       return;
     }
-    final jenis = items.first.obat.jenisSp;
-    if (items.any((e) => e.obat.jenisSp != jenis)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Item campuran jenis SP tidak bisa satu Surat Pesanan. '
-            'Saring jenis SP dulu.',
-          ),
-        ),
-      );
-      return;
+    final jenisPerItem = <JenisSp>{};
+    for (final e in items) {
+      jenisPerItem.add(e.obat.jenisSp);
     }
+    final jenisList = JenisSp.values
+        .where((j) => jenisPerItem.contains(j))
+        .toList(growable: false);
     final suppliers =
         await widget.supplierRepository.listSuppliers(includeArchived: false);
     if (!mounted) return;
@@ -115,7 +110,8 @@ class _DefectaScreenState extends State<DefectaScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                '${items.length} item · SP ${jenis.label}. '
+                '${items.length} item · ${jenisList.length} SP draft '
+                '(${jenisList.map((j) => j.label).join(', ')}). '
                 'SP dibuat berstatus Draft; tekan ulang tidak menduplikasi.',
                 style: const TextStyle(color: AppTheme.textSecondary),
               ),
@@ -149,12 +145,22 @@ class _DefectaScreenState extends State<DefectaScreen> {
                   : () async {
                       setDlg(() => submitting = true);
                       try {
-                        await widget.defectaRepository.jadikanSp(
+                        final dibuat = await widget.defectaRepository
+                            .jadikanSpPerGolongan(
                           items: items,
                           supplierId: supplier!.id,
-                          jenisSp: jenis,
                           tanggal: _now(),
                         );
+                        if (ctx.mounted) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                '${dibuat.length} SP draft dibuat: '
+                                '${dibuat.map((e) => e.suratPesanan.nomorSp).join(', ')}',
+                              ),
+                            ),
+                          );
+                        }
                         if (ctx.mounted) Navigator.of(ctx).pop(true);
                       } catch (e) {
                         if (ctx.mounted) {
@@ -172,7 +178,7 @@ class _DefectaScreenState extends State<DefectaScreen> {
     );
     if (confirmed == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('SP draft berhasil dibuat. Cek daftar SP.')),
+        const SnackBar(content: Text('SP draft selesai dibuat. Cek daftar SP.')),
       );
     }
   }
@@ -262,7 +268,8 @@ class _DefectaScreenState extends State<DefectaScreen> {
                                   subtitle: Text(
                                     'Stok ${e.stokLayakJual} / minimal '
                                     '${e.stokMinimal} ${e.satuanDasar}'
-                                    ' · ${e.obat.jenisSp.label}',
+                                    ' · ${e.obat.jenisSp.label}'
+                                    '${e.rakTerkunci ? '' : '\n⚠ Perlu dirapikan: ${e.namaRak == null ? 'rak belum ditentukan' : 'rak ${e.namaRak} bukan lemari terkunci'}'}',
                                   ),
                                   trailing: StatusPill(
                                     text: '+${e.qtyUsul} ${e.satuanDasar}',

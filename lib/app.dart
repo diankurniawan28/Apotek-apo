@@ -2,7 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'data/repositories/keuangan_repository.dart';
 import 'data/repositories/akuntansi_repository.dart';
+import 'data/repositories/akun_kas_repository.dart';
+import 'data/repositories/buku_kas_repository.dart';
+import 'data/repositories/defecta_repository.dart';
 import 'data/repositories/laporan_repository.dart';
+import 'data/repositories/rak_repository.dart';
 import 'data/repositories/tutup_buku_repository.dart';
 import 'data/repositories/obat_repository.dart';
 import 'data/repositories/pembelian_repository.dart';
@@ -38,6 +42,10 @@ class ApotekApp extends StatelessWidget {
     this.resepRepository,
     this.keuanganRepository,
     this.akuntansiRepository,
+    this.akunKasRepository,
+    this.bukuKasRepository,
+    this.rakRepository,
+    this.defectaRepository,
     this.laporanRepository,
     this.tutupBukuRepository,
     this.syncRepository,
@@ -62,6 +70,10 @@ class ApotekApp extends StatelessWidget {
   final ResepRepository? resepRepository;
   final KeuanganRepository? keuanganRepository;
   final AkuntansiRepository? akuntansiRepository;
+  final AkunKasRepository? akunKasRepository;
+  final BukuKasRepository? bukuKasRepository;
+  final RakRepository? rakRepository;
+  final DefectaRepository? defectaRepository;
   final LaporanRepository? laporanRepository;
   final TutupBukuRepository? tutupBukuRepository;
   final SyncRepository? syncRepository;
@@ -92,6 +104,10 @@ class ApotekApp extends StatelessWidget {
         resepRepository: resepRepository,
         keuanganRepository: keuanganRepository,
         akuntansiRepository: akuntansiRepository,
+        akunKasRepository: akunKasRepository,
+        bukuKasRepository: bukuKasRepository,
+        rakRepository: rakRepository,
+        defectaRepository: defectaRepository,
         laporanRepository: laporanRepository,
         tutupBukuRepository: tutupBukuRepository,
         syncRepository: syncRepository,

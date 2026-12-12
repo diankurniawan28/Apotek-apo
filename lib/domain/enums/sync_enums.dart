@@ -48,7 +48,12 @@ enum TipeKonflikSync {
     'Faktur PBF Lunas vs Batal',
   ),
   konflikOverRetur('konflik_over_retur', 'Over-Retur Offline Lintas Perangkat'),
-  periodeTertutup('periode_tertutup', 'Jurnal Periode Tertutup');
+  periodeTertutup('periode_tertutup', 'Jurnal Periode Tertutup'),
+  konflikSaldoAwalNominal(
+    'konflik_saldo_awal_nominal',
+    'Saldo Awal Beda Nominal Lintas Perangkat',
+  ),
+  jurnalBeracun('jurnal_beracun', 'Event Sync Gagal Diterapkan');
 
   const TipeKonflikSync(this.dbValue, this.label);
 

@@ -2,9 +2,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../data/repositories/obat_repository.dart';
+import '../../data/repositories/rak_repository.dart';
 import '../../domain/enums/farmasi_enums.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/obat.dart';
+import '../../domain/models/rak.dart';
 import '../../domain/utils/pharmacy_barcode_parser.dart';
 import '../../domain/utils/rupiah.dart';
 import '../../services/barcode_scanner_service.dart';
@@ -17,12 +19,14 @@ class ObatFormScreen extends StatefulWidget {
   const ObatFormScreen({
     super.key,
     required this.obatRepository,
+    this.rakRepository,
     this.existing,
     this.clock,
     this.barcodeScanner,
   });
 
   final ObatRepository obatRepository;
+  final RakRepository? rakRepository;
   final ObatWithSatuan? existing;
   final DateTime Function()? clock;
   final BarcodeScanLauncher? barcodeScanner;
@@ -102,6 +106,8 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
   bool _loadingSku = false;
   bool _lockSatuanDasar = false;
   String? _formError;
+  List<Rak> _rakList = const <Rak>[];
+  String? _rakId;
 
   bool get _isEdit => widget.existing != null;
   DateTime _now() => (widget.clock ?? DateTime.now)();
@@ -129,6 +135,7 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
       text: o?.batasReturEdHari != null ? '${o!.batasReturEdHari}' : '',
     );
     _lokasiRakController = TextEditingController(text: o?.lokasiRak ?? '');
+    _rakId = o?.rakId;
     _kategoriTerapiController =
         TextEditingController(text: o?.kategoriTerapi ?? '');
     _nieBpomController = TextEditingController(text: o?.nieBpom ?? '');
@@ -179,6 +186,19 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
     }
     if (_isEdit) {
       _loadSatuanDasarLock();
+    }
+    _loadRak();
+  }
+
+  Future<void> _loadRak() async {
+    final repo = widget.rakRepository;
+    if (repo == null) return;
+    try {
+      final items = await repo.listRak();
+      if (!mounted) return;
+      setState(() => _rakList = items);
+    } catch (_) {
+      // Master rak opsional; form tetap bisa dipakai tanpa daftar rak.
     }
   }
 
@@ -467,6 +487,7 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
         statusReturPbf: _statusReturPbf,
         batasReturEdHari: batasReturHari,
         lokasiRak: _lokasiRakController.text,
+        rakId: _rakId,
         kategoriTerapi: _kategoriTerapiController.text,
         nieBpom: _nieBpomController.text,
         pabrikPrinsipal: _pabrikController.text,
@@ -953,13 +974,43 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
               onChanged: (val) => setState(() => _statusDijual = val),
             ),
             const SizedBox(height: 12),
-            TextFormField(
-              controller: _lokasiRakController,
-              decoration: const InputDecoration(
-                labelText: 'Lokasi Rak Penyimpanan',
-                hintText: 'Misal: Gudang Utama - Rak 1',
+            if (_rakList.isNotEmpty)
+              DropdownButtonFormField<String?>(
+                initialValue:
+                    _rakList.any((r) => r.id == _rakId) ? _rakId : null,
+                decoration: const InputDecoration(
+                  labelText: 'Rak Penyimpanan',
+                ),
+                items: <DropdownMenuItem<String?>>[
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text('Tidak ditentukan'),
+                  ),
+                  ..._rakList.map(
+                    (r) => DropdownMenuItem<String?>(
+                      value: r.id,
+                      child: Text(
+                        '${r.nama} (${r.kode})'
+                        '${r.isAktif ? '' : ' · Nonaktif'}',
+                      ),
+                    ),
+                  ),
+                ],
+                onChanged: (val) => setState(() {
+                  _rakId = val;
+                  final picked =
+                      val == null ? null : _rakList.firstWhere((r) => r.id == val);
+                  _lokasiRakController.text = picked?.nama ?? '';
+                }),
+              )
+            else
+              TextFormField(
+                controller: _lokasiRakController,
+                decoration: const InputDecoration(
+                  labelText: 'Lokasi Rak Penyimpanan',
+                  hintText: 'Misal: Gudang Utama - Rak 1',
+                ),
               ),
-            ),
             const SizedBox(height: 12),
             TextFormField(
               controller: _kategoriTerapiController,

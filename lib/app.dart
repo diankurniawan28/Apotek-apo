@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'data/repositories/analitik_pembelian_repository.dart';
+import 'data/repositories/kpi_repository.dart';
 import 'data/repositories/keuangan_repository.dart';
 import 'data/repositories/absensi_repository.dart';
 import 'data/repositories/akuntansi_repository.dart';
@@ -24,6 +26,7 @@ import 'data/repositories/supplier_repository.dart';
 import 'data/repositories/sync_repository.dart';
 import 'data/repositories/target_penjualan_repository.dart';
 import 'data/repositories/transaksi_repository.dart';
+import 'data/repositories/usul_belanja_repository.dart';
 import 'services/barcode_scanner_service.dart';
 import 'services/document_printer_service.dart';
 import 'services/register_npp_export_service.dart';
@@ -55,6 +58,9 @@ class ApotekApp extends StatelessWidget {
     this.rakRepository,
     this.defectaRepository,
     this.laporanRepository,
+    this.analitikPembelianRepository,
+    this.usulBelanjaRepository,
+    this.kpiRepository,
     this.tutupBukuRepository,
     this.syncRepository,
     this.registerNppRepository,
@@ -87,6 +93,9 @@ class ApotekApp extends StatelessWidget {
   final RakRepository? rakRepository;
   final DefectaRepository? defectaRepository;
   final LaporanRepository? laporanRepository;
+  final AnalitikPembelianRepository? analitikPembelianRepository;
+  final UsulBelanjaRepository? usulBelanjaRepository;
+  final KpiRepository? kpiRepository;
   final TutupBukuRepository? tutupBukuRepository;
   final SyncRepository? syncRepository;
   final RegisterNppRepository? registerNppRepository;
@@ -125,6 +134,9 @@ class ApotekApp extends StatelessWidget {
         rakRepository: rakRepository,
         defectaRepository: defectaRepository,
         laporanRepository: laporanRepository,
+        analitikPembelianRepository: analitikPembelianRepository,
+        usulBelanjaRepository: usulBelanjaRepository,
+        kpiRepository: kpiRepository,
         tutupBukuRepository: tutupBukuRepository,
         syncRepository: syncRepository,
         registerNppRepository: registerNppRepository,

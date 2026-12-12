@@ -26,6 +26,8 @@ class Obat {
     this.batasReturEdHari,
     this.lokasiRak,
     this.rakId,
+    this.leadTimeHari,
+    this.safetyStock,
     this.kategoriTerapi,
     this.nieBpom,
     this.pabrikPrinsipal,
@@ -61,6 +63,12 @@ class Obat {
   /// FK ke master `rak` (v11). `lokasiRak` tetap menyimpan teks untuk
   /// kompatibilitas filter opname lama.
   final String? rakId;
+
+  /// Lead time pengadaan (hari). Null berarti pakai default apotek.
+  final int? leadTimeHari;
+
+  /// Safety stock dalam satuan dasar. Null berarti pakai default apotek.
+  final int? safetyStock;
   final String? kategoriTerapi;
   final String? nieBpom;
   final String? pabrikPrinsipal;
@@ -96,6 +104,8 @@ class Obat {
     bool clearBatasReturEdHari = false,
     Object? lokasiRak = _unsetObatField,
     Object? rakId = _unsetObatField,
+    Object? leadTimeHari = _unsetObatField,
+    Object? safetyStock = _unsetObatField,
     Object? kategoriTerapi = _unsetObatField,
     Object? nieBpom = _unsetObatField,
     Object? pabrikPrinsipal = _unsetObatField,
@@ -147,6 +157,12 @@ class Obat {
       rakId: identical(rakId, _unsetObatField)
           ? this.rakId
           : rakId as String?,
+      leadTimeHari: identical(leadTimeHari, _unsetObatField)
+          ? this.leadTimeHari
+          : leadTimeHari as int?,
+      safetyStock: identical(safetyStock, _unsetObatField)
+          ? this.safetyStock
+          : safetyStock as int?,
       kategoriTerapi: identical(kategoriTerapi, _unsetObatField)
           ? this.kategoriTerapi
           : kategoriTerapi as String?,
@@ -194,6 +210,8 @@ class Obat {
           statusReturPbf == StatusReturPbf.batasHari ? batasReturEdHari : null,
       'lokasi_rak': _trimOrNull(lokasiRak),
       'rak_id': _trimOrNull(rakId),
+      'lead_time_hari': leadTimeHari,
+      'safety_stock': safetyStock,
       'kategori_terapi': _trimOrNull(kategoriTerapi),
       'nie_bpom': _trimOrNull(nieBpom),
       'pabrik_prinsipal': _trimOrNull(pabrikPrinsipal),
@@ -230,6 +248,8 @@ class Obat {
       batasReturEdHari: map['batas_retur_ed_hari'] as int?,
       lokasiRak: map['lokasi_rak'] as String?,
       rakId: map['rak_id'] as String?,
+      leadTimeHari: map['lead_time_hari'] as int?,
+      safetyStock: map['safety_stock'] as int?,
       kategoriTerapi: map['kategori_terapi'] as String?,
       nieBpom: map['nie_bpom'] as String?,
       pabrikPrinsipal: map['pabrik_prinsipal'] as String?,

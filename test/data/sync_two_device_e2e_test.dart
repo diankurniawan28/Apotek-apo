@@ -550,6 +550,14 @@ void main() {
         })),
       ]);
       for (var i = 0; i < 2; i++) {
+        if (i == 1) {
+          await kirimEventLama([
+            eventUji('uji-v080-terbaru', 'obat_upserted', 'obat', payloadObat({
+              ...v080, 'nama_obat': 'Nama baru dari v0.8.0',
+              'rak_id': 'rak-patch', 'updated_at': '2026-12-03T10:00:00Z',
+            })),
+          ]);
+        }
         final hasil = await devB.syncRepo.syncNow();
         expect(hasil.failedCount, 0);
         final obat = (await devB.obatRepo.getObatWithSatuan(obatPatch.id))!;
@@ -557,8 +565,37 @@ void main() {
         expect(obat.obat.safetyStock, 99);
         expect(obat.obat.rakId, 'rak-patch');
         expect(obat.satuanList, hasLength(2));
+        if (i == 1) expect(obat.obat.namaObat, 'Nama baru dari v0.8.0');
         expect(await devB.appDb.db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
       }
+    });
+
+    test('master patch masih bisa disisipkan penerima v0.8.0', () async {
+      await pairAandB();
+      final db = devB.appDb.db;
+      await db.execute('ALTER TABLE obat DROP COLUMN lead_time_hari');
+      await db.execute('ALTER TABLE obat DROP COLUMN safety_stock');
+      await devA.obatRepo.saveObat(
+        obat: obatPatch.copyWith(leadTimeHari: 7, safetyStock: 12),
+        satuanList: satuanObatPatch,
+      );
+      await devA.syncRepo.syncNow();
+      final balasan = await HttpSyncClient().pullEvents(
+        serverUrl: server.baseUrl,
+        authToken: (await devB.syncRepo.getSyncState()).authToken!,
+        sinceSeq: 0,
+      );
+      final payload = balasan.events
+          .singleWhere((e) => e.eventType == 'obat_upserted')
+          .payload;
+      final obat = (payload['obat'] as Map).cast<String, Object?>();
+      await db.insert('obat', obat);
+      for (final satuan in payload['satuan_list'] as List) {
+        await db.insert('satuan_obat', (satuan as Map).cast<String, Object?>());
+      }
+      expect(await db.query('obat'), hasLength(1));
+      expect(await db.query('satuan_obat'), hasLength(2));
+      expect(payload['analitik_obat'], {'lead_time_hari': 7, 'safety_stock': 12});
     });
 
     test('event obat yang gagal di v0.8.0 pulih tanpa reset cursor',

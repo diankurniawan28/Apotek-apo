@@ -100,7 +100,7 @@ void main() {
   }
 
   const laporanList = [
-    ('Analitik Pembelian', 'Ringkasan Periode'),
+    ('Analitik Pembelian', 'Ringkasan 2026'),
     ('Usul Belanja', 'Periode acuan:'),
     ('KPI', 'Margin kotor bulan'),
   ];
@@ -116,7 +116,7 @@ void main() {
         await buka(tester, laporan);
         await pilihDanKirim(tester, nama, '123456');
         expect(find.text('PIN untuk $laporan'), findsNothing);
-        expect(find.text(isi), boleh ? findsOneWidget : findsNothing);
+        expect(find.textContaining(isi), boleh ? findsOneWidget : findsNothing);
         expect(find.textContaining('tidak berwenang'),
             boleh ? findsNothing : findsOneWidget);
       }

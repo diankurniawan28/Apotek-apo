@@ -164,8 +164,6 @@ void main() {
       setuju: false,
       aktorId: aktorApj2,
       aktorPeran: PeranPengguna.apj,
-      namaApoteker: 'Apt. Uji APJ',
-      nomorSipa: 'SIPA-UJI-01',
     );
     final periode = await appDb.db.query(
       'periode_akuntansi',
@@ -392,8 +390,6 @@ void main() {
       setuju: true,
       aktorId: aktorApj2,
       aktorPeran: PeranPengguna.apj,
-      namaApoteker: 'Apt. Uji APJ',
-      nomorSipa: 'SIPA-UJI-01',
     );
     await kosongkanOutbox();
     await tutupRepo.tutupPeriode(

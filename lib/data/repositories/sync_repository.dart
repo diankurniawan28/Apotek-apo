@@ -2018,7 +2018,7 @@ class SyncRepository {
         'Tiket ini bukan konflik saldo awal; gunakan penyelesaian konflik biasa.',
       );
     }
-    final detailJson = conflik.detailJson;
+    final detailJson = konflik.detailJson;
     final detail = detailJson == null || detailJson.isEmpty
         ? null
         : _asMap(jsonDecode(detailJson));

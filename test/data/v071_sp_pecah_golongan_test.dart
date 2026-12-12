@@ -48,7 +48,9 @@ void main() {
           id: 'sup-def',
           kodeSupplier: 'SUP-DEF',
           namaSupplier: 'PT PBF Defecta',
-          jenisPemasok: JenisPemasok.pbfResmi,
+          // PBF Narkotika mencakup pengadaan NPP; PBF Resmi tidak cukup
+          // untuk item narkotika.
+          jenisPemasok: JenisPemasok.pbfNarkotika,
           createdAt: '2026-12-01T00:00:00Z',
           updatedAt: '2026-12-01T00:00:00Z',
         ),

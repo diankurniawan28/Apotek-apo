@@ -93,7 +93,8 @@ class AppDatabase {
     final needsFix = await _needsStatusBayarCompat(db) ||
         await _needsV7CompatColumns(db) ||
         await _needsNppSnapshotCompat(db) ||
-        await _needsV9Compat(db);
+        await _needsV9Compat(db) ||
+        await _needsAnalitikColumns(db);
     if (!needsFix) return;
     await db.execute('PRAGMA foreign_keys = OFF');
     try {
@@ -110,6 +111,7 @@ class AppDatabase {
       );
       await db.execute(kTriggerTransaksiImmutableFieldsV7);
       await applyV12Schema(db);
+      await applyV13Schema(db);
     } finally {
       await db.execute('PRAGMA foreign_keys = ON');
     }
@@ -797,11 +799,34 @@ class AppDatabase {
   }
 
   /// Skema v13: absensi, jadwal kerja, target penjualan, member poin.
-  /// Idempoten untuk jaring onOpen dan percobaan ulang.
+  /// Idempoten untuk jaring onOpen dan percobaan ulang. Kolom analitik
+  /// (lead time/safety stock per obat) ditambahkan di sini juga, tanpa
+  /// menaikkan user_version, sehingga DB v0.8.0 tetap mendapat kolom via
+  /// jaring onOpen.
   static Future<void> applyV13Schema(DatabaseExecutor db) async {
     for (final statement in kSchemaV13TablesStatements) {
       await db.execute(statement);
     }
+    final obatCols = await db.rawQuery('PRAGMA table_info(obat)');
+    final obatNames =
+        obatCols.map((row) => row['name']).whereType<String>().toSet();
+    if (obatNames.isNotEmpty) {
+      if (!obatNames.contains('lead_time_hari')) {
+        await db.execute(kSchemaV13AlterObatLeadTime);
+      }
+      if (!obatNames.contains('safety_stock')) {
+        await db.execute(kSchemaV13AlterObatSafetyStock);
+      }
+    }
+  }
+
+  /// True bila kolom analitik v0.9.0 (lead time/safety stock obat) belum ada
+  /// pada DB yang user_version-nya sudah 13.
+  static Future<bool> _needsAnalitikColumns(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(obat)');
+    if (cols.isEmpty) return false;
+    final names = cols.map((row) => row['name']).whereType<String>().toSet();
+    return !names.contains('lead_time_hari') || !names.contains('safety_stock');
   }
 
   /// True bila tabel/kolom/seed COA v9 belum lengkap pada DB yang sudah

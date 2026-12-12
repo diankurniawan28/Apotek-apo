@@ -2833,6 +2833,18 @@ const List<List<String>> kSchemaV11AkunKasSeedRows = <List<String>>[
   <String>['akunkas-bank', 'BNK-01', 'Bank dan QRIS', 'rekening_bank', '0', '1-1100'],
 ];
 
+/// Kolom analitik v0.9.0 (tanpa menaikkan user_version): lead time dan
+/// safety stock per obat untuk usul belanja. NULL berarti pakai default
+/// apotek (lead time 7 hari, safety stock 0). Ditambahkan lewat ALTER
+/// yang dijaga PRAGMA table_info sehingga aman untuk DB lama.
+const String kSchemaV13AlterObatLeadTime =
+    'ALTER TABLE obat ADD COLUMN lead_time_hari INTEGER '
+    'CHECK (lead_time_hari IS NULL OR lead_time_hari > 0)';
+
+const String kSchemaV13AlterObatSafetyStock =
+    'ALTER TABLE obat ADD COLUMN safety_stock INTEGER '
+    'CHECK (safety_stock IS NULL OR safety_stock >= 0)';
+
 /// Index bantu v12 untuk laporan kas berbasis `tanggal_kas`.
 const List<String> kSchemaV12IndexStatements = <String>[
   '''

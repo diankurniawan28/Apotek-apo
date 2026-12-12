@@ -100,6 +100,12 @@ class ObatRepository {
         if (!await _hasObatColumn(txn, 'rak_id')) {
           dbMap.remove('rak_id');
         }
+        if (!await _hasObatColumn(txn, 'lead_time_hari')) {
+          dbMap.remove('lead_time_hari');
+        }
+        if (!await _hasObatColumn(txn, 'safety_stock')) {
+          dbMap.remove('safety_stock');
+        }
         if (existing.isEmpty) {
           await txn.insert('obat', dbMap);
         } else {

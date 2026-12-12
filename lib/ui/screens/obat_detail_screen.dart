@@ -150,6 +150,7 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
         builder: (_) => StokKeluarFefoScreen(
           obatWithSatuan: detail,
           stokRepository: widget.stokRepository,
+          rakRepository: widget.rakRepository,
           clock: widget.clock,
         ),
       ),

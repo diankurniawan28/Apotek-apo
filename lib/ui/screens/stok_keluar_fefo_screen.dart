@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../data/repositories/rak_repository.dart';
 import '../../data/repositories/stok_repository.dart';
 import '../../domain/enums/farmasi_enums.dart';
 import '../../domain/models/domain_exceptions.dart';
@@ -18,11 +19,13 @@ class StokKeluarFefoScreen extends StatefulWidget {
     super.key,
     required this.obatWithSatuan,
     required this.stokRepository,
+    this.rakRepository,
     this.clock,
   });
 
   final ObatWithSatuan obatWithSatuan;
   final StokRepository stokRepository;
+  final RakRepository? rakRepository;
   final DateTime Function()? clock;
 
   @override
@@ -35,6 +38,9 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
   final _noDokumenController = TextEditingController();
   final _tujuanController = TextEditingController();
   final _catatanController = TextEditingController();
+
+  bool _rakTerkunci = true;
+  String? _namaRak;
 
   JenisMutasi _jenisMutasi = JenisMutasi.pemakaianRacikan;
   late SatuanObat _selectedSatuan;
@@ -57,7 +63,20 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
       (s) => s.isSatuanJualDefault,
       orElse: () => _satuanList.first,
     );
+    _loadRak();
     _refreshPreview();
+  }
+
+  Future<void> _loadRak() async {
+    final repo = widget.rakRepository;
+    final rakId = _obat.rakId;
+    if (repo == null || rakId == null) return;
+    final rak = await repo.getRakById(rakId);
+    if (!mounted || rak == null) return;
+    setState(() {
+      _namaRak = rak.nama;
+      _rakTerkunci = rak.isLemariTerkunci;
+    });
   }
 
   @override
@@ -214,6 +233,18 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
                 icon: Icons.info_outline,
                 text:
                     'Jalur keluar FEFO manual hanya untuk pemakaian racikan / internal. Penjualan ke pasien wajib melalui modul Kasir.',
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (_obat.golonganObat.isNpp && !_rakTerkunci) ...<Widget>[
+              InfoBannerBox(
+                isWarning: true,
+                icon: Icons.lock_open_outlined,
+                text: _namaRak == null
+                    ? 'Obat NPP ini belum ditempatkan di rak lemari terkunci. '
+                        'Segera rapikan penyimpanan sebelum keluar stok.'
+                    : 'Obat NPP ini berada di rak $_namaRak yang bukan lemari '
+                        'terkunci. Segera pindahkan ke lemari terkunci.',
               ),
               const SizedBox(height: 12),
             ],

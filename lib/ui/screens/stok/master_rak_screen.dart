@@ -26,6 +26,7 @@ class _MasterRakScreenState extends State<MasterRakScreen> {
   bool _loading = true;
   String? _error;
   List<Rak> _items = const <Rak>[];
+  List<ObatPerluDirapikan> _perluDirapikan = const <ObatPerluDirapikan>[];
   String? _aktorId;
 
   @override
@@ -50,10 +51,12 @@ class _MasterRakScreenState extends State<MasterRakScreen> {
           return aApj.compareTo(bApj);
         });
       final items = await widget.rakRepository.listRak();
+      final perlu = await widget.rakRepository.listObatPerluDirapikan();
       if (!mounted) return;
       setState(() {
         _aktorId = apj.isEmpty ? null : apj.first.id;
         _items = items;
+        _perluDirapikan = perlu;
         _loading = false;
       });
     } catch (e) {
@@ -71,6 +74,7 @@ class _MasterRakScreenState extends State<MasterRakScreen> {
     final kodeC = TextEditingController(text: kode);
     final namaC = TextEditingController(text: existing?.nama ?? '');
     var zona = existing?.zonaSuhu;
+    var lemariTerkunci = existing?.isLemariTerkunci ?? false;
     var submitting = false;
     final saved = await showDialog<bool>(
       context: context,
@@ -108,6 +112,19 @@ class _MasterRakScreenState extends State<MasterRakScreen> {
                 ],
                 onChanged: submitting ? null : (v) => setDlg(() => zona = v),
               ),
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                value: lemariTerkunci,
+                title: const Text('Lemari terkunci'),
+                subtitle: const Text(
+                  'Wajib untuk obat Narkotika/Psikotropika. Bila tidak aktif, '
+                  'obat NPP di rak ini masuk daftar "perlu dirapikan".',
+                ),
+                contentPadding: EdgeInsets.zero,
+                onChanged: submitting
+                    ? null
+                    : (v) => setDlg(() => lemariTerkunci = v ?? true),
+              ),
             ],
           ),
           actions: <Widget>[
@@ -128,6 +145,7 @@ class _MasterRakScreenState extends State<MasterRakScreen> {
                             kode: kodeC.text,
                             nama: namaC.text,
                             zonaSuhu: zona,
+                            isLemariTerkunci: lemariTerkunci,
                             isAktif: existing?.isAktif ?? true,
                             createdAt: existing?.createdAt ?? nowIso,
                             updatedAt: nowIso,
@@ -178,33 +196,71 @@ class _MasterRakScreenState extends State<MasterRakScreen> {
         icon: const Icon(Icons.add),
         label: const Text('Rak'),
       ),
-      body: _items.isEmpty
+      body: _items.isEmpty && _perluDirapikan.isEmpty
           ? const Center(child: Text('Belum ada rak terdaftar.'))
-          : ListView.separated(
+          : ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
-              itemCount: _items.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 8),
-              itemBuilder: (context, i) {
-                final r = _items[i];
-                return Card(
-                  child: ListTile(
-                    leading: const Icon(
-                      Icons.shelves,
-                      color: AppTheme.brandBlue,
-                    ),
-                    title: Text('${r.nama} (${r.kode})'),
-                    subtitle: Text(
-                      '${r.zonaSuhu?.label ?? 'Zona tidak ditentukan'}'
-                      '${r.isAktif ? '' : ' · Nonaktif'}',
-                    ),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.edit_outlined),
-                      onPressed: () => _openForm(existing: r),
+              children: <Widget>[
+                if (_perluDirapikan.isNotEmpty) ...<Widget>[
+                  Card(
+                    color: const Color(0xFFFFF4E5),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          const Text(
+                            'Obat perlu dirapikan (NPP di rak bukan lemari terkunci)',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFB45309),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          for (final item in _perluDirapikan)
+                            Text(
+                              '• ${item.obat.namaObat}: ${item.alasan}',
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
-                );
-              },
+                  const SizedBox(height: 12),
+                ],
+                if (_items.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Text('Belum ada rak terdaftar.'),
+                  )
+                else
+                  for (var i = 0; i < _items.length; i++) ...<Widget>[
+                    _buildRakCard(_items[i]),
+                    if (i < _items.length - 1) const SizedBox(height: 8),
+                  ],
+              ],
             ),
+    );
+  }
+
+  Widget _buildRakCard(Rak r) {
+    return Card(
+      child: ListTile(
+        leading: Icon(
+          r.isLemariTerkunci ? Icons.lock : Icons.shelves,
+          color: AppTheme.brandBlue,
+        ),
+        title: Text('${r.nama} (${r.kode})'),
+        subtitle: Text(
+          '${r.zonaSuhu?.label ?? 'Zona tidak ditentukan'}'
+          '${r.isLemariTerkunci ? ' · Lemari terkunci' : ''}'
+          '${r.isAktif ? '' : ' · Nonaktif'}',
+        ),
+        trailing: IconButton(
+          icon: const Icon(Icons.edit_outlined),
+          onPressed: () => _openForm(existing: r),
+        ),
+      ),
     );
   }
 }

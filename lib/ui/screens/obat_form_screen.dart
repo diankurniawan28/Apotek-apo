@@ -527,6 +527,15 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
     }
   }
 
+  bool get _rakTerkunciTerpilih {
+    final id = _rakId;
+    if (id == null) return false;
+    for (final r in _rakList) {
+      if (r.id == id) return r.isLemariTerkunci;
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
     final showKerasOotWarning =
@@ -1011,6 +1020,20 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
                   hintText: 'Misal: Gudang Utama - Rak 1',
                 ),
               ),
+            if ((_jenisSp == JenisSp.narkotika ||
+                    _jenisSp == JenisSp.psikotropika) &&
+                !_rakTerkunciTerpilih) ...<Widget>[
+              const SizedBox(height: 8),
+              InfoBannerBox(
+                isWarning: true,
+                icon: Icons.lock_open_outlined,
+                text: _rakId == null
+                    ? 'Obat NPP wajib ditempatkan di rak berpenanda lemari '
+                        'terkunci. Pilih rak yang sesuai sebelum menyimpan.'
+                    : 'Rak yang dipilih bukan lemari terkunci. Obat NPP akan '
+                        'masuk daftar "perlu dirapikan" sampai dipindahkan.',
+              ),
+            ],
             const SizedBox(height: 12),
             TextFormField(
               controller: _kategoriTerapiController,

@@ -358,6 +358,31 @@ class ObatRepository {
     return null;
   }
 
+  /// Daftar obat Narkotika/Psikotropika yang belum ditempatkan di rak
+  /// bertanda "lemari terkunci" (v0.7.1). Dipakai peringatan defecta/FEFO dan
+  /// daftar kerja "obat perlu dirapikan".
+  Future<List<ObatPerluDirapikan>> listObatPerluDirapikan() async {
+    final rows = await _db.rawQuery('''
+      SELECT o.*, r.nama AS rak_nama
+      FROM obat o
+      LEFT JOIN rak r ON r.id = o.rak_id
+      WHERE o.is_aktif = 1
+        AND o.golongan_obat IN ('psikotropika', 'narkotika')
+        AND (o.rak_id IS NULL OR COALESCE(r.is_lemari_terkunci, 0) = 0)
+      ORDER BY o.nama_obat ASC, o.id ASC
+    ''');
+    return <ObatPerluDirapikan>[
+      for (final row in rows)
+        ObatPerluDirapikan(
+          obat: Obat.fromDbMap(row),
+          namaRak: row['rak_nama'] as String?,
+          alasan: row['rak_id'] == null
+              ? 'Belum ditentukan raknya'
+              : 'Rak ${(row['rak_nama'] as String?) ?? '-'} bukan lemari terkunci',
+        ),
+    ];
+  }
+
   Future<BerandaLoadResult> listObatSummaries({
     DateTime? hariIni,
     String query = '',
@@ -657,4 +682,18 @@ class ObatRepository {
 
     return null;
   }
+}
+
+
+/// Satu temuan obat NPP yang belum berada di lemari terkunci.
+class ObatPerluDirapikan {
+  const ObatPerluDirapikan({
+    required this.obat,
+    this.namaRak,
+    required this.alasan,
+  });
+
+  final Obat obat;
+  final String? namaRak;
+  final String alasan;
 }

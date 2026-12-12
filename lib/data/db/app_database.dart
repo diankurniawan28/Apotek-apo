@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 12;
+  static const int schemaVersion = 13;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -152,6 +152,9 @@ class AppDatabase {
     if (version >= 12) {
       await applyV12Schema(db);
     }
+    if (version >= 13) {
+      await applyV13Schema(db);
+    }
   }
 
   static Future<void> _onUpgrade(
@@ -194,6 +197,9 @@ class AppDatabase {
     }
     if (oldVersion < 12 && newVersion >= 12) {
       await applyV12Schema(db);
+    }
+    if (oldVersion < 13 && newVersion >= 13) {
+      await applyV13Schema(db);
     }
   }
 
@@ -787,6 +793,14 @@ class AppDatabase {
       for (final statement in kSchemaV12IndexStatements) {
         await db.execute(statement);
       }
+    }
+  }
+
+  /// Skema v13: absensi, jadwal kerja, target penjualan, member poin.
+  /// Idempoten untuk jaring onOpen dan percobaan ulang.
+  static Future<void> applyV13Schema(DatabaseExecutor db) async {
+    for (final statement in kSchemaV13TablesStatements) {
+      await db.execute(statement);
     }
   }
 

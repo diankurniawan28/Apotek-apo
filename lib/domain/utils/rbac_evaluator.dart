@@ -21,6 +21,7 @@ class RbacEvaluator {
     required AksiRbac aksi,
     DateTime? now,
     String? targetShiftOwnerId,
+    String? targetPetugasId,
   }) {
     final effectiveNow = now ?? DateTime.now();
     if (!aktor.isAktif) {
@@ -194,6 +195,44 @@ class RbacEvaluator {
           reason:
               'Ditolak: Peran ${aktor.peran.label} (${aktor.nama}) tidak berwenang "${aksi.label}". Hanya ${aksi.pihakBerwenang}.',
         );
+
+      case AksiRbac.absenSendiri:
+        if (aktor.peran == PeranPengguna.kasir &&
+            targetPetugasId != null &&
+            targetPetugasId != aktor.id) {
+          return RbacCheckResult(
+            allowed: false,
+            reason:
+                'Ditolak: Kasir (${aktor.nama}) hanya boleh mencatat absensi miliknya sendiri.',
+          );
+        }
+        return const RbacCheckResult(allowed: true);
+
+      case AksiRbac.koreksiAbsensi:
+      case AksiRbac.setujuiJadwal:
+      case AksiRbac.kelolaTargetPenjualan:
+      case AksiRbac.koreksiPoinMember:
+        if (aktor.peran == PeranPengguna.apj) {
+          return const RbacCheckResult(allowed: true);
+        }
+        return RbacCheckResult(
+          allowed: false,
+          reason:
+              'Ditolak: Peran ${aktor.peran.label} (${aktor.nama}) tidak berwenang "${aksi.label}". Hanya ${aksi.pihakBerwenang}.',
+        );
+
+      case AksiRbac.kelolaJadwal:
+        if (aktor.peran.isApoteker) {
+          return const RbacCheckResult(allowed: true);
+        }
+        return RbacCheckResult(
+          allowed: false,
+          reason:
+              'Ditolak: Peran ${aktor.peran.label} (${aktor.nama}) tidak berwenang "${aksi.label}". Wewenang: ${aksi.pihakBerwenang}.',
+        );
+
+      case AksiRbac.kelolaMemberPoin:
+        return const RbacCheckResult(allowed: true);
     }
   }
 
@@ -202,12 +241,14 @@ class RbacEvaluator {
     required AksiRbac aksi,
     DateTime? now,
     String? targetShiftOwnerId,
+    String? targetPetugasId,
   }) {
     final res = check(
       aktor: aktor,
       aksi: aksi,
       now: now,
       targetShiftOwnerId: targetShiftOwnerId,
+      targetPetugasId: targetPetugasId,
     );
     if (!res.allowed) {
       throw AuthorizationException(

@@ -82,6 +82,34 @@ enum AksiRbac {
   bacaSerahTerimaShift(
     'Membuka laporan serah terima kas per shift',
     'APJ, Apoteker Pendamping, atau Kasir untuk shift miliknya sendiri',
+  ),
+  absenSendiri(
+    'Mencatat absensi masuk/pulang',
+    'Semua peran (Kasir hanya untuk dirinya sendiri)',
+  ),
+  koreksiAbsensi(
+    'Mengoreksi absensi petugas',
+    'APJ (Apoteker Penanggung Jawab)',
+  ),
+  kelolaJadwal(
+    'Menyusun dan merevisi jadwal kerja',
+    'APJ atau Apoteker Pendamping',
+  ),
+  setujuiJadwal(
+    'Menyetujui jadwal kerja menjadi final',
+    'APJ (Apoteker Penanggung Jawab)',
+  ),
+  kelolaTargetPenjualan(
+    'Menetapkan target penjualan kasir/toko',
+    'APJ (Apoteker Penanggung Jawab)',
+  ),
+  kelolaMemberPoin(
+    'Mendaftarkan member dan mencatat poin earn/redeem',
+    'APJ, Apoteker Pendamping, TTK, atau Kasir',
+  ),
+  koreksiPoinMember(
+    'Mengoreksi saldo poin member',
+    'APJ (Apoteker Penanggung Jawab)',
   );
 
   const AksiRbac(this.label, this.pihakBerwenang);

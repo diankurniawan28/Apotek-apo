@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 11;
+  static const int schemaVersion = 12;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -109,6 +109,7 @@ class AppDatabase {
         'DROP TRIGGER IF EXISTS trg_transaksi_immutable_fields',
       );
       await db.execute(kTriggerTransaksiImmutableFieldsV7);
+      await applyV12Schema(db);
     } finally {
       await db.execute('PRAGMA foreign_keys = ON');
     }
@@ -147,6 +148,9 @@ class AppDatabase {
     }
     if (version >= 11) {
       await applyV11Schema(db);
+    }
+    if (version >= 12) {
+      await applyV12Schema(db);
     }
   }
 
@@ -187,6 +191,9 @@ class AppDatabase {
     }
     if (oldVersion < 11 && newVersion >= 11) {
       await applyV11Schema(db);
+    }
+    if (oldVersion < 12 && newVersion >= 12) {
+      await applyV12Schema(db);
     }
   }
 
@@ -748,6 +755,35 @@ class AppDatabase {
     // 6. Backfill rak 1:1 dari nilai `lokasi_rak` yang sudah ada.
     for (final statement in kSchemaV11RakBackfillStatements) {
       await db.rawUpdate(statement);
+    }
+  }
+
+  /// Skema v12: penanda lemari terkunci pada rak dan jejak apoteker pada
+  /// saldo awal. Idempoten untuk jaring onOpen dan percobaan ulang.
+  static Future<void> applyV12Schema(DatabaseExecutor db) async {
+    final rakCols = await db.rawQuery('PRAGMA table_info(rak)');
+    final rakNames =
+        rakCols.map((row) => row['name']).whereType<String>().toSet();
+    if (rakNames.isNotEmpty && !rakNames.contains('is_lemari_terkunci')) {
+      await db.execute(
+        'ALTER TABLE rak ADD COLUMN is_lemari_terkunci INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    final saldoCols = await db.rawQuery('PRAGMA table_info(saldo_awal_akun)');
+    final saldoNames =
+        saldoCols.map((row) => row['name']).whereType<String>().toSet();
+    if (saldoNames.isNotEmpty && !saldoNames.contains('nama_apoteker')) {
+      await db.execute(
+        'ALTER TABLE saldo_awal_akun ADD COLUMN nama_apoteker TEXT',
+      );
+    }
+    if (saldoNames.isNotEmpty && !saldoNames.contains('nomor_sipa')) {
+      await db.execute(
+        'ALTER TABLE saldo_awal_akun ADD COLUMN nomor_sipa TEXT',
+      );
+    }
+    for (final statement in kSchemaV12IndexStatements) {
+      await db.execute(statement);
     }
   }
 

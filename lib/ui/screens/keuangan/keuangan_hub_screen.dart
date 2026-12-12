@@ -39,6 +39,7 @@ class KeuanganHubScreen extends StatefulWidget {
     this.pengaturanRepository,
     this.shiftRepository,
     this.penggunaRepository,
+    this.laporanAktif = true,
     this.akuntansiRepository,
     this.laporanRepository,
     this.kpiRepository,
@@ -56,6 +57,7 @@ class KeuanganHubScreen extends StatefulWidget {
   final PengaturanRepository? pengaturanRepository;
   final ShiftRepository? shiftRepository;
   final PenggunaRepository? penggunaRepository;
+  final bool laporanAktif;
   final AkuntansiRepository? akuntansiRepository;
   final LaporanRepository? laporanRepository;
   final KpiRepository? kpiRepository;
@@ -967,6 +969,9 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
   }
 
   Widget _buildKpiTab() {
+    if (!widget.laporanAktif || _tabController.index != 8) {
+      return const SizedBox.shrink();
+    }
     final repo = widget.kpiRepository;
     if (repo == null) {
       return const _ModulBelumTerhubung(

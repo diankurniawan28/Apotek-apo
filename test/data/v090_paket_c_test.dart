@@ -702,7 +702,7 @@ void main() {
         satuan: obat.satuanList.single, qtyInput: 9, hargaBeliSatuanInput: 1000,
       );
       await appDb.db.update(
-        'batch_obat', {'status_batch': 'karantina'},
+        'batch_obat', {'status_batch': StatusBatch.karantinaLot.dbValue},
         where: 'nomor_batch = ?', whereArgs: ['KARANTINA'],
       );
       final batch = (await appDb.db.query(

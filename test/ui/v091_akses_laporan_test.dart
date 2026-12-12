@@ -86,7 +86,10 @@ void main() {
   }
 
   Future<void> pilihDanKirim(WidgetTester tester, String siapa, String pin) async {
-    await tester.tap(find.text('Pilih petugas'));
+    await tester.tap(find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(DropdownButton<String>),
+    ));
     await tester.pumpAndSettle();
     expect(find.text('Kasir Nonaktif'), findsNothing);
     await tester.tap(find.text(siapa).last);
@@ -139,6 +142,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Belum ada petugas aktif.'), findsOneWidget);
     expect(find.text('Margin kotor bulan'), findsNothing);
+  });
+
+  testWidgets('pindah tab mengunci kembali laporan', (tester) async {
+    await buka(tester, 'Usul Belanja');
+    await pilihDanKirim(tester, 'TTK Uji', '123456');
+    expect(find.text('Periode acuan:'), findsOneWidget);
+    await tester.tap(find.text('Analitik'));
+    await tester.pumpAndSettle();
+    expect(find.text('Buka Analitik Pembelian'), findsOneWidget);
+    await tester.tap(find.text('Usul Belanja').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Buka Usul Belanja'), findsOneWidget);
+    expect(find.text('Periode acuan:'), findsNothing);
   });
 
   testWidgets('akun yang dinonaktifkan setelah PIN tidak dapat memuat ulang',

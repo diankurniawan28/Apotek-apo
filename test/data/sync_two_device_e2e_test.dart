@@ -627,6 +627,14 @@ void main() {
         'created_at': '2026-12-06T10:00:00Z',
       });
       await db.update('sync_state', {'last_pulled_seq': balasan.nextSeq});
+      await expectLater(
+        devB.syncRepo.syncNow(),
+        throwsA(isA<SyncClientException>().having(
+          (e) => e.code, 'code', 'upgrade_obat_schema_required',
+        )),
+      );
+      expect((await devB.syncRepo.getSyncState()).lastPulledSeq, balasan.nextSeq);
+      expect((await db.query('sync_applied_events')).single['status'], 'gagal');
       await AppDatabase.applyV13Schema(db);
 
       for (var i = 0; i < 2; i++) {

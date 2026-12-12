@@ -43,6 +43,7 @@ class PembelianHubScreen extends StatefulWidget {
     this.analitikPembelianRepository,
     this.usulBelanjaRepository,
     this.penggunaRepository,
+    this.laporanAktif = true,
     this.syncRepository,
     this.documentPrinterService,
     this.clock,
@@ -58,6 +59,7 @@ class PembelianHubScreen extends StatefulWidget {
   final AnalitikPembelianRepository? analitikPembelianRepository;
   final UsulBelanjaRepository? usulBelanjaRepository;
   final PenggunaRepository? penggunaRepository;
+  final bool laporanAktif;
   final SyncRepository? syncRepository;
   final DocumentPrinterService? documentPrinterService;
   final DateTime Function()? clock;
@@ -562,6 +564,9 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
   }
 
   Widget _buildAnalitikTab() {
+    if (!widget.laporanAktif || _tabController.index != 3) {
+      return const SizedBox.shrink();
+    }
     final repo = widget.analitikPembelianRepository;
     if (repo == null) {
       return const Center(child: Text('Modul analitik belum terhubung.'));
@@ -574,6 +579,9 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
   }
 
   Widget _buildUsulBelanjaTab() {
+    if (!widget.laporanAktif || _tabController.index != 4) {
+      return const SizedBox.shrink();
+    }
     final repo = widget.usulBelanjaRepository;
     if (repo == null) {
       return const Center(child: Text('Modul usul belanja belum terhubung.'));

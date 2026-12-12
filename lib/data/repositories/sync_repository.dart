@@ -1434,6 +1434,16 @@ class SyncRepository {
     var latestServerSeq = startState.lastPulledSeq;
 
     try {
+      final obatColumns = await _db.rawQuery('PRAGMA table_info(obat)');
+      final columnNames = obatColumns.map((row) => row['name']).toSet();
+      if (!columnNames.containsAll(_obatAnalitikKeys)) {
+        throw const SyncClientException(
+          'Perbarui Apotek ke v0.9.1 dan buka ulang aplikasi sebelum '
+          'sinkronisasi. Antrean obat masih tersimpan.',
+          code: 'upgrade_obat_schema_required',
+        );
+      }
+
       // 1. Push pending outbox secara bertahap (maks 200 per batch).
       while (true) {
         final pendingRows = await _db.query(
@@ -1584,7 +1594,10 @@ class SyncRepository {
           serverUrl: serverUrl,
           authToken: authToken,
           cursorBeforePull: startState.lastPulledSeq,
-          onApplied: trackApplied,
+          onApplied: (event, touched) {
+            if (event.serverSeq <= startState.lastPulledSeq) pulledCount++;
+            trackApplied(event, touched);
+          },
         );
         pullCompleted = true;
       } finally {

@@ -2,8 +2,8 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../domain/enums/fase4_enums.dart';
 import '../../domain/models/analitik.dart';
-import '../db/app_database.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
+import '../db/app_database.dart';
 import 'pengguna_repository.dart';
 import 'sync_db_helper.dart';
 

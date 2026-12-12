@@ -5,8 +5,8 @@ import '../../domain/models/analitik.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/utils/usul_belanja_calculator.dart';
 import '../db/app_database.dart';
-import 'pengguna_repository.dart';
 import 'obat_repository.dart';
+import 'pengguna_repository.dart';
 
 /// Usul belanja berbasis pemakaian (rumus Ibnu Sina):
 /// (rata-rata pemakaian harian x lead time) + safety stock

@@ -93,6 +93,8 @@ void main() {
     final jumlah = await akunRepo.finalisasiSaldoAwal(
       aktorId: aktorApj2,
       aktorPeran: PeranPengguna.apj,
+      namaApoteker: 'Apt. Uji APJ',
+      nomorSipa: 'SIPA-UJI-01',
     );
     expect(jumlah, 4);
 
@@ -158,6 +160,8 @@ void main() {
       akunRepo.finalisasiSaldoAwal(
         aktorId: aktorApj2,
         aktorPeran: PeranPengguna.apj,
+        namaApoteker: 'Apt. Uji APJ',
+        nomorSipa: 'SIPA-UJI-01',
       ),
       throwsA(
         isA<DomainValidationException>().having(
@@ -630,6 +634,8 @@ void main() {
       akunRepo.finalisasiSaldoAwal(
         aktorId: aktorApj2,
         aktorPeran: PeranPengguna.apj,
+        namaApoteker: 'Apt. Uji APJ',
+        nomorSipa: 'SIPA-UJI-01',
       ),
       throwsA(isA<DomainValidationException>()),
     );

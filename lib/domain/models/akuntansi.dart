@@ -58,6 +58,8 @@ class SaldoAwalAkun {
     this.keterangan,
     required this.status,
     this.dibekukanPada,
+    this.namaApoteker,
+    this.nomorSipa,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -70,6 +72,11 @@ class SaldoAwalAkun {
   final String? keterangan;
   final StatusSaldoAwal status;
   final String? dibekukanPada;
+
+  /// Jejak apoteker yang memfinalisasi (v0.7.1). Tetap terisi setelah final
+  /// dan tidak pernah diubah; koreksi nilai lewat jurnal koreksi.
+  final String? namaApoteker;
+  final String? nomorSipa;
   final String createdAt;
   final String updatedAt;
 
@@ -83,6 +90,8 @@ class SaldoAwalAkun {
       keterangan: row['keterangan'] as String?,
       status: StatusSaldoAwal.fromDb(row['status'] as String),
       dibekukanPada: row['dibekukan_pada'] as String?,
+      namaApoteker: row['nama_apoteker'] as String?,
+      nomorSipa: row['nomor_sipa'] as String?,
       createdAt: row['created_at'] as String,
       updatedAt: row['updated_at'] as String,
     );
@@ -179,4 +188,31 @@ class PratinjauSaldoAwalBaris {
   final String nama;
   final int debit;
   final int kredit;
+}
+
+
+/// Hasil jurnal koreksi saldo awal. Baris final tidak diubah; yang berubah
+/// adalah posisi jurnal (dan dengan itu Neraca).
+class KoreksiSaldoAwalResult {
+  const KoreksiSaldoAwalResult({
+    required this.jurnalId,
+    required this.akunId,
+    required this.saldoAwalId,
+    required this.nilaiLama,
+    required this.nilaiBaru,
+    required this.selisih,
+    required this.tanggal,
+    required this.alasan,
+    required this.dibuatOleh,
+  });
+
+  final String jurnalId;
+  final String akunId;
+  final String saldoAwalId;
+  final int nilaiLama;
+  final int nilaiBaru;
+  final int selisih;
+  final String tanggal;
+  final String alasan;
+  final String dibuatOleh;
 }

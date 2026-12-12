@@ -4,10 +4,12 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/enums/farmasi_enums.dart';
+import '../../domain/enums/fase4_enums.dart';
 import '../../domain/enums/kasir_enums.dart';
 import '../../domain/enums/pembelian_enums.dart';
 import '../../domain/enums/sync_enums.dart';
 import '../../domain/models/domain_exceptions.dart';
+import '../../domain/models/akuntansi.dart';
 import '../../domain/models/mutasi_stok.dart';
 import '../../domain/models/obat.dart';
 import '../../domain/models/sync_models.dart';
@@ -15,6 +17,7 @@ import '../../domain/utils/hlc_clock.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../../services/sync_client.dart';
 import '../db/app_database.dart';
+import 'akuntansi_repository.dart';
 import 'jurnal_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'sync_db_helper.dart';
@@ -1988,6 +1991,73 @@ class SyncRepository {
     });
 
     return (await getConflictById(konflikId))!;
+  }
+
+  /// Tindakan "buat jurnal koreksi" dari tiket konflik saldo awal. Baris
+  /// final yang sudah beku tidak disentuh; selisih nilai diposting lewat
+  /// jurnal koreksi resmi, lalu tiket ditutup dengan catatan alasan.
+  Future<KoreksiSaldoAwalResult> buatJurnalKoreksiSaldoAwalDariKonflik({
+    required String konflikId,
+    required int nominalBaru,
+    required String alasan,
+    String? namaApoteker,
+    String? nomorSipa,
+  }) async {
+    final rows = await _db.query(
+      'sync_konflik',
+      where: 'id = ?',
+      whereArgs: <Object?>[konflikId],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw const DomainValidationException('Tiket konflik tidak ditemukan.');
+    }
+    final konflik = SyncKonflik.fromDbMap(rows.first);
+    if (konflik.tipeKonflik != TipeKonflikSync.konflikSaldoAwalNominal) {
+      throw const DomainValidationException(
+        'Tiket ini bukan konflik saldo awal; gunakan penyelesaian konflik biasa.',
+      );
+    }
+    final detailJson = conflik.detailJson;
+    final detail = detailJson == null || detailJson.isEmpty
+        ? null
+        : _asMap(jsonDecode(detailJson));
+    final akunId = detail?['akun_id'] as String?;
+    if (akunId == null) {
+      throw const DomainValidationException(
+        'Tiket tidak memuat akun saldo awal yang dapat dikoreksi.',
+      );
+    }
+    final apjRows = await _db.query(
+      'pengguna',
+      columns: <String>['id', 'nama', 'nomor_sipa'],
+      where: "peran = 'apj' AND is_aktif = 1",
+      orderBy: 'created_at ASC',
+      limit: 1,
+    );
+    final apj = apjRows.isEmpty ? null : apjRows.first;
+    final aktorId = (apj?['id'] as String?) ?? 'sistem';
+    final result = await AkuntansiRepository(_appDb, clock: _clock)
+        .buatJurnalKoreksiSaldoAwal(
+      akunId: akunId,
+      nominalBaru: nominalBaru,
+      alasan: alasan,
+      aktorId: aktorId,
+      aktorPeran: PeranPengguna.apj,
+      tanggal: _clock().toIso8601String().substring(0, 10),
+    );
+    await selesaikanKonflikNonStok(
+      konflikId: konflikId,
+      alasanRekonsiliasi:
+          '${alasan.trim()} (jurnal koreksi ${result.jurnalId})',
+      hasilInvestigasi:
+          'Nilai final lama ${result.nilaiLama} dikoreksi ke ${result.nilaiBaru} '
+          'lewat jurnal, bukan dengan mengubah baris beku.',
+      namaApoteker: namaApoteker ?? (apj?['nama'] as String?),
+      nomorSipa: nomorSipa ?? (apj?['nomor_sipa'] as String?),
+      petugas: (apj?['nama'] as String?) ?? 'Owner',
+    );
+    return result;
   }
 
   Future<String> _applyRemoteEventInTransaction(
@@ -6613,6 +6683,8 @@ class SyncRepository {
             'keterangan': b['keterangan'],
             'status': 'final',
             'dibekukan_pada': dibekukan,
+            'nama_apoteker': b['nama_apoteker'],
+            'nomor_sipa': b['nomor_sipa'],
             'created_at': b['created_at'] ?? nowIso,
             'updated_at': nowIso,
           },

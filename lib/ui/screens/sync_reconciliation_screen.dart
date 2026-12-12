@@ -57,7 +57,16 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
 
   Future<void> _openResolveDialog(SyncKonflik konflik) async {
     final bool? resolved;
-    if (konflik.tipeKonflik == TipeKonflikSync.periodeTertutup) {
+    if (konflik.tipeKonflik == TipeKonflikSync.konflikSaldoAwalNominal) {
+      resolved = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _ReconcileKoreksiSaldoAwalDialog(
+          konflik: konflik,
+          syncRepository: widget.syncRepository,
+        ),
+      );
+    } else if (konflik.tipeKonflik == TipeKonflikSync.periodeTertutup) {
       resolved = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
@@ -94,9 +103,11 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            konflik.tipeKonflik == TipeKonflikSync.periodeTertutup
-                ? 'Jurnal telat diposting ulang ke periode tujuan.'
-                : 'Berita Acara Rekonsiliasi Sync tersimpan.',
+            konflik.tipeKonflik == TipeKonflikSync.konflikSaldoAwalNominal
+                ? 'Jurnal koreksi saldo awal dibuat; Neraca ikut berubah.'
+                : konflik.tipeKonflik == TipeKonflikSync.periodeTertutup
+                    ? 'Jurnal telat diposting ulang ke periode tujuan.'
+                    : 'Berita Acara Rekonsiliasi Sync tersimpan.',
           ),
         ),
       );
@@ -331,9 +342,13 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                     onPressed: () => _openResolveDialog(konflik),
                     icon: const Icon(Icons.assignment_turned_in_outlined),
                     label: Text(
-                      konflik.tipeKonflik == TipeKonflikSync.periodeTertutup
-                          ? 'Repost Jurnal ke Periode Terbuka'
-                          : konflik.tipeKonflik.requiresStockReconciliation &&
+                      konflik.tipeKonflik ==
+                              TipeKonflikSync.konflikSaldoAwalNominal
+                          ? 'Buat Jurnal Koreksi Saldo Awal'
+                          : konflik.tipeKonflik ==
+                                  TipeKonflikSync.periodeTertutup
+                              ? 'Repost Jurnal ke Periode Terbuka'
+                              : konflik.tipeKonflik.requiresStockReconciliation &&
                                   konflik.batchId != null
                               ? 'Buat Berita Acara Rekonsiliasi'
                               : 'Selesaikan Konflik Atribut',
@@ -660,6 +675,153 @@ class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
       ],
     );
     return PopScope(canPop: !_isSaving, child: dialog);
+  }
+}
+
+class _ReconcileKoreksiSaldoAwalDialog extends StatefulWidget {
+  const _ReconcileKoreksiSaldoAwalDialog({
+    required this.konflik,
+    required this.syncRepository,
+  });
+
+  final SyncKonflik konflik;
+  final SyncRepository syncRepository;
+
+  @override
+  State<_ReconcileKoreksiSaldoAwalDialog> createState() =>
+      _ReconcileKoreksiSaldoAwalDialogState();
+}
+
+class _ReconcileKoreksiSaldoAwalDialogState
+    extends State<_ReconcileKoreksiSaldoAwalDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _nominalCtrl = TextEditingController();
+  final _alasanCtrl = TextEditingController();
+  final _apjCtrl = TextEditingController();
+  final _sipaCtrl = TextEditingController();
+  bool _isSaving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _nominalCtrl.dispose();
+    _alasanCtrl.dispose();
+    _apjCtrl.dispose();
+    _sipaCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSaving) return;
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+    try {
+      await widget.syncRepository.buatJurnalKoreksiSaldoAwalDariKonflik(
+        konflikId: widget.konflik.id,
+        nominalBaru: int.parse(_nominalCtrl.text.trim()),
+        alasan: _alasanCtrl.text,
+        namaApoteker: _apjCtrl.text,
+        nomorSipa: _sipaCtrl.text,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on DomainValidationException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.message;
+        _isSaving = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Gagal membuat jurnal koreksi: $e';
+        _isSaving = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !_isSaving,
+      child: AlertDialog(
+        title: const Text('Buat Jurnal Koreksi Saldo Awal'),
+        content: SizedBox(
+          width: 440,
+          child: SingleChildScrollView(
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const Text(
+                    'Baris saldo awal yang sudah final tidak diubah. Selisih '
+                    'nilai lama dan nilai baru diposting sebagai jurnal '
+                    'koreksi seimbang, sehingga Neraca ikut berubah.',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _nominalCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Nominal baru (Rupiah) *',
+                    ),
+                    validator: (v) {
+                      final n = int.tryParse((v ?? '').trim());
+                      if (n == null || n < 0) return 'Nominal berupa angka >= 0';
+                      return null;
+                    },
+                  ),
+                  TextFormField(
+                    controller: _alasanCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Alasan koreksi *',
+                    ),
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
+                  ),
+                  TextFormField(
+                    controller: _apjCtrl,
+                    decoration:
+                        const InputDecoration(labelText: 'Nama Apoteker *'),
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
+                  ),
+                  TextFormField(
+                    controller: _sipaCtrl,
+                    decoration: const InputDecoration(labelText: 'Nomor SIPA *'),
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
+                  ),
+                  if (_error != null) ...<Widget>[
+                    const SizedBox(height: 10),
+                    InfoBannerBox(
+                      isWarning: true,
+                      icon: Icons.error_outline,
+                      text: _error!,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: _isSaving ? null : _submit,
+            child: Text(_isSaving ? 'Menyimpan...' : 'Posting Jurnal Koreksi'),
+          ),
+        ],
+      ),
+    );
   }
 }
 

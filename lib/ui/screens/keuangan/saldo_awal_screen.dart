@@ -235,6 +235,8 @@ class _SaldoAwalScreenState extends State<SaldoAwalScreen> {
       final jumlah = await widget.akuntansiRepository.finalisasiSaldoAwal(
         aktorId: aktor.id,
         aktorPeran: aktor.peran,
+        namaApoteker: aktor.nama,
+        nomorSipa: aktor.nomorSipa,
       );
       widget.onDataMutated?.call();
       await _muat();
@@ -335,7 +337,8 @@ class _SaldoAwalScreenState extends State<SaldoAwalScreen> {
                           baris == null
                               ? 'Belum diisi'
                               : '${baris.tanggalBukti} | Bukti: ${baris.noBukti}'
-                              '${baris.keterangan == null ? '' : '\n${baris.keterangan}'}',
+                              '${baris.keterangan == null ? '' : '\n${baris.keterangan}'}'
+                              '${baris.status == StatusSaldoAwal.final_ && (baris.namaApoteker ?? '').isNotEmpty ? '\nFinal: ${baris.namaApoteker} (SIPA ${baris.nomorSipa ?? '-'}) · ${baris.dibekukanPada ?? '-'}' : ''}',
                         ),
                         trailing: Column(
                           crossAxisAlignment: CrossAxisAlignment.end,

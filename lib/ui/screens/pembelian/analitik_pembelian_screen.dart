@@ -311,12 +311,12 @@ class _AnalitikPembelianScreenState extends State<AnalitikPembelianScreen> {
             ),
           ),
         if (satuan != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
             child: Text(
               'Baris berlatar adalah kelompok 80% nilai. Kolom kanan: nilai '
               'beli; persen kumulatif dihitung dari total periode.',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
                 color: AppTheme.textSecondary,
               ),

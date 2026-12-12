@@ -348,8 +348,13 @@ void main() {
       );
       final rows = await repo.listRevisi(j.id);
       expect(rows, hasLength(2));
-      expect(rows.first.statusSesudah, 'final');
-      expect(rows.last.catatan, 'Tukar shift karena sakit');
+      // Riwayat punya dua baris; urutannya tidak diuji karena di jam tes
+      // (clock dipaku) kedua baris bisa berbagi waktu yang sama.
+      expect(rows.map((r) => r.statusSesudah).toSet(), <String>{'final'});
+      expect(
+        rows.map((r) => r.catatan).toSet(),
+        containsAll(<String>['Disetujui final', 'Tukar shift karena sakit']),
+      );
       final sekarang = await repo.getJadwal(j.id);
       expect(sekarang!.shiftId, 'siang');
     });

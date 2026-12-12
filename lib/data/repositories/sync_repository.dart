@@ -541,6 +541,22 @@ class SyncRepository {
         }
       }
 
+      final rakRows = await txn.query(
+        'rak',
+        orderBy: 'created_at ASC, id ASC',
+      );
+      for (final row in rakRows) {
+        final id = row['id'] as String;
+        await enqueueIfNotExists(
+          txn,
+          eventId: 'init-$did-rak-$id',
+          aggregateType: 'rak',
+          aggregateId: id,
+          eventType: 'rak_upserted',
+          payload: <String, Object?>{'rak': Map<String, Object?>.from(row)},
+        );
+      }
+
       // 2. Master obat & satuan.
       final obatRows = await txn.query(
         'obat',
@@ -637,22 +653,6 @@ class SyncRepository {
           payload: <String, Object?>{
             'akun_kas': Map<String, Object?>.from(row),
           },
-        );
-      }
-
-      final rakRows = await txn.query(
-        'rak',
-        orderBy: 'created_at ASC, id ASC',
-      );
-      for (final row in rakRows) {
-        final id = row['id'] as String;
-        await enqueueIfNotExists(
-          txn,
-          eventId: 'init-$did-rak-$id',
-          aggregateType: 'rak',
-          aggregateId: id,
-          eventType: 'rak_upserted',
-          payload: <String, Object?>{'rak': Map<String, Object?>.from(row)},
         );
       }
 
@@ -1457,7 +1457,9 @@ class SyncRepository {
             'aggregate_id': e.aggregateId,
             'event_type': e.eventType,
             'hlc_timestamp': e.hlcTimestamp,
-            'payload': payloadMap,
+            'payload': e.eventType == 'obat_upserted'
+                ? _obatPayloadForSync(payloadMap)
+                : payloadMap,
             'created_at': e.createdAt,
           };
         }).toList();
@@ -1505,6 +1507,14 @@ class SyncRepository {
       var cursorSeq = startState.lastPulledSeq;
       final pullTouchedBatches = <String, String>{};
       final snapshotTouchedBatchIds = <String>{};
+      void trackApplied(SyncPullEvent event, Map<String, String> touched) {
+        appliedCount++;
+        pullTouchedBatches.addAll(touched);
+        if (event.eventId.startsWith('init-')) {
+          snapshotTouchedBatchIds.addAll(touched.keys);
+        }
+      }
+
       var pullCompleted = false;
       try {
         while (true) {
@@ -1527,13 +1537,7 @@ class SyncRepository {
                   touchedBatchesOut: eventTouched,
                 );
                 if (outcome == 'applied') {
-                  appliedCount++;
-                  if (eventTouched.isNotEmpty) {
-                    pullTouchedBatches.addAll(eventTouched);
-                    if (event.eventId.startsWith('init-')) {
-                      snapshotTouchedBatchIds.addAll(eventTouched.keys);
-                    }
-                  }
+                  trackApplied(event, eventTouched);
                 } else {
                   skippedCount++;
                 }
@@ -1576,6 +1580,12 @@ class SyncRepository {
           cursorSeq = nextSeq;
           if (!pullRes.hasMore || pullRes.events.isEmpty) break;
         }
+        failedCount -= await _retryMasterObatDependencies(
+          serverUrl: serverUrl,
+          authToken: authToken,
+          cursorBeforePull: startState.lastPulledSeq,
+          onApplied: trackApplied,
+        );
         pullCompleted = true;
       } finally {
         if (pullTouchedBatches.isNotEmpty || pullCompleted) {
@@ -2174,10 +2184,85 @@ class SyncRepository {
     return result;
   }
 
+  static const _obatAnalitikKeys = ['lead_time_hari', 'safety_stock'];
+
+  Map<String, Object?> _obatPayloadForSync(Map<String, Object?> payload) {
+    final obat = _asMap(payload['obat']);
+    if (obat == null) return payload;
+    final wireObat = Map<String, Object?>.of(obat);
+    final analitik = <String, Object?>{
+      for (final key in _obatAnalitikKeys)
+        if (wireObat.containsKey(key)) key: wireObat.remove(key),
+    };
+    return <String, Object?>{
+      ...payload,
+      'obat': wireObat,
+      if (analitik.isNotEmpty) 'analitik_obat': analitik,
+    };
+  }
+
+  Future<int> _retryMasterObatDependencies({
+    required String serverUrl,
+    required String authToken,
+    required int cursorBeforePull,
+    required void Function(SyncPullEvent, Map<String, String>) onApplied,
+  }) async {
+    final failures = await _db.rawQuery('''
+      SELECT DISTINCT e.event_id, e.server_seq, e.event_type
+      FROM sync_applied_events e
+      JOIN sync_konflik k ON k.entitas_id = e.event_id
+      WHERE e.status = 'gagal' AND k.tipe_konflik = 'jurnal_beracun'
+        AND k.status = 'terbuka' AND e.server_seq > 0
+        AND (
+          (e.event_type = 'obat_upserted'
+            AND (k.ringkasan LIKE '%no column named lead_time_hari%'
+              OR k.ringkasan LIKE '%no column named safety_stock%'))
+          OR
+          (e.event_type IN ('obat_upserted', 'batch_snapshot_synced',
+              'stok_masuk_recorded', 'stok_keluar_fefo_recorded',
+              'stok_mutasi_spesifik_recorded', 'batch_status_changed')
+            AND k.ringkasan LIKE '%FOREIGN KEY constraint failed%')
+        )
+      ORDER BY CASE WHEN e.event_type = 'obat_upserted' THEN 0 ELSE 1 END,
+        e.server_seq
+    ''');
+    var recoveredFromThisPull = 0;
+    for (final row in failures) {
+      final seq = row['server_seq'] as int;
+      final response = await _client.pullEvents(
+        serverUrl: serverUrl,
+        authToken: authToken,
+        sinceSeq: seq - 1,
+        limit: 1,
+      );
+      if (response.events.isEmpty) continue;
+      final event = response.events.first;
+      if (event.serverSeq != seq || event.eventId != row['event_id']) continue;
+      final touched = <String, String>{};
+      try {
+        final outcome = await _applyRemoteEventInTransaction(
+          event,
+          deferNegativeCheck: true,
+          touchedBatchesOut: touched,
+          retryFailed: true,
+        );
+        if (outcome == 'applied') {
+          onApplied(event, touched);
+          if (seq > cursorBeforePull) recoveredFromThisPull++;
+        }
+      } on DatabaseException {
+        // Ketergantungan mungkin baru tiba pada sinkronisasi berikutnya.
+        continue;
+      }
+    }
+    return recoveredFromThisPull;
+  }
+
   Future<String> _applyRemoteEventInTransaction(
     SyncPullEvent event, {
     bool deferNegativeCheck = false,
     Map<String, String>? touchedBatchesOut,
+    bool retryFailed = false,
   }) async {
     return _db.transaction((txn) async {
       final localState = (await getSyncStateInExecutor(txn))!;
@@ -2186,12 +2271,14 @@ class SyncRepository {
 
       final alreadyApplied = await txn.query(
         'sync_applied_events',
-        columns: <String>['event_id'],
+        columns: <String>['status'],
         where: 'event_id = ?',
         whereArgs: <Object?>[event.eventId],
         limit: 1,
       );
-      if (alreadyApplied.isNotEmpty) {
+      final wasFailed = alreadyApplied.isNotEmpty &&
+          alreadyApplied.single['status'] == 'gagal';
+      if (retryFailed ? !wasFailed : alreadyApplied.isNotEmpty) {
         return 'skipped_duplicate';
       }
 
@@ -2256,6 +2343,26 @@ class SyncRepository {
         }
       }
 
+      if (retryFailed) {
+        await txn.update(
+          'sync_applied_events',
+          <String, Object?>{'status': 'applied', 'applied_at': nowIso},
+          where: "event_id = ? AND status = 'gagal'",
+          whereArgs: <Object?>[event.eventId],
+        );
+        await txn.update(
+          'sync_konflik',
+          <String, Object?>{
+            'status': 'selesai',
+            'diselesaikan_pada': nowIso,
+            'hasil_investigasi': 'Event berhasil diterapkan ulang.',
+          },
+          where: "entitas_id = ? AND tipe_konflik = 'jurnal_beracun' "
+              "AND status = 'terbuka'",
+          whereArgs: <Object?>[event.eventId],
+        );
+        return 'applied';
+      }
       await txn.insert(
         'sync_applied_events',
         <String, Object?>{
@@ -2350,6 +2457,12 @@ class SyncRepository {
         final obatMap = _asMap(p['obat']);
         if (obatMap != null) {
           final satuanList = _asMapList(p['satuan_list']);
+          final analitik = _asMap(p['analitik_obat']);
+          if (analitik != null) {
+            for (final key in _obatAnalitikKeys) {
+              if (analitik.containsKey(key)) obatMap[key] = analitik[key];
+            }
+          }
           await _applyRemoteObat(
             txn,
             obatMap: obatMap,
@@ -2911,6 +3024,8 @@ class SyncRepository {
         'status_retur_pbf',
         'batas_retur_ed_hari',
         'lokasi_rak',
+        'rak_id',
+        ..._obatAnalitikKeys,
         'kategori_terapi',
         'nie_bpom',
         'pabrik_prinsipal',
@@ -2919,7 +3034,7 @@ class SyncRepository {
       ];
       final sourceWin = remoteIsNewer ? obatMap : local;
       for (final key in nonSafetyKeys) {
-        merged[key] = sourceWin[key];
+        if (sourceWin.containsKey(key)) merged[key] = sourceWin[key];
       }
       merged['satuan_dasar'] = effectiveSatuanDasar;
 

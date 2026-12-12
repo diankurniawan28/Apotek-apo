@@ -182,7 +182,7 @@ class BukuKasRepository {
     var segJumlah = 0;
 
     void flushSegment() {
-      final info = currentShiftId == null ? null : shiftInfo[currentShiftId!];
+      final info = currentShiftId == null ? null : shiftInfo[currentShiftId];
       baris.add(
         BukuKasShiftBaris(
           shiftId: currentShiftId,

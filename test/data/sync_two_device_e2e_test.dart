@@ -33,6 +33,7 @@ import 'package:apotek_app/domain/models/supplier.dart';
 import 'package:apotek_app/domain/models/surat_pesanan.dart';
 import 'package:apotek_app/domain/models/target_penjualan.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
+import 'package:apotek_app/domain/utils/hlc_clock.dart';
 import 'package:apotek_app/domain/utils/obat_rules.dart';
 import 'package:apotek_app/domain/utils/pin_hasher.dart';
 import 'package:apotek_app/services/sync_client.dart';
@@ -439,6 +440,168 @@ void main() {
       await devA.close();
       await devB.close();
       await server.stop();
+    });
+
+    const satuanObatPatch = [
+      SatuanObat(
+        id: 'patch-tablet', obatId: 'obat-patch', namaSatuan: 'Tablet',
+        faktorKeDasar: 1, isSatuanDasar: true, hargaJual: 500,
+        isSatuanJualDefault: true,
+      ),
+      SatuanObat(
+        id: 'patch-strip', obatId: 'obat-patch', namaSatuan: 'Strip',
+        faktorKeDasar: 10, isSatuanDasar: false, hargaJual: 5000,
+      ),
+    ];
+    const obatPatch = Obat(
+      id: 'obat-patch', kodeSku: 'SKU-PATCH', namaObat: 'Obat Uji Patch',
+      golonganObat: GolonganObat.bebas, jenisSp: JenisSp.reguler,
+      wajibResep: false, lemariKhususNpp: false, satuanDasar: 'Tablet',
+      hargaJualDasar: 500, hargaBeliReferensi: 400,
+      createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z',
+    );
+
+    Map<String, Object?> payloadObat(Map<String, Object?> obat) => {
+      'obat': obat,
+      'satuan_list': [for (final satuan in satuanObatPatch) satuan.toDbMap()],
+    };
+
+    Map<String, Object?> rakPatch() => {
+      'id': 'rak-patch', 'kode': 'RAK-PATCH', 'nama': 'Rak Uji Patch',
+      'created_at': '2026-12-01T10:00:00Z',
+      'updated_at': '2026-12-01T10:00:00Z',
+    };
+
+    Map<String, Object?> eventUji(
+      String id, String tipe, String agregat, Map<String, Object?> payload,
+    ) => {
+      'event_id': id, 'event_type': tipe, 'aggregate_type': agregat,
+      'aggregate_id': 'patch-$agregat', 'payload': payload,
+      'hlc_timestamp': HlcClock.nextLocal(
+        lastMs: 0, lastCounter: 0, nowMs: 1796551200000, deviceCode: 'A',
+      ).hlc,
+    };
+
+    Future<void> kirimEventLama(List<Map<String, Object?>> events) async {
+      final stateA = await devA.syncRepo.getSyncState();
+      await HttpSyncClient().pushEvents(
+        serverUrl: server.baseUrl, authToken: stateA.authToken!, events: events,
+      );
+    }
+
+    test('snapshot awal menaruh rak sebelum obat dan saldo batch tetap sama',
+        () async {
+      await pairAandB();
+      await devA.appDb.db.insert('rak', rakPatch());
+      await devA.obatRepo.saveObat(
+        obat: obatPatch.copyWith(rakId: 'rak-patch', leadTimeHari: 14, safetyStock: 8),
+        satuanList: satuanObatPatch,
+      );
+      await devA.stokRepo.catatStokMasuk(
+        obatId: obatPatch.id, jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'PATCH-A', tanggalEdInput: '12/2027',
+        satuan: satuanObatPatch.last, qtyInput: 2, hargaBeliSatuanInput: 4000,
+      );
+      await devA.appDb.db.delete('sync_outbox');
+      await devA.syncRepo.enqueueInitialSnapshot();
+      await devA.syncRepo.syncNow();
+      int eventIndex(String nama) =>
+          server._events.indexWhere((e) => e['event_type'] == nama);
+      expect(eventIndex('rak_upserted'), isNonNegative);
+      expect(eventIndex('rak_upserted'), lessThan(eventIndex('obat_upserted')));
+      expect(await devB.appDb.db.rawQuery('PRAGMA foreign_keys'), [
+        {'foreign_keys': 1},
+      ]);
+
+      for (var i = 0; i < 2; i++) {
+        final run = await devB.syncRepo.syncNow();
+        expect(run.failedCount, 0);
+        final data = (await devB.obatRepo.getObatWithSatuan(obatPatch.id))!;
+        expect(data.obat.rakId, 'rak-patch');
+        expect(data.obat.leadTimeHari, 14);
+        expect(data.obat.safetyStock, 8);
+        expect(data.satuanList.map((s) => s.faktorKeDasar), containsAll([1, 10]));
+        expect(await devB.appDb.db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+        final baris = await devB.appDb.db.rawQuery(
+          'SELECT COUNT(*) AS n, SUM(efek_stok_aktif) AS saldo FROM mutasi_stok',
+        );
+        expect(baris.single, {'n': 1, 'saldo': 20});
+      }
+    });
+
+    test('payload v0.8.0 dan v0.9.0 serta rak yang terlambat bisa diterima',
+        () async {
+      await pairAandB();
+      final v090 = obatPatch.toDbMap();
+      final v080 = Map<String, Object?>.of(v090)
+        ..remove('lead_time_hari')
+        ..remove('safety_stock');
+      await kirimEventLama([
+        eventUji('uji-v080', 'obat_upserted', 'obat', payloadObat(v080)),
+        eventUji('uji-v090-null', 'obat_upserted', 'obat', payloadObat(v090)),
+        eventUji('uji-v090-isi', 'obat_upserted', 'obat', payloadObat({
+          ...v090, 'lead_time_hari': 30, 'safety_stock': 99, 'rak_id': 'rak-patch',
+          'updated_at': '2026-12-02T10:00:00Z',
+        })),
+        eventUji('uji-rak', 'rak_upserted', 'rak', {'rak': rakPatch()}),
+        eventUji('uji-v080-sunting', 'obat_upserted', 'obat', payloadObat({
+          ...v080, 'nama_obat': 'Obat hasil edit perangkat lama',
+          'rak_id': 'rak-patch', 'updated_at': '2026-12-01T12:00:00Z',
+        })),
+      ]);
+      for (var i = 0; i < 2; i++) {
+        final hasil = await devB.syncRepo.syncNow();
+        expect(hasil.failedCount, 0);
+        final obat = (await devB.obatRepo.getObatWithSatuan(obatPatch.id))!;
+        expect(obat.obat.leadTimeHari, 30);
+        expect(obat.obat.safetyStock, 99);
+        expect(obat.obat.rakId, 'rak-patch');
+        expect(obat.satuanList, hasLength(2));
+        expect(await devB.appDb.db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+      }
+    });
+
+    test('event obat yang gagal di v0.8.0 pulih tanpa reset cursor',
+        () async {
+      await pairAandB();
+      final db = devB.appDb.db;
+      await db.execute('ALTER TABLE obat DROP COLUMN lead_time_hari');
+      await db.execute('ALTER TABLE obat DROP COLUMN safety_stock');
+      final mapObat = obatPatch.toDbMap();
+      await kirimEventLama([
+        eventUji('gagal-v080', 'obat_upserted', 'obat', payloadObat(mapObat)),
+      ]);
+      final balasan = await HttpSyncClient().pullEvents(
+        serverUrl: server.baseUrl,
+        authToken: (await devB.syncRepo.getSyncState()).authToken!,
+        sinceSeq: 0,
+      );
+      final event = balasan.events.single;
+      await expectLater(db.insert('obat', mapObat), throwsA(isA<DatabaseException>()));
+      await db.insert('sync_applied_events', {
+        'event_id': event.eventId, 'server_seq': event.serverSeq,
+        'source_device_id': event.sourceDeviceId, 'event_type': event.eventType,
+        'applied_at': '2026-12-06T10:00:00Z', 'status': 'gagal',
+      });
+      await db.insert('sync_konflik', {
+        'id': 'konflik-kolom', 'tipe_konflik': 'jurnal_beracun',
+        'tingkat': 'sedang', 'status': 'terbuka', 'entitas_id': event.eventId,
+        'ringkasan': 'table obat has no column named lead_time_hari',
+        'created_at': '2026-12-06T10:00:00Z',
+      });
+      await db.update('sync_state', {'last_pulled_seq': balasan.nextSeq});
+      await AppDatabase.applyV13Schema(db);
+
+      for (var i = 0; i < 2; i++) {
+        final hasil = await devB.syncRepo.syncNow();
+        expect(hasil.appliedCount, i == 0 ? 1 : 0);
+        expect((await devB.syncRepo.getSyncState()).lastPulledSeq, balasan.nextSeq);
+        expect(await db.query('obat'), hasLength(1));
+        expect(await db.query('satuan_obat'), hasLength(2));
+        expect(await db.query('mutasi_stok'), isEmpty);
+      }
+      expect((await db.query('sync_applied_events')).single['status'], 'applied');
+      expect((await db.query('sync_konflik')).single['status'], 'selesai');
     });
 
     test('Validasi HTTPS wajib selain loopback pada HttpSyncClient', () {

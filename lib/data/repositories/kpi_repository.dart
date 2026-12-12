@@ -3,7 +3,9 @@ import 'package:sqflite/sqflite.dart';
 import '../../domain/enums/fase4_enums.dart';
 import '../../domain/models/analitik.dart';
 import '../db/app_database.dart';
+import '../../domain/utils/tanggal_ed_parser.dart';
 import 'pengguna_repository.dart';
+import 'sync_db_helper.dart';
 
 /// KPI dashboard v0.9.0: semua angka dihitung on the fly dari jurnal,
 /// transaksi, dan saldo batch. Tidak ada snapshot tersimpan. Rumus
@@ -29,8 +31,7 @@ class KpiRepository {
     final bulan = await _penjualanDanMargin(awalBulan, today);
     final jumlahNota = await _jumlahNota(periode);
     final pergerakan = await _pergerakanObat(today);
-    final nilaiStok = await _nilaiStok();
-    final ed = await _hitungBatchEd(today);
+    final stok = await _stokLayakJual(now);
     final tren = await _tren12Bulan(now);
 
     return KpiRingkasan(
@@ -43,10 +44,10 @@ class KpiRepository {
       rataRataNotaBulan: jumlahNota == 0 ? 0 : bulan.penjualan ~/ jumlahNota,
       jumlahFastMoving: pergerakan.fast,
       jumlahSlowMoving: pergerakan.slow,
-      nilaiStok: nilaiStok,
-      batchEd30: ed.hingga30,
-      batchEd60: ed.hingga60,
-      batchEd90: ed.hingga90,
+      nilaiStok: stok.nilai,
+      batchEd30: stok.hingga30,
+      batchEd60: stok.hingga60,
+      batchEd90: stok.hingga90,
       tren: tren,
     );
   }
@@ -119,46 +120,37 @@ class KpiRepository {
     return _PergerakanObat(fast: fast, slow: slow);
   }
 
-  Future<int> _nilaiStok() async {
-    final rows = await _db.rawQuery(
-      '''
-      SELECT COALESCE(SUM(x.saldo * b.harga_beli_satuan_dasar), 0) AS nilai
-      FROM (
-        SELECT batch_id, SUM(efek_stok_aktif) AS saldo
-        FROM mutasi_stok
-        GROUP BY batch_id
-        HAVING saldo > 0
-      ) x
-      JOIN batch_obat b ON b.id = x.batch_id
-      ''',
-    );
-    return rows.isEmpty ? 0 : (rows.first['nilai'] as int?) ?? 0;
-  }
-
-  Future<_BatchEd> _hitungBatchEd(String today) async {
-    final rows = await _db.rawQuery(
-      '''
-      SELECT b.tanggal_ed, COALESCE(SUM(m.efek_stok_aktif), 0) AS saldo
+  Future<_StokLayakJual> _stokLayakJual(DateTime hariIni) async {
+    final ditahan = await getHeldBatchIds(_db);
+    final rows = await _db.rawQuery('''
+      SELECT b.id, b.tanggal_ed, b.harga_beli_satuan_dasar,
+             SUM(m.efek_stok_aktif) AS saldo
       FROM batch_obat b
-      LEFT JOIN mutasi_stok m ON m.batch_id = b.id
-      WHERE b.status_batch = 'aktif'
+      JOIN obat o ON o.id = b.obat_id
+      JOIN mutasi_stok m ON m.batch_id = b.id
+      WHERE b.status_batch = 'aktif' AND o.is_aktif = 1 AND o.status_dijual = 1
       GROUP BY b.id
       HAVING saldo > 0
-      ''',
-    );
-    final hariIni = DateTime.parse(today);
+    ''');
+    var nilai = 0;
     var hingga30 = 0;
     var hingga60 = 0;
     var hingga90 = 0;
     for (final row in rows) {
-      final ed = DateTime.tryParse(row['tanggal_ed'] as String? ?? '');
-      if (ed == null) continue;
-      final sisa = ed.difference(hariIni).inDays;
+      if (ditahan.contains(row['id'])) continue;
+      final sisa = hitungSisaHariEd(row['tanggal_ed'] as String, hariIni);
+      if (sisa <= 0) continue;
+      nilai += (row['saldo'] as int) * (row['harga_beli_satuan_dasar'] as int);
       if (sisa <= 90) hingga90++;
       if (sisa <= 60) hingga60++;
       if (sisa <= 30) hingga30++;
     }
-    return _BatchEd(hingga30: hingga30, hingga60: hingga60, hingga90: hingga90);
+    return _StokLayakJual(
+      nilai: nilai,
+      hingga30: hingga30,
+      hingga60: hingga60,
+      hingga90: hingga90,
+    );
   }
 
   Future<List<TrenKpiBulanan>> _tren12Bulan(DateTime now) async {
@@ -203,7 +195,6 @@ class KpiRepository {
   }
 
 
-
   String _tanggalIso(DateTime d) {
     String dua(int n) => n.toString().padLeft(2, '0');
     return '${d.year}-${dua(d.month)}-${dua(d.day)}';
@@ -224,13 +215,15 @@ class _PergerakanObat {
   final int slow;
 }
 
-class _BatchEd {
-  const _BatchEd({
+class _StokLayakJual {
+  const _StokLayakJual({
+    required this.nilai,
     required this.hingga30,
     required this.hingga60,
     required this.hingga90,
   });
 
+  final int nilai;
   final int hingga30;
   final int hingga60;
   final int hingga90;

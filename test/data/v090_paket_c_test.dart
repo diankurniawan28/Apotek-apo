@@ -187,6 +187,7 @@ void main() {
         required String tanggal,
         required String status,
         required int total,
+        int diskonFaktur = 0,
         required List<List<Object?>> items,
       }) async {
         await appDb.db.insert('pembelian', <String, Object?>{
@@ -198,10 +199,11 @@ void main() {
           'tanggal_terima': tanggal,
           'status_faktur': status,
           'total_faktur': total,
+          'diskon_faktur': diskonFaktur,
           'created_at': '${tanggal}T00:00:00Z',
           'updated_at': '${tanggal}T00:00:00Z',
         });
-        for (final item in items) {
+        for (final (index, item) in items.indexed) {
           await appDb.db.insert('pembelian_item', <String, Object?>{
             'id': '${id}_${item[0]}',
             'pembelian_id': id,
@@ -214,8 +216,11 @@ void main() {
             'tanggal_ed': '2027-12-31',
             'qty_beli_input': item[2],
             'qty_total_dasar': item[2],
-            'harga_beli_satuan': 1000,
+            'harga_beli_satuan': item.length > 4 ? item[4] : 1000,
+            'diskon_item': item.length > 4 ? item[5] : 0,
+            'ppn_masukan_item': item.length > 4 ? item[6] : 0,
             'total_biaya_item': item[3],
+            'urutan_baris': index + 1,
           });
         }
       }
@@ -227,7 +232,7 @@ void main() {
         status: 'diposting',
         total: 300000,
         items: <List<Object?>>[
-          <Object?>['oa', 'Paracetamol', 10, 200000],
+          <Object?>['oa', 'Paracetamol', 10, 300000, 30000, 0, 0],
         ],
       );
       await faktur(
@@ -236,9 +241,10 @@ void main() {
         tanggal: '2026-12-06',
         status: 'diposting',
         total: 100000,
+        diskonFaktur: 1,
         items: <List<Object?>>[
-          <Object?>['oa', 'Paracetamol', 5, 100000],
-          <Object?>['ob', 'Amoxicillin', 2, 50000],
+          <Object?>['oa', 'Paracetamol', 5, 60000, 12000, 1000, 1000],
+          <Object?>['ob', 'Amoxicillin', 2, 40001, 20000, 100, 101],
         ],
       );
       await faktur(
@@ -279,7 +285,13 @@ void main() {
       expect(hasil.ringkasan.hargaRataRataPerUnit, 23529);
 
       expect(hasil.paretoObat.first.kunci, 'oa');
-      expect(hasil.paretoObat.first.nilai, 300000);
+      expect(hasil.paretoObat.first.nilai, 359999);
+      expect(hasil.paretoObat.last.nilai, 40001);
+      expect(
+        hasil.paretoObat.fold(0, (total, baris) => total + baris.nilai),
+        hasil.paretoSupplier.single.nilai,
+      );
+      expect(hasil.paretoSupplier.single.nilai, hasil.ringkasan.totalNilai);
       expect(hasil.paretoObat.first.qty, 15);
       expect(hasil.paretoObat.first.dalamKelompok80, isTrue);
       expect(hasil.paretoSupplier.single.label, 'PBF Satu');
@@ -447,7 +459,7 @@ void main() {
       );
       expect(tujuh.items, isEmpty);
 
-      // SP draft 50 unit mengurangi usul 30 hari.
+
       await buatSupplier(appDb, 's1', 'PBF Satu');
       await appDb.db.insert('surat_pesanan', <String, Object?>{
         'id': 'sp1',
@@ -471,13 +483,25 @@ void main() {
         'qty_pesan_dasar': 50,
         'qty_diterima_dasar': 0,
       });
-      final denganOnOrder = await repo.susun(
-        hariIni: now,
-        periodeHari: 30,
-        akses: aksesAnalitik,
-      );
-      expect(denganOnOrder.items.single.onOrder, 50);
-      expect(denganOnOrder.items.single.usul, 20);
+      for (final (status, qtyDiterima, onOrder) in [
+        ('draft', 0, 0),
+        ('dikirim', 0, 50),
+        ('parsial', 30, 20),
+        ('parsial', 50, 0),
+        ('selesai', 30, 0),
+        ('dibatalkan', 0, 0),
+      ]) {
+        await appDb.db.update('surat_pesanan', {'status_sp': status});
+        await appDb.db.update(
+          'surat_pesanan_item', {'qty_diterima_dasar': qtyDiterima},
+        );
+        final rekap = await repo.susun(
+          hariIni: now, periodeHari: 30, akses: aksesAnalitik,
+        );
+        expect(rekap.items.single.onOrder, onOrder, reason: status);
+        expect(rekap.items.single.usul, 70 - onOrder, reason: status);
+      }
+
     });
 
     test('obat tanpa pemakaian di bawah stok minimal tetap diusulkan',
@@ -501,6 +525,13 @@ void main() {
   group('KPI dashboard', () {
     late AppDatabase appDb;
     late KpiRepository kpi;
+    late Future<void> Function(
+      String id, {
+      required String debitKode,
+      required String kreditKode,
+      required int nominal,
+      String tipeSumber,
+    }) jurnal;
     late LaporanRepository laporan;
 
     setUp(() async {
@@ -515,18 +546,19 @@ void main() {
       final Map<String, String> akunId = <String, String>{
         for (final row in akun) row['kode'] as String: row['id'] as String,
       };
-      Future<void> jurnal(
+      jurnal = (
         String id, {
         required String debitKode,
         required String kreditKode,
         required int nominal,
+        String tipeSumber = 'penjualan',
       }) async {
         await appDb.db.insert('jurnal', <String, Object?>{
           'id': id,
           'nomor_jurnal': 'JU-$id',
           'tanggal': '2026-12-12',
           'waktu_posting': '2026-12-12T10:00:00Z',
-          'tipe_sumber': 'penjualan',
+          'tipe_sumber': tipeSumber,
           'kunci_idempoten': 'kunci-$id',
           'jumlah_baris': 2,
           'total_debit': nominal,
@@ -549,7 +581,7 @@ void main() {
         'kredit': nominal,
         'urutan': 2,
         });
-      }
+      };
 
       await jurnal('j1', debitKode: '1-1000', kreditKode: '4-1000', nominal: 100000);
       await jurnal('j2', debitKode: '5-1000', kreditKode: '1-1000', nominal: 60000);
@@ -608,6 +640,89 @@ void main() {
       expect(hasil.tren.last.bulan, '2026-12');
       expect(hasil.tren.last.penjualan, 100000);
       expect(hasil.tren.last.marginKotor, 40000);
+    });
+
+    test('penjualan dan margin cocok dengan Laba Rugi setelah void dan retur',
+        () async {
+      await jurnal(
+        'void-pendapatan',
+        debitKode: '4-1000', kreditKode: '1-1000', nominal: 20000,
+        tipeSumber: 'void_penjualan',
+      );
+      await jurnal(
+        'void-hpp',
+        debitKode: '1-1000', kreditKode: '5-1000', nominal: 12000,
+        tipeSumber: 'void_hpp',
+      );
+      await jurnal(
+        'retur-pendapatan',
+        debitKode: '4-1000', kreditKode: '1-1000', nominal: 10000,
+        tipeSumber: 'retur_penjualan',
+      );
+      await jurnal(
+        'retur-hpp',
+        debitKode: '1-1000', kreditKode: '5-1000', nominal: 6000,
+        tipeSumber: 'hpp_retur',
+      );
+
+      final hasil = await kpi.ringkasan(akses: aksesAnalitik);
+      final lr = await laporan.labaRugi(
+        tanggalAwal: '2026-12-01',
+        tanggalAkhir: '2026-12-12',
+        aktorId: analitikAktor.id,
+      );
+      int nilai(String label) =>
+          lr.baris.firstWhere((b) => b.label == label).nilai;
+      expect(hasil.penjualanBulan, 70000);
+      expect(hasil.penjualanBulan, nilai('Pendapatan neto'));
+      expect(hasil.marginKotorBulan, 28000);
+      expect(hasil.marginKotorBulan, nilai('Laba kotor'));
+      expect(hasil.tren.last.marginKotor, hasil.marginKotorBulan);
+    });
+
+    test('nilai dan hitungan ED memakai batch aktif layak jual', () async {
+      final obatRepo = ObatRepository(appDb);
+      final stokRepo = StokRepository(appDb, clock: () => now);
+      final obat = (await obatRepo.getObatWithSatuan('stok'))!;
+      for (final hari in [-1, 0, 30, 31, 60, 61, 90, 91]) {
+        final tanggal = now.add(Duration(days: hari)).toIso8601String();
+        await stokRepo.catatStokMasuk(
+          obatId: 'stok',
+          jenisMutasi: JenisMutasi.saldoAwal,
+          nomorBatch: 'ED-$hari',
+          tanggalEdInput: tanggal.substring(0, 10),
+          satuan: obat.satuanList.single,
+          qtyInput: 1,
+          hargaBeliSatuanInput: 1000,
+        );
+      }
+      await stokRepo.catatStokMasuk(
+        obatId: 'stok', jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'KARANTINA', tanggalEdInput: '2027-01-01',
+        satuan: obat.satuanList.single, qtyInput: 9, hargaBeliSatuanInput: 1000,
+      );
+      await appDb.db.update(
+        'batch_obat', {'status_batch': 'karantina'},
+        where: 'nomor_batch = ?', whereArgs: ['KARANTINA'],
+      );
+      final batch = (await appDb.db.query(
+        'batch_obat', where: 'nomor_batch = ?', whereArgs: ['ED-30'],
+      )).single;
+      final mutasi = (await appDb.db.query(
+        'mutasi_stok', where: 'batch_id = ?', whereArgs: [batch['id']],
+      )).single;
+      await appDb.db.insert('mutasi_stok', {
+        ...mutasi,
+        'id': 'mutasi-keluar-uji-kpi',
+        'jenis_mutasi': 'penjualan_dispensing',
+        'qty_masuk': 0,
+        'qty_keluar': 1,
+        'efek_stok_aktif': -1,
+        'saldo_akhir_batch': 0,
+      });
+      final hasil = await kpi.ringkasan(akses: aksesAnalitik);
+      expect(hasil.nilaiStok, 55000);
+      expect([hasil.batchEd30, hasil.batchEd60, hasil.batchEd90], [1, 3, 5]);
     });
 
     test('kasir tidak melihat KPI/margin', () async {

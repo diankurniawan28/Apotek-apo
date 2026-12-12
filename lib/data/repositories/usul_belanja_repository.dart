@@ -128,7 +128,8 @@ class UsulBelanjaRepository {
              SUM(spi.qty_pesan_dasar - spi.qty_diterima_dasar) AS qty
       FROM surat_pesanan_item spi
       JOIN surat_pesanan sp ON sp.id = spi.surat_pesanan_id
-      WHERE sp.status_sp IN ('draft', 'dikirim', 'parsial')
+      WHERE sp.status_sp IN ('dikirim', 'parsial')
+        AND spi.qty_pesan_dasar > spi.qty_diterima_dasar
       GROUP BY spi.obat_id
       ''',
     );
@@ -138,7 +139,6 @@ class UsulBelanjaRepository {
           row['obat_id'] as String: (row['qty'] as int?) ?? 0,
     };
   }
-
 
 
   String _tanggalIso(DateTime d) {

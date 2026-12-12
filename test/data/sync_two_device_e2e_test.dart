@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:apotek_app/data/db/app_database.dart';
+import 'package:apotek_app/data/repositories/absensi_repository.dart';
+import 'package:apotek_app/data/repositories/jadwal_shift_repository.dart';
+import 'package:apotek_app/data/repositories/member_repository.dart';
 import 'package:apotek_app/data/repositories/keuangan_repository.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/pembelian_repository.dart';
@@ -2401,5 +2404,120 @@ void main() {
       },
     );
   });
-}
 
+  group('v0.8.0 — Sync 2 perangkat untuk absensi, jadwal, target, member', () {
+    late _LocalSyncTestServer server;
+    late _DeviceEnv devA;
+    late _DeviceEnv devB;
+
+    Future<void> pairAandB() async {
+      await devA.syncRepo.bootstrapAsPrimary(
+        serverUrl: server.baseUrl,
+        bootstrapSecret: server.bootstrapSecret,
+        deviceName: 'HP Utama SDM',
+      );
+      final code = await devA.syncRepo.createPairingCode();
+      await devB.syncRepo.claimAsCompanion(
+        serverUrl: server.baseUrl,
+        pairingCode: code.pairingCode,
+        deviceName: 'HP Pendamping SDM',
+      );
+    }
+
+    Future<void> syncBothWays() async {
+      await devA.syncRepo.syncNow();
+      await devB.syncRepo.syncNow();
+      await devA.syncRepo.syncNow();
+    }
+
+    setUp(() async {
+      server = _LocalSyncTestServer();
+      await server.start();
+      devA = _DeviceEnv(
+        appDb: await AppDatabase.openForTesting(
+          factory: databaseFactoryFfiNoIsolate,
+        ),
+        clock: () => DateTime(2026, 12, 12, 9, 0),
+      );
+      devB = _DeviceEnv(
+        appDb: await AppDatabase.openForTesting(
+          factory: databaseFactoryFfiNoIsolate,
+        ),
+        clock: () => DateTime(2026, 12, 12, 9, 1),
+      );
+    });
+
+    tearDown(() async {
+      await devA.close();
+      await devB.close();
+      await server.stop();
+    });
+
+    test('Member, poin, absensi, dan jadwal sampai di perangkat B', () async {
+      final apjA = await devA.penggunaRepo.buatPengguna(
+        nama: 'Apt. SDM Sync',
+        peran: PeranPengguna.apj,
+        pin: '123456',
+        nomorSipa: 'SIPA-SDM-SYNC',
+        pinIterationsOverride: PinHasher.minIterations,
+      );
+      await pairAandB();
+      await syncBothWays();
+
+      final memberRepoA = MemberRepository(devA.appDb, clock: () => DateTime(2026, 12, 12, 9, 5));
+      final member = await memberRepoA.simpanMember(
+        nama: 'Member Sync',
+        telepon: '08123456789',
+        aktorId: apjA.id,
+      );
+      await memberRepoA.catatEarn(
+        memberId: member.id,
+        poin: 25,
+        rujukanTransaksiId: 'trx-sync-1',
+        aktorId: apjA.id,
+      );
+
+      final absensiRepoA = AbsensiRepository(devA.appDb, clock: () => DateTime(2026, 12, 12, 9, 6));
+      await absensiRepoA.catatMasuk(
+        petugasId: apjA.id,
+        tanggal: '2026-12-12',
+        shiftId: 'pagi',
+        aktorId: apjA.id,
+      );
+
+      final jadwalRepoA = JadwalShiftRepository(devA.appDb, clock: () => DateTime(2026, 12, 12, 9, 7));
+      await jadwalRepoA.simpanJadwal(
+        tanggal: '2026-12-13',
+        shiftId: 'siang',
+        petugasId: apjA.id,
+        aktorId: apjA.id,
+      );
+
+      await syncBothWays();
+
+      final memberRepoB = MemberRepository(devB.appDb);
+      final membersB = await memberRepoB.listMember();
+      expect(membersB, hasLength(1));
+      expect(membersB.first.member.nama, 'Member Sync');
+      expect(membersB.first.saldoPoin, 25);
+
+      final absensiB = await devB.appDb.db.query('absensi');
+      expect(absensiB, hasLength(1));
+      expect(absensiB.first['shift_id'], 'pagi');
+
+      final jadwalB = await devB.appDb.db.query('jadwal_shift');
+      expect(jadwalB, hasLength(1));
+      expect(jadwalB.first['tanggal'], '2026-12-13');
+
+      // Putaran sync tambahan tidak menggandakan poin atau baris.
+      await syncBothWays();
+      await syncBothWays();
+      expect(
+        (await memberRepoB.listMember()).first.saldoPoin,
+        25,
+      );
+      expect(await devB.appDb.db.query('absensi'), hasLength(1));
+      expect(await devB.appDb.db.query('jadwal_shift'), hasLength(1));
+    });
+  });
+}

@@ -25,6 +25,7 @@ class Obat {
     this.statusReturPbf = StatusReturPbf.bebas,
     this.batasReturEdHari,
     this.lokasiRak,
+    this.rakId,
     this.kategoriTerapi,
     this.nieBpom,
     this.pabrikPrinsipal,
@@ -57,6 +58,9 @@ class Obat {
   final StatusReturPbf statusReturPbf;
   final int? batasReturEdHari;
   final String? lokasiRak;
+  /// FK ke master `rak` (v11). `lokasiRak` tetap menyimpan teks untuk
+  /// kompatibilitas filter opname lama.
+  final String? rakId;
   final String? kategoriTerapi;
   final String? nieBpom;
   final String? pabrikPrinsipal;
@@ -91,6 +95,7 @@ class Obat {
     Object? batasReturEdHari = _unsetObatField,
     bool clearBatasReturEdHari = false,
     Object? lokasiRak = _unsetObatField,
+    Object? rakId = _unsetObatField,
     Object? kategoriTerapi = _unsetObatField,
     Object? nieBpom = _unsetObatField,
     Object? pabrikPrinsipal = _unsetObatField,
@@ -139,6 +144,9 @@ class Obat {
       lokasiRak: identical(lokasiRak, _unsetObatField)
           ? this.lokasiRak
           : lokasiRak as String?,
+      rakId: identical(rakId, _unsetObatField)
+          ? this.rakId
+          : rakId as String?,
       kategoriTerapi: identical(kategoriTerapi, _unsetObatField)
           ? this.kategoriTerapi
           : kategoriTerapi as String?,
@@ -185,6 +193,7 @@ class Obat {
       'batas_retur_ed_hari':
           statusReturPbf == StatusReturPbf.batasHari ? batasReturEdHari : null,
       'lokasi_rak': _trimOrNull(lokasiRak),
+      'rak_id': _trimOrNull(rakId),
       'kategori_terapi': _trimOrNull(kategoriTerapi),
       'nie_bpom': _trimOrNull(nieBpom),
       'pabrik_prinsipal': _trimOrNull(pabrikPrinsipal),
@@ -220,6 +229,7 @@ class Obat {
       statusReturPbf: StatusReturPbf.fromDb(map['status_retur_pbf'] as String),
       batasReturEdHari: map['batas_retur_ed_hari'] as int?,
       lokasiRak: map['lokasi_rak'] as String?,
+      rakId: map['rak_id'] as String?,
       kategoriTerapi: map['kategori_terapi'] as String?,
       nieBpom: map['nie_bpom'] as String?,
       pabrikPrinsipal: map['pabrik_prinsipal'] as String?,

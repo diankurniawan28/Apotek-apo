@@ -1298,7 +1298,8 @@ class _KasirScreenState extends State<KasirScreen> {
                       children: <Widget>[
                         Expanded(
                           child: Text(
-                            'FEFO: ${allocs.isEmpty ? 'Stok kurang' : allocs.map((a) => '${a.batchSummary.batch.nomorBatch} (${a.qtyDasarDiambil})').join(', ')}',
+                            'FEFO: ${allocs.isEmpty ? 'Stok kurang' : allocs.map((a) => '${a.batchSummary.batch.nomorBatch} (${a.qtyDasarDiambil})').join(', ')}'
+                            '${(line.obat.lokasiRak ?? '').trim().isEmpty ? '' : ' · Rak ${line.obat.lokasiRak!.trim()}'}',
                             style: const TextStyle(
                               fontSize: 12,
                               color: AppTheme.textSecondary,

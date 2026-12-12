@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/obat_repository.dart';
 import '../../data/repositories/pengguna_repository.dart';
+import '../../data/repositories/rak_repository.dart';
 import '../../data/repositories/register_npp_repository.dart';
 import '../../data/repositories/stok_opname_repository.dart';
 import '../../data/repositories/stok_repository.dart';
@@ -24,6 +25,7 @@ import 'obat_detail_screen.dart';
 import 'obat_form_screen.dart';
 import 'opname/stok_opname_list_screen.dart';
 import 'register_npp_screen.dart';
+import 'stok/master_rak_screen.dart';
 import 'sync_reconciliation_screen.dart';
 
 class BerandaScreen extends StatefulWidget {
@@ -32,6 +34,7 @@ class BerandaScreen extends StatefulWidget {
     required this.obatRepository,
     required this.stokRepository,
     this.stokOpnameRepository,
+    this.rakRepository,
     this.syncRepository,
     this.penggunaRepository,
     this.registerNppRepository,
@@ -47,6 +50,7 @@ class BerandaScreen extends StatefulWidget {
   final ObatRepository obatRepository;
   final StokRepository stokRepository;
   final StokOpnameRepository? stokOpnameRepository;
+  final RakRepository? rakRepository;
   final SyncRepository? syncRepository;
   final PenggunaRepository? penggunaRepository;
   final RegisterNppRepository? registerNppRepository;
@@ -210,6 +214,21 @@ class _BerandaScreenState extends State<BerandaScreen> {
     }
   }
 
+  Future<void> _openMasterRak() async {
+    final repo = widget.rakRepository;
+    if (repo == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => MasterRakScreen(
+          rakRepository: repo,
+          penggunaRepository: widget.penggunaRepository,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    await _loadData();
+  }
+
   Future<void> _openRegisterNpp() async {
     final repo = widget.registerNppRepository;
     final penggunaRepo = widget.penggunaRepository;
@@ -234,6 +253,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
       MaterialPageRoute<bool>(
         builder: (_) => ObatFormScreen(
           obatRepository: widget.obatRepository,
+          rakRepository: widget.rakRepository,
           clock: widget.clock,
           barcodeScanner: widget.barcodeScanner,
         ),
@@ -253,6 +273,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
           obatId: summary.obat.id,
           obatRepository: widget.obatRepository,
           stokRepository: widget.stokRepository,
+          rakRepository: widget.rakRepository,
           clock: widget.clock,
           barcodeScanner: widget.barcodeScanner,
         ),
@@ -507,6 +528,14 @@ class _BerandaScreenState extends State<BerandaScreen> {
               onPressed: _openStokOpname,
               icon: const Icon(Icons.fact_check_outlined),
               label: const Text('Stok Opname'),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (widget.rakRepository != null) ...<Widget>[
+            OutlinedButton.icon(
+              onPressed: _openMasterRak,
+              icon: const Icon(Icons.shelves),
+              label: const Text('Master Rak'),
             ),
             const SizedBox(height: 12),
           ],

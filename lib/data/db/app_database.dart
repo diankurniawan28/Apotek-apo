@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 10;
+  static const int schemaVersion = 11;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -145,6 +145,9 @@ class AppDatabase {
     if (version >= 10) {
       await applyV10Schema(db);
     }
+    if (version >= 11) {
+      await applyV11Schema(db);
+    }
   }
 
   static Future<void> _onUpgrade(
@@ -181,6 +184,9 @@ class AppDatabase {
     }
     if (oldVersion < 10 && newVersion >= 10) {
       await applyV10Schema(db);
+    }
+    if (oldVersion < 11 && newVersion >= 11) {
+      await applyV11Schema(db);
     }
   }
 
@@ -643,6 +649,104 @@ class AppDatabase {
       return;
     }
     for (final statement in kSchemaV10BackfillStatements) {
+      await db.rawUpdate(statement);
+    }
+  }
+
+  /// Migrasi v11 (v0.7.0): tabel `akun_kas` dan `rak`, kolom `obat.rak_id`
+  /// serta `surat_pesanan.kunci_idempoten`, tipe konflik sync baru, seed
+  /// akun kas bawaan, dan backfill rak 1:1 dari `obat.lokasi_rak`.
+  /// Seluruh langkah idempoten sehingga aman dijalankan berulang (onCreate,
+  /// onUpgrade, maupun jaring onOpen).
+  static Future<void> applyV11Schema(DatabaseExecutor db) async {
+    // 1. Rebuild CHECK tipe_konflik bila belum mendukung tipe v11.
+    final konflikMaster = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sync_konflik'",
+    );
+    final konflikSql = konflikMaster.isNotEmpty
+        ? ((konflikMaster.first['sql'] as String?) ?? '')
+        : '';
+    if (konflikSql.isNotEmpty && !konflikSql.contains("'jurnal_beracun'")) {
+      for (final statement in kSchemaV11SyncKonflikRebuildStatements) {
+        await db.execute(statement);
+      }
+    }
+
+    // 2. Tabel master baru.
+    for (final statement in kSchemaV11TablesStatements) {
+      await db.execute(statement);
+    }
+
+    // 2b. Rebuild status `gagal` pada sync_applied_events bila belum ada.
+    final appliedMaster = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sync_applied_events'",
+    );
+    final appliedSql = appliedMaster.isNotEmpty
+        ? ((appliedMaster.first['sql'] as String?) ?? '')
+        : '';
+    if (appliedSql.isNotEmpty && !appliedSql.contains("'gagal'")) {
+      for (final statement in kSchemaV11SyncAppliedEventsRebuildStatements) {
+        await db.execute(statement);
+      }
+    }
+
+    // 3. Kolom tambahan pada tabel lama.
+    final obatCols = await db.rawQuery('PRAGMA table_info(obat)');
+    final obatNames =
+        obatCols.map((row) => row['name']).whereType<String>().toSet();
+    if (!obatNames.contains('rak_id')) {
+      await db.execute(
+        'ALTER TABLE obat ADD COLUMN rak_id TEXT REFERENCES rak(id)',
+      );
+    }
+    final spCols = await db.rawQuery('PRAGMA table_info(surat_pesanan)');
+    final spNames =
+        spCols.map((row) => row['name']).whereType<String>().toSet();
+    if (!spNames.contains('kunci_idempoten')) {
+      await db.execute(
+        'ALTER TABLE surat_pesanan ADD COLUMN kunci_idempoten TEXT',
+      );
+    }
+
+    // 4. Index (termasuk unique partial untuk akun kas default & kunci SP).
+    for (final statement in kSchemaV11IndexStatements) {
+      await db.execute(statement);
+    }
+
+    // 5. Seed akun kas bawaan (idempoten, hanya bila akun COA tersedia).
+    // DB rusak yang user_version-nya sudah tinggi tapi tabel `akun` belum
+    // dipulihkan (jaring onOpen) tidak boleh menggagalkan langkah ini.
+    final akunMaster = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'akun'",
+    );
+    final nowIso = DateTime.now().toIso8601String();
+    if (akunMaster.isNotEmpty) {
+      for (final row in kSchemaV11AkunKasSeedRows) {
+        await db.rawInsert(
+          '''
+          INSERT OR IGNORE INTO akun_kas (
+            id, akun_id, kode, nama, jenis, is_default, is_aktif,
+            created_at, updated_at
+          )
+          SELECT ?, a.id, ?, ?, ?, ?, 1, ?, ?
+          FROM akun a WHERE a.kode = ?
+          ''',
+          <Object?>[
+            row[0],
+            row[1],
+            row[2],
+            row[3],
+            int.parse(row[4]),
+            nowIso,
+            nowIso,
+            row[5],
+          ],
+        );
+      }
+    }
+
+    // 6. Backfill rak 1:1 dari nilai `lokasi_rak` yang sudah ada.
+    for (final statement in kSchemaV11RakBackfillStatements) {
       await db.rawUpdate(statement);
     }
   }

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/obat_repository.dart';
+import '../../data/repositories/rak_repository.dart';
 import '../../data/repositories/stok_repository.dart';
 import '../../domain/enums/farmasi_enums.dart';
 import '../../domain/models/batch_obat.dart';
@@ -23,6 +24,7 @@ class ObatDetailScreen extends StatefulWidget {
     required this.obatId,
     required this.obatRepository,
     required this.stokRepository,
+    this.rakRepository,
     this.clock,
     this.barcodeScanner,
   });
@@ -30,6 +32,7 @@ class ObatDetailScreen extends StatefulWidget {
   final String obatId;
   final ObatRepository obatRepository;
   final StokRepository stokRepository;
+  final RakRepository? rakRepository;
   final DateTime Function()? clock;
   final BarcodeScanLauncher? barcodeScanner;
 
@@ -108,6 +111,7 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
       MaterialPageRoute<bool>(
         builder: (_) => ObatFormScreen(
           obatRepository: widget.obatRepository,
+          rakRepository: widget.rakRepository,
           existing: detail,
           clock: widget.clock,
           barcodeScanner: widget.barcodeScanner,

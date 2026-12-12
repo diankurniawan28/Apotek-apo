@@ -4,8 +4,12 @@ import 'app.dart';
 import 'data/db/app_database.dart';
 import 'data/repositories/keuangan_repository.dart';
 import 'data/repositories/akuntansi_repository.dart';
+import 'data/repositories/akun_kas_repository.dart';
+import 'data/repositories/buku_kas_repository.dart';
+import 'data/repositories/defecta_repository.dart';
 import 'data/repositories/jurnal_repository.dart';
 import 'data/repositories/laporan_repository.dart';
+import 'data/repositories/rak_repository.dart';
 import 'data/repositories/tutup_buku_repository.dart';
 import 'data/repositories/obat_repository.dart';
 import 'data/repositories/pembelian_repository.dart';
@@ -50,6 +54,10 @@ Future<void> main() async {
   final resepRepository = ResepRepository(appDb);
   final keuanganRepository = KeuanganRepository(appDb);
   final akuntansiRepository = AkuntansiRepository(appDb);
+  final akunKasRepository = AkunKasRepository(appDb);
+  final bukuKasRepository = BukuKasRepository(appDb);
+  final rakRepository = RakRepository(appDb);
+  final defectaRepository = DefectaRepository(appDb);
   final laporanRepository = LaporanRepository(appDb);
   final tutupBukuRepository = TutupBukuRepository(appDb);
   final registerNppRepository = RegisterNppRepository(appDb);
@@ -69,6 +77,10 @@ Future<void> main() async {
       resepRepository: resepRepository,
       keuanganRepository: keuanganRepository,
       akuntansiRepository: akuntansiRepository,
+      akunKasRepository: akunKasRepository,
+      bukuKasRepository: bukuKasRepository,
+      rakRepository: rakRepository,
+      defectaRepository: defectaRepository,
       laporanRepository: laporanRepository,
       tutupBukuRepository: tutupBukuRepository,
       syncRepository: syncRepository,

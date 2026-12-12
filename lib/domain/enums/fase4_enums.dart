@@ -66,6 +66,18 @@ enum AksiRbac {
   registerNpp(
     'Membuka & mengekspor Register NPP (obat terkendali)',
     'APJ atau Apoteker Pendamping',
+  ),
+  kelolaAkunKas(
+    'Mengelola master akun kas (kas kecil, kas tokoh, QRIS, rekening bank)',
+    'APJ (Apoteker Penanggung Jawab)',
+  ),
+  kelolaRak(
+    'Mengelola master rak penyimpanan obat',
+    'APJ (Apoteker Penanggung Jawab)',
+  ),
+  bacaBukuKas(
+    'Membuka dan mengekspor buku kas',
+    'APJ atau Apoteker Pendamping',
   );
 
   const AksiRbac(this.label, this.pihakBerwenang);

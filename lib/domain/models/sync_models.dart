@@ -284,12 +284,14 @@ class SyncRunResult {
     required this.openConflictCount,
     required this.openCriticalConflictCount,
     required this.latestServerSeq,
+    this.failedCount = 0,
   });
 
   final int pushedCount;
   final int pulledCount;
   final int appliedCount;
   final int skippedCount;
+  final int failedCount;
   final int openConflictCount;
   final int openCriticalConflictCount;
   final int latestServerSeq;

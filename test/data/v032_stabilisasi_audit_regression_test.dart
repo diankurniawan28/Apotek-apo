@@ -697,7 +697,11 @@ void main() {
       );
       await obatRepo.arsipkanObat(beku.obat.id);
       await expectLater(
-        pembelianRepo.kirimSuratPesanan(spArch.suratPesanan.id),
+        pembelianRepo.kirimSuratPesanan(
+          spArch.suratPesanan.id,
+          namaApoteker: 'apt. Uji',
+          nomorSipa: 'SIPA-UJI-01',
+        ),
         throwsA(isA<DomainValidationException>()),
       );
     });

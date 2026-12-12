@@ -861,7 +861,11 @@ void main() {
           SuratPesananItemInput(obat: obat, satuan: sat, qtyPesanInput: 4),
         ],
       );
-      await utama.pembelianRepo.kirimSuratPesanan(spReuse.suratPesanan.id);
+      await utama.pembelianRepo.kirimSuratPesanan(
+        spReuse.suratPesanan.id,
+        namaApoteker: 'apt. Uji',
+        nomorSipa: 'SIPA-UJI-01',
+      );
 
       await utama.syncRepo.syncNow();
       await pendamping.syncRepo.syncNow();
@@ -926,7 +930,11 @@ void main() {
           SuratPesananItemInput(obat: obat, satuan: sat, qtyPesanInput: 2),
         ],
       );
-      await utama.pembelianRepo.kirimSuratPesanan(spU.suratPesanan.id);
+      await utama.pembelianRepo.kirimSuratPesanan(
+        spU.suratPesanan.id,
+        namaApoteker: 'apt. Uji',
+        nomorSipa: 'SIPA-UJI-01',
+      );
       final spP = await pendamping.pembelianRepo.saveDraftSuratPesanan(
         nomorSp: sharedSpNo,
         jenisSp: JenisSp.reguler,
@@ -936,7 +944,11 @@ void main() {
           SuratPesananItemInput(obat: obat, satuan: sat, qtyPesanInput: 2),
         ],
       );
-      await pendamping.pembelianRepo.kirimSuratPesanan(spP.suratPesanan.id);
+      await pendamping.pembelianRepo.kirimSuratPesanan(
+        spP.suratPesanan.id,
+        namaApoteker: 'apt. Uji',
+        nomorSipa: 'SIPA-UJI-01',
+      );
 
       const sharedPbNo = 'PB-A-20261207-0099';
       final pbU = await utama.pembelianRepo.saveDraftPembelian(

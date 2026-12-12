@@ -414,7 +414,11 @@ void main() {
           SuratPesananItemInput(obat: obat, satuan: satuan, qtyPesanInput: 10),
         ],
       );
-      await pembelianRepo.kirimSuratPesanan(spDraft.suratPesanan.id);
+      await pembelianRepo.kirimSuratPesanan(
+        spDraft.suratPesanan.id,
+        namaApoteker: 'apt. Uji',
+        nomorSipa: 'SIPA-UJI-01',
+      );
 
       // supplier & surat_pesanan tidak boleh di-delete.
       await expectLater(

@@ -735,6 +735,8 @@ void main() {
       );
       final spSent = await pembelianRepo.kirimSuratPesanan(
         spDraft.suratPesanan.id,
+        namaApoteker: 'apt. Uji',
+        nomorSipa: 'SIPA-UJI-01',
       );
 
       // 1. Obat di luar SP (Morfin, suratPesananItemId=null) wajib ditolak.

@@ -6,7 +6,6 @@ import 'package:sqflite/sqflite.dart';
 import '../../domain/enums/farmasi_enums.dart';
 import '../../domain/models/defecta.dart';
 import '../../domain/models/domain_exceptions.dart';
-import '../../domain/models/obat.dart';
 import '../../domain/models/surat_pesanan.dart';
 import '../db/app_database.dart';
 import 'obat_repository.dart';

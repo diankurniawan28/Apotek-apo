@@ -1215,7 +1215,7 @@ const List<String> kSchemaV6TablesStatements = <String>[
     source_device_id TEXT NOT NULL,
     event_type TEXT NOT NULL,
     applied_at TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('applied', 'skipped_self', 'skipped_duplicate'))
+    status TEXT NOT NULL CHECK (status IN ('applied', 'skipped_self', 'skipped_duplicate', 'gagal'))
   )
   ''',
   '''
@@ -2760,6 +2760,32 @@ const List<String> kSchemaV11SyncKonflikRebuildStatements = <String>[
   CREATE INDEX IF NOT EXISTS idx_sync_konflik_status_tingkat
   ON sync_konflik(status, tingkat)
   ''',
+];
+
+/// Rebuild v11 tabel `sync_applied_events` agar status `gagal` (event
+/// beracun yang dicatat lalu dilewati) diterima CHECK. Tanpa ini, pencatatan
+/// kegagalan event akan gagal sendiri dan menghentikan siklus sync.
+const List<String> kSchemaV11SyncAppliedEventsRebuildStatements = <String>[
+  '''
+  CREATE TABLE sync_applied_events_v11 (
+    event_id TEXT PRIMARY KEY,
+    server_seq INTEGER,
+    source_device_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    applied_at TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('applied', 'skipped_self', 'skipped_duplicate', 'gagal'))
+  )
+  ''',
+  '''
+  INSERT INTO sync_applied_events_v11 (
+    event_id, server_seq, source_device_id, event_type, applied_at, status
+  )
+  SELECT
+    event_id, server_seq, source_device_id, event_type, applied_at, status
+  FROM sync_applied_events
+  ''',
+  'DROP TABLE sync_applied_events',
+  'ALTER TABLE sync_applied_events_v11 RENAME TO sync_applied_events',
 ];
 
 /// Backfill idempoten v11: tiap nilai `lokasi_rak` unik pada obat menjadi

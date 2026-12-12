@@ -94,6 +94,12 @@ class ObatRepository {
         }
 
         final dbMap = obat.toDbMap();
+        // Kompatibilitas migrasi lama: kolom rak_id baru ada sejak skema v11.
+        // Basis data legacy yang masih dibuka oleh tes migrasi tidak boleh
+        // gagal hanya karena kolom ini belum ada.
+        if (!await _hasObatColumn(txn, 'rak_id')) {
+          dbMap.remove('rak_id');
+        }
         if (existing.isEmpty) {
           await txn.insert('obat', dbMap);
         } else {
@@ -275,6 +281,11 @@ class ObatRepository {
         baseUpdatedAt: baseUpdatedAt,
       );
     });
+  }
+
+  Future<bool> _hasObatColumn(DatabaseExecutor db, String column) async {
+    final cols = await db.rawQuery('PRAGMA table_info(obat)');
+    return cols.any((row) => row['name'] == column);
   }
 
   Future<void> _enqueueObatOutbox(

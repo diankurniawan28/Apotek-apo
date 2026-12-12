@@ -677,6 +677,19 @@ class AppDatabase {
       await db.execute(statement);
     }
 
+    // 2b. Rebuild status `gagal` pada sync_applied_events bila belum ada.
+    final appliedMaster = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sync_applied_events'",
+    );
+    final appliedSql = appliedMaster.isNotEmpty
+        ? ((appliedMaster.first['sql'] as String?) ?? '')
+        : '';
+    if (appliedSql.isNotEmpty && !appliedSql.contains("'gagal'")) {
+      for (final statement in kSchemaV11SyncAppliedEventsRebuildStatements) {
+        await db.execute(statement);
+      }
+    }
+
     // 3. Kolom tambahan pada tabel lama.
     final obatCols = await db.rawQuery('PRAGMA table_info(obat)');
     final obatNames =
@@ -701,28 +714,35 @@ class AppDatabase {
     }
 
     // 5. Seed akun kas bawaan (idempoten, hanya bila akun COA tersedia).
+    // DB rusak yang user_version-nya sudah tinggi tapi tabel `akun` belum
+    // dipulihkan (jaring onOpen) tidak boleh menggagalkan langkah ini.
+    final akunMaster = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'akun'",
+    );
     final nowIso = DateTime.now().toIso8601String();
-    for (final row in kSchemaV11AkunKasSeedRows) {
-      await db.rawInsert(
-        '''
-        INSERT OR IGNORE INTO akun_kas (
-          id, akun_id, kode, nama, jenis, is_default, is_aktif,
-          created_at, updated_at
-        )
-        SELECT ?, a.id, ?, ?, ?, ?, 1, ?, ?
-        FROM akun a WHERE a.kode = ?
-        ''',
-        <Object?>[
-          row[0],
-          row[1],
-          row[2],
-          row[3],
-          int.parse(row[4]),
-          nowIso,
-          nowIso,
-          row[5],
-        ],
-      );
+    if (akunMaster.isNotEmpty) {
+      for (final row in kSchemaV11AkunKasSeedRows) {
+        await db.rawInsert(
+          '''
+          INSERT OR IGNORE INTO akun_kas (
+            id, akun_id, kode, nama, jenis, is_default, is_aktif,
+            created_at, updated_at
+          )
+          SELECT ?, a.id, ?, ?, ?, ?, 1, ?, ?
+          FROM akun a WHERE a.kode = ?
+          ''',
+          <Object?>[
+            row[0],
+            row[1],
+            row[2],
+            row[3],
+            int.parse(row[4]),
+            nowIso,
+            nowIso,
+            row[5],
+          ],
+        );
+      }
     }
 
     // 6. Backfill rak 1:1 dari nilai `lokasi_rak` yang sudah ada.

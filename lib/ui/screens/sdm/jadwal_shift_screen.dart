@@ -198,12 +198,13 @@ class _JadwalShiftScreenState extends State<JadwalShiftScreen> {
         ),
       ),
     );
-    if (hasil != true || petugasId == null) return;
+    final petugasDipilih = petugasId;
+    if (hasil != true || petugasDipilih == null) return;
     try {
       await widget.jadwalRepository.simpanJadwal(
         tanggal: _tgl(tanggal),
         shiftId: shiftId,
-        petugasId: petugasId,
+        petugasId: petugasDipilih,
         aktorId: aktor.id,
       );
       _snack('Jadwal draf tersimpan.');

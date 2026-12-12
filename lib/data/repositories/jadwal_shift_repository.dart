@@ -341,7 +341,7 @@ class JadwalShiftRepository {
       whereArgs: <Object?>[
         tanggal,
         petugasId,
-        if (excludeId != null) excludeId,
+        ?excludeId,
       ],
       limit: 1,
     );
@@ -388,7 +388,7 @@ class JadwalShiftRepository {
         tanggal,
         shiftId,
         petugasId,
-        if (excludeId != null) excludeId,
+        ?excludeId,
       ],
     );
     return rows.isNotEmpty;

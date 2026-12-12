@@ -3458,7 +3458,7 @@ class SyncRepository {
     );
   }
 
-
+  Future<String> _upsertRemoteBatch(
     Transaction txn, {
     required Map<String, Object?> batchMap,
     required Map<String, bool> validPemusnahanMap,

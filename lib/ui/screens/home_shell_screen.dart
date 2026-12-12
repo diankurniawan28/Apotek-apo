@@ -1,11 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/absensi_repository.dart';
+import '../../data/repositories/analitik_pembelian_repository.dart';
 import '../../data/repositories/akuntansi_repository.dart';
 import '../../data/repositories/akun_kas_repository.dart';
 import '../../data/repositories/buku_kas_repository.dart';
 import '../../data/repositories/defecta_repository.dart';
 import '../../data/repositories/jadwal_shift_repository.dart';
+import '../../data/repositories/kpi_repository.dart';
 import '../../data/repositories/laporan_repository.dart';
 import '../../data/repositories/member_repository.dart';
 import '../../data/repositories/rak_repository.dart';
@@ -24,6 +26,7 @@ import '../../data/repositories/supplier_repository.dart';
 import '../../data/repositories/sync_repository.dart';
 import '../../data/repositories/target_penjualan_repository.dart';
 import '../../data/repositories/transaksi_repository.dart';
+import '../../data/repositories/usul_belanja_repository.dart';
 import '../../services/barcode_scanner_service.dart';
 import '../../services/document_printer_service.dart';
 import '../../services/register_npp_export_service.dart';
@@ -61,6 +64,9 @@ class HomeShellScreen extends StatefulWidget {
     this.rakRepository,
     this.defectaRepository,
     this.laporanRepository,
+    this.analitikPembelianRepository,
+    this.usulBelanjaRepository,
+    this.kpiRepository,
     this.tutupBukuRepository,
     this.syncRepository,
     this.registerNppRepository,
@@ -93,6 +99,9 @@ class HomeShellScreen extends StatefulWidget {
   final RakRepository? rakRepository;
   final DefectaRepository? defectaRepository;
   final LaporanRepository? laporanRepository;
+  final AnalitikPembelianRepository? analitikPembelianRepository;
+  final UsulBelanjaRepository? usulBelanjaRepository;
+  final KpiRepository? kpiRepository;
   final TutupBukuRepository? tutupBukuRepository;
   final SyncRepository? syncRepository;
   final RegisterNppRepository? registerNppRepository;
@@ -180,6 +189,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             obatRepository: widget.obatRepository,
             pengaturanRepository: widget.pengaturanRepository,
             defectaRepository: widget.defectaRepository,
+            analitikPembelianRepository: widget.analitikPembelianRepository,
+            usulBelanjaRepository: widget.usulBelanjaRepository,
+            penggunaRepository: widget.penggunaRepository,
             documentPrinterService: _documentPrinterService,
             clock: widget.clock,
             refreshSignal: _refreshSignal,
@@ -301,6 +313,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       akunKasRepository: widget.akunKasRepository,
       bukuKasRepository: widget.bukuKasRepository,
       laporanRepository: widget.laporanRepository,
+      kpiRepository: widget.kpiRepository,
       tutupBukuRepository: widget.tutupBukuRepository,
       transaksiRepository: widget.transaksiRepository,
       pengaturanRepository: widget.pengaturanRepository,

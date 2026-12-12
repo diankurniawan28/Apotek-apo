@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app.dart';
 import 'data/db/app_database.dart';
+import 'data/repositories/analitik_pembelian_repository.dart';
+import 'data/repositories/kpi_repository.dart';
 import 'data/repositories/keuangan_repository.dart';
 import 'data/repositories/absensi_repository.dart';
 import 'data/repositories/akuntansi_repository.dart';
@@ -27,6 +29,7 @@ import 'data/repositories/supplier_repository.dart';
 import 'data/repositories/sync_repository.dart';
 import 'data/repositories/target_penjualan_repository.dart';
 import 'data/repositories/transaksi_repository.dart';
+import 'data/repositories/usul_belanja_repository.dart';
 import 'services/register_npp_export_service.dart';
 import 'services/thermal_printer_service.dart';
 
@@ -67,6 +70,9 @@ Future<void> main() async {
   final memberRepository = MemberRepository(appDb);
   final defectaRepository = DefectaRepository(appDb);
   final laporanRepository = LaporanRepository(appDb);
+  final analitikPembelianRepository = AnalitikPembelianRepository(appDb);
+  final usulBelanjaRepository = UsulBelanjaRepository(appDb);
+  final kpiRepository = KpiRepository(appDb);
   final tutupBukuRepository = TutupBukuRepository(appDb);
   final registerNppRepository = RegisterNppRepository(appDb);
   final thermalPrinterService = MethodChannelThermalPrinterService();
@@ -94,6 +100,9 @@ Future<void> main() async {
       rakRepository: rakRepository,
       defectaRepository: defectaRepository,
       laporanRepository: laporanRepository,
+      analitikPembelianRepository: analitikPembelianRepository,
+      usulBelanjaRepository: usulBelanjaRepository,
+      kpiRepository: kpiRepository,
       tutupBukuRepository: tutupBukuRepository,
       syncRepository: syncRepository,
       registerNppRepository: registerNppRepository,

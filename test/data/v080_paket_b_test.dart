@@ -497,6 +497,34 @@ void main() {
       expect(setelah.persenBasisPoin, 5000);
     });
 
+    test('Retur pelanggan mengurangi realisasi', () async {
+      await tambahTransaksi(
+        id: 't1',
+        total: 100000,
+        waktu: '2026-12-05 10:00:00',
+      );
+      await repo.setTarget(
+        periode: '2026-12',
+        sasaran: SasaranTargetPenjualan.toko,
+        aktorId: apj.id,
+        nominal: 200000,
+      );
+      await appDb.db.insert('retur_penjualan', <String, Object?>{
+        'id': 'r1',
+        'nomor_retur': 'RET-1',
+        'transaksi_id': 't1',
+        'waktu_retur': '2026-12-06 10:00:00',
+        'alasan_retur': 'Kemasan rusak',
+        'total_nilai_retur': 25000,
+        'petugas': 'Kasir Target',
+        'created_at': '2026-12-06 10:00:00',
+      });
+      final target = (await repo.listRealisasi('2026-12')).single;
+      expect(target.realisasi, 75000);
+      expect(target.sisa, 125000);
+      expect(target.persenBasisPoin, 3750);
+    });
+
     test('Persentase deterministik tanpa float', () async {
       await tambahTransaksi(
         id: 't1',

@@ -17,6 +17,7 @@ import 'package:apotek_app/data/repositories/stok_opname_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
 import 'package:apotek_app/data/repositories/supplier_repository.dart';
 import 'package:apotek_app/data/repositories/sync_repository.dart';
+import 'package:apotek_app/data/repositories/target_penjualan_repository.dart';
 import 'package:apotek_app/data/repositories/transaksi_repository.dart';
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
 import 'package:apotek_app/domain/enums/fase4_enums.dart';
@@ -30,6 +31,7 @@ import 'package:apotek_app/domain/models/pembelian.dart';
 import 'package:apotek_app/domain/models/resep.dart';
 import 'package:apotek_app/domain/models/supplier.dart';
 import 'package:apotek_app/domain/models/surat_pesanan.dart';
+import 'package:apotek_app/domain/models/target_penjualan.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
 import 'package:apotek_app/domain/utils/obat_rules.dart';
 import 'package:apotek_app/domain/utils/pin_hasher.dart';
@@ -2493,6 +2495,14 @@ void main() {
         aktorId: apjA.id,
       );
 
+      final targetRepoA = TargetPenjualanRepository(devA.appDb, clock: () => DateTime(2026, 12, 12, 9, 8));
+      await targetRepoA.setTarget(
+        periode: '2026-12',
+        sasaran: SasaranTargetPenjualan.toko,
+        aktorId: apjA.id,
+        nominal: 1500000,
+      );
+
       await syncBothWays();
 
       final memberRepoB = MemberRepository(devB.appDb);
@@ -2508,6 +2518,11 @@ void main() {
       final jadwalB = await devB.appDb.db.query('jadwal_shift');
       expect(jadwalB, hasLength(1));
       expect(jadwalB.first['tanggal'], '2026-12-13');
+
+      final targetB = await TargetPenjualanRepository(devB.appDb)
+          .listTarget('2026-12');
+      expect(targetB, hasLength(1));
+      expect(targetB.first.nominal, 1500000);
 
       // Putaran sync tambahan tidak menggandakan poin atau baris.
       await syncBothWays();

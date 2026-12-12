@@ -782,8 +782,11 @@ class AppDatabase {
         'ALTER TABLE saldo_awal_akun ADD COLUMN nomor_sipa TEXT',
       );
     }
-    for (final statement in kSchemaV12IndexStatements) {
-      await db.execute(statement);
+    final jurnalCols = await db.rawQuery('PRAGMA table_info(jurnal)');
+    if (jurnalCols.isNotEmpty) {
+      for (final statement in kSchemaV12IndexStatements) {
+        await db.execute(statement);
+      }
     }
   }
 

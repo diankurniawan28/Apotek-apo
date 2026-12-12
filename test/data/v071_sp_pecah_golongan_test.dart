@@ -3,7 +3,6 @@ import 'package:apotek_app/data/repositories/defecta_repository.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/pembelian_repository.dart';
 import 'package:apotek_app/data/repositories/pengguna_repository.dart';
-import 'package:apotek_app/data/repositories/stok_repository.dart';
 import 'package:apotek_app/data/repositories/supplier_repository.dart';
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
 import 'package:apotek_app/domain/enums/fase4_enums.dart';
@@ -28,7 +27,6 @@ void main() {
     late DefectaRepository defectaRepo;
     late PembelianRepository pembelianRepo;
     late ObatRepository obatRepo;
-    late StokRepository stokRepo;
     late PenggunaRepository penggunaRepo;
 
     setUp(() async {
@@ -36,7 +34,6 @@ void main() {
         factory: databaseFactoryFfiNoIsolate,
       );
       obatRepo = ObatRepository(appDb, clock: () => now);
-      stokRepo = StokRepository(appDb, clock: () => now);
       final supplierRepo = SupplierRepository(appDb, clock: () => now);
       pembelianRepo = PembelianRepository(appDb, clock: () => now);
       defectaRepo = DefectaRepository(
@@ -68,16 +65,23 @@ void main() {
       required int stokMinimal,
       JenisSp jenisSp = JenisSp.reguler,
     }) async {
+      // Golongan wajib sinkron dengan jenis SP: NPP hanya untuk golongan
+      // narkotika/psikotropika, selebihnya bebas.
+      final golongan = switch (jenisSp) {
+        JenisSp.narkotika => GolonganObat.narkotika,
+        JenisSp.psikotropika => GolonganObat.psikotropika,
+        _ => GolonganObat.bebas,
+      };
       final obat = Obat(
         id: id,
         kodeSku: 'SKU-$id',
         namaObat: nama,
         bentukSediaan: 'Tablet',
         kekuatan: '500 mg',
-        golonganObat: GolonganObat.bebas,
+        golonganObat: golongan,
         jenisSp: jenisSp,
-        wajibResep: false,
-        lemariKhususNpp: false,
+        wajibResep: golongan.isNpp,
+        lemariKhususNpp: golongan.isNpp,
         satuanDasar: 'Tablet',
         hargaJualDasar: 1500,
         hargaBeliReferensi: 800,
@@ -96,18 +100,6 @@ void main() {
       );
       await obatRepo.saveObat(obat: obat, satuanList: <SatuanObat>[satuan]);
       return (await obatRepo.getObatWithSatuan(id))!;
-    }
-
-    Future<void> stokMasuk(ObatWithSatuan obat, int qty) async {
-      await stokRepo.catatStokMasuk(
-        obatId: obat.obat.id,
-        jenisMutasi: JenisMutasi.saldoAwal,
-        nomorBatch: 'B-${obat.obat.id}',
-        tanggalEdInput: '12/2028',
-        satuan: obat.satuanList.first,
-        qtyInput: qty,
-        hargaBeliSatuanInput: 800,
-      );
     }
 
     test('Defecta campuran reguler + psikotropika + narkotika jadi 3 draf',
@@ -129,9 +121,10 @@ void main() {
         stokMinimal: 5,
         jenisSp: JenisSp.narkotika,
       );
-      for (final o in <ObatWithSatuan>[reguler, psiko, narko]) {
-        await stokMasuk(o, 0);
-      }
+      // Tanpa batch: stok layak jual 0 sehingga ketiganya masuk defecta.
+      expect(reguler.obat.id, isNotEmpty);
+      expect(psiko.obat.id, isNotEmpty);
+      expect(narko.obat.id, isNotEmpty);
 
       final items = await defectaRepo.listDefecta(hariIni: now);
       expect(items.map((e) => e.obat.id).toSet(), <String>{

@@ -696,6 +696,7 @@ void main() {
             tanggal: now,
             supplierId: 'sup-def',
             items: items,
+            jenisSp: JenisSp.reguler,
           ),
         ],
       );

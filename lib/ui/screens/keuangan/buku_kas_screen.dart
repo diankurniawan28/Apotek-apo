@@ -37,6 +37,8 @@ class _BukuKasScreenState extends State<BukuKasScreen> {
   String? _akunKasId;
   String? _aktorId;
   BukuKasRekap? _rekap;
+  BukuKasShiftRekap? _rekapShift;
+  bool _shiftMode = false;
 
   late final TextEditingController _awalC;
   late final TextEditingController _akhirC;
@@ -103,6 +105,7 @@ class _BukuKasScreenState extends State<BukuKasScreen> {
       setState(() {
         _loading = false;
         _rekap = null;
+        _rekapShift = null;
       });
       return;
     }
@@ -118,9 +121,16 @@ class _BukuKasScreenState extends State<BukuKasScreen> {
         tanggalAkhir: _akhirC.text.trim(),
         aktorId: _aktorId,
       );
+      final rekapShift = await widget.bukuKasRepository.bukuKasShift(
+        akunKasId: id,
+        tanggalAwal: _awalC.text.trim(),
+        tanggalAkhir: _akhirC.text.trim(),
+        aktorId: _aktorId,
+      );
       if (!mounted) return;
       setState(() {
         _rekap = rekap;
+        _rekapShift = rekapShift;
         _loading = false;
       });
     } catch (e) {
@@ -133,14 +143,27 @@ class _BukuKasScreenState extends State<BukuKasScreen> {
   }
 
   Future<void> _export() async {
+    if (_shiftMode) {
+      final rekap = _rekapShift;
+      if (rekap == null) return;
+      await _simpanCsv(
+        buildBukuKasShiftCsv(rekap),
+        'serah-terima-shift-${rekap.akunKas.kode}-${rekap.tanggalAwal}-${rekap.tanggalAkhir}.csv',
+      );
+      return;
+    }
     final rekap = _rekap;
     if (rekap == null) return;
+    await _simpanCsv(
+      buildBukuKasCsv(rekap),
+      'buku-kas-${rekap.akunKas.kode}-${rekap.tanggalAwal}-${rekap.tanggalAkhir}.csv',
+    );
+  }
+
+  Future<void> _simpanCsv(String csv, String fileName) async {
     try {
-      final csv = buildBukuKasCsv(rekap);
       final exporter =
           widget.csvExporter ?? MethodChannelRegisterNppExporter();
-      final fileName =
-          'buku-kas-${rekap.akunKas.kode}-${rekap.tanggalAwal}-${rekap.tanggalAkhir}.csv';
       final saved = await exporter.saveCsv(fileName: fileName, csv: csv);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -216,12 +239,32 @@ class _BukuKasScreenState extends State<BukuKasScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: FilledButton.icon(
-                      onPressed: _rekap == null ? null : _export,
+                      onPressed: (_shiftMode ? _rekapShift : _rekap) == null
+                          ? null
+                          : _export,
                       icon: const Icon(Icons.download_outlined),
                       label: const Text('Ekspor CSV'),
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              SegmentedButton<bool>(
+                segments: const <ButtonSegment<bool>>[
+                  ButtonSegment<bool>(
+                    value: false,
+                    label: Text('Buku Kas'),
+                    icon: Icon(Icons.menu_book_outlined),
+                  ),
+                  ButtonSegment<bool>(
+                    value: true,
+                    label: Text('Serah Terima Shift'),
+                    icon: Icon(Icons.swap_horiz),
+                  ),
+                ],
+                selected: <bool>{_shiftMode},
+                onSelectionChanged: (v) =>
+                    setState(() => _shiftMode = v.first),
               ),
             ],
           ),
@@ -237,10 +280,12 @@ class _BukuKasScreenState extends State<BukuKasScreen> {
               ),
             ),
           )
-        else if (_rekap == null)
+        else if ((_shiftMode ? _rekapShift : _rekap) == null)
           const Expanded(
             child: Center(child: Text('Pilih akun kas terlebih dahulu.')),
           )
+        else if (_shiftMode)
+          Expanded(child: _buildShift(_rekapShift!))
         else
           Expanded(child: _buildRekap(_rekap!)),
       ],
@@ -302,7 +347,9 @@ class _BukuKasScreenState extends State<BukuKasScreen> {
                               children: <Widget>[
                                 Expanded(
                                   child: Text(
-                                    '${b.tanggal} · ${b.nomorJurnal}',
+                                    b.isTanggalKasFallback
+                                        ? '${b.tanggal} (tanggal jurnal, data lama)'
+                                        : '${b.tanggal} · ${b.nomorJurnal}',
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w700,
                                     ),
@@ -317,6 +364,24 @@ class _BukuKasScreenState extends State<BukuKasScreen> {
                                 ),
                               ],
                             ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Tanggal Jurnal: ${b.tanggalJurnal}'
+                              '${b.shiftId == null ? '' : ' · Shift ${b.shiftId}'}'
+                              '${b.namaPetugas == null ? '' : ' · ${b.namaPetugas}'}',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                            if (b.nomorBuktiSumber != null)
+                              Text(
+                                'Bukti sumber: ${b.nomorBuktiSumber}',
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: AppTheme.textSecondary,
+                                ),
+                              ),
                             const SizedBox(height: 4),
                             Text(
                               b.keterangan ?? b.tipeSumber ?? '-',
@@ -348,6 +413,102 @@ class _BukuKasScreenState extends State<BukuKasScreen> {
                                   ),
                                 ),
                               ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildShift(BukuKasShiftRekap rekap) {
+    return Column(
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: _TotalTile(
+                  label: 'Masuk',
+                  value: formatRupiah(rekap.totalMasuk),
+                ),
+              ),
+              Expanded(
+                child: _TotalTile(
+                  label: 'Keluar',
+                  value: formatRupiah(rekap.totalKeluar),
+                ),
+              ),
+              Expanded(
+                child: _TotalTile(
+                  label: 'Saldo akhir',
+                  value: formatRupiah(rekap.saldoAkhir),
+                  bold: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 20),
+        Expanded(
+          child: rekap.baris.isEmpty
+              ? const Center(child: Text('Tidak ada shift pada rentang ini.'))
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                  itemCount: rekap.baris.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 6),
+                  itemBuilder: (context, i) {
+                    final b = rekap.baris[i];
+                    return Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: Text(
+                                    b.isLuarShift
+                                        ? 'LUAR SHIFT'
+                                        : '${b.nomorShift} · ${b.namaPetugas ?? '-'}',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  formatRupiah(b.saldoAkhir),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: AppTheme.brandBlue,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Awal ${formatRupiah(b.saldoAwal)} · '
+                              'Masuk ${formatRupiah(b.totalMasuk)} · '
+                              'Keluar ${formatRupiah(b.totalKeluar)}',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                            Text(
+                              'Kas fisik ${b.kasFisik == null ? '-' : formatRupiah(b.kasFisik!)}'
+                              ' · Selisih ${b.selisihKas == null ? '-' : formatRupiah(b.selisihKas!)}'
+                              ' · Penutup ${b.namaPenutup ?? '-'}',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: AppTheme.textSecondary,
+                              ),
                             ),
                           ],
                         ),

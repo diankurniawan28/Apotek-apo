@@ -181,6 +181,19 @@ class RbacEvaluator {
           reason:
               'Ditolak: Peran ${aktor.peran.label} (${aktor.nama}) tidak berwenang "${aksi.label}". Kasir/TTK tidak dapat membuka buku kas; hanya ${aksi.pihakBerwenang}.',
         );
+
+      case AksiRbac.bacaSerahTerimaShift:
+        if (aktor.peran.isApoteker) {
+          return const RbacCheckResult(allowed: true);
+        }
+        if (aktor.peran == PeranPengguna.kasir) {
+          return const RbacCheckResult(allowed: true);
+        }
+        return RbacCheckResult(
+          allowed: false,
+          reason:
+              'Ditolak: Peran ${aktor.peran.label} (${aktor.nama}) tidak berwenang "${aksi.label}". Hanya ${aksi.pihakBerwenang}.',
+        );
     }
   }
 

@@ -78,6 +78,10 @@ enum AksiRbac {
   bacaBukuKas(
     'Membuka dan mengekspor buku kas',
     'APJ atau Apoteker Pendamping',
+  ),
+  bacaSerahTerimaShift(
+    'Membuka laporan serah terima kas per shift',
+    'APJ, Apoteker Pendamping, atau Kasir untuk shift miliknya sendiri',
   );
 
   const AksiRbac(this.label, this.pihakBerwenang);

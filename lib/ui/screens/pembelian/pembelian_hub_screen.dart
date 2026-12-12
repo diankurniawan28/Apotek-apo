@@ -222,7 +222,6 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
     }
   }
 
-  @override
   void _openDefecta() {
     final repo = widget.defectaRepository;
     if (repo == null) return;
@@ -238,6 +237,7 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
     );
   }
 
+  @override
   Widget build(BuildContext context) {
     final tabIdx = _tabController.index;
     final fabLabel = tabIdx == 0

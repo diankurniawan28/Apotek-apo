@@ -66,10 +66,10 @@ class _AkunKasScreenState extends State<AkunKasScreen> {
 
   Future<void> _openForm({AkunKas? existing}) async {
     final coa = await widget.akunKasRepository.listAkunCoaAset();
+    final kode = existing?.kode ??
+        await widget.akunKasRepository.generateNextKode();
     if (!mounted) return;
-    final kodeC = TextEditingController(
-      text: existing?.kode ?? await widget.akunKasRepository.generateNextKode(),
-    );
+    final kodeC = TextEditingController(text: kode);
     final namaC = TextEditingController(text: existing?.nama ?? '');
     var jenis = existing?.jenis ?? JenisAkunKas.kasKecil;
     var akunId = existing?.akunId ?? (coa.isEmpty ? null : coa.first['id'] as String);

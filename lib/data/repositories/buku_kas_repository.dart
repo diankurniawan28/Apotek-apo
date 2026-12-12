@@ -12,13 +12,9 @@ import 'fase4_db_helper.dart';
 /// penjumlahan `debit - kredit` dari `jurnal_baris` pada akun yang dipetakan
 /// `akun_kas`. Dengan begitu buku kas selalu cocok dengan jurnal dan neraca.
 class BukuKasRepository {
-  BukuKasRepository(
-    this._appDb, {
-    DateTime Function()? clock,
-  }) : _clock = clock ?? DateTime.now;
+  BukuKasRepository(this._appDb);
 
   final AppDatabase _appDb;
-  final DateTime Function() _clock;
 
   Database get _db => _appDb.db;
 
@@ -57,10 +53,8 @@ class BukuKasRepository {
     }
     final whereTanggal =
         sampaiTanggal == null ? '' : 'AND j.tanggal <= ?';
-    final args = <Object?>[
-      akun.akunId,
-      if (sampaiTanggal != null) sampaiTanggal,
-    ];
+    final args = <Object?>[akun.akunId];
+    if (sampaiTanggal != null) args.add(sampaiTanggal);
     final rows = await _db.rawQuery('''
       SELECT COALESCE(SUM(jb.debit - jb.kredit), 0) AS saldo
       FROM jurnal_baris jb

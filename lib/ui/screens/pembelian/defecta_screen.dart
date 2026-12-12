@@ -5,11 +5,9 @@ import '../../../data/repositories/pembelian_repository.dart';
 import '../../../data/repositories/supplier_repository.dart';
 import '../../../domain/enums/farmasi_enums.dart';
 import '../../../domain/models/defecta.dart';
-import '../../../domain/models/pembelian.dart';
 import '../../../domain/models/supplier.dart';
-import '../../../domain/models/surat_pesanan.dart';
-import '../../../domain/utils/rupiah.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/farmasi_badges.dart';
 
 /// Defecta: daftar belanja otomatis dari selisih stok layak jual terhadap
 /// stok minimal. Deterministik untuk data dan hari yang sama. Tombol
@@ -38,7 +36,6 @@ class _DefectaScreenState extends State<DefectaScreen> {
   String? _error;
   List<DefectaItem> _items = const <DefectaItem>[];
   JenisSp? _filterJenis;
-  String? _status;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
@@ -52,7 +49,6 @@ class _DefectaScreenState extends State<DefectaScreen> {
     setState(() {
       _loading = true;
       _error = null;
-      _status = null;
     });
     try {
       final items = await widget.defectaRepository.listDefecta(

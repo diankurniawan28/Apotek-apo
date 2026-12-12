@@ -358,7 +358,7 @@ void main() {
       appDb = await AppDatabase.openForTesting(
         factory: databaseFactoryFfiNoIsolate,
       );
-      bukuKasRepo = BukuKasRepository(appDb, clock: () => now);
+      bukuKasRepo = BukuKasRepository(appDb);
       kasAkunId = (await appDb.db.query(
         'akun',
         where: 'kode = ?',

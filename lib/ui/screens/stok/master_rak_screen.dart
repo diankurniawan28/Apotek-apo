@@ -66,9 +66,9 @@ class _MasterRakScreenState extends State<MasterRakScreen> {
   }
 
   Future<void> _openForm({Rak? existing}) async {
-    final kodeC = TextEditingController(
-      text: existing?.kode ?? await widget.rakRepository.generateNextKode(),
-    );
+    final kode = existing?.kode ?? await widget.rakRepository.generateNextKode();
+    if (!mounted) return;
+    final kodeC = TextEditingController(text: kode);
     final namaC = TextEditingController(text: existing?.nama ?? '');
     var zona = existing?.zonaSuhu;
     var submitting = false;

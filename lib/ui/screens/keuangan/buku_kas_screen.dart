@@ -343,7 +343,7 @@ class _BukuKasScreenState extends State<BukuKasScreen> {
                                       ? 'Keluar ${formatRupiah(b.kredit)}'
                                       : '',
                                   style: const TextStyle(
-                                    color: AppTheme.danger,
+                                    color: AppTheme.dangerRed,
                                     fontSize: 12.5,
                                   ),
                                 ),

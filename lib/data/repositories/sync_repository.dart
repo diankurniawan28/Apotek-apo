@@ -2659,7 +2659,7 @@ class SyncRepository {
       'server_seq': event.serverSeq,
       'source_device_id': event.sourceDeviceId,
       'error': sebab,
-      if (transaksiId != null) 'transaksi_id': transaksiId,
+      'transaksi_id': ?transaksiId,
       if (error is _PiutangRecoveryConflict) ...{
         'piutang_asal_id': error.incomingId,
         'piutang_lokal_id': error.localId,

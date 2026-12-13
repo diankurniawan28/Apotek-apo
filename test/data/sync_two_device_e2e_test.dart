@@ -1683,8 +1683,10 @@ void main() {
             sha256.convert(utf8.encode(jsonEncode(bukti))).toString();
         final buktiRetur = hashBukti([
           notaId,
-          for (final bukti in pembayaran)
-            {'id': bukti['id'], 'nominal': bukti['nominal']},
+          [
+            for (final bukti in pembayaran)
+              {'id': bukti['id'], 'nominal': bukti['nominal']},
+          ],
           retur,
         ]);
         final entitasId = '${SyncKonflik.kelebihanCicilanTempoPrefix}$notaId';
@@ -1767,7 +1769,7 @@ void main() {
         expect(await sisaAktif(devB),
             unorderedEquals(penandaDulu ? [20000, 40000] : [50000]));
         final tiketB = await devB.syncRepo.getConflictById(idV093);
-        expect(tiketB?.status, penandaDulu ? StatusKonflikSync.selesai : isNull);
+        expect(tiketB?.status, penandaDulu ? StatusKonflikSync.selesai : null);
         final dbUtama = utama.appDb.db;
         expect(await dbUtama.update(
           'sync_outbox', {'pushed_at': null},

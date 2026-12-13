@@ -90,31 +90,80 @@ class AppDatabase {
         ? 0
         : ((versionRows.first.values.first as int?) ?? 0);
     if (userVersion < schemaVersion) return;
-    final needsFix = await _needsStatusBayarCompat(db) ||
-        await _needsV7CompatColumns(db) ||
+    final needsV7Columns = await _needsV7CompatColumns(db);
+    final needsStatusBayar = await _needsStatusBayarCompat(db);
+    final needsLegacyRepair = needsV7Columns ||
+        needsStatusBayar ||
         await _needsNppSnapshotCompat(db) ||
-        await _needsV9Compat(db) ||
-        await _needsAnalitikColumns(db);
-    if (!needsFix) return;
-    await db.execute('PRAGMA foreign_keys = OFF');
-    try {
-      await _ensureV7CompatColumns(db);
-      await _ensureStatusBayarReturSebagian(db);
-      await _addNppSnapshotColumns(db);
-      await applyV9Schema(db, verifyForeignKeys: false);
-      await applyV10Schema(db);
-      for (final stmt in kSchemaV8NppIndexStatements) {
-        await db.execute(stmt);
+        await _needsV9Compat(db);
+    if (needsLegacyRepair) {
+      await db.execute('PRAGMA foreign_keys = OFF');
+      try {
+        if (needsV7Columns) await _ensureV7CompatColumns(db);
+        if (needsStatusBayar || needsV7Columns) {
+          await _ensureStatusBayarReturSebagian(db);
+        }
+        await _addNppSnapshotColumns(db);
+        await applyV9Schema(db, verifyForeignKeys: false);
+        await applyV10Schema(db);
+        for (final stmt in kSchemaV8NppIndexStatements) {
+          await db.execute(stmt);
+        }
+        await db.execute(
+          'DROP TRIGGER IF EXISTS trg_transaksi_immutable_fields',
+        );
+        await db.execute(kTriggerTransaksiImmutableFieldsV7);
+        await applyV12Schema(db);
+        await applyV13Schema(db);
+      } finally {
+        await db.execute('PRAGMA foreign_keys = ON');
       }
-      await db.execute(
-        'DROP TRIGGER IF EXISTS trg_transaksi_immutable_fields',
-      );
-      await db.execute(kTriggerTransaksiImmutableFieldsV7);
-      await applyV12Schema(db);
-      await applyV13Schema(db);
-    } finally {
-      await db.execute('PRAGMA foreign_keys = ON');
     }
+    await db.transaction((txn) async {
+      await _addObatAnalitikColumns(txn);
+      await _repairTempoSummary(txn);
+    });
+  }
+
+  static Future<void> _repairTempoSummary(Transaction txn) async {
+    final rows = await txn.rawQuery('''
+      SELECT t.id, t.status_transaksi
+      FROM transaksi t
+      JOIN piutang p ON p.transaksi_id = t.id
+      WHERE t.metode_bayar = 'tempo'
+        AND t.total_bayar > 0 AND t.sisa_piutang = t.total_bayar
+        AND p.sisa_piutang = 0
+        AND (
+          (t.status_transaksi = 'dibatalkan' AND t.status_bayar = 'void'
+            AND p.status = 'dibatalkan' AND p.voided_at = t.dibatalkan_pada)
+          OR
+          (t.status_transaksi IN ('selesai', 'retur_sebagian', 'retur_penuh')
+            AND t.status_bayar IN ('belum_lunas', 'retur_sebagian', 'lunas')
+            AND p.status = 'lunas'
+            AND p.total_piutang + p.retur_offset_awal =
+                COALESCE((SELECT SUM(b.nominal) FROM piutang_pembayaran b
+                          WHERE b.piutang_id = p.id), 0)
+                + COALESCE((SELECT SUM(r.nilai_potong_piutang)
+                            FROM retur_penjualan r
+                            WHERE r.transaksi_id = t.id), 0))
+        )
+    ''');
+    if (rows.isEmpty) return;
+    // Reset ringkasan yang terbukti saja, termasuk nota final yang terkunci.
+    await txn.execute('DROP TRIGGER IF EXISTS trg_transaksi_immutable_fields');
+    for (final row in rows) {
+      await txn.update(
+        'transaksi',
+        <String, Object?>{
+          'sisa_piutang': 0,
+          'status_bayar':
+              row['status_transaksi'] == 'dibatalkan' ? 'void' : 'lunas',
+        },
+        where: 'id = ?',
+        whereArgs: <Object?>[row['id']],
+      );
+    }
+    await txn.execute(kTriggerTransaksiImmutableFieldsV7);
   }
 
   static Future<void> _onCreate(Database db, int version) async {
@@ -807,6 +856,10 @@ class AppDatabase {
     for (final statement in kSchemaV13TablesStatements) {
       await db.execute(statement);
     }
+    await _addObatAnalitikColumns(db);
+  }
+
+  static Future<void> _addObatAnalitikColumns(DatabaseExecutor db) async {
     final obatCols = await db.rawQuery('PRAGMA table_info(obat)');
     final obatNames =
         obatCols.map((row) => row['name']).whereType<String>().toSet();
@@ -818,15 +871,6 @@ class AppDatabase {
         await db.execute(kSchemaV13AlterObatSafetyStock);
       }
     }
-  }
-
-  /// True bila kolom analitik v0.9.0 (lead time/safety stock obat) belum ada
-  /// pada DB yang user_version-nya sudah 13.
-  static Future<bool> _needsAnalitikColumns(DatabaseExecutor db) async {
-    final cols = await db.rawQuery('PRAGMA table_info(obat)');
-    if (cols.isEmpty) return false;
-    final names = cols.map((row) => row['name']).whereType<String>().toSet();
-    return !names.contains('lead_time_hari') || !names.contains('safety_stock');
   }
 
   /// True bila tabel/kolom/seed COA v9 belum lengkap pada DB yang sudah
@@ -950,6 +994,10 @@ class AppDatabase {
   /// sebelum SQL mana pun yang menyebut kolom-kolom ini (rebuild 4e, INSERT
   /// piutang, SELECT pelunasan sync), agar DB kandidat v7 tidak gagal dibuka.
   static Future<void> _ensureV7CompatColumns(DatabaseExecutor db) async {
+    final needsTempoCheck = await _needsTempoCheck(db);
+    final transaksiColumns = await db.rawQuery('PRAGMA table_info(transaksi)');
+    final needsSisaPiutang = needsTempoCheck ||
+        !transaksiColumns.any((row) => row['name'] == 'sisa_piutang');
     for (final tableEntry in _v7CompatColumns.entries) {
       final tableRows = await db.rawQuery(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
@@ -968,7 +1016,7 @@ class AppDatabase {
 
     // 4b. CHECK metode_bayar harus mendukung 'tempo' sebelum backfill menulis
     // nilai piutang. Rebuild berjalan setelah semua kolom ditambahkan.
-    if (await _needsTempoCheck(db)) {
+    if (needsTempoCheck) {
       for (final stmt in kSchemaV7TransaksiRebuildStatements) {
         await db.execute(stmt);
       }
@@ -988,9 +1036,11 @@ class AppDatabase {
     await db.rawUpdate(
       "UPDATE transaksi SET dibayar_dp = CASE WHEN metode_bayar = 'tempo' THEN 0 ELSE total_bayar END WHERE dibayar_dp = 0",
     );
-    await db.rawUpdate(
-      "UPDATE transaksi SET sisa_piutang = CASE WHEN metode_bayar = 'tempo' THEN total_bayar ELSE 0 END WHERE sisa_piutang = 0",
-    );
+    if (needsSisaPiutang) {
+      await db.rawUpdate(
+        "UPDATE transaksi SET sisa_piutang = CASE WHEN metode_bayar = 'tempo' THEN total_bayar ELSE 0 END WHERE sisa_piutang = 0 AND status_transaksi IN ('selesai', 'retur_sebagian')",
+      );
+    }
 
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_transaksi_waktu ON transaksi(waktu_transaksi DESC)',

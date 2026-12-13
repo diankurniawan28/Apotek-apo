@@ -140,34 +140,7 @@ HppFakturCalculation hitungFakturDanHpp({
     );
   }
 
-  // Alokasi proporsional BigInt + Largest Remainder menjaga total tepat dan mencegah overflow int64.
-  final shares = List<int>.filled(items.length, 0);
-  if (diskonFaktur > 0 && sumTotalBiayaItem > 0) {
-    final bigDiskon = BigInt.from(diskonFaktur);
-    final bigSum = BigInt.from(sumTotalBiayaItem);
-    final remainders = <({int index, BigInt remainder})>[];
-    var allocated = 0;
-    for (var i = 0; i < items.length; i++) {
-      final numerator = bigDiskon * BigInt.from(totalBiayas[i]);
-      final baseShare = (numerator ~/ bigSum).toInt();
-      final rem = numerator % bigSum;
-      shares[i] = baseShare;
-      allocated += baseShare;
-      remainders.add((index: i, remainder: rem));
-    }
-    remainders.sort((a, b) {
-      final cmp = b.remainder.compareTo(a.remainder);
-      return cmp != 0 ? cmp : a.index.compareTo(b.index);
-    });
-    var leftover = diskonFaktur - allocated;
-    for (final entry in remainders) {
-      if (leftover <= 0) break;
-      if (shares[entry.index] < totalBiayas[entry.index]) {
-        shares[entry.index] += 1;
-        leftover--;
-      }
-    }
-  }
+  final shares = alokasiProporsionalRupiah(diskonFaktur, totalBiayas);
 
   final results = <HppItemResult>[];
   var totalFaktur = 0;
@@ -211,4 +184,30 @@ HppFakturCalculation hitungFakturDanHpp({
     totalFaktur: totalFaktur,
     items: results,
   );
+}
+
+// Urutan baris memutus seri sisa pembagian agar hasil pembulatan stabil.
+List<int> alokasiProporsionalRupiah(int total, List<int> bobot) {
+  final shares = List<int>.filled(bobot.length, 0);
+  final sum = bobot.fold(BigInt.zero, (nilai, berat) => nilai + BigInt.from(berat));
+  if (total == 0 || sum == BigInt.zero) return shares;
+
+  final totalBig = BigInt.from(total);
+  final remainders = <({int index, BigInt remainder})>[];
+  var allocated = 0;
+  for (var i = 0; i < bobot.length; i++) {
+    final numerator = totalBig * BigInt.from(bobot[i]);
+    final share = (numerator ~/ sum).toInt();
+    shares[i] = share;
+    allocated += share;
+    remainders.add((index: i, remainder: numerator % sum));
+  }
+  remainders.sort((a, b) {
+    final cmp = b.remainder.compareTo(a.remainder);
+    return cmp != 0 ? cmp : a.index.compareTo(b.index);
+  });
+  for (var i = 0; i < total - allocated; i++) {
+    shares[remainders[i].index]++;
+  }
+  return shares;
 }

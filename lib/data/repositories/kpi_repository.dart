@@ -2,10 +2,10 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../domain/enums/fase4_enums.dart';
 import '../../domain/models/analitik.dart';
-import '../../domain/models/domain_exceptions.dart';
-import '../../domain/utils/rbac_evaluator.dart';
+import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
-import 'fase4_db_helper.dart';
+import 'pengguna_repository.dart';
+import 'sync_db_helper.dart';
 
 /// KPI dashboard v0.9.0: semua angka dihitung on the fly dari jurnal,
 /// transaksi, dan saldo batch. Tidak ada snapshot tersimpan. Rumus
@@ -20,8 +20,8 @@ class KpiRepository {
 
   Database get _db => _appDb.db;
 
-  Future<KpiRingkasan> ringkasan({String? aktorId}) async {
-    await _wajibBolehLihat(aktorId);
+  Future<KpiRingkasan> ringkasan({required AksesLaporan akses}) async {
+    await akses.wajibBerwenang(_db, AksiRbac.bacaLaporanKeuangan);
     final now = _clock();
     final today = _tanggalIso(now);
     final awalBulan = _tanggalIso(DateTime(now.year, now.month, 1));
@@ -31,8 +31,7 @@ class KpiRepository {
     final bulan = await _penjualanDanMargin(awalBulan, today);
     final jumlahNota = await _jumlahNota(periode);
     final pergerakan = await _pergerakanObat(today);
-    final nilaiStok = await _nilaiStok();
-    final ed = await _hitungBatchEd(today);
+    final stok = await _stokLayakJual(now);
     final tren = await _tren12Bulan(now);
 
     return KpiRingkasan(
@@ -45,10 +44,10 @@ class KpiRepository {
       rataRataNotaBulan: jumlahNota == 0 ? 0 : bulan.penjualan ~/ jumlahNota,
       jumlahFastMoving: pergerakan.fast,
       jumlahSlowMoving: pergerakan.slow,
-      nilaiStok: nilaiStok,
-      batchEd30: ed.hingga30,
-      batchEd60: ed.hingga60,
-      batchEd90: ed.hingga90,
+      nilaiStok: stok.nilai,
+      batchEd30: stok.hingga30,
+      batchEd60: stok.hingga60,
+      batchEd90: stok.hingga90,
       tren: tren,
     );
   }
@@ -89,15 +88,21 @@ class KpiRepository {
     return rows.isEmpty ? 0 : (rows.first['jumlah'] as int?) ?? 0;
   }
 
-  /// Fast moving: terjual >= 30 satuan dasar dalam 30 hari (rata-rata >= 1/hari).
-  /// Slow moving: terjual 1..4 satuan dasar dalam 30 hari.
+  /// Kuantitas per item penjualan 30 hari dikurangi retur sampai tanggal laporan.
   Future<_PergerakanObat> _pergerakanObat(String today) async {
     final mulai = _tanggalIso(
       DateTime.parse(today).subtract(const Duration(days: 29)),
     );
     final rows = await _db.rawQuery(
       '''
-      SELECT ti.obat_id, SUM(ti.qty_dasar) AS qty
+      SELECT ti.obat_id,
+        SUM(MAX(0, ti.qty_dasar - COALESCE((
+          SELECT SUM(ri.qty_dasar)
+          FROM retur_penjualan_item ri
+          JOIN retur_penjualan r ON r.id = ri.retur_penjualan_id
+          WHERE ri.transaksi_item_id = ti.id AND r.transaksi_id = t.id
+            AND substr(r.waktu_retur, 1, 10) <= ?
+        ), 0))) AS qty
       FROM transaksi_item ti
       JOIN transaksi t ON t.id = ti.transaksi_id
       WHERE t.status_transaksi IN ('selesai', 'retur_sebagian', 'retur_penuh')
@@ -106,7 +111,7 @@ class KpiRepository {
         AND substr(t.waktu_transaksi, 1, 10) <= ?
       GROUP BY ti.obat_id
       ''',
-      <Object?>[mulai, today],
+      <Object?>[today, mulai, today],
     );
     var fast = 0;
     var slow = 0;
@@ -121,46 +126,37 @@ class KpiRepository {
     return _PergerakanObat(fast: fast, slow: slow);
   }
 
-  Future<int> _nilaiStok() async {
-    final rows = await _db.rawQuery(
-      '''
-      SELECT COALESCE(SUM(x.saldo * b.harga_beli_satuan_dasar), 0) AS nilai
-      FROM (
-        SELECT batch_id, SUM(efek_stok_aktif) AS saldo
-        FROM mutasi_stok
-        GROUP BY batch_id
-        HAVING saldo > 0
-      ) x
-      JOIN batch_obat b ON b.id = x.batch_id
-      ''',
-    );
-    return rows.isEmpty ? 0 : (rows.first['nilai'] as int?) ?? 0;
-  }
-
-  Future<_BatchEd> _hitungBatchEd(String today) async {
-    final rows = await _db.rawQuery(
-      '''
-      SELECT b.tanggal_ed, COALESCE(SUM(m.efek_stok_aktif), 0) AS saldo
+  Future<_StokLayakJual> _stokLayakJual(DateTime hariIni) async {
+    final ditahan = await getHeldBatchIds(_db);
+    final rows = await _db.rawQuery('''
+      SELECT b.id, b.tanggal_ed, b.harga_beli_satuan_dasar,
+             SUM(m.efek_stok_aktif) AS saldo
       FROM batch_obat b
-      LEFT JOIN mutasi_stok m ON m.batch_id = b.id
-      WHERE b.status_batch = 'aktif'
+      JOIN obat o ON o.id = b.obat_id
+      JOIN mutasi_stok m ON m.batch_id = b.id
+      WHERE b.status_batch = 'aktif' AND o.is_aktif = 1 AND o.status_dijual = 1
       GROUP BY b.id
       HAVING saldo > 0
-      ''',
-    );
-    final hariIni = DateTime.parse(today);
+    ''');
+    var nilai = 0;
     var hingga30 = 0;
     var hingga60 = 0;
     var hingga90 = 0;
     for (final row in rows) {
-      final ed = DateTime.tryParse(row['tanggal_ed'] as String? ?? '');
-      if (ed == null) continue;
-      final sisa = ed.difference(hariIni).inDays;
+      if (ditahan.contains(row['id'])) continue;
+      final sisa = hitungSisaHariEd(row['tanggal_ed'] as String, hariIni);
+      if (sisa <= 0) continue;
+      nilai += (row['saldo'] as int) * (row['harga_beli_satuan_dasar'] as int);
       if (sisa <= 90) hingga90++;
       if (sisa <= 60) hingga60++;
       if (sisa <= 30) hingga30++;
     }
-    return _BatchEd(hingga30: hingga30, hingga60: hingga60, hingga90: hingga90);
+    return _StokLayakJual(
+      nilai: nilai,
+      hingga30: hingga30,
+      hingga60: hingga60,
+      hingga90: hingga90,
+    );
   }
 
   Future<List<TrenKpiBulanan>> _tren12Bulan(DateTime now) async {
@@ -204,24 +200,6 @@ class KpiRepository {
     return List<TrenKpiBulanan>.unmodifiable(hasil);
   }
 
-  Future<void> _wajibBolehLihat(String? aktorId) async {
-    if (!await hasActivePenggunaInExecutor(_db)) return;
-    if (aktorId == null || aktorId.trim().isEmpty) {
-      throw const AuthorizationException(
-        'Dashboard KPI hanya dapat dibuka oleh APJ atau Apoteker Pendamping. '
-        'Pilih pengguna apoteker terlebih dahulu.',
-      );
-    }
-    final aktor = await loadPenggunaInExecutor(_db, aktorId);
-    if (aktor == null) {
-      throw const AuthorizationException('Petugas otorisasi tidak ditemukan.');
-    }
-    RbacEvaluator.assertAllowed(
-      aktor: aktor,
-      aksi: AksiRbac.bacaLaporanKeuangan,
-      now: _clock(),
-    );
-  }
 
   String _tanggalIso(DateTime d) {
     String dua(int n) => n.toString().padLeft(2, '0');
@@ -243,13 +221,15 @@ class _PergerakanObat {
   final int slow;
 }
 
-class _BatchEd {
-  const _BatchEd({
+class _StokLayakJual {
+  const _StokLayakJual({
+    required this.nilai,
     required this.hingga30,
     required this.hingga60,
     required this.hingga90,
   });
 
+  final int nilai;
   final int hingga30;
   final int hingga60;
   final int hingga90;

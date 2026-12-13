@@ -191,6 +191,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             defectaRepository: widget.defectaRepository,
             analitikPembelianRepository: widget.analitikPembelianRepository,
             usulBelanjaRepository: widget.usulBelanjaRepository,
+            laporanAktif: _currentIndex == 3,
             penggunaRepository: widget.penggunaRepository,
             documentPrinterService: _documentPrinterService,
             clock: widget.clock,
@@ -308,6 +309,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       );
     }
     return KeuanganHubScreen(
+      laporanAktif: _currentIndex == 4,
       keuanganRepository: repo,
       akuntansiRepository: widget.akuntansiRepository,
       akunKasRepository: widget.akunKasRepository,

@@ -33,6 +33,7 @@ import 'package:apotek_app/domain/models/supplier.dart';
 import 'package:apotek_app/domain/models/surat_pesanan.dart';
 import 'package:apotek_app/domain/models/target_penjualan.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
+import 'package:apotek_app/domain/utils/hlc_clock.dart';
 import 'package:apotek_app/domain/utils/obat_rules.dart';
 import 'package:apotek_app/domain/utils/pin_hasher.dart';
 import 'package:apotek_app/services/sync_client.dart';
@@ -440,6 +441,515 @@ void main() {
       await devB.close();
       await server.stop();
     });
+
+    const satuanObatPatch = [
+      SatuanObat(
+        id: 'patch-tablet', obatId: 'obat-patch', namaSatuan: 'Tablet',
+        faktorKeDasar: 1, isSatuanDasar: true, hargaJual: 500,
+        isSatuanJualDefault: true,
+      ),
+      SatuanObat(
+        id: 'patch-strip', obatId: 'obat-patch', namaSatuan: 'Strip',
+        faktorKeDasar: 10, isSatuanDasar: false, hargaJual: 5000,
+      ),
+    ];
+    const obatPatch = Obat(
+      id: 'obat-patch', kodeSku: 'SKU-PATCH', namaObat: 'Obat Uji Patch',
+      golonganObat: GolonganObat.bebas, jenisSp: JenisSp.reguler,
+      wajibResep: false, lemariKhususNpp: false, satuanDasar: 'Tablet',
+      hargaJualDasar: 500, hargaBeliReferensi: 400,
+      createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z',
+    );
+
+    Map<String, Object?> payloadObat(Map<String, Object?> obat) => {
+      'obat': obat,
+      'satuan_list': [for (final satuan in satuanObatPatch) satuan.toDbMap()],
+    };
+
+    Map<String, Object?> rakPatch() => {
+      'id': 'rak-patch', 'kode': 'RAK-PATCH', 'nama': 'Rak Uji Patch',
+      'created_at': '2026-12-01T10:00:00Z',
+      'updated_at': '2026-12-01T10:00:00Z',
+    };
+
+    Map<String, Object?> eventUji(
+      String id, String tipe, String agregat, Map<String, Object?> payload,
+    ) => {
+      'event_id': id, 'event_type': tipe, 'aggregate_type': agregat,
+      'aggregate_id': 'patch-$agregat', 'payload': payload,
+      'hlc_timestamp': HlcClock.nextLocal(
+        lastMs: 0, lastCounter: 0, nowMs: 1796551200000, deviceCode: 'A',
+      ).hlc,
+    };
+
+    Future<void> kirimEventLama(List<Map<String, Object?>> events) async {
+      final stateA = await devA.syncRepo.getSyncState();
+      await HttpSyncClient().pushEvents(
+        serverUrl: server.baseUrl, authToken: stateA.authToken!, events: events,
+      );
+    }
+
+    Map<String, Object?> eventDariOutbox(Map<String, Object?> row) => {
+      ...row,
+      'payload': jsonDecode(row['payload_json'] as String),
+    };
+
+    Future<void> buatStokPatch() async {
+      await devA.obatRepo.saveObat(
+        obat: obatPatch.copyWith(leadTimeHari: 7, safetyStock: 12),
+        satuanList: satuanObatPatch,
+      );
+      await devA.stokRepo.catatStokMasuk(
+        obatId: obatPatch.id,
+        jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'PATCH-A',
+        tanggalEdInput: '12/2027',
+        satuan: satuanObatPatch.last,
+        qtyInput: 2,
+        hargaBeliSatuanInput: 4000,
+      );
+    }
+
+    Future<TransaksiDetail> jualLimaUnit() => devA.trxRepo.simpanPenjualan(
+      items: [
+        CartItemRequest(
+          obat: obatPatch,
+          satuan: satuanObatPatch.first,
+          qtyInput: 5,
+        ),
+      ],
+      infoFarmasi: const InfoFarmasiInput(),
+      metodeBayar: MetodeBayar.tunai,
+      nominalDiterima: 2500,
+    );
+
+    const bukuMutasiPatch = '''
+      SELECT id, batch_id, efek_stok_aktif, efek_stok_karantina
+      FROM mutasi_stok ORDER BY id
+    ''';
+
+    const saldoBatchPatch = '''
+      SELECT SUM(efek_stok_aktif) AS aktif, SUM(efek_stok_karantina) AS karantina
+      FROM mutasi_stok GROUP BY batch_id
+    ''';
+
+    test('snapshot awal menaruh rak sebelum obat dan saldo batch tetap sama',
+        () async {
+      await pairAandB();
+      await devA.appDb.db.insert('rak', rakPatch());
+      await devA.obatRepo.saveObat(
+        obat: obatPatch.copyWith(rakId: 'rak-patch', leadTimeHari: 14, safetyStock: 8),
+        satuanList: satuanObatPatch,
+      );
+      await devA.stokRepo.catatStokMasuk(
+        obatId: obatPatch.id, jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'PATCH-A', tanggalEdInput: '12/2027',
+        satuan: satuanObatPatch.last, qtyInput: 2, hargaBeliSatuanInput: 4000,
+      );
+      await devA.appDb.db.delete('sync_outbox');
+      await devA.syncRepo.enqueueInitialSnapshot();
+      await devA.syncRepo.syncNow();
+      int eventIndex(String nama) =>
+          server._events.indexWhere((e) => e['event_type'] == nama);
+      expect(eventIndex('rak_upserted'), isNonNegative);
+      expect(eventIndex('rak_upserted'), lessThan(eventIndex('obat_upserted')));
+      expect(await devB.appDb.db.rawQuery('PRAGMA foreign_keys'), [
+        {'foreign_keys': 1},
+      ]);
+
+      for (var i = 0; i < 2; i++) {
+        final run = await devB.syncRepo.syncNow();
+        expect(run.failedCount, 0);
+        final data = (await devB.obatRepo.getObatWithSatuan(obatPatch.id))!;
+        expect(data.obat.rakId, 'rak-patch');
+        expect(data.obat.leadTimeHari, 14);
+        expect(data.obat.safetyStock, 8);
+        expect(data.satuanList.map((s) => s.faktorKeDasar), containsAll([1, 10]));
+        expect(await devB.appDb.db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+        final baris = await devB.appDb.db.rawQuery(
+          'SELECT COUNT(*) AS n, SUM(efek_stok_aktif) AS saldo FROM mutasi_stok',
+        );
+        expect(baris.single, {'n': 1, 'saldo': 20});
+      }
+    });
+
+    test('payload v0.8.0 dan v0.9.0 serta rak yang terlambat bisa diterima',
+        () async {
+      await pairAandB();
+      final v090 = obatPatch.toDbMap();
+      final v080 = Map<String, Object?>.of(v090)
+        ..remove('lead_time_hari')
+        ..remove('safety_stock');
+      await kirimEventLama([
+        eventUji('uji-v080', 'obat_upserted', 'obat', payloadObat(v080)),
+        eventUji('uji-v090-null', 'obat_upserted', 'obat', payloadObat(v090)),
+        eventUji('uji-v090-isi', 'obat_upserted', 'obat', payloadObat({
+          ...v090, 'lead_time_hari': 30, 'safety_stock': 99, 'rak_id': 'rak-patch',
+          'updated_at': '2026-12-02T10:00:00Z',
+        })),
+        eventUji('uji-rak', 'rak_upserted', 'rak', {'rak': rakPatch()}),
+        eventUji('uji-v080-sunting', 'obat_upserted', 'obat', payloadObat({
+          ...v080, 'nama_obat': 'Obat hasil edit perangkat lama',
+          'rak_id': 'rak-patch', 'updated_at': '2026-12-01T12:00:00Z',
+        })),
+      ]);
+      for (var i = 0; i < 2; i++) {
+        if (i == 1) {
+          await kirimEventLama([
+            eventUji('uji-v080-terbaru', 'obat_upserted', 'obat', payloadObat({
+              ...v080, 'nama_obat': 'Nama baru dari v0.8.0',
+              'rak_id': 'rak-patch', 'updated_at': '2026-12-03T10:00:00Z',
+            })),
+          ]);
+        }
+        final hasil = await devB.syncRepo.syncNow();
+        expect(hasil.failedCount, 0);
+        final obat = (await devB.obatRepo.getObatWithSatuan(obatPatch.id))!;
+        expect(obat.obat.leadTimeHari, 30);
+        expect(obat.obat.safetyStock, 99);
+        expect(obat.obat.rakId, 'rak-patch');
+        expect(obat.satuanList, hasLength(2));
+        if (i == 1) expect(obat.obat.namaObat, 'Nama baru dari v0.8.0');
+        expect(await devB.appDb.db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+      }
+    });
+
+    test('master patch masih bisa disisipkan penerima v0.8.0', () async {
+      await pairAandB();
+      final db = devB.appDb.db;
+      await db.execute('ALTER TABLE obat DROP COLUMN lead_time_hari');
+      await db.execute('ALTER TABLE obat DROP COLUMN safety_stock');
+      await devA.obatRepo.saveObat(
+        obat: obatPatch.copyWith(leadTimeHari: 7, safetyStock: 12),
+        satuanList: satuanObatPatch,
+      );
+      await devA.syncRepo.syncNow();
+      final balasan = await HttpSyncClient().pullEvents(
+        serverUrl: server.baseUrl,
+        authToken: (await devB.syncRepo.getSyncState()).authToken!,
+        sinceSeq: 0,
+      );
+      final payload = balasan.events
+          .singleWhere((e) => e.eventType == 'obat_upserted')
+          .payload;
+      final obat = (payload['obat'] as Map).cast<String, Object?>();
+      await db.insert('obat', obat);
+      for (final satuan in payload['satuan_list'] as List) {
+        await db.insert('satuan_obat', (satuan as Map).cast<String, Object?>());
+      }
+      expect(await db.query('obat'), hasLength(1));
+      expect(await db.query('satuan_obat'), hasLength(2));
+      expect(payload['analitik_obat'], {'lead_time_hari': 7, 'safety_stock': 12});
+    });
+
+    for (final (statusTarget, eventLanjutan, aktif, karantina) in [
+      (StatusTransaksi.selesai, null, 15, 0),
+      (StatusTransaksi.returPenuh, 'retur_penjualan_created', 15, 5),
+      (StatusTransaksi.dibatalkan, 'transaksi_voided', 20, 0),
+    ]) {
+      test('event gagal di v0.8.0 pulih hingga nota ${statusTarget.dbValue}', () async {
+        await pairAandB();
+        await buatStokPatch();
+        final penjualan = await jualLimaUnit();
+        final notaId = penjualan.transaksi.id;
+        if (statusTarget == StatusTransaksi.returPenuh) {
+          await devA.trxRepo.catatReturPenjualan(
+            transaksiId: notaId,
+            alasanRetur: 'Retur penuh uji',
+            items: [
+              ReturItemRequest(
+                transaksiItemId: penjualan.items.single.item.id,
+                batchId: penjualan.items.single.batches.single.batchId,
+                qtyDasar: 5,
+              ),
+            ],
+          );
+        } else if (statusTarget == StatusTransaksi.dibatalkan) {
+          await devA.trxRepo.batalkanTransaksi(
+            transaksiId: notaId,
+            alasanBatal: 'Void uji',
+            konfirmasiFisikBelumKeluar: true,
+          );
+        }
+        final tipeEvent = [
+          'stok_masuk_recorded',
+          'transaksi_created',
+          ?eventLanjutan,
+        ];
+        final outbox = await devA.appDb.db.query(
+          'sync_outbox',
+          where: "event_type IN (?, ?, ?, ?)",
+          whereArgs: [
+            'stok_masuk_recorded', 'transaksi_created',
+            'retur_penjualan_created', 'transaksi_voided',
+          ],
+          orderBy: 'id',
+        );
+        expect(outbox.map((row) => row['event_type']), tipeEvent);
+        await kirimEventLama([
+          eventUji('gagal-v080', 'obat_upserted', 'obat', payloadObat({
+            ...obatPatch.toDbMap(), 'lead_time_hari': 7, 'safety_stock': 12,
+          })),
+          ...outbox.map(eventDariOutbox),
+        ]);
+
+        final db = devB.appDb.db;
+        await db.execute('ALTER TABLE obat DROP COLUMN lead_time_hari');
+        await db.execute('ALTER TABLE obat DROP COLUMN safety_stock');
+        final balasan = await HttpSyncClient().pullEvents(
+          serverUrl: server.baseUrl,
+          authToken: (await devB.syncRepo.getSyncState()).authToken!,
+          sinceSeq: 0,
+        );
+        expect(balasan.events.map((e) => e.eventType), ['obat_upserted', ...tipeEvent]);
+
+        // Rekam hasil kegagalan SQLite pada skema lama sebagaimana disimpan v0.8.0.
+        for (final event in balasan.events) {
+          final payload = event.payload;
+          final (tabel, baris, pesan) = switch (event.eventType) {
+            'obat_upserted' => (
+              'obat', payload['obat'], 'no column named lead_time_hari',
+            ),
+            'stok_masuk_recorded' => (
+              'batch_obat', payload['batch'], 'FOREIGN KEY constraint failed',
+            ),
+            'transaksi_created' => (
+              'batch_obat', (payload['batches'] as List).single,
+              'FOREIGN KEY constraint failed',
+            ),
+            _ => (
+              'mutasi_stok', (payload['mutasi_list'] as List).single,
+              'FOREIGN KEY constraint failed',
+            ),
+          };
+          try {
+            await db.insert(tabel, (baris as Map).cast<String, Object?>());
+            fail('Event ${event.eventType} seharusnya gagal di skema lama.');
+          } on DatabaseException catch (error) {
+            expect(error.toString(), contains(pesan));
+            await db.insert('sync_applied_events', {
+              'event_id': event.eventId, 'server_seq': event.serverSeq,
+              'source_device_id': event.sourceDeviceId, 'event_type': event.eventType,
+              'applied_at': '2026-12-06T10:00:00Z', 'status': 'gagal',
+            });
+            await db.insert('sync_konflik', {
+              'id': 'konflik-${event.eventId}', 'tipe_konflik': 'jurnal_beracun',
+              'tingkat': 'sedang', 'status': 'terbuka', 'entitas_id': event.eventId,
+              'ringkasan': error.toString(),
+              'created_at': '2026-12-06T10:00:00Z',
+            });
+          }
+        }
+        await db.update('sync_state', {'last_pulled_seq': balasan.nextSeq});
+        await expectLater(
+          devB.syncRepo.syncNow(),
+          throwsA(isA<SyncClientException>().having(
+            (e) => e.code, 'code', 'upgrade_obat_schema_required',
+          )),
+        );
+        expect((await devB.syncRepo.getSyncState()).lastPulledSeq, balasan.nextSeq);
+        expect((await db.query('sync_applied_events')).map((r) => r['status']),
+            everyElement('gagal'));
+        expect(await db.query('transaksi'), isEmpty);
+        expect(await db.query('mutasi_stok'), isEmpty);
+        await AppDatabase.applyV13Schema(db);
+
+        final notaA = (await devA.trxRepo.getTransaksiDetail(notaId))!;
+        expect(notaA.transaksi.statusTransaksi, statusTarget);
+        final mutasiA = await devA.appDb.db.rawQuery(bukuMutasiPatch);
+        final saldo = [{'aktif': aktif, 'karantina': karantina}];
+        final eventIds = balasan.events.map((e) => e.eventId).toList();
+        expect(mutasiA, hasLength(eventLanjutan == null ? 2 : 3));
+        expect(await devA.appDb.db.rawQuery(saldoBatchPatch), saldo);
+
+        for (var i = 0; i < 2; i++) {
+          final hasil = await devB.syncRepo.syncNow();
+          expect(hasil.appliedCount, i == 0 ? eventIds.length : 0);
+          expect(hasil.failedCount, 0);
+          expect((await devB.syncRepo.getSyncState()).lastPulledSeq, balasan.nextSeq);
+          expect((await db.query('obat')).single['lead_time_hari'], 7);
+          expect(await db.query('satuan_obat'), hasLength(2));
+          expect((await db.query('transaksi')).single['id'], notaId);
+          final notaB = (await devB.trxRepo.getTransaksiDetail(notaId))!;
+          expect(notaB.transaksi.statusTransaksi, statusTarget);
+          expect(notaB.transaksi.statusBayar, notaA.transaksi.statusBayar);
+          final itemB = notaB.items.single;
+          expect(itemB.item.id, notaA.items.single.item.id);
+          expect(itemB.batches.single.qtyDasar, 5);
+          expect(itemB.batches.single.batchId, notaA.items.single.batches.single.batchId);
+          expect(notaB.returList.map((r) => r.retur.id),
+              notaA.returList.map((r) => r.retur.id));
+          if (statusTarget == StatusTransaksi.returPenuh) {
+            expect(notaB.returList.single.items.single.id,
+                notaA.returList.single.items.single.id);
+            expect(notaB.returList.single.items.single.qtyDasar, 5);
+          }
+          expect(await db.rawQuery(bukuMutasiPatch), mutasiA);
+          expect(await db.rawQuery(saldoBatchPatch), saldo);
+          expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+        }
+        final applied = await db.query('sync_applied_events');
+        expect(applied.map((r) => r['event_id']), unorderedEquals(eventIds));
+        expect(applied.map((r) => r['status']), everyElement('applied'));
+        final tickets = await db.query('sync_konflik');
+        expect(tickets.map((r) => r['entitas_id']), unorderedEquals(eventIds));
+        expect(tickets.map((r) => r['status']), everyElement('selesai'));
+      });
+    }
+
+    for (final (voidSudahTercatat, nomorBentrok, skenario) in [
+      (false, false, 'void menunggu nota meski batch sudah ada'),
+      (true, false, 'nota terlambat melengkapi void yang tercatat di versi lama'),
+      (true, true, 'void lama pulih saat nomor nota diberi akhiran sinkronisasi'),
+    ]) {
+      test(
+        skenario,
+        () async {
+          await pairAandB();
+          await buatStokPatch();
+          await syncBothDirections();
+          final nota = await jualLimaUnit();
+          final notaId = nota.transaksi.id;
+          final voidA = await devA.trxRepo.batalkanTransaksi(
+            transaksiId: notaId,
+            alasanBatal: 'Void sebelum nota tiba',
+            konfirmasiFisikBelumKeluar: true,
+          );
+          final outbox = await devA.appDb.db.query(
+            'sync_outbox',
+            where: "event_type IN ('transaksi_created', 'transaksi_voided')",
+            orderBy: 'id',
+          );
+          expect(outbox, hasLength(2));
+          final eventNota = eventDariOutbox(outbox.first);
+          final eventVoid = eventDariOutbox(outbox.last);
+          expect(eventNota['event_type'], 'transaksi_created');
+          expect(eventVoid['event_type'], 'transaksi_voided');
+          await kirimEventLama([eventVoid]);
+
+          final db = devB.appDb.db;
+          final notaBentrok = <String, Object?>{
+            ...voidA.transaksi.toDbMap(),
+            'id': 'nota-b-lain',
+            'alasan_batal': 'Pembatalan nota lain di B',
+          };
+          if (nomorBentrok) await db.insert('transaksi', notaBentrok);
+          final cursorAwal = (await devB.syncRepo.getSyncState()).lastPulledSeq;
+          final voidSeq = cursorAwal + 1;
+          final eventVoidId = eventVoid['event_id'] as String;
+
+          if (voidSudahTercatat) {
+            final payload = eventVoid['payload'] as Map<String, Object?>;
+            final mutasi = (payload['mutasi_list'] as List).single
+                as Map<String, Object?>;
+            final appliedAt = clockB.toIso8601String();
+            final deviceA = (await devA.syncRepo.getSyncState()).deviceId;
+            await db.transaction((txn) async {
+              await txn.insert('mutasi_stok', {
+                ...mutasi,
+                'synced_at': appliedAt,
+              });
+              await txn.insert('sync_applied_events', {
+                'event_id': eventVoidId,
+                'server_seq': voidSeq,
+                'source_device_id': deviceA,
+                'event_type': 'transaksi_voided',
+                'applied_at': appliedAt,
+                'status': 'applied',
+              });
+              await txn.update('sync_state', {'last_pulled_seq': voidSeq});
+            });
+            expect(await db.rawQuery(saldoBatchPatch), [
+              {'aktif': 25, 'karantina': 0},
+            ]);
+          } else {
+            final awal = await devB.syncRepo.syncNow();
+            expect(awal.failedCount, 1);
+            expect(awal.appliedCount, 0);
+            expect((await devB.syncRepo.syncNow()).appliedCount, 0);
+            expect(await db.rawQuery(saldoBatchPatch), [
+              {'aktif': 20, 'karantina': 0},
+            ]);
+          }
+          expect(
+            await db.query('transaksi', where: 'id = ?', whereArgs: [notaId]),
+            isEmpty,
+          );
+          expect((await devB.syncRepo.getSyncState()).lastPulledSeq, voidSeq);
+
+          final voidSebelum = (await db.query(
+            'sync_applied_events',
+            where: 'event_id = ?',
+            whereArgs: [eventVoidId],
+          )).single;
+          expect(voidSebelum['status'], voidSudahTercatat ? 'applied' : 'gagal');
+
+          await kirimEventLama([eventNota]);
+          final ledgerA = await devA.appDb.db.rawQuery(bukuMutasiPatch);
+          expect(ledgerA, hasLength(3));
+          expect(await devA.appDb.db.rawQuery(saldoBatchPatch), [
+            {'aktif': 20, 'karantina': 0},
+          ]);
+          for (var i = 0; i < 2; i++) {
+            final run = await devB.syncRepo.syncNow();
+            expect(run.appliedCount, i == 0 ? 2 : 0);
+            expect(run.failedCount, 0);
+            expect((await devB.syncRepo.getSyncState()).lastPulledSeq, voidSeq + 1);
+            final notaB = (await devB.trxRepo.getTransaksiDetail(notaId))!;
+            expect(notaB.transaksi.statusTransaksi, StatusTransaksi.dibatalkan);
+            expect(notaB.transaksi.statusBayar, StatusBayar.voided);
+            expect(notaB.transaksi.alasanBatal, voidA.transaksi.alasanBatal);
+            if (nomorBentrok) {
+              expect(
+                notaB.transaksi.nomorNota,
+                startsWith('${nota.transaksi.nomorNota}-SYNC-'),
+              );
+              final notaLain = (await db.query(
+                'transaksi',
+                where: 'id = ?',
+                whereArgs: [notaBentrok['id']],
+              )).single;
+              for (final kolom in [
+                'nomor_nota', 'status_transaksi', 'alasan_batal',
+              ]) {
+                expect(notaLain[kolom], notaBentrok[kolom]);
+              }
+            } else {
+              expect(notaB.transaksi.nomorNota, nota.transaksi.nomorNota);
+            }
+            expect(await db.query('transaksi'), hasLength(nomorBentrok ? 2 : 1));
+            expect(await db.rawQuery(bukuMutasiPatch), ledgerA);
+            final mutasiVoid = (await db.query(
+              'mutasi_stok',
+              where: "jenis_ref = 'void_transaksi'",
+            )).single;
+            expect(mutasiVoid['no_dokumen_ref'], nota.transaksi.nomorNota);
+            expect(await db.rawQuery(saldoBatchPatch), [
+              {'aktif': 20, 'karantina': 0},
+            ]);
+          }
+          final voidSesudah = (await db.query(
+            'sync_applied_events',
+            where: 'event_id = ?',
+            whereArgs: [eventVoidId],
+          )).single;
+          expect(voidSesudah['status'], 'applied');
+          expect(voidSesudah['server_seq'], voidSeq);
+          if (voidSudahTercatat) expect(voidSesudah, voidSebelum);
+          final konflik = await db.query('sync_konflik', where: "status = 'terbuka'");
+          if (nomorBentrok) {
+            expect(konflik.single['entitas_id'], notaId);
+            expect(
+              konflik.single['tipe_konflik'],
+              TipeKonflikSync.konflikKodeUnik.dbValue,
+            );
+          } else {
+            expect(konflik, isEmpty);
+          }
+          expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+        },
+      );
+    }
 
     test('Validasi HTTPS wajib selain loopback pada HttpSyncClient', () {
       expect(

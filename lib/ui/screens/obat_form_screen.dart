@@ -484,6 +484,8 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
         hargaJualDasar: hargaJualDasar,
         hargaBeliReferensi: hargaBeliRef,
         stokMinimal: stokMinimal,
+        leadTimeHari: widget.existing?.obat.leadTimeHari,
+        safetyStock: widget.existing?.obat.safetyStock,
         statusReturPbf: _statusReturPbf,
         batasReturEdHari: batasReturHari,
         lokasiRak: _lokasiRakController.text,

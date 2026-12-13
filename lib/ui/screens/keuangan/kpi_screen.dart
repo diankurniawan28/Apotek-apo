@@ -3,8 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../../data/repositories/kpi_repository.dart';
 import '../../../data/repositories/pengguna_repository.dart';
 import '../../../domain/models/analitik.dart';
+import '../../../domain/models/domain_exceptions.dart';
 import '../../../domain/utils/rupiah.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/akses_laporan_prompt.dart';
 
 /// Dashboard KPI: penjualan, margin kotor, nota, pergerakan obat, nilai
 /// stok, dan batch mendekati ED. Semua on the fly, tanpa snapshot.
@@ -25,30 +27,20 @@ class KpiScreen extends StatefulWidget {
 }
 
 class _KpiScreenState extends State<KpiScreen> {
-  bool _loading = true;
+  bool _loading = false;
   String? _error;
-  String? _aktorId;
+  AksesLaporan? _akses;
   KpiRingkasan? _data;
 
-  @override
-  void initState() {
-    super.initState();
-    _muat();
-  }
-
   Future<void> _muat() async {
+    final akses = _akses;
+    if (akses == null || _loading) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final penggunaRepo = widget.penggunaRepository;
-      if (_aktorId == null && penggunaRepo != null) {
-        final semua = await penggunaRepo.listPengguna(hanyaAktif: true);
-        final apoteker = semua.where((p) => p.peran.isApoteker).toList();
-        _aktorId = apoteker.isEmpty ? null : apoteker.first.id;
-      }
-      final data = await widget.repository.ringkasan(aktorId: _aktorId);
+      final data = await widget.repository.ringkasan(akses: akses);
       if (!mounted) return;
       setState(() {
         _data = data;
@@ -57,6 +49,10 @@ class _KpiScreenState extends State<KpiScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
+        if (e is AuthorizationException) {
+          _akses = null;
+          _data = null;
+        }
         _error = 'Gagal memuat KPI: $e';
         _loading = false;
       });
@@ -65,6 +61,17 @@ class _KpiScreenState extends State<KpiScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_akses == null) {
+      return AksesLaporanPrompt(
+        namaLaporan: 'KPI',
+        repository: widget.penggunaRepository,
+        error: _error,
+        onVerified: (akses) {
+          _akses = akses;
+          _muat();
+        },
+      );
+    }
     if (_loading) return const Center(child: CircularProgressIndicator());
     if (_error != null) {
       return Center(
@@ -112,10 +119,10 @@ class _KpiScreenState extends State<KpiScreen> {
             _kpi('Rata-rata nota', formatRupiah(data.rataRataNotaBulan)),
             _kpi('Fast moving (30 hari)', '${data.jumlahFastMoving} obat'),
             _kpi('Slow moving (30 hari)', '${data.jumlahSlowMoving} obat'),
-            _kpi('Nilai stok (HPP)', formatRupiah(data.nilaiStok)),
-            _kpi('Batch ED <= 30 hari', '${data.batchEd30}'),
-            _kpi('Batch ED <= 60 hari', '${data.batchEd60}'),
-            _kpi('Batch ED <= 90 hari', '${data.batchEd90}'),
+            _kpi('Nilai stok layak jual', formatRupiah(data.nilaiStok)),
+            _kpi('Batch layak jual, ED ≤ 30 hari', '${data.batchEd30}'),
+            _kpi('Batch layak jual, ED ≤ 60 hari', '${data.batchEd60}'),
+            _kpi('Batch layak jual, ED ≤ 90 hari', '${data.batchEd90}'),
           ],
         ),
         const SizedBox(height: 16),
@@ -128,9 +135,9 @@ class _KpiScreenState extends State<KpiScreen> {
         const SizedBox(height: 10),
         const Text(
           'Margin mengikuti Laba Rugi (akun 4-* dikurangi HPP 5-1000). '
-          'Fast moving: terjual >= 30 satuan dasar dalam 30 hari; slow '
-          'moving: 1-4 satuan. Nilai stok memakai harga beli per satuan '
-          'dasar batch.',
+          'Dari penjualan 30 hari setelah dikurangi retur, fast moving minimal '
+          '30 satuan dasar dan slow moving 1–4 satuan. Nilai stok memakai '
+          'harga beli per satuan dasar batch.',
           style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
         ),
       ],

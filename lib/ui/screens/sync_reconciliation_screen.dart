@@ -117,10 +117,10 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
   @override
   Widget build(BuildContext context) {
     final openList = _conflicts
-        .where((c) => c.status == StatusKonflikSync.terbuka)
+        .where((c) => c.isTerbuka)
         .toList();
     final closedList = _conflicts
-        .where((c) => c.status == StatusKonflikSync.selesai)
+        .where((c) => !c.isTerbuka)
         .toList();
     final criticalOpenCount = openList
         .where((c) => c.tingkat == TingkatKonflikSync.kritisTerkendali)
@@ -180,7 +180,7 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                         ),
                         ChoiceChip(
                           label: Text(
-                            'Riwayat Selesai (${closedList.length})',
+                            'Riwayat (${closedList.length})',
                           ),
                           selected: _showCompleted,
                           onSelected: (_) =>
@@ -205,7 +205,7 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                               const SizedBox(height: 10),
                               Text(
                                 _showCompleted
-                                    ? 'Belum ada riwayat rekonsiliasi selesai.'
+                                    ? 'Belum ada riwayat rekonsiliasi.'
                                     : 'Tidak ada konflik sync terbuka.',
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w700,
@@ -224,7 +224,7 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
   }
 
   Widget _buildConflictCard(SyncKonflik konflik) {
-    final isOpen = konflik.status == StatusKonflikSync.terbuka;
+    final isOpen = konflik.isTerbuka;
     final isCritical = konflik.tingkat == TingkatKonflikSync.kritisTerkendali;
 
     return Padding(
@@ -240,7 +240,9 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                 runSpacing: 6,
                 children: <Widget>[
                   StatusPill(
-                    text: konflik.tipeKonflik.label,
+                    text: konflik.isKelebihanCicilanTempo
+                        ? 'Kelebihan Cicilan Tempo'
+                        : konflik.tipeKonflik.label,
                     color: AppTheme.brandBlue,
                   ),
                   StatusPill(
@@ -251,7 +253,12 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                     filled: isCritical && isOpen,
                   ),
                   StatusPill(
-                    text: konflik.status.label,
+                    text: konflik.isRiwayatSaja &&
+                            konflik.status == StatusKonflikSync.terbuka
+                        ? 'Diperbarui oleh bukti terbaru'
+                        : konflik.menungguBuktiRefund && isOpen
+                            ? 'Menunggu bukti pengembalian'
+                            : konflik.status.label,
                     color: isOpen ? AppTheme.dangerRed : AppTheme.submitTeal,
                   ),
                   if (konflik.holdsBatch && isOpen)
@@ -334,7 +341,7 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                     ),
                   ),
               ],
-              if (isOpen) ...<Widget>[
+              if (isOpen && !konflik.menungguBuktiRefund) ...<Widget>[
                 const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
@@ -342,7 +349,9 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                     onPressed: () => _openResolveDialog(konflik),
                     icon: const Icon(Icons.assignment_turned_in_outlined),
                     label: Text(
-                      konflik.tipeKonflik ==
+                      konflik.isKelebihanCicilanTempo
+                          ? 'Catat Penyelesaian'
+                          : konflik.tipeKonflik ==
                               TipeKonflikSync.konflikSaldoAwalNominal
                           ? 'Buat Jurnal Koreksi Saldo Awal'
                           : konflik.tipeKonflik ==
@@ -941,7 +950,11 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
     return PopScope(
       canPop: !_isSaving,
       child: AlertDialog(
-        title: const Text('Selesaikan Konflik Atribut'),
+        title: Text(
+          widget.konflik.isKelebihanCicilanTempo
+              ? 'Catat Penyelesaian Kelebihan Cicilan'
+              : 'Selesaikan Konflik Atribut',
+        ),
       content: SizedBox(
         width: 440,
         child: SingleChildScrollView(
@@ -955,6 +968,11 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
                   widget.konflik.ringkasan,
                   style: const TextStyle(fontSize: 13),
                 ),
+                if (widget.konflik.isKelebihanCicilanTempo)
+                  const Text(
+                    'Tindakan ini hanya menyimpan catatan pemeriksaan.',
+                    style: TextStyle(fontSize: 13),
+                  ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _alasanCtrl,

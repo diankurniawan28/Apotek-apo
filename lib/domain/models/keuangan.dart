@@ -212,6 +212,8 @@ class Piutang {
 }
 
 class PiutangPembayaran {
+  static String kodeBuktiDariId(String id) => id.split('-').first.toUpperCase();
+
   const PiutangPembayaran({
     required this.id,
     required this.piutangId,
@@ -241,6 +243,8 @@ class PiutangPembayaran {
   final String createdAt;
   final String? sourceDeviceId;
   final String? syncedAt;
+
+  String get kodeBukti => kodeBuktiDariId(id);
 
   Map<String, Object?> toDbMap() {
     return <String, Object?>{

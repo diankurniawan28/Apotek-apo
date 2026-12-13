@@ -1349,6 +1349,730 @@ void main() {
       });
     }
 
+    final obatTempo = obatPatch.copyWith(hargaJualDasar: 20000);
+    final tabletTempo = satuanObatPatch.first.copyWith(hargaJual: 20000);
+
+    Future<void> siapkanStokTempo() async {
+      await devA.obatRepo.saveObat(obat: obatTempo, satuanList: [tabletTempo]);
+      await devA.stokRepo.catatStokMasuk(
+        obatId: obatTempo.id,
+        jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'CICILAN-UJI',
+        tanggalEdInput: '12/2027',
+        satuan: tabletTempo,
+        qtyInput: 30,
+        hargaBeliSatuanInput: 4000,
+      );
+    }
+
+    Future<({TransaksiDetail nota, String piutangId})> buatNotaCicilan() async {
+      final nota = await devA.trxRepo.simpanPenjualan(
+        items: [CartItemRequest(obat: obatTempo, satuan: tabletTempo, qtyInput: 5)],
+        infoFarmasi: const InfoFarmasiInput(),
+        metodeBayar: MetodeBayar.tempo,
+      );
+      final tagihan = await devA.keuanganRepo.buatPiutangDariTransaksi(
+        transaksiId: nota.transaksi.id,
+        namaDebitur: 'Contoh Uji',
+        noHpDebitur: '080000000000',
+        alamatDebitur: 'Alamat Dummy',
+        jatuhTempoInput: '2026-12-31',
+      );
+      return (nota: nota, piutangId: tagihan.piutang.id);
+    }
+
+    Future<String> catatCicilan(_DeviceEnv dev, String id, int nominal) async {
+      final pembayaran = await dev.keuanganRepo.catatPembayaranPiutang(
+        piutangId: id,
+        tanggalInput: '2026-12-06',
+        nominal: nominal,
+        metode: MetodeBayar.tunai,
+        nomorReferensi: identical(dev, devA) ? 'BUKTI-A' : 'BUKTI-B',
+      );
+      return pembayaran.riwayat.single.id;
+    }
+
+    Future<List<SyncKonflik>> temuanCicilan(_DeviceEnv dev) async =>
+        (await dev.syncRepo.listConflicts())
+            .where((ticket) => ticket.isKelebihanCicilanTempo)
+            .toList();
+
+    Future<({_LocalSyncTestServer server, _DeviceEnv penerima})>
+        inisialisasiTempo() async {
+      final serverBaru = _LocalSyncTestServer();
+      await serverBaru.start();
+      addTearDown(serverBaru.stop);
+      final penerima = _DeviceEnv(
+        appDb: await AppDatabase.openForTesting(
+          factory: databaseFactoryFfiNoIsolate,
+        ),
+        clock: () => clockB,
+      );
+      addTearDown(penerima.close);
+      await devA.syncRepo.bootstrapAsPrimary(
+        serverUrl: serverBaru.baseUrl,
+        bootstrapSecret: serverBaru.bootstrapSecret,
+        deviceName: 'Utama dengan Rekonsiliasi',
+      );
+      final pairing = await devA.syncRepo.createPairingCode();
+      await penerima.syncRepo.claimAsCompanion(
+        serverUrl: serverBaru.baseUrl,
+        pairingCode: pairing.pairingCode,
+        deviceName: 'Penerima kosong',
+      );
+      await devA.syncRepo.enqueueInitialSnapshot();
+      expect((await devA.syncRepo.syncNow()).failedCount, 0);
+      return (server: serverBaru, penerima: penerima);
+    }
+
+    const jejakCicilan = [
+      ('piutang_pembayaran', ['id', 'piutang_id', 'nominal', 'nomor_referensi']),
+      ('jurnal', ['id', 'kunci_idempoten', 'tipe_sumber']),
+      ('jurnal_baris', null),
+    ];
+
+    for (final (label, aDulu, nominalB) in [
+      ('A dikirim dulu', true, 60000),
+      ('B dikirim dulu', false, 60000),
+      ('jumlah tepat', true, 40000),
+      ('di bawah tagihan', true, 30000),
+    ]) {
+      test('kelebihan cicilan Tempo antarperangkat: $label', () async {
+        await pairAandB();
+        await siapkanStokTempo();
+        final (:nota, :piutangId) = await buatNotaCicilan();
+        final notaId = nota.transaksi.id;
+        await syncBothDirections();
+
+        final cicilanA = await catatCicilan(devA, piutangId, 60000);
+        final cicilanB = await catatCicilan(devB, piutangId, nominalB);
+        expect(cicilanA, isNot(cicilanB));
+        final mutasi = await devA.appDb.db.rawQuery(bukuMutasiPatch);
+        final bukuAsli = {
+          for (final (table, columns) in jejakCicilan)
+            table: {
+              for (final dev in [devA, devB])
+                for (final row in await dev.appDb.db.query(
+                  table, columns: columns,
+                ))
+                  row['id']: row,
+            }.values,
+        };
+        final urutan = aDulu ? [devA, devB, devA] : [devB, devA, devB];
+        for (final dev in urutan) {
+          expect((await dev.syncRepo.syncNow()).failedCount, 0);
+        }
+
+        final totalDibayar = 60000 + nominalB;
+        final sisa = totalDibayar >= 100000 ? 0 : 100000 - totalDibayar;
+        final adaKelebihan = totalDibayar > 100000;
+        for (var i = 0; i < 3; i++) {
+          for (final dev in [devA, devB]) {
+            final db = dev.appDb.db;
+            final ringkasan =
+                (await dev.trxRepo.listTransaksiSummaries()).single.transaksi;
+            final piutang = (await dev.keuanganRepo.listPiutang()).single;
+            expect(ringkasan.id, notaId);
+            expect(ringkasan.sisaPiutang, sisa);
+            expect(ringkasan.statusBayar,
+                sisa == 0 ? StatusBayar.lunas : StatusBayar.belumLunas);
+            expect(piutang.piutang.sisaPiutang, sisa);
+            expect(piutang.piutang.status,
+                sisa == 0 ? StatusPiutang.lunas : StatusPiutang.aktif);
+            expect(piutang.totalDibayar, totalDibayar);
+            expect(piutang.riwayat.map((p) => p.id),
+                unorderedEquals([cicilanA, cicilanB]));
+            final tickets = await temuanCicilan(dev);
+            expect(tickets, hasLength(adaKelebihan ? 1 : 0));
+            expect(await dev.syncRepo.countOpenConflicts(), tickets.length);
+            if (adaKelebihan) {
+              final temuan = tickets.single;
+              expect(temuan.status, StatusKonflikSync.terbuka);
+              expect(temuan.ringkasan, allOf(
+                contains('Rp 20.000'),
+                contains(ringkasan.nomorNota),
+                contains('BUKTI-A'),
+                contains('BUKTI-B'),
+              ));
+              for (final pembayaran in piutang.riwayat) {
+                expect(temuan.ringkasan,
+                    contains('Bukti ${pembayaran.kodeBukti}'));
+              }
+              final detail = jsonDecode(temuan.detailJson!) as Map;
+              expect(detail['transaksi_id'], notaId);
+              expect(detail['selisih_refund'], 20000);
+              final bukti = detail['pembayaran'] as List;
+              expect(bukti.map((p) => (p as Map)['id']),
+                  unorderedEquals([cicilanA, cicilanB]));
+              expect(bukti.map((p) => (p as Map)['nominal']), [60000, 60000]);
+              expect(temuan.id, (await temuanCicilan(devA)).single.id);
+            }
+            for (final (table, columns) in jejakCicilan) {
+              expect(await db.query(table, columns: columns),
+                  unorderedEquals(bukuAsli[table]!));
+            }
+            expect(await db.rawQuery(bukuMutasiPatch), mutasi);
+            if (i < 2) {
+              final ulang = await dev.syncRepo.syncNow();
+              expect(ulang.appliedCount, 0);
+              expect(ulang.failedCount, 0);
+            }
+          }
+        }
+      });
+    }
+
+    for (final selesaiDulu in [false, true]) {
+      test('cicilan susulan memperbarui temuan, penyelesaian lama: $selesaiDulu',
+          () async {
+        await pairAandB();
+        await siapkanStokTempo();
+        final (:piutangId, :nota) = await buatNotaCicilan();
+        await syncBothDirections();
+        final cicilanA = await catatCicilan(devA, piutangId, 60000);
+        final cicilanB = await catatCicilan(devB, piutangId, 60000);
+        final detail = await devB.keuanganRepo.catatPembayaranPiutang(
+          piutangId: piutangId,
+          tanggalInput: '2026-12-06',
+          nominal: 10000,
+          metode: MetodeBayar.tunai,
+          nomorReferensi: 'BUKTI-B-SUSULAN',
+        );
+        final cicilanSusulan = detail.riwayat
+            .singleWhere((bayar) => bayar.nomorReferensi == 'BUKTI-B-SUSULAN')
+            .id;
+        final dbB = devB.appDb.db;
+        final jurnalSusulan = (await dbB.query(
+          'jurnal',
+          columns: ['id'],
+          where: 'kunci_idempoten = ?',
+          whereArgs: ['pelunasan_piutang:$cicilanSusulan:piutang'],
+        )).single['id'];
+        const kirimanSusulan = 'aggregate_id IN (?, ?)';
+        final argumen = [cicilanSusulan, jurnalSusulan];
+        expect(await dbB.update(
+          'sync_outbox', {'pushed_at': '2026-12-06T12:00:00Z'},
+          where: kirimanSusulan, whereArgs: argumen,
+        ), 2);
+        await syncBothDirections();
+        final awal = (await temuanCicilan(devA)).single;
+        expect(jsonDecode(awal.detailJson!)['selisih_refund'], 20000);
+        final mutasi = await devA.appDb.db.rawQuery(bukuMutasiPatch);
+
+        if (selesaiDulu) {
+          await devA.syncRepo.selesaikanKonflikNonStok(
+            konflikId: awal.id,
+            alasanRekonsiliasi: 'Periksa dua cicilan awal.',
+          );
+          await syncBothDirections();
+        }
+        final buku = {
+          for (final (table, columns) in jejakCicilan)
+            table: await dbB.query(table, columns: columns),
+        };
+        await dbB.update('sync_outbox', {'pushed_at': null},
+            where: kirimanSusulan, whereArgs: argumen);
+        for (var i = 0; i < 3; i++) {
+          await syncBothDirections();
+          for (final dev in [devA, devB]) {
+            final db = dev.appDb.db;
+            final piutang = (await dev.keuanganRepo.listPiutang()).single;
+            expect(piutang.piutang.transaksiId, nota.transaksi.id);
+            expect(piutang.piutang.sisaPiutang, 0);
+            expect(piutang.riwayat.map((bayar) => bayar.id),
+                unorderedEquals([cicilanA, cicilanB, cicilanSusulan]));
+            expect(await db.rawQuery(bukuMutasiPatch), mutasi);
+            for (final (table, columns) in jejakCicilan) {
+              expect(await db.query(table, columns: columns), unorderedEquals(buku[table]!));
+            }
+            final tickets = await temuanCicilan(dev);
+            final akt = tickets.where((ticket) => ticket.isTerbuka).single;
+            expect(akt.id, isNot(awal.id));
+            final detail = jsonDecode(akt.detailJson!) as Map;
+            expect(detail['selisih_refund'], 30000);
+            expect((detail['pembayaran'] as List).map((p) => (p as Map)['id']),
+                unorderedEquals([cicilanA, cicilanB, cicilanSusulan]));
+            expect(await dev.syncRepo.countOpenConflicts(), 1);
+            if (identical(dev, devA) || selesaiDulu) {
+              final histori = tickets.singleWhere((t) => t.id == awal.id);
+              expect(histori.isTerbuka, isFalse);
+              expect(histori.status, selesaiDulu
+                  ? StatusKonflikSync.selesai : StatusKonflikSync.terbuka);
+              expect(histori.alasanRekonsiliasi,
+                  selesaiDulu ? 'Periksa dua cicilan awal.' : null);
+            }
+          }
+        }
+      });
+    }
+
+    Future<void> catatBuktiRefund(
+      _DeviceEnv dev, String jurnalAsalId, int nominal,
+    ) async {
+      final jurnal = JurnalRepository(dev.appDb, clock: () => clockA);
+      await dev.appDb.db.transaction((txn) => jurnal.postInTxn(
+        txn,
+        tipeSumber: 'koreksi',
+        sumberId: jurnalAsalId,
+        peran: 'refund',
+        tanggal: '2026-12-06',
+        tanggalKas: '2026-12-06',
+        jurnalAsalId: jurnalAsalId,
+        noBukti: 'REFUND-TAMBAHAN-UJI',
+        baris: [
+          JurnalBarisInput(kodeAkun: AkunKode.piutang, debit: nominal),
+          JurnalBarisInput(kodeAkun: AkunKode.kas, kredit: nominal),
+        ],
+      ));
+    }
+
+    for (final (statusTiketLama, penerimaPunyaTiketLama, refundTambahan) in [
+      (null, false, 0),
+      ('terbuka', true, 0),
+      ('selesai', true, 0),
+      ('selesai', true, 10000),
+      ('selesai', true, 60000),
+      ('terbuka', false, 0),
+    ]) {
+      test('pemeriksaan SQLite v0.9.2 dengan tiket retur '
+          '${statusTiketLama ?? 'tidak ada'}, tiket lama di penerima: '
+          '$penerimaPunyaTiketLama, refund: $refundTambahan',
+          () async {
+        await pairAandB();
+        await siapkanStokTempo();
+        final (:nota, :piutangId) = await buatNotaCicilan();
+        await syncBothDirections();
+        final cicilanA = await catatCicilan(devA, piutangId, 60000);
+        final cicilanB = await catatCicilan(devB, piutangId, 60000);
+        final notaId = nota.transaksi.id;
+        if (statusTiketLama != null) {
+          final item = nota.items.single;
+          await devA.trxRepo.catatReturPenjualan(
+            transaksiId: notaId,
+            alasanRetur: 'Retur Rp40.000 pada v0.9.2',
+            items: [ReturItemRequest(
+              transaksiItemId: item.item.id,
+              batchId: item.batches.single.batchId,
+              qtyDasar: 2,
+            )],
+          );
+        }
+        final dbA = devA.appDb.db;
+        final dbB = devB.appDb.db;
+        const idTiketLama = 'tiket-retur-v092-a';
+        final tiketLama = <String, Object?>{
+          'id': idTiketLama,
+          'tipe_konflik': 'jurnal_beracun',
+          'tingkat': 'sedang',
+          'status': statusTiketLama,
+          'entitas_id': 'retur-piutang:$notaId',
+          'ringkasan': 'Kelebihan pembayaran Rp 60.000 setelah retur.',
+          'detail_json': jsonEncode({
+            'transaksi_id': notaId,
+            'nomor_nota': nota.transaksi.nomorNota,
+            'piutang_lokal_id': piutangId,
+            'selisih_refund': 60000,
+            'refund_tercatat': 0,
+          }),
+          'created_at': '2026-12-06T10:00:00Z',
+          if (statusTiketLama == 'selesai') ...{
+            'nomor_rekonsiliasi': 'REC-20261206-A-0001',
+            'diselesaikan_pada': '2026-12-06T10:30:00Z',
+            'alasan_rekonsiliasi': 'Bukti lama sudah diperiksa.',
+            'diselesaikan_oleh': 'Owner',
+          },
+        };
+        expect(await dbA.getVersion(), 13);
+        final remotePayment = (await dbB.query(
+          'piutang_pembayaran', where: 'id = ?', whereArgs: [cicilanB],
+        )).single;
+        final remoteJournal = (await dbB.query(
+          'jurnal',
+          where: 'kunci_idempoten = ?',
+          whereArgs: ['pelunasan_piutang:$cicilanB:piutang'],
+        )).single;
+        await dbA.transaction((txn) async {
+          await txn.insert('piutang_pembayaran', remotePayment);
+          await txn.insert('jurnal', remoteJournal);
+          for (final row in await dbB.query('jurnal_baris',
+              where: 'jurnal_id = ?', whereArgs: [remoteJournal['id']])) {
+            await txn.insert('jurnal_baris', row);
+          }
+          await txn.update('piutang', {'sisa_piutang': 0, 'status': 'lunas'},
+              where: 'id = ?', whereArgs: [piutangId]);
+          await txn.update('transaksi',
+              {'sisa_piutang': 0, 'status_bayar': StatusBayar.lunas.dbValue},
+              where: 'id = ?', whereArgs: [notaId]);
+          if (statusTiketLama != null) await txn.insert('sync_konflik', tiketLama);
+        });
+        if (refundTambahan > 0) {
+          final retur = (await dbA.query('retur_penjualan')).single;
+          final jurnalRetur = (await dbA.query('jurnal',
+              where: 'kunci_idempoten = ?',
+              whereArgs: ["retur_penjualan:${retur['id']}:nilai"])).single;
+          await catatBuktiRefund(devA, jurnalRetur['id'] as String, refundTambahan);
+        }
+        final konflikAsli = await dbA.query('sync_konflik');
+        await dbA.execute('DROP TABLE piutang_void_refund_snapshot');
+        final directory = await Directory.systemTemp.createTemp('apotek-v092-');
+        final path = '${directory.path}/apotek.sqlite';
+        await dbA.execute('VACUUM INTO ?', [path]);
+        final upgraded = _DeviceEnv(
+          appDb: await AppDatabase.openAtPath(
+            path, factory: databaseFactoryFfiNoIsolate,
+          ),
+          clock: () => clockA,
+        );
+        addTearDown(() async {
+          await upgraded.close();
+          await directory.delete(recursive: true);
+        });
+        expect(await upgraded.appDb.db.query('piutang_void_refund_snapshot'),
+            isEmpty);
+        final snapshot = {
+          for (final table in [
+            'piutang', 'transaksi', 'piutang_pembayaran',
+            'jurnal', 'jurnal_baris', 'mutasi_stok', 'retur_penjualan',
+          ])
+            table: await dbA.query(table, orderBy: 'id'),
+        };
+        final aktif = await upgraded.syncRepo.listConflicts(
+          statusFilter: StatusKonflikSync.terbuka,
+        );
+        if (refundTambahan == 60000) {
+          expect(aktif, isEmpty);
+        } else {
+          final tiket = aktif.single;
+          final detail = jsonDecode(tiket.detailJson!) as Map;
+          expect(detail['selisih_refund'],
+              statusTiketLama == null ? 20000 : 60000 - refundTambahan);
+          if (statusTiketLama == 'terbuka') {
+            expect(tiket.id, idTiketLama);
+          } else {
+            expect((detail['pembayaran'] as List).map((p) => (p as Map)['id']),
+                unorderedEquals([cicilanA, cicilanB]));
+            if (statusTiketLama == 'selesai') {
+              expect(tiket.ringkasan, contains('Perlu verifikasi'));
+            }
+          }
+        }
+        if (statusTiketLama != null) {
+          final sejarah = (await upgraded.appDb.db.query(
+            'sync_konflik', where: 'id = ?', whereArgs: [idTiketLama],
+          )).single;
+          expect(sejarah, konflikAsli.single);
+        }
+        expect(await upgraded.syncRepo.countOpenConflicts(), aktif.length);
+        expect((await upgraded.keuanganRepo.listPiutang()).single.riwayat
+            .map((p) => p.id), unorderedEquals([cicilanA, cicilanB]));
+        for (final entry in snapshot.entries) {
+          expect(await upgraded.appDb.db.query(entry.key, orderBy: 'id'),
+              entry.value);
+        }
+
+        if (statusTiketLama == 'terbuka') {
+          const idTiketB = 'tiket-retur-v092-b';
+          if (penerimaPunyaTiketLama) {
+            await dbB.insert('sync_konflik', {
+              ...tiketLama,
+              'id': idTiketB,
+              'ringkasan': 'Temuan lokal B untuk retur Rp 60.000.',
+            });
+          }
+          expect((await upgraded.syncRepo.syncNow()).failedCount, 0);
+          expect((await devB.syncRepo.syncNow()).failedCount, 0);
+          expect((await upgraded.syncRepo.syncNow()).failedCount, 0);
+          expect(await upgraded.appDb.db.query('sync_konflik'), konflikAsli);
+          final tiketPenerima = await devB.syncRepo.listConflicts();
+          if (penerimaPunyaTiketLama) {
+            expect(tiketPenerima.single.id, idTiketB);
+          } else {
+            expect(
+              tiketPenerima.map((tiket) {
+                final detail = jsonDecode(tiket.detailJson!) as Map;
+                return detail['selisih_refund'];
+              }),
+              unorderedEquals([20000, 40000]),
+            );
+          }
+          await upgraded.syncRepo.selesaikanKonflikNonStok(
+            konflikId: idTiketLama,
+            alasanRekonsiliasi: 'Penyelesaian berdasarkan bukti yang sama.',
+          );
+          await upgraded.syncRepo.syncNow();
+          for (var i = 0; i < 3; i++) {
+            expect((await devB.syncRepo.syncNow()).failedCount, 0);
+            final semuaTiket = await devB.syncRepo.listConflicts();
+            if (penerimaPunyaTiketLama) {
+              final selesai = semuaTiket.single;
+              expect(selesai.id, idTiketB);
+              expect(selesai.status, StatusKonflikSync.selesai);
+              expect(selesai.ringkasan, 'Temuan lokal B untuk retur Rp 60.000.');
+              expect(selesai.alasanRekonsiliasi,
+                  'Penyelesaian berdasarkan bukti yang sama.');
+            } else {
+              final tiketTerbuka = semuaTiket
+                  .where((tiket) => tiket.isTerbuka)
+                  .map((tiket) => tiket.ringkasan)
+                  .toList();
+              expect(tiketTerbuka, isEmpty,
+                  reason: 'Tiket untuk bukti yang sama masih terbuka: '
+                      '${tiketTerbuka.join(' | ')}');
+            }
+          }
+        }
+      });
+    }
+
+    test('penyelesaian kelebihan cicilan hanya menutup bukti dan nota yang sama',
+        () async {
+      await pairAandB();
+      await siapkanStokTempo();
+      final pertama = await buatNotaCicilan();
+      final kedua = await buatNotaCicilan();
+      final ketiga = await buatNotaCicilan();
+      await syncBothDirections();
+      for (final (id, nominalB) in [
+        (pertama.piutangId, 60000),
+        (kedua.piutangId, 60000),
+        (ketiga.piutangId, 70000),
+      ]) {
+        await catatCicilan(devA, id, 60000);
+        await catatCicilan(devB, id, nominalB);
+      }
+      await syncBothDirections();
+      final tiketAwal = await temuanCicilan(devA);
+      expect(tiketAwal, hasLength(3));
+      final idTiket = tiketAwal.singleWhere(
+        (t) => t.entitasId!.endsWith(pertama.nota.transaksi.id),
+      ).id;
+      final bukuAsli = {
+        for (final (table, columns) in jejakCicilan)
+          table: await devA.appDb.db.query(table, columns: columns),
+      };
+      final mutasiAsli = await devA.appDb.db.rawQuery(bukuMutasiPatch);
+      await devA.syncRepo.selesaikanKonflikNonStok(
+        konflikId: idTiket,
+        alasanRekonsiliasi: 'Bukti kedua pembayaran sudah diperiksa.',
+      );
+      for (var i = 0; i < 3; i++) {
+        await syncBothDirections();
+        for (final dev in [devA, devB]) {
+          final tickets = await temuanCicilan(dev);
+          expect(tickets.map((t) => t.id),
+              unorderedEquals(tiketAwal.map((t) => t.id)));
+          expect(tickets.where((t) => t.status == StatusKonflikSync.selesai)
+              .single.id, idTiket);
+          expect(tickets.where((t) => t.status == StatusKonflikSync.terbuka),
+              hasLength(2));
+          expect(await dev.appDb.db.rawQuery(bukuMutasiPatch), mutasiAsli);
+          for (final (table, columns) in jejakCicilan) {
+            expect(await dev.appDb.db.query(table, columns: columns),
+                unorderedEquals(bukuAsli[table]!));
+          }
+        }
+      }
+
+      final (server: serverBaru, :penerima) = await inisialisasiTempo();
+      final indexSelesai = serverBaru._events.indexWhere(
+        (event) => event['event_type'] == 'rekonsiliasi_sync_selesai',
+      );
+      final indexPembayaran = serverBaru._events.indexWhere(
+        (event) => event['event_type'] == 'piutang_payment_recorded',
+      );
+      expect(indexSelesai, inInclusiveRange(0, indexPembayaran - 1));
+      for (var i = 0; i < 3; i++) {
+        expect((await penerima.syncRepo.syncNow()).failedCount, 0);
+        final tickets = await temuanCicilan(penerima);
+        expect(tickets, hasLength(3));
+        expect(tickets.where((t) => t.status == StatusKonflikSync.selesai)
+            .single.id, idTiket);
+        expect(tickets.where((t) => t.status == StatusKonflikSync.terbuka),
+            hasLength(2));
+        final (tabelBayar, kolomBayar) = jejakCicilan.first;
+        expect(await penerima.appDb.db.query(tabelBayar, columns: kolomBayar),
+            unorderedEquals(bukuAsli[tabelBayar]!));
+        expect(await penerima.appDb.db.rawQuery(bukuMutasiPatch), mutasiAsli);
+      }
+    });
+
+    for (final voided in [false, true]) {
+      test('kelebihan cicilan tidak berulang setelah ${voided ? 'void' : 'retur'}',
+          () async {
+        await pairAandB();
+        await siapkanStokTempo();
+        final (:nota, :piutangId) = await buatNotaCicilan();
+        await syncBothDirections();
+        await catatCicilan(devA, piutangId, 60000);
+        await catatCicilan(devB, piutangId, 60000);
+        await syncBothDirections();
+        final tiketAsli = (await temuanCicilan(devA)).single;
+        if (voided) {
+          await devA.trxRepo.batalkanTransaksi(
+            transaksiId: nota.transaksi.id,
+            alasanBatal: 'Void setelah kelebihan cicilan',
+            konfirmasiFisikBelumKeluar: true,
+            tujuanRefund: TujuanRefundVoid.kas,
+          );
+        } else {
+          final item = nota.items.single;
+          await devA.trxRepo.catatReturPenjualan(
+            transaksiId: nota.transaksi.id,
+            alasanRetur: 'Retur setelah kelebihan cicilan',
+            metodeRefund: MetodeBayar.tunai,
+            items: [ReturItemRequest(
+              transaksiItemId: item.item.id,
+              batchId: item.batches.single.batchId,
+              qtyDasar: 2,
+            )],
+          );
+        }
+        for (var i = 0; i < 3; i++) {
+          await syncBothDirections();
+          for (final dev in [devA, devB]) {
+            final tickets = await dev.syncRepo.listConflicts();
+            expect(tickets.single.id, tiketAsli.id);
+            expect(tickets.single.ringkasan, contains('Rp 20.000'));
+            final piutang = (await dev.keuanganRepo.listPiutang()).single;
+            expect(piutang.totalDibayar, 120000);
+            final ringkasan =
+                (await dev.trxRepo.listTransaksiSummaries()).single.transaksi;
+            expect(ringkasan.statusTransaksi,
+                voided ? StatusTransaksi.dibatalkan : StatusTransaksi.returSebagian);
+            expect(await dev.appDb.db.rawQuery(saldoBatchPatch),
+                [{'aktif': voided ? 30 : 25, 'karantina': voided ? 0 : 2}]);
+          }
+        }
+      });
+    }
+
+    for (final (refund, selesaiDulu) in [
+      (100000, false),
+      (100000, true),
+      (120000, false),
+    ]) {
+      test('Inisialisasi nota batal, refund $refund, selesai: $selesaiDulu',
+          () async {
+        await pairAandB();
+        await siapkanStokTempo();
+        final (:nota, :piutangId) = await buatNotaCicilan();
+        await syncBothDirections();
+        final cicilanA = await catatCicilan(devA, piutangId, 60000);
+        final cicilanB = await catatCicilan(devB, piutangId, 60000);
+        await syncBothDirections();
+        final notaId = nota.transaksi.id;
+        await devA.trxRepo.batalkanTransaksi(
+          transaksiId: notaId,
+          alasanBatal: 'Void sintetis setelah kelebihan cicilan',
+          konfirmasiFisikBelumKeluar: true,
+          tujuanRefund: TujuanRefundVoid.kas,
+        );
+        await syncBothDirections();
+        final dbA = devA.appDb.db;
+        final buktiJurnal = await dbA.rawQuery('''
+          SELECT j.id, b.kredit FROM jurnal j
+          JOIN jurnal_baris b ON b.jurnal_id = j.id
+          JOIN akun a ON a.id = b.akun_id
+          WHERE j.kunci_idempoten = ? AND a.kode = ?
+        ''', ['void_penjualan:$notaId:pendapatan', AkunKode.kas]);
+        expect(buktiJurnal.single['kredit'], 100000);
+
+        final jurnalId = buktiJurnal.single['id'] as String;
+        if (refund > 100000) {
+          await catatBuktiRefund(devA, jurnalId, refund - 100000);
+          await syncBothDirections();
+        }
+        final sumber = (await devA.syncRepo.listConflicts(
+          statusFilter: StatusKonflikSync.terbuka,
+        )).firstOrNull;
+        if (refund == 120000) {
+          expect(sumber, isNull);
+        } else {
+          expect(jsonDecode(sumber!.detailJson!)['selisih_refund'], 20000);
+        }
+        if (selesaiDulu) {
+          await devA.syncRepo.selesaikanKonflikNonStok(
+            konflikId: sumber!.id,
+            alasanRekonsiliasi: 'Periksa bukti nyata pengembalian.',
+          );
+          await syncBothDirections();
+        }
+
+        final mutasi = await dbA.rawQuery(bukuMutasiPatch);
+        final jurnal = await dbA.query('jurnal', orderBy: 'id');
+        final barisJurnal = await dbA.query('jurnal_baris', orderBy: 'id');
+
+        final (server: serverBaru, :penerima) = await inisialisasiTempo();
+        final db = penerima.appDb.db;
+        if (selesaiDulu) {
+          final marker = serverBaru._events.indexWhere(
+            (event) => event['event_type'] == 'rekonsiliasi_sync_selesai',
+          );
+          final payment = serverBaru._events.indexWhere(
+            (event) => event['event_type'] == 'piutang_payment_recorded',
+          );
+          expect(marker, inInclusiveRange(0, payment - 1));
+        }
+        final originalEvent = serverBaru._events.singleWhere(
+          (event) => event['event_type'] == 'piutang_void_refund_snapshot',
+        );
+        final delayedEvent = Map<String, Object?>.from(originalEvent);
+        originalEvent['event_type'] = 'qa_bukti_refund_ditahan';
+        expect((await penerima.syncRepo.syncNow()).failedCount, 0);
+        final pending = (await penerima.syncRepo.listConflicts(
+          statusFilter: StatusKonflikSync.terbuka,
+        )).single;
+        final detailPending = jsonDecode(pending.detailJson!) as Map;
+        expect(pending.menungguBuktiRefund, isTrue);
+        expect(pending.ringkasan, contains('belum dapat diverifikasi'));
+        expect(detailPending['selisih_refund'], isNull);
+        expect(detailPending['transaksi_id'], notaId);
+
+        serverBaru.injectRawEvent(
+          eventId: '${delayedEvent['event_id']}-tiba',
+          sourceDeviceId: delayedEvent['source_device_id'] as String,
+          aggregateType: delayedEvent['aggregate_type'] as String,
+          aggregateId: delayedEvent['aggregate_id'] as String,
+          eventType: delayedEvent['event_type'] as String,
+          hlcTimestamp: delayedEvent['hlc_timestamp'] as String,
+          payload: (delayedEvent['payload'] as Map).cast<String, Object?>(),
+        );
+        for (var i = 0; i < 3; i++) {
+          expect((await penerima.syncRepo.syncNow()).failedCount, 0);
+          final tickets = await penerima.syncRepo.listConflicts();
+          final open = tickets.where((ticket) => ticket.isTerbuka);
+          final expectedStatus = selesaiDulu
+              ? StatusKonflikSync.selesai : StatusKonflikSync.terbuka;
+          expect(tickets.singleWhere((t) => t.id == pending.id).isRiwayatSaja, isTrue);
+          expect(open, hasLength(refund == 120000 || selesaiDulu ? 0 : 1));
+          if (refund < 120000) {
+            final temuan = tickets.singleWhere((ticket) => ticket.id == sumber!.id);
+            expect(temuan.status, expectedStatus);
+            final detail = jsonDecode(temuan.detailJson!) as Map;
+            expect(detail['selisih_refund'], 20000);
+            expect(detail['refund_tercatat'], 100000);
+            expect(detail['jurnal_refund_id'], jurnalId);
+          }
+
+          final piutang = (await penerima.keuanganRepo.listPiutang()).single;
+          expect(piutang.piutang.status, StatusPiutang.dibatalkan);
+          expect(piutang.piutang.sisaPiutang, 0);
+          expect(piutang.riwayat.map((p) => p.id),
+              unorderedEquals([cicilanA, cicilanB]));
+          final bukti = (await db.query('piutang_void_refund_snapshot')).single;
+          expect(bukti['transaksi_id'], notaId);
+          expect(bukti['jurnal_id'], jurnalId);
+          expect(bukti['nominal'], refund);
+          expect(await db.query('jurnal'), isEmpty);
+          expect(await db.rawQuery(bukuMutasiPatch), mutasi);
+          expect(await dbA.query('jurnal', orderBy: 'id'), jurnal);
+          expect(await dbA.query('jurnal_baris', orderBy: 'id'), barisJurnal);
+          expect(await devA.syncRepo.enqueueInitialSnapshot(), 0);
+          expect((await devA.syncRepo.syncNow()).pushedCount, 0);
+        }
+      });
+    }
+
     test('Piutang gagal tetap terbuka jika induk atau kiriman tidak tersedia',
         () async {
       await pairAandB();

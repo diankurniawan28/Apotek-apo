@@ -7827,17 +7827,28 @@ class SyncRepository {
     required String sourceDeviceId,
     required String nowIso,
   }) async {
-    final refundTercatat = await _recordedReturRefund(txn, trxId);
-    if (selisihGabungan > selisih) {
-      final koreksi = await _recordedReturRefundAdjustment(txn, trxId);
+    final entitasId = 'retur-piutang:$trxId';
+    final refundAwal = await _recordedReturRefund(txn, trxId);
+    final koreksi = await _recordedReturRefundAdjustment(txn, trxId);
+    final gabungan = selisihGabungan > selisih;
+    if (gabungan) {
       if (koreksi.nominal > 0) return;
       final legacy = await _legacyCombinedRefundTickets(
-        txn, trxId, selisihGabungan, refundTercatat,
+        txn, trxId, selisihGabungan, refundAwal,
       );
       if (legacy.isNotEmpty) return;
       await _archiveTempoConflictHistory(
-        txn, 'retur-piutang:$trxId', onlyLegacyReturn: true,
+        txn, entitasId, onlyLegacyReturn: true,
       );
+    }
+    final refundTercatat = gabungan
+        ? refundAwal
+        : max(0, refundAwal + koreksi.nominal);
+    // Potongan retur sudah mengecualikan pengembalian saat retur dicatat.
+    final sisaRefund = selisih - (refundTercatat - refundAwal);
+    if (sisaRefund <= 0) {
+      await _archiveTempoConflictHistory(txn, entitasId);
+      return;
     }
     final payments = await txn.query(
       'piutang_pembayaran',
@@ -7847,20 +7858,41 @@ class SyncRepository {
       orderBy: 'id',
     );
     final returns = await _returResolutionRows(txn, trxId);
-    final bukti = _returResolutionFingerprint(trxId, payments, returns);
-    final ringkasan = 'Kelebihan pembayaran ${formatRupiah(selisih)} setelah '
-        'retur pada nota $nomorNota. Pengembalian dana tercatat '
-        '${formatRupiah(refundTercatat)}. Cocokkan bukti pembayaran dan retur.';
+    final jurnalKoreksi = gabungan
+        ? const <Map<String, Object?>>[]
+        : koreksi.jurnal;
+    final bukti = _returResolutionFingerprint(
+      trxId, payments, returns, jurnalKoreksi: jurnalKoreksi,
+    );
+    final ringkasan = StringBuffer(
+      'Kelebihan pembayaran ${formatRupiah(sisaRefund)} setelah '
+      'retur pada nota $nomorNota. Pengembalian dana tercatat '
+      '${formatRupiah(refundTercatat)}. ',
+    );
+    if (jurnalKoreksi.isNotEmpty) {
+      final kodeBukti = jurnalKoreksi
+          .map((jurnal) => jurnal['no_bukti'] ?? jurnal['id'])
+          .join(', ');
+      ringkasan.write(
+        'Koreksi pengembalian tercatat ${formatRupiah(koreksi.nominal)} '
+        '· Bukti $kodeBukti. ',
+      );
+    }
+    ringkasan.write('Cocokkan bukti pembayaran dan retur.');
     final detail = <String, Object?>{
       'transaksi_id': trxId,
       'nomor_nota': nomorNota,
       'piutang_lokal_id': piutangId,
-      'selisih_refund': selisih,
+      'selisih_refund': sisaRefund,
       'refund_tercatat': refundTercatat,
       'cakupan': 'retur',
       'bukti_retur': bukti,
+      if (jurnalKoreksi.isNotEmpty) ...{
+        'refund_koreksi_retur': koreksi.nominal,
+        'jurnal_koreksi_retur': jurnalKoreksi,
+      },
     };
-    final entitasId = 'retur-piutang:$trxId';
+    final ringkasanTiket = ringkasan.toString();
     const tipe = TipeKonflikSync.jurnalBeracun;
     final rows = await _returPiutangTickets(txn, trxId);
     final selesai = rows.where((row) {
@@ -7868,7 +7900,7 @@ class SyncRepository {
       return row['status'] == StatusKonflikSync.selesai.dbValue &&
           stored['cakupan'] == 'retur' &&
           stored['transaksi_id'] == trxId &&
-          stored['selisih_refund'] == selisih &&
+          stored['selisih_refund'] == sisaRefund &&
           stored['refund_tercatat'] == refundTercatat &&
           stored['bukti_retur'] == bukti;
     }).firstOrNull;
@@ -7878,9 +7910,9 @@ class SyncRepository {
       final scope = stored['cakupan'];
       return ticket.isTerbuka &&
           stored['transaksi_id'] == trxId &&
-          (scope == 'retur' || (scope == null && selisihGabungan == selisih)) &&
+          (scope == 'retur' || (scope == null && !gabungan)) &&
           (ticket.menungguBuktiRetur ||
-              (stored['selisih_refund'] == selisih &&
+              (stored['selisih_refund'] == sisaRefund &&
                   stored['refund_tercatat'] == refundTercatat &&
                   (stored['bukti_retur'] == null || stored['bukti_retur'] == bukti)));
     }).firstOrNull;
@@ -7892,7 +7924,7 @@ class SyncRepository {
         await txn.update(
           'sync_konflik',
           {
-            'ringkasan': ringkasan,
+            'ringkasan': ringkasanTiket,
             'detail_json': jsonEncode({
               ...detail,
               'tiket_penyelesaian_id': selesai['id'],
@@ -7917,7 +7949,7 @@ class SyncRepository {
         tingkat: TingkatKonflikSync.sedang,
         isObatTerkendali: false,
         entitasId: entitasId,
-        ringkasan: ringkasan,
+        ringkasan: ringkasanTiket,
         detail: detail,
         sourceDeviceId: sourceDeviceId,
         nowIso: nowIso,
@@ -7926,9 +7958,9 @@ class SyncRepository {
       final detailJson = jsonEncode(detail);
       await txn.update(
         'sync_konflik',
-        {'ringkasan': ringkasan, 'detail_json': detailJson},
+        {'ringkasan': ringkasanTiket, 'detail_json': detailJson},
         where: 'id = ? AND (ringkasan != ? OR detail_json IS NOT ?)',
-        whereArgs: [existing['id'], ringkasan, detailJson],
+        whereArgs: [existing['id'], ringkasanTiket, detailJson],
       );
     }
   }
@@ -8098,14 +8130,16 @@ class SyncRepository {
   String _returResolutionFingerprint(
     String trxId,
     List<Map<String, Object?>> payments,
-    List<Map<String, Object?>> returns,
-  ) {
+    List<Map<String, Object?>> returns, {
+    List<Map<String, Object?>> jurnalKoreksi = const [],
+  }) {
     final buktiCicilan = [
       for (final payment in payments)
         {'id': payment['id'], 'nominal': payment['nominal']},
     ];
     return sha256.convert(utf8.encode(jsonEncode([
       trxId, buktiCicilan, returns,
+      for (final jurnal in jurnalKoreksi) [jurnal['id'], jurnal['nominal']],
     ]))).toString();
   }
 

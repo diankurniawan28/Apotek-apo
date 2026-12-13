@@ -4598,7 +4598,7 @@ class SyncRepository {
     final journal = rows.firstOrNull;
     if (journal != null) {
       final id = journal['jurnal_id'] as String;
-      final adjustment = await _recordedRefundAdjustment(db, [id]);
+      final adjustment = (await _recordedRefundAdjustment(db, [id])).nominal;
       return (jurnalId: id, nominal: max(0, (journal['nominal'] as int) + adjustment));
     }
     Map<String, Object?>? evidence;
@@ -7578,6 +7578,7 @@ class SyncRepository {
         final kelebihan = dibayar - tagihanAwal;
         int? selisih = kelebihan;
         ({String jurnalId, int nominal})? refundVoid;
+        ({int nominal, List<Map<String, Object?>> jurnal})? refundKoreksiRetur;
         String? buktiReturLama;
         if (row['status_transaksi'] == StatusTransaksi.dibatalkan.dbValue) {
           refundVoid = await _recordedPiutangVoidRefund(txn, trxId);
@@ -7593,34 +7594,43 @@ class SyncRepository {
           final potongan = row['potongan_retur'] as int;
           if (potongan > 0) {
             final gabungan = kelebihan + potongan;
-            final refund = await _recordedReturRefund(txn, trxId);
-            final legacy = await _legacyCombinedRefundTickets(
-              txn, trxId, gabungan, refund,
-            );
-            if (legacy.isNotEmpty) {
-              final bukti = await _legacyReturResolutionEvidence(txn, legacy.first);
-              final tambahan = await _recordedLegacyReturRefundAdjustment(txn, trxId);
-              final open = legacy.where((ticket) =>
-                  ticket['status'] == StatusKonflikSync.terbuka.dbValue &&
-                  _decodeDetailJsonMap(ticket['detail_json'] as String?)
-                      ['riwayat_saja'] != 1);
-              final reviewed = legacy.any((ticket) =>
-                  ticket['status'] == StatusKonflikSync.selesai.dbValue &&
-                  bukti != null &&
-                  _decodeDetailJsonMap(ticket['detail_json'] as String?)
-                      ['bukti_gabungan'] == bukti);
-              final openTicket = open.firstOrNull;
-              final keep = tambahan == 0 && !reviewed && openTicket != null
-                  ? openTicket['id'] as String
-                  : null;
-              await _archiveTempoConflictHistory(txn, 'retur-piutang:$trxId',
-                  currentId: keep);
-              if (keep != null || (reviewed && tambahan == 0) || tambahan >= gabungan) {
+            final koreksi = await _recordedReturRefundAdjustment(txn, trxId);
+            if (koreksi.nominal > 0) {
+              await _archiveTempoConflictHistory(txn, 'retur-piutang:$trxId');
+              if (koreksi.nominal >= gabungan) {
                 await _archiveTempoConflictHistory(txn, entitasId);
                 continue;
               }
-              selisih = gabungan - tambahan;
-              buktiReturLama = bukti;
+              selisih = gabungan - koreksi.nominal;
+              refundKoreksiRetur = koreksi;
+            } else {
+              final refund = await _recordedReturRefund(txn, trxId);
+              final legacy = await _legacyCombinedRefundTickets(
+                txn, trxId, gabungan, refund,
+              );
+              if (legacy.isNotEmpty) {
+                final bukti = await _legacyReturResolutionEvidence(txn, legacy.first);
+                final open = legacy.where((ticket) =>
+                    ticket['status'] == StatusKonflikSync.terbuka.dbValue &&
+                    _decodeDetailJsonMap(ticket['detail_json'] as String?)
+                        ['riwayat_saja'] != 1);
+                final reviewed = legacy.any((ticket) =>
+                    ticket['status'] == StatusKonflikSync.selesai.dbValue &&
+                    bukti != null &&
+                    _decodeDetailJsonMap(ticket['detail_json'] as String?)
+                        ['bukti_gabungan'] == bukti);
+                final keep = !reviewed && koreksi.nominal == 0
+                    ? open.firstOrNull?['id'] as String?
+                    : null;
+                await _archiveTempoConflictHistory(txn, 'retur-piutang:$trxId',
+                    currentId: keep);
+                if (keep != null || (reviewed && koreksi.nominal == 0)) {
+                  await _archiveTempoConflictHistory(txn, entitasId);
+                  continue;
+                }
+                selisih = gabungan - koreksi.nominal;
+                buktiReturLama = bukti;
+              }
             }
           }
         }
@@ -7636,12 +7646,15 @@ class SyncRepository {
           selisih,
           for (final payment in payments) [payment['id'], payment['nominal']],
           ?buktiReturLama,
+          if (refundKoreksiRetur != null)
+            for (final jurnal in refundKoreksiRetur.jurnal)
+              [jurnal['id'], jurnal['nominal']],
         ]);
         final id = sha256.convert(utf8.encode(evidence)).toString();
         final ringkasan = StringBuffer(
           selisih == null
               ? 'Pengembalian pembatalan nota $nomorNota belum dapat diverifikasi. '
-              : buktiReturLama != null
+              : buktiReturLama != null || refundKoreksiRetur != null
                   ? 'Perlu verifikasi selisih cicilan dan retur '
                       '${formatRupiah(selisih)} pada nota $nomorNota. '
                   : 'Kelebihan cicilan Tempo ${formatRupiah(selisih)} '
@@ -7650,6 +7663,15 @@ class SyncRepository {
         if (refundVoid != null) {
           ringkasan.write(
             'Pengembalian pembatalan tercatat ${formatRupiah(refundVoid.nominal)}. ',
+          );
+        }
+        if (refundKoreksiRetur != null) {
+          final bukti = refundKoreksiRetur.jurnal
+              .map((jurnal) => jurnal['no_bukti'] ?? jurnal['id'])
+              .join(', ');
+          ringkasan.write(
+            'Koreksi pengembalian tercatat '
+            '${formatRupiah(refundKoreksiRetur.nominal)} · Bukti $bukti. ',
           );
         }
         ringkasan.write('Cocokkan bukti di Keuangan → Piutang Pelanggan.');
@@ -7678,6 +7700,10 @@ class SyncRepository {
             'selisih_refund': selisih,
             'pembayaran': payments,
             'bukti_retur_lama': ?buktiReturLama,
+            if (refundKoreksiRetur != null) ...{
+              'refund_koreksi_retur': refundKoreksiRetur.nominal,
+              'jurnal_koreksi_retur': refundKoreksiRetur.jurnal,
+            },
             if (selisih == null) 'menunggu_bukti_refund': true,
             if (refundVoid != null) ...{
               'refund_tercatat': refundVoid.nominal,
@@ -7741,6 +7767,8 @@ class SyncRepository {
   }) async {
     final refundTercatat = await _recordedReturRefund(txn, trxId);
     if (selisihGabungan > selisih) {
+      final koreksi = await _recordedReturRefundAdjustment(txn, trxId);
+      if (koreksi.nominal > 0) return;
       final legacy = await _legacyCombinedRefundTickets(
         txn, trxId, selisihGabungan, refundTercatat,
       );
@@ -7805,11 +7833,12 @@ class SyncRepository {
     return rows.single['refund_tercatat'] as int;
   }
 
-  Future<int> _recordedLegacyReturRefundAdjustment(
+  Future<({int nominal, List<Map<String, Object?>> jurnal})>
+      _recordedReturRefundAdjustment(
     DatabaseExecutor db,
     String trxId,
   ) async {
-    if (!await hasV9AkuntansiSchema(db)) return 0;
+    if (!await hasV9AkuntansiSchema(db)) return (nominal: 0, jurnal: []);
     final journals = await db.rawQuery('''
       SELECT j.id FROM retur_penjualan r
       JOIN jurnal j ON j.kunci_idempoten = 'retur_penjualan:' || r.id || ':nilai'
@@ -7820,21 +7849,26 @@ class SyncRepository {
     );
   }
 
-  Future<int> _recordedRefundAdjustment(
+  Future<({int nominal, List<Map<String, Object?>> jurnal})>
+      _recordedRefundAdjustment(
     DatabaseExecutor db,
     List<String> journalIds,
   ) async {
-    if (journalIds.isEmpty) return 0;
+    if (journalIds.isEmpty) return (nominal: 0, jurnal: []);
     final placeholders = List.filled(journalIds.length, '?').join(', ');
     final rows = await db.rawQuery('''
-      SELECT COALESCE(SUM(b.kredit - b.debit), 0) AS tambahan
+      SELECT koreksi.id, koreksi.no_bukti, SUM(b.kredit - b.debit) AS nominal
       FROM jurnal koreksi
       JOIN jurnal_baris b ON b.jurnal_id = koreksi.id
       JOIN akun a ON a.id = b.akun_id
       WHERE koreksi.tipe_sumber = 'koreksi'
         AND koreksi.jurnal_asal_id IN ($placeholders) AND a.kode IN (?, ?, ?)
+      GROUP BY koreksi.id
+      HAVING SUM(b.kredit - b.debit) != 0
+      ORDER BY koreksi.id
     ''', [...journalIds, AkunKode.kas, AkunKode.bank, AkunKode.saldoPelanggan]);
-    return rows.single['tambahan'] as int;
+    final nominal = rows.fold<int>(0, (total, row) => total + (row['nominal'] as int));
+    return (nominal: nominal, jurnal: rows);
   }
 
   Future<List<Map<String, Object?>>> _legacyCombinedRefundTickets(

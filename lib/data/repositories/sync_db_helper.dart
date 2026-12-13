@@ -103,6 +103,30 @@ Future<String?> enqueueOutboxEvent(
   if (!await hasV5SyncSchema(executor)) return null;
   final state = await getSyncStateInExecutor(executor);
   if (state == null) return null;
+  var wirePayload = payload;
+  final (piutangId, _) = piutangSyncReference(eventType, payload);
+  if (piutangId != null) {
+    final aliases = await executor.rawQuery('''
+      SELECT a.alias_id FROM sync_id_alias a
+      JOIN piutang p ON p.id = a.canonical_id
+      WHERE a.entity_type = 'piutang' AND p.id = ? AND p.source_device_id = ?
+      ORDER BY a.alias_id
+    ''', [piutangId, state.deviceId]);
+    if (aliases.isNotEmpty) {
+      final payments = await executor.query(
+        'piutang_pembayaran', columns: ['id'], where: 'piutang_id = ?',
+        whereArgs: [piutangId], orderBy: 'id',
+      );
+      // Perangkat asal perlu mengetahui tagihan dan pembayaran yang sudah dicocokkan.
+      wirePayload = {
+        ...payload,
+        'piutang_kaitan': {
+          'asal_ids': aliases.map((row) => row['alias_id']).toList(),
+          'pembayaran_ids': payments.map((row) => row['id']).toList(),
+        },
+      };
+    }
+  }
 
   late final String hlc;
   if (hlcOverride != null && hlcOverride.trim().isNotEmpty) {
@@ -122,12 +146,29 @@ Future<String?> enqueueOutboxEvent(
       'event_type': eventType,
       'hlc_timestamp': hlc,
       'source_device_id': state.deviceId,
-      'payload_json': jsonEncode(payload),
+      'payload_json': jsonEncode(wirePayload),
       'created_at': now.toIso8601String(),
     },
     conflictAlgorithm: ConflictAlgorithm.ignore,
   );
   return eventId;
+}
+
+(String?, String?) piutangSyncReference(
+  String eventType,
+  Map<String, Object?> payload,
+) {
+  final (details, idKey, receipt) = switch (eventType) {
+    'piutang_payment_recorded' => (payload['pembayaran'], 'piutang_id', null),
+    'transaksi_voided' => (payload['piutang_void'], 'id', payload['transaksi_id']),
+    'retur_penjualan_created' => (
+      payload['piutang_update'], 'id',
+      payload['retur'] is Map ? (payload['retur'] as Map)['transaksi_id'] : null,
+    ),
+    _ => (null, 'id', null),
+  };
+  final id = details is Map ? details[idKey] : null;
+  return (id is String ? id : null, receipt is String ? receipt : null);
 }
 
 Future<Set<String>> getHeldBatchIds(

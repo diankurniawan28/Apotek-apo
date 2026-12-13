@@ -53,7 +53,7 @@ enum TipeKonflikSync {
     'konflik_saldo_awal_nominal',
     'Saldo Awal Beda Nominal Lintas Perangkat',
   ),
-  jurnalBeracun('jurnal_beracun', 'Event Sync Gagal Diterapkan');
+  jurnalBeracun('jurnal_beracun', 'Data Sinkronisasi Perlu Diperiksa');
 
   const TipeKonflikSync(this.dbValue, this.label);
 

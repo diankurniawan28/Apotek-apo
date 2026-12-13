@@ -29,7 +29,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.9.3 · Kelebihan Cicilan Tempo** | `v0.9.3+20` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.9.3) | Menemukan kelebihan cicilan yang tersimpan dan menyinkronkan catatan penyelesaian berdasarkan nota dan bukti pembayarannya. |
 | **Patch v0.9.4 · Koreksi Pengembalian Retur Tempo** | `v0.9.4+21` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.9.4) | Menghitung sisa pengembalian dari cicilan, retur, dan bukti jurnal koreksi untuk nota yang sama. |
 | **Patch v0.9.5 · Retur Tempo dan Analitik Stok** | `v0.9.5+22` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.9.5) | Menyamakan penyelesaian retur Tempo antarperangkat, menghitung pemakaian bersih untuk Usul Belanja, dan menyamakan dasar biaya Nilai Stok dengan diagnostik Neraca. |
-| **Patch v0.9.6 · Sisa Pengembalian Retur Tempo** | `v0.9.6+23` | Kandidat QA | Mengurangi sisa pengembalian retur Tempo dengan jurnal koreksi tertaut dan mencocokkan penyelesaian dengan bukti serta sisa terbaru. |
+| **Patch v0.9.6 · Sisa Pengembalian Retur Tempo** | `v0.9.6+23` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.9.6) | Mengurangi sisa pengembalian retur Tempo dengan jurnal koreksi tertaut dan mencocokkan penyelesaian dengan bukti serta sisa terbaru. |
 
 ## Arsitektur & Invarian Inti
 

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
@@ -612,6 +614,12 @@ class KeuanganRepository {
               'Transaksi Tempo ini tidak memiliki sisa tagihan sehingga tidak dapat dijadikan piutang.',
             );
           }
+          if (await _hasOpenPiutangRecovery(txn, transaksiId)) {
+            throw const DomainValidationException(
+              'Piutang nota ini masih dalam pemulihan sinkronisasi. '
+              'Periksa Rekonsiliasi sebelum membuat tagihan baru.',
+            );
+          }
           final waktuTrx = (trxRow['waktu_transaksi'] as String).split(' ').first;
           final trxDate = DateTime.tryParse(waktuTrx) ?? now;
           final trxDay = DateTime(trxDate.year, trxDate.month, trxDate.day);
@@ -755,6 +763,29 @@ class KeuanganRepository {
     );
 
     return (await getPiutangDetail(createdId))!;
+  }
+
+  Future<bool> _hasOpenPiutangRecovery(
+    Transaction txn,
+    String transaksiId,
+  ) async {
+    if (!await hasV5SyncSchema(txn)) return false;
+    final conflicts = await txn.rawQuery('''
+      SELECT k.detail_json
+      FROM sync_konflik k JOIN sync_applied_events e ON e.event_id = k.entitas_id
+      WHERE k.tipe_konflik = 'jurnal_beracun' AND k.status = 'terbuka'
+        AND e.event_type IN ('piutang_created', 'piutang_payment_recorded')
+        AND k.detail_json IS NOT NULL
+    ''');
+    for (final row in conflicts) {
+      try {
+        final detail = jsonDecode(row['detail_json'] as String);
+        if (detail is Map && detail['transaksi_id'] == transaksiId) return true;
+      } on FormatException {
+        continue;
+      }
+    }
+    return false;
   }
 
   /// Mencatat pembayaran sebagian/pelunasan piutang secara append-only; menolak overpay.

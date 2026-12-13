@@ -24,6 +24,19 @@ import 'jurnal_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'sync_db_helper.dart';
 
+class _PiutangRecoveryConflict extends DomainValidationException {
+  const _PiutangRecoveryConflict(
+    super.message, {
+    required this.transaksiId,
+    required this.incomingId,
+    required this.localId,
+  });
+
+  final String transaksiId;
+  final String incomingId;
+  final String localId;
+}
+
 class SyncRepository {
   SyncRepository(
     this._appDb, {
@@ -2321,6 +2334,7 @@ class SyncRepository {
       ORDER BY CASE WHEN e.event_type = 'obat_upserted' THEN 0 ELSE 1 END,
         e.server_seq
     ''', <Object?>[_voidWithoutSale]);
+    final legacyCreations = <String, SyncPullEvent?>{};
     var recoveredFromThisPull = 0;
     for (final row in failures) {
       final seq = row['server_seq'] as int;
@@ -2332,25 +2346,85 @@ class SyncRepository {
       );
       if (event == null) continue;
       final touched = <String, String>{};
+      final legacyPiutang = event.eventType == 'piutang_payment_recorded'
+          ? await _findLegacyPiutangCreation(
+              payment: event,
+              serverUrl: serverUrl,
+              authToken: authToken,
+              checkedEvents: legacyCreations,
+            )
+          : null;
       try {
         final outcome = await _applyRemoteEventInTransaction(
           event,
           deferNegativeCheck: true,
           touchedBatchesOut: touched,
           retryFailed: true,
+          legacyPiutang: legacyPiutang,
         );
         if (outcome == 'applied') {
           onApplied(event, touched);
           if (seq > cursorBeforePull) recoveredFromThisPull++;
         }
-      } on DatabaseException {
-        // Ketergantungan mungkin baru tiba pada sinkronisasi berikutnya.
-        continue;
+      } on DatabaseException catch (error) {
+        if (event.eventType == 'piutang_created' || legacyPiutang != null) {
+          await _catatEventGagal(
+            event,
+            error,
+            piutangAsal: _asMap(legacyPiutang?.payload['piutang']),
+          );
+        }
       } on DomainValidationException catch (error) {
-        if (error.message != _voidWithoutSale) rethrow;
+        if (error is _PiutangRecoveryConflict) {
+          await _catatEventGagal(event, error);
+        } else if (error.message != _voidWithoutSale) {
+          rethrow;
+        }
       }
     }
     return recoveredFromThisPull;
+  }
+
+  Future<SyncPullEvent?> _findLegacyPiutangCreation({
+    required SyncPullEvent payment,
+    required String serverUrl,
+    required String authToken,
+    required Map<String, SyncPullEvent?> checkedEvents,
+  }) async {
+    final piutangId = _asMap(payment.payload['pembayaran'])?['piutang_id'];
+    if (piutangId is! String) return null;
+    final canonicalId = await _resolveCanonicalId(_db, 'piutang', piutangId);
+    final existing = await _db.query(
+      'piutang', columns: ['id'], where: 'id = ?', whereArgs: [canonicalId],
+    );
+    if (existing.isNotEmpty) return null;
+
+    // v0.9.1 bisa menandai event sebagai applied meski INSERT OR IGNORE
+    // melewatkan tagihan. Hanya payload asli yang membuktikan ID notanya.
+    final candidates = await _db.query(
+      'sync_applied_events',
+      columns: ['server_seq', 'event_id'],
+      where: "event_type = 'piutang_created' AND status = 'applied' "
+          'AND server_seq > 0 AND server_seq < ?',
+      whereArgs: [payment.serverSeq],
+      orderBy: 'server_seq DESC',
+    );
+    for (final row in candidates) {
+      final id = row['event_id'] as String;
+      if (!checkedEvents.containsKey(id)) {
+        checkedEvents[id] = await _fetchStoredEvent(
+          serverUrl: serverUrl,
+          authToken: authToken,
+          seq: row['server_seq'] as int,
+          eventId: id,
+        );
+      }
+      final event = checkedEvents[id];
+      if (event == null || event.eventType != 'piutang_created') continue;
+      final piutang = _asMap(event.payload['piutang']);
+      if (piutang?['id'] == piutangId) return event;
+    }
+    return null;
   }
 
   Future<SyncPullEvent?> _fetchStoredEvent({
@@ -2435,6 +2509,7 @@ class SyncRepository {
     bool deferNegativeCheck = false,
     Map<String, String>? touchedBatchesOut,
     bool retryFailed = false,
+    SyncPullEvent? legacyPiutang,
   }) async {
     return _db.transaction((txn) async {
       final localState = (await getSyncStateInExecutor(txn))!;
@@ -2485,6 +2560,15 @@ class SyncRepository {
       final remoteCode = _extractRemoteDeviceCode(event.hlcTimestamp);
       final touchedBatchIds = <String>{};
 
+      if (legacyPiutang != null) {
+        await _applyRemotePiutangCreated(
+          txn,
+          payload: legacyPiutang.payload,
+          remoteCode: _extractRemoteDeviceCode(legacyPiutang.hlcTimestamp),
+          sourceDeviceId: legacyPiutang.sourceDeviceId,
+          nowIso: nowIso,
+        );
+      }
       await _dispatchRemoteEvent(
         txn,
         event: event,
@@ -2555,11 +2639,35 @@ class SyncRepository {
   /// `jurnal_beracun` (idempoten per event) plus baris `sync_applied_events`
   /// berstatus `gagal` agar event tidak direplay tanpa akhir. Sebab diambil
   /// dari pesan exception sebenarnya, bukan tebakan "nomor jurnal bentrok".
-  Future<void> _catatEventGagal(SyncPullEvent event, Object error) async {
+  Future<void> _catatEventGagal(
+    SyncPullEvent event,
+    Object error, {
+    Map<String, Object?>? piutangAsal,
+  }) async {
     final nowIso = _clock().toIso8601String();
     final sebab = error is DomainValidationException
         ? error.message
         : error.toString();
+    piutangAsal ??= event.eventType == 'piutang_created'
+        ? _asMap(event.payload['piutang'])
+        : null;
+    final transaksiId = error is _PiutangRecoveryConflict
+        ? error.transaksiId
+        : piutangAsal?['transaksi_id'];
+    final detail = jsonEncode(<String, Object?>{
+      'event_type': event.eventType,
+      'server_seq': event.serverSeq,
+      'source_device_id': event.sourceDeviceId,
+      'error': sebab,
+      if (transaksiId != null) 'transaksi_id': transaksiId,
+      if (error is _PiutangRecoveryConflict) ...{
+        'piutang_asal_id': error.incomingId,
+        'piutang_lokal_id': error.localId,
+      },
+    });
+    final ringkasan =
+        'Event ${event.eventType} (seq ${event.serverSeq}) dari perangkat '
+        '${event.sourceDeviceId} gagal diterapkan: $sebab';
     final sudahAda = await _db.query(
       'sync_konflik',
       columns: <String>['id'],
@@ -2578,18 +2686,18 @@ class SyncRepository {
           'status': 'terbuka',
           'entitas_id': event.eventId,
           'is_obat_terkendali': 0,
-          'ringkasan':
-              'Event ${event.eventType} (seq ${event.serverSeq}) dari perangkat '
-              '${event.sourceDeviceId} gagal diterapkan: $sebab',
-          'detail_json': jsonEncode(<String, Object?>{
-            'event_type': event.eventType,
-            'server_seq': event.serverSeq,
-            'source_device_id': event.sourceDeviceId,
-            'error': sebab,
-          }),
+          'ringkasan': ringkasan,
+          'detail_json': detail,
           'source_device_id': event.sourceDeviceId,
           'created_at': nowIso,
         },
+      );
+    } else if (transaksiId != null) {
+      await _db.update(
+        'sync_konflik',
+        {'ringkasan': ringkasan, 'detail_json': detail},
+        where: 'id = ?',
+        whereArgs: [sudahAda.single['id']],
       );
     }
     await _db.insert(
@@ -4222,6 +4330,7 @@ class SyncRepository {
     final piutangVoid = _asMap(payload['piutang_void']);
     final piutangVoidId = piutangVoid?['id'] as String?;
     if (piutangVoidId == null) return;
+    final canonicalId = await _resolveCanonicalId(txn, 'piutang', piutangVoidId);
     await txn.update(
       'piutang',
       <String, Object?>{
@@ -4232,7 +4341,7 @@ class SyncRepository {
         'synced_at': nowIso,
       },
       where: 'id = ?',
-      whereArgs: <Object?>[piutangVoidId],
+      whereArgs: <Object?>[canonicalId],
     );
   }
 
@@ -4378,6 +4487,7 @@ class SyncRepository {
         if (piutangUpdate != null &&
             pid != null &&
             cur != StatusTransaksi.dibatalkan.dbValue) {
+          final canonicalId = await _resolveCanonicalId(txn, 'piutang', pid);
           final sisa = (piutangUpdate['sisa_piutang'] as int?) ?? 0;
           final statusPiutang =
               (piutangUpdate['status'] as String?) ??
@@ -4392,7 +4502,7 @@ class SyncRepository {
               'synced_at': nowIso,
             },
             where: 'id = ?',
-            whereArgs: <Object?>[pid],
+            whereArgs: <Object?>[canonicalId],
           );
           piutangTransaksiPatch['sisa_piutang'] = sisa;
           piutangTransaksiPatch['status_bayar'] = StatusBayar.hitung(
@@ -6804,15 +6914,56 @@ class SyncRepository {
     final ptgMap = _asMap(payload['piutang']);
     if (ptgMap == null) return;
     final pid = ptgMap['id'] as String?;
-    if (pid == null) return;
+    final transaksiId = ptgMap['transaksi_id'] as String?;
+    if (pid == null || transaksiId == null) return;
+    final canonicalId = await _resolveCanonicalId(txn, 'piutang', pid);
     final existing = await txn.query(
       'piutang',
-      columns: <String>['id'],
+      columns: <String>['transaksi_id'],
       where: 'id = ?',
-      whereArgs: <Object?>[pid],
+      whereArgs: <Object?>[canonicalId],
       limit: 1,
     );
-    if (existing.isNotEmpty) return;
+    if (existing.isNotEmpty) {
+      if (existing.single['transaksi_id'] != transaksiId) {
+        throw _PiutangRecoveryConflict(
+          'ID Piutang sudah terhubung ke nota yang berbeda. Periksa Rekonsiliasi.',
+          transaksiId: transaksiId,
+          incomingId: pid,
+          localId: canonicalId,
+        );
+      }
+      return;
+    }
+
+    final replacements = await txn.rawQuery('''
+      SELECT p.*, t.nomor_nota,
+             EXISTS(SELECT 1 FROM piutang_pembayaran b WHERE b.piutang_id = p.id)
+               AS punya_pembayaran
+      FROM piutang p JOIN transaksi t ON t.id = p.transaksi_id
+      WHERE p.transaksi_id = ?
+    ''', <Object?>[transaksiId]);
+    if (replacements.isNotEmpty) {
+      final local = replacements.single;
+      final localId = local['id'] as String;
+      const evidence = [
+        'nama_debitur', 'no_hp_debitur', 'alamat_debitur', 'total_piutang',
+        'jatuh_tempo', 'retur_offset_awal',
+      ];
+      final conflicting = evidence.any((key) =>
+          local[key] != (key == 'retur_offset_awal' ? ptgMap[key] ?? 0 : ptgMap[key]));
+      if (local['punya_pembayaran'] == 1 || conflicting) {
+        throw _PiutangRecoveryConflict(
+          'Piutang pengganti untuk nota ${local['nomor_nota']} '
+          'memiliki pembayaran atau data tagihan berbeda. Periksa Rekonsiliasi.',
+          transaksiId: transaksiId,
+          incomingId: pid,
+          localId: localId,
+        );
+      }
+      await _saveAlias(txn, 'piutang', pid, localId, nowIso);
+      return;
+    }
 
     final resolved = await _resolveUniqueHeaderDocs(
       txn,
@@ -6846,12 +6997,14 @@ class SyncRepository {
     if (!await hasV7Fase4Schema(txn)) return;
     final payMap = _asMap(payload['pembayaran']);
     if (payMap == null) return;
-    final ptgId = payMap['piutang_id'] as String?;
-    if (ptgId == null) return;
+    final incomingId = payMap['piutang_id'] as String?;
+    if (incomingId == null) return;
+    final ptgId = await _resolveCanonicalId(txn, 'piutang', incomingId);
     await txn.insert(
       'piutang_pembayaran',
       <String, Object?>{
         ...payMap,
+        'piutang_id': ptgId,
         'synced_at': nowIso,
       },
       conflictAlgorithm: ConflictAlgorithm.ignore,

@@ -2157,8 +2157,28 @@ void main() {
           if (putaran < 3) await kirim();
         }
 
+        if (penandaDulu) {
+          final selesai = (await aktif(devA)).single;
+          await devA.syncRepo.selesaikanKonflikNonStok(
+            konflikId: selesai.id, alasanRekonsiliasi: 'Bukti kelebihan Rp5.000 diperiksa.',
+          );
+          await kirim();
+          expect(await aktif(devA), isEmpty);
+          expect(await aktif(devB), isEmpty);
+        }
+
+        final tambahan = await setujuiDraf(devA, 1000, kelebihan: 6000);
+        await kirim();
+        for (final dev in [devA, devB]) {
+          final data = detail((await aktif(dev)).single);
+          expect(data['kelebihan_refund'], 6000);
+          final bukti = data['jurnal_koreksi_retur'] as List;
+          expect(bukti.whereType<Map>().singleWhere((jurnal) => jurnal['id'] == tambahan),
+              {'id': tambahan, 'no_bukti': 'UJIAN-1000', 'nominal': 1000});
+        }
+
         final pembalikan = await setujuiDraf(
-          devA, refundAwal + 18000, balik: true, pembalikan: 3000,
+          devA, refundAwal + 19000, balik: true, pembalikan: 3000,
         );
         await kirim();
         for (final dev in [devA, devB]) {
@@ -2167,20 +2187,20 @@ void main() {
           expect(tiket.isBuktiRefundReturTidakKonsisten, isTrue);
           expect(tiket.ringkasan, contains('Rp 3.000'));
           expect(data['pembalikan_tanpa_bukti'], 3000);
-          expect(data.keys, isNot(contains(anyOf(
+          expect(data.keys.toSet().intersection({
             'selisih_refund', 'kelebihan_refund', 'refund_tercatat',
             'refund_koreksi_retur',
-          ))));
+          }), isEmpty);
           final bukti = data['jurnal_koreksi_retur'] as List;
-          expect(bukti, contains({
+          expect(bukti.whereType<Map>().singleWhere((jurnal) => jurnal['id'] == pembalikan), {
             'id': pembalikan,
-            'no_bukti': 'UJIAN-${refundAwal + 18000}',
-            'nominal': -(refundAwal + 18000),
-          }));
+            'no_bukti': 'UJIAN-${refundAwal + 19000}',
+            'nominal': -(refundAwal + 19000),
+          });
           final db = dev.appDb.db;
           expect(await db.rawQuery(bukuMutasiPatch), mutasi);
           expect((await db.query('jurnal', where: 'id = ?', whereArgs: [pembalikan]))
-              .single['total_debit'], refundAwal + 18000);
+              .single['total_debit'], refundAwal + 19000);
         }
       });
     }

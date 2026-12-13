@@ -381,7 +381,7 @@ void main() {
       final piutang = await keuangan.buatPiutangDariTransaksi(
         transaksiId: nota.transaksi.id, namaDebitur: 'Contoh Uji',
         noHpDebitur: '080000000000', alamatDebitur: 'Alamat Dummy',
-        jatuhTempoInput: '2026-12-31',
+        jatuhTempoInput: '2026-12-31', apotekerId: pembuat.id,
       );
       await keuangan.catatPembayaranPiutang(
         piutangId: piutang.piutang.id, tanggalInput: '2026-12-06',
@@ -411,7 +411,7 @@ void main() {
           clock: () => fixedToday,
         )),
       ));
-      await tester.pumpAndSettle();
+      await settleDb(tester);
       await tester.tap(find.byType(DropdownButtonFormField<TemplateJurnalManual>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Koreksi Jurnal').last);
@@ -430,16 +430,16 @@ void main() {
         await tester.enterText(fields.at(3), jurnalAsal);
         await tester.enterText(fields.at(4), 'Pembalikan yang sudah dicatat petugas.');
         await tester.tap(find.text('Simpan Draf'));
-        await tester.pumpAndSettle();
+        await settleDb(tester);
         await tester.tap(find.byTooltip('Setujui'));
-        await tester.pumpAndSettle();
+        await settleDb(tester);
       }
 
       await isiDraf(10000);
       expect(find.text('Setujui jurnal manual?'), findsOneWidget);
       expect(find.textContaining('melebihi pengembalian tercatat'), findsNothing);
       await tester.tap(find.widgetWithText(FilledButton, 'Setujui'));
-      await tester.pumpAndSettle();
+      await settleDb(tester);
       final terbuka = await syncRepo.listConflicts(
         statusFilter: StatusKonflikSync.terbuka,
       );
@@ -453,7 +453,7 @@ void main() {
       expect(find.textContaining(nota.transaksi.nomorNota), findsOneWidget);
       expect(await appDb.db.query('jurnal', where: "tipe_sumber = 'koreksi'"), hasLength(1));
       await tester.tap(find.widgetWithText(FilledButton, 'Setujui'));
-      await tester.pumpAndSettle();
+      await settleDb(tester);
       final koreksi = (await appDb.db.query(
         'jurnal', where: 'no_bukti = ?', whereArgs: ['BUKTI-BALIK-3000'],
       )).single;
@@ -463,7 +463,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         home: SyncReconciliationScreen(syncRepository: syncRepo),
       ));
-      await tester.pumpAndSettle();
+      await settleDb(tester);
       expect(find.text('Periksa Bukti Pengembalian Retur Tempo'), findsOneWidget);
       expect(find.textContaining('BUKTI-BALIK-3000'), findsOneWidget);
       await tester.tap(find.text('Catat Hasil Pemeriksaan'));

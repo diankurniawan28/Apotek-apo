@@ -477,6 +477,7 @@ class SyncRepository {
     }
 
     await _db.transaction((txn) async {
+      final voidMutasiByTrx = await _matchSnapshotVoidMutations(txn);
       // 1. Pengaturan apotek (tanpa printer lokal).
       final cfgRows = await txn.query(
         'pengaturan_apotek',
@@ -1162,15 +1163,16 @@ class SyncRepository {
         );
 
         if (statusTrx == 'dibatalkan') {
-          final voidMutRows = await txn.query(
-            'mutasi_stok',
-            where: "jenis_ref = 'void_transaksi' AND no_dokumen_ref = ?",
-            whereArgs: <Object?>[tRow['nomor_nota']],
-            orderBy: 'hlc_timestamp ASC, id ASC',
+          final voidMutRows = voidMutasiByTrx[trxId] ?? const [];
+          _validateSnapshotVoidMutations(
+            tRow['nomor_nota'] as String,
+            tibRows,
+            voidMutRows,
           );
           await enqueueIfNotExists(
             txn,
-            eventId: 'init-$did-trx-void-$trxId',
+            // Snapshot lama bisa sudah tercatat tanpa mutasi batal.
+            eventId: 'init-$did-trx-void-v2-$trxId',
             aggregateType: 'transaksi',
             aggregateId: trxId,
             eventType: 'transaksi_voided',
@@ -1180,8 +1182,7 @@ class SyncRepository {
               'dibatalkan_pada': tRow['dibatalkan_pada'],
               'alasan_batal': tRow['alasan_batal'],
               'dibatalkan_oleh': tRow['dibatalkan_oleh'],
-              'mutasi_list':
-                  voidMutRows.map((r) => Map<String, Object?>.from(r)).toList(),
+              'mutasi_list': voidMutRows,
             },
           );
         }
@@ -1402,6 +1403,74 @@ class SyncRepository {
     });
 
     return insertedCount;
+  }
+
+  Future<Map<String, List<Map<String, Object?>>>> _matchSnapshotVoidMutations(
+    Transaction txn,
+  ) async {
+    final rows = await txn.rawQuery('''
+      SELECT m.*, t.id AS void_trx_id
+      FROM mutasi_stok m
+      LEFT JOIN transaksi t ON t.status_transaksi = 'dibatalkan'
+        AND t.dibatalkan_pada = m.waktu_mutasi
+        AND t.dibatalkan_oleh = m.petugas
+        AND m.catatan = 'Void ' || m.no_dokumen_ref || ': ' || t.alasan_batal
+        AND (
+          t.nomor_nota = m.no_dokumen_ref
+          OR instr(t.nomor_nota, m.no_dokumen_ref || ?) = 1
+        )
+        AND EXISTS (
+          SELECT 1
+          FROM transaksi_item i JOIN transaksi_item_batch b
+            ON b.transaksi_item_id = i.id
+          WHERE i.transaksi_id = t.id AND i.obat_id = m.obat_id
+            AND b.batch_id = m.batch_id AND b.qty_dasar = m.qty_masuk
+        )
+      WHERE m.jenis_ref = 'void_transaksi'
+      ORDER BY m.hlc_timestamp, m.id
+    ''', <Object?>[_syncCodeSuffix]);
+    final byTrx = <String, List<Map<String, Object?>>>{};
+    final matchedIds = <String>{};
+    for (final row in rows) {
+      final trxId = row['void_trx_id'] as String?;
+      if (trxId == null || !matchedIds.add(row['id'] as String)) {
+        throw DomainValidationException(
+          'Mutasi pembatalan ${row['id']} (nota ${row['no_dokumen_ref']}) '
+          'tidak dapat dipasangkan ke satu nota. '
+          'Cocokkan nota dan buku mutasi sebelum mengunggah data awal.',
+        );
+      }
+      final mutation = Map<String, Object?>.of(row)..remove('void_trx_id');
+      (byTrx[trxId] ??= []).add(mutation);
+    }
+    return byTrx;
+  }
+
+  void _validateSnapshotVoidMutations(
+    String nomorNota,
+    List<Map<String, Object?>> alokasi,
+    List<Map<String, Object?>> mutasi,
+  ) {
+    final tersisa = <(Object?, Object?), int>{};
+    for (final row in alokasi) {
+      final key = (row['batch_id'], row['qty_dasar']);
+      tersisa.update(key, (n) => n + 1, ifAbsent: () => 1);
+    }
+    for (final row in mutasi) {
+      final key = (row['batch_id'], row['efek_stok_aktif']);
+      tersisa.update(key, (n) => n - 1, ifAbsent: () => -1);
+    }
+    if (mutasi.any((row) =>
+            row['jenis_mutasi'] != JenisMutasi.batalTransaksiMasuk.dbValue ||
+            row['qty_keluar'] != 0 ||
+            row['qty_masuk'] != row['efek_stok_aktif'] ||
+            row['efek_stok_karantina'] != 0) ||
+        tersisa.values.any((n) => n != 0)) {
+      throw DomainValidationException(
+        'Mutasi pembatalan nota $nomorNota tidak cocok dengan alokasi penjualan. '
+        'Cocokkan nota dan buku mutasi sebelum mengunggah data awal.',
+      );
+    }
   }
 
   Future<SyncRunResult>? _syncInFlight;

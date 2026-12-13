@@ -514,7 +514,8 @@ void main() {
       );
     }
 
-    Future<TransaksiDetail> jualLimaUnit() => devA.trxRepo.simpanPenjualan(
+    Future<TransaksiDetail> jualLimaUnit([_DeviceEnv? perangkat]) =>
+        (perangkat ?? devA).trxRepo.simpanPenjualan(
       items: [
         CartItemRequest(
           obat: obatPatch,
@@ -1244,6 +1245,161 @@ void main() {
             expect(konflik, isEmpty);
           }
           expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+        },
+      );
+    }
+
+    for (final ambigu in [false, true]) {
+      test(
+        ambigu
+            ? 'Inisialisasi menolak pasangan pembatalan lama yang ambigu'
+            : 'Inisialisasi dari server baru membawa pembatalan nota bentrok',
+        () async {
+          await pairAandB();
+          await buatStokPatch();
+          await syncBothDirections();
+          final notaB = await jualLimaUnit();
+          final notaA = await jualLimaUnit(devB);
+          final nomorAsal = notaB.transaksi.nomorNota;
+          const alasan = 'Pembatalan uji snapshot';
+          if (ambigu) {
+            clockA = clockB;
+            await devA.trxRepo.batalkanTransaksi(
+              transaksiId: notaB.transaksi.id,
+              alasanBatal: alasan,
+              konfirmasiFisikBelumKeluar: true,
+            );
+          }
+          await devB.trxRepo.batalkanTransaksi(
+            transaksiId: notaA.transaksi.id,
+            alasanBatal: alasan,
+            konfirmasiFisikBelumKeluar: true,
+          );
+          final outboxB = await devB.appDb.db.query(
+            'sync_outbox',
+            where: 'pushed_at IS NULL',
+            orderBy: 'id',
+          );
+          final kiriman = outboxB.map(eventDariOutbox).toList();
+          final jual = kiriman.singleWhere(
+            (row) => row['event_type'] == 'transaksi_created',
+          )['payload'] as Map<String, dynamic>;
+          (jual['transaksi'] as Map)['nomor_nota'] = nomorAsal;
+          for (final m in jual['mutasi_list'] as List) {
+            (m as Map)['no_dokumen_ref'] = nomorAsal;
+          }
+          final voidPayload = kiriman.singleWhere(
+            (row) => row['event_type'] == 'transaksi_voided',
+          )['payload'] as Map<String, dynamic>;
+          final mutasiVoid = (voidPayload['mutasi_list'] as List).single as Map;
+          mutasiVoid['no_dokumen_ref'] = nomorAsal;
+          mutasiVoid['catatan'] = 'Void $nomorAsal: $alasan';
+          final mutasiVoidId = mutasiVoid['id'];
+          await HttpSyncClient().pushEvents(
+            serverUrl: server.baseUrl,
+            authToken: (await devB.syncRepo.getSyncState()).authToken!,
+            events: kiriman,
+          );
+          expect((await devA.syncRepo.syncNow()).failedCount, 0);
+
+          final dbAsal = devA.appDb.db;
+          final sumberA = (await devA.trxRepo.getTransaksiDetail(
+            notaA.transaksi.id,
+          ))!.transaksi;
+          expect(sumberA.nomorNota, startsWith('$nomorAsal-SYNC-'));
+          expect(sumberA.statusTransaksi, StatusTransaksi.dibatalkan);
+          final mutasiLama = await dbAsal.query(
+            'mutasi_stok',
+            where: 'id = ?',
+            whereArgs: [mutasiVoidId],
+          );
+          expect(mutasiLama.single['no_dokumen_ref'], nomorAsal);
+          final saldo = [{'aktif': ambigu ? 20 : 15, 'karantina': 0}];
+          expect(await dbAsal.rawQuery(saldoBatchPatch), saldo);
+          final bukuAsal = await dbAsal.query('mutasi_stok', orderBy: 'id');
+          final jurnalAsal = await dbAsal.query('jurnal', orderBy: 'id');
+          final barisJurnalAsal = await dbAsal.query('jurnal_baris', orderBy: 'id');
+          expect(jurnalAsal, isNotEmpty);
+
+          final serverBaru = _LocalSyncTestServer();
+          await serverBaru.start();
+          addTearDown(serverBaru.stop);
+          final penerima = _DeviceEnv(
+            appDb: await AppDatabase.openForTesting(
+              factory: databaseFactoryFfiNoIsolate,
+            ),
+            clock: () => clockB,
+          );
+          addTearDown(penerima.close);
+          final state = await devA.syncRepo.bootstrapAsPrimary(
+            serverUrl: serverBaru.baseUrl,
+            bootstrapSecret: serverBaru.bootstrapSecret,
+            deviceName: 'Utama dengan riwayat v0.9.1',
+          );
+          final pairing = await devA.syncRepo.createPairingCode();
+          await penerima.syncRepo.claimAsCompanion(
+            serverUrl: serverBaru.baseUrl,
+            pairingCode: pairing.pairingCode,
+            deviceName: 'Penerima kosong',
+          );
+          if (ambigu) {
+            final antrean = await dbAsal.query('sync_outbox', orderBy: 'id');
+            await expectLater(
+              devA.syncRepo.enqueueInitialSnapshot(),
+              throwsA(isA<DomainValidationException>().having(
+                (e) => e.message, 'message', contains('tidak dapat dipasangkan'),
+              )),
+            );
+            expect(await dbAsal.query('sync_outbox', orderBy: 'id'), antrean);
+            expect(await dbAsal.query('mutasi_stok', orderBy: 'id'), bukuAsal);
+            expect((await penerima.syncRepo.syncNow()).pulledCount, 0);
+            return;
+          }
+
+          expect(await devA.syncRepo.enqueueInitialSnapshot(), greaterThan(0));
+          expect((await devA.syncRepo.syncNow()).pushedCount, greaterThan(0));
+          final hasil = await penerima.syncRepo.syncNow();
+          expect(hasil.appliedCount, greaterThan(0));
+          expect(hasil.failedCount, 0);
+          final dbTujuan = penerima.appDb.db;
+          final jurnalTujuan = await dbTujuan.query('jurnal', orderBy: 'id');
+          final barisJurnalTujuan = await dbTujuan.query('jurnal_baris', orderBy: 'id');
+          final cursor = (await penerima.syncRepo.getSyncState()).lastPulledSeq;
+          expect(await devA.syncRepo.enqueueInitialSnapshot(), 0);
+          expect((await devA.syncRepo.syncNow()).pushedCount, 0);
+          expect((await penerima.syncRepo.syncNow()).appliedCount, 0);
+          expect((await penerima.syncRepo.getSyncState()).lastPulledSeq, cursor);
+          expect((await devA.syncRepo.getSyncState()).deviceId, state.deviceId);
+
+          for (final env in [devA, penerima]) {
+            final db = env.appDb.db;
+            final riwayat = await env.trxRepo.listTransaksiSummaries();
+            expect(riwayat, hasLength(2));
+            final status = {
+              for (final row in riwayat)
+                row.transaksi.id: row.transaksi.statusTransaksi,
+            };
+            expect(status, {
+              notaA.transaksi.id: StatusTransaksi.dibatalkan,
+              notaB.transaksi.id: StatusTransaksi.selesai,
+            });
+            expect(await db.rawQuery(saldoBatchPatch), saldo);
+            final batal = await db.query(
+              'mutasi_stok',
+              columns: ['id'],
+              where: "jenis_ref = 'void_transaksi'",
+            );
+            expect(batal.single['id'], mutasiVoidId);
+            expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+          }
+          expect(await dbTujuan.rawQuery(bukuMutasiPatch),
+              await dbAsal.rawQuery(bukuMutasiPatch));
+          expect(await dbAsal.query('mutasi_stok', orderBy: 'id'), bukuAsal);
+          expect(await dbAsal.query('jurnal', orderBy: 'id'), jurnalAsal);
+          expect(await dbAsal.query('jurnal_baris', orderBy: 'id'), barisJurnalAsal);
+          expect(await dbTujuan.query('jurnal', orderBy: 'id'), jurnalTujuan);
+          expect(await dbTujuan.query('jurnal_baris', orderBy: 'id'),
+              barisJurnalTujuan);
         },
       );
     }

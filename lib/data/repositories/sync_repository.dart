@@ -7642,6 +7642,17 @@ class SyncRepository {
           whereArgs: [row['id']],
           orderBy: 'id',
         );
+        if (refundKoreksiRetur != null &&
+            await _hasResolvedV093ReturConflict(
+              txn,
+              trxId: trxId,
+              entitasId: entitasId,
+              selisih: selisih!,
+              payments: payments,
+            )) {
+          await _archiveTempoConflictHistory(txn, entitasId);
+          continue;
+        }
         final evidence = jsonEncode([
           entitasId,
           selisih,
@@ -7950,10 +7961,7 @@ class SyncRepository {
       'piutang_pembayaran', columns: ['id', 'nominal'], where: 'piutang_id = ?',
       whereArgs: [rows.single['id']], orderBy: 'id',
     );
-    final returns = await db.query(
-      'retur_penjualan', columns: ['id', 'nilai_potong_piutang', 'total_nilai_retur'],
-      where: 'transaksi_id = ?', whereArgs: [trxId], orderBy: 'id',
-    );
+    final returns = await _returResolutionRows(db, trxId);
     final paid = payments.fold<int>(0, (total, row) => total + (row['nominal'] as int));
     final potongan = returns.fold<int>(
       0, (total, row) => total + ((row['nilai_potong_piutang'] as int?) ?? 0),
@@ -7966,7 +7974,57 @@ class SyncRepository {
         totalRetur - potongan != refund) {
       return null;
     }
-    return sha256.convert(utf8.encode(jsonEncode([trxId, payments, returns]))).toString();
+    return _returResolutionFingerprint(trxId, payments, returns);
+  }
+
+  Future<List<Map<String, Object?>>> _returResolutionRows(
+    DatabaseExecutor db,
+    String trxId,
+  ) => db.query(
+    'retur_penjualan',
+    columns: ['id', 'nilai_potong_piutang', 'total_nilai_retur'],
+    where: 'transaksi_id = ?',
+    whereArgs: [trxId],
+    orderBy: 'id',
+  );
+
+  String _returResolutionFingerprint(
+    String trxId,
+    List<Map<String, Object?>> payments,
+    List<Map<String, Object?>> returns,
+  ) {
+    final buktiCicilan = [
+      for (final payment in payments)
+        {'id': payment['id'], 'nominal': payment['nominal']},
+    ];
+    return sha256.convert(utf8.encode(jsonEncode([
+      trxId, buktiCicilan, returns,
+    ]))).toString();
+  }
+
+  Future<bool> _hasResolvedV093ReturConflict(
+    Transaction txn, {
+    required String trxId,
+    required String entitasId,
+    required int selisih,
+    required List<Map<String, Object?>> payments,
+  }) async {
+    // v0.9.3 mengikat penanda ke cicilan, retur, dan sisa setelah koreksi.
+    final returns = await _returResolutionRows(txn, trxId);
+    final buktiRetur = _returResolutionFingerprint(trxId, payments, returns);
+    final id = sha256.convert(utf8.encode(jsonEncode([
+      entitasId,
+      selisih,
+      for (final payment in payments) [payment['id'], payment['nominal']],
+      buktiRetur,
+    ]))).toString();
+    final rows = await txn.query(
+      'sync_konflik',
+      columns: ['id'],
+      where: "id = ? AND entitas_id = ? AND tipe_konflik = ? AND status = 'selesai'",
+      whereArgs: [id, entitasId, TipeKonflikSync.jurnalBeracun.dbValue],
+    );
+    return rows.isNotEmpty;
   }
 
   // ---------------------------------------------------------------------------

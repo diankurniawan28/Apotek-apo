@@ -27,14 +27,24 @@ Future<BuktiPengembalianRetur> bacaBuktiPengembalianRetur(
   var nominal = 0;
   if (awalPerRetur.isNotEmpty && await hasV9AkuntansiSchema(db)) {
     final rows = await db.rawQuery('''
-      SELECT r.id AS retur_id, k.id, k.no_bukti, SUM(b.kredit - b.debit) AS nominal
-      FROM retur_penjualan r
-      JOIN jurnal j ON j.kunci_idempoten = 'retur_penjualan:' || r.id || ':nilai'
-      JOIN jurnal k ON k.jurnal_asal_id = j.id AND k.tipe_sumber = 'koreksi'
+      WITH RECURSIVE rantai(retur_id, jurnal_id) AS (
+        SELECT r.id, j.id
+        FROM retur_penjualan r
+        JOIN jurnal j ON j.kunci_idempoten = 'retur_penjualan:' || r.id || ':nilai'
+        WHERE r.transaksi_id = ? AND j.tipe_sumber = 'retur_penjualan'
+        UNION
+        SELECT induk.retur_id, anak.id
+        FROM rantai induk
+        JOIN jurnal anak ON anak.jurnal_asal_id = induk.jurnal_id
+        WHERE anak.tipe_sumber = 'koreksi'
+      )
+      SELECT rantai.retur_id, k.id, k.no_bukti, SUM(b.kredit - b.debit) AS nominal
+      FROM rantai
+      JOIN jurnal k ON k.id = rantai.jurnal_id AND k.tipe_sumber = 'koreksi'
       JOIN jurnal_baris b ON b.jurnal_id = k.id
       JOIN akun a ON a.id = b.akun_id
-      WHERE r.transaksi_id = ? AND a.kode IN (?, ?, ?)
-      GROUP BY r.id, k.id
+      WHERE a.kode IN (?, ?, ?)
+      GROUP BY rantai.retur_id, k.id
       HAVING SUM(b.kredit - b.debit) != 0
       ORDER BY k.id
     ''', [transaksiId, ...akunPengembalianRetur]);

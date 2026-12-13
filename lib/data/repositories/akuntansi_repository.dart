@@ -547,17 +547,25 @@ class AkuntansiRepository {
     if (perubahan == 0) return null;
 
     final rows = await db.rawQuery('''
+      WITH RECURSIVE asal(id, kunci_idempoten, tipe_sumber, jurnal_asal_id) AS (
+        SELECT id, kunci_idempoten, tipe_sumber, jurnal_asal_id
+        FROM jurnal WHERE id = ?
+        UNION
+        SELECT induk.id, induk.kunci_idempoten, induk.tipe_sumber, induk.jurnal_asal_id
+        FROM asal anak JOIN jurnal induk ON induk.id = anak.jurnal_asal_id
+        WHERE anak.tipe_sumber = 'koreksi'
+      )
       SELECT r.id AS retur_id, t.id AS transaksi_id, t.nomor_nota,
              p.total_piutang + p.retur_offset_awal AS tagihan_awal,
              COALESCE((SELECT SUM(b.nominal) FROM piutang_pembayaran b
                        WHERE b.piutang_id = p.id), 0) AS pembayaran,
              COALESCE((SELECT SUM(r2.nilai_potong_piutang) FROM retur_penjualan r2
                        WHERE r2.transaksi_id = t.id), 0) AS potongan_retur
-      FROM jurnal j
+      FROM asal j
       JOIN retur_penjualan r ON j.kunci_idempoten = 'retur_penjualan:' || r.id || ':nilai'
       JOIN transaksi t ON t.id = r.transaksi_id
       JOIN piutang p ON p.transaksi_id = t.id
-      WHERE j.id = ? AND t.metode_bayar = 'tempo'
+      WHERE j.tipe_sumber = 'retur_penjualan' AND t.metode_bayar = 'tempo'
         AND t.status_transaksi IN ('retur_sebagian', 'retur_penuh')
     ''', [draf.jurnalAsalId]);
     if (rows.isEmpty) return null;
@@ -577,7 +585,7 @@ class AkuntansiRepository {
     final pembayaran = row['pembayaran'] as int;
     final tagihanAwal = row['tagihan_awal'] as int;
     final selisih = pembayaran + (row['potongan_retur'] as int) - tagihanAwal;
-    if (pembayaran > tagihanAwal || selisih <= 0) return null;
+    if (pembayaran > tagihanAwal || selisih < 0) return null;
     final kelebihan = bukti.nominal + perubahan - selisih;
     return kelebihan > 0
         ? (nomorNota: nomorNota, kelebihan: kelebihan, pembalikanTanpaBukti: 0)

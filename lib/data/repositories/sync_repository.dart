@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../domain/enums/akuntansi_enums.dart';
 import '../../domain/enums/farmasi_enums.dart';
 import '../../domain/enums/fase4_enums.dart';
 import '../../domain/enums/kasir_enums.dart';
@@ -2339,6 +2340,8 @@ class SyncRepository {
       'Pembatalan menunggu pembayaran yang sudah tercakup dalam pengembalian.';
   static const _piutangWithoutMatch =
       'Event menunggu bukti kecocokan Piutang dari sinkronisasi.';
+  static const _jurnalWithoutReference =
+      'Jurnal menunggu bukti jurnal asal dari sinkronisasi.';
   static const _piutangReplacementConflict =
       'memiliki pembayaran atau data tagihan berbeda';
 
@@ -2385,10 +2388,17 @@ class SyncRepository {
           OR
           (e.event_type IN ('transaksi_voided', 'retur_penjualan_created')
             AND instr(k.ringkasan, ?) > 0)
+          OR
+          (e.event_type IN ('jurnal_posted', 'jurnal_manual_draf_upserted')
+            AND (instr(k.ringkasan, ?) > 0
+              OR k.ringkasan LIKE '%FOREIGN KEY constraint failed%'))
         )
       ORDER BY CASE WHEN e.event_type = 'obat_upserted' THEN 0 ELSE 1 END,
         e.server_seq
-    ''', <Object?>[_voidWithoutSale, _voidWithoutPayments, _piutangWithoutMatch]);
+    ''', <Object?>[
+      _voidWithoutSale, _voidWithoutPayments, _piutangWithoutMatch,
+      _jurnalWithoutReference,
+    ]);
     final legacyCreations = <String, SyncPullEvent?>{};
     for (final row in failures) {
       final seq = row['server_seq'] as int;
@@ -2429,7 +2439,8 @@ class SyncRepository {
       } on DomainValidationException catch (error) {
         if (error is _PiutangRecoveryConflict) {
           await _catatEventGagal(event, error);
-        } else if (error.message != _voidWithoutSale) {
+        } else if (error.message != _voidWithoutSale &&
+            error.message != _jurnalWithoutReference) {
           rethrow;
         }
       }
@@ -7856,15 +7867,17 @@ class SyncRepository {
         txn, entitasId, onlyLegacyReturn: true,
       );
     }
-    final buktiTidakKonsisten =
-        !gabungan && koreksi.saldoPerRetur.values.any((saldo) => saldo < 0);
+    final pembalikanTanpaBukti = gabungan ? 0 : koreksi.saldoPerRetur.values.fold<int>(
+      0, (total, saldo) => saldo < 0 ? total - saldo : total,
+    );
+    final buktiTidakKonsisten = pembalikanTanpaBukti > 0;
     final refundTercatat = gabungan ? refundAwal : refundAwal + koreksi.nominal;
     // Potongan retur sudah mengecualikan pengembalian saat retur dicatat.
     final sisaRefund = selisih - (refundTercatat - refundAwal);
-    if (!buktiTidakKonsisten && (selisih <= 0 || sisaRefund == 0)) {
+    if (!buktiTidakKonsisten && (selisih < 0 || sisaRefund == 0)) {
       await _archiveTempoConflictHistory(
         txn, entitasId,
-        onlyJenisSelisih: selisih <= 0 ? 'bukti_tidak_konsisten' : null,
+        onlyJenisSelisih: selisih < 0 ? 'bukti_tidak_konsisten' : null,
       );
       return;
     }
@@ -7890,7 +7903,8 @@ class SyncRepository {
     if (buktiTidakKonsisten) {
       ringkasan.write(
         'Periksa bukti pengembalian nota $nomorNota. Nilai pembalikan '
-        'melebihi pengembalian tercatat untuk salah satu retur. ',
+        'melebihi pengembalian tercatat sebesar '
+        '${formatRupiah(pembalikanTanpaBukti)}. ',
       );
     } else if (kelebihanRefund) {
       ringkasan.write(
@@ -7928,6 +7942,7 @@ class SyncRepository {
       'piutang_lokal_id': piutangId,
       'jenis_selisih': ?jenisSelisih,
       if (kelebihanRefund) 'kelebihan_refund': -sisaRefund,
+      if (buktiTidakKonsisten) 'pembalikan_tanpa_bukti': pembalikanTanpaBukti,
       if (jenisSelisih == null) 'selisih_refund': sisaRefund,
       if (!buktiTidakKonsisten) 'refund_tercatat': refundTercatat,
       'cakupan': 'retur',
@@ -7944,6 +7959,7 @@ class SyncRepository {
         stored['jenis_selisih'] == jenisSelisih &&
         stored['selisih_refund'] == detail['selisih_refund'] &&
         stored['kelebihan_refund'] == detail['kelebihan_refund'] &&
+        stored['pembalikan_tanpa_bukti'] == detail['pembalikan_tanpa_bukti'] &&
         stored['refund_tercatat'] == detail['refund_tercatat'];
 
     final selesai = rows.where((row) {
@@ -8249,6 +8265,7 @@ class SyncRepository {
       return;
     }
 
+    await _wajibJurnalReferensiAda(txn, j['jurnal_asal_id'] as String?);
     final headMap = <String, Object?>{
       'id': jurnalId,
       'nomor_jurnal': j['nomor_jurnal'],
@@ -8545,6 +8562,12 @@ class SyncRepository {
     }
   }
 
+  Future<void> _wajibJurnalReferensiAda(Transaction txn, String? id) async {
+    if (id == null) return;
+    final rows = await txn.query('jurnal', columns: ['id'], where: 'id = ?', whereArgs: [id]);
+    if (rows.isEmpty) throw const DomainValidationException(_jurnalWithoutReference);
+  }
+
   Future<void> _applyRemoteJurnalManualDraf(
     Transaction txn, {
     required Map<String, Object?> payload,
@@ -8554,6 +8577,17 @@ class SyncRepository {
     if (!await hasV9AkuntansiSchema(txn)) return;
     final d = _asMap(payload['draf']);
     if (d == null || d['id'] == null) return;
+    if (d['status'] == StatusJurnalManualDraf.menungguOtorisasi.value) {
+      final rows = await txn.query(
+        'jurnal_manual_draf', columns: ['status'], where: 'id = ?', whereArgs: [d['id']],
+      );
+      if (rows.isNotEmpty &&
+          rows.single['status'] != StatusJurnalManualDraf.menungguOtorisasi.value) {
+        return;
+      }
+    }
+    await _wajibJurnalReferensiAda(txn, d['jurnal_asal_id'] as String?);
+    await _wajibJurnalReferensiAda(txn, d['jurnal_id'] as String?);
     await txn.insert(
       'jurnal_manual_draf',
       <String, Object?>{

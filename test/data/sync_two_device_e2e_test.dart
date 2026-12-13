@@ -2008,11 +2008,14 @@ void main() {
         }
 
         Future<String> setujuiDraf(
-          _DeviceEnv dev, int nominal, int kelebihan, {int pembalikan = 0}
-        ) async {
+          _DeviceEnv dev, int nominal, {
+          bool balik = false,
+          String? jurnalAsalId,
+          int kelebihan = 0,
+          int pembalikan = 0,
+        }) async {
           final repo = AkuntansiRepository(dev.appDb, clock: dev.clock);
           final akun = {for (final a in await repo.listAkun()) a.kode: a.id};
-          final balik = pembalikan > 0;
           final draf = await repo.buatJurnalManualDraf(
             template: TemplateJurnalManual.koreksi,
             akunDebitId: akun[balik ? AkunKode.kas : AkunKode.piutang]!,
@@ -2021,12 +2024,12 @@ void main() {
             tanggal: '2026-12-06',
             noBukti: 'UJIAN-$nominal',
             keterangan: 'Bukti koreksi pengembalian dari petugas.',
-            jurnalAsalId: target.jurnalId,
+            jurnalAsalId: jurnalAsalId ?? target.jurnalId,
             dibuatOleh: 'apj-pembuat',
             aktorPeran: PeranPengguna.apj,
           );
           final peringatan = await repo.peringatanKoreksiReturTempo(draf);
-          expect(peringatan, (
+          expect(peringatan, kelebihan == 0 && pembalikan == 0 ? null : (
             nomorNota: nota.transaksi.nomorNota,
             kelebihan: kelebihan,
             pembalikanTanpaBukti: pembalikan,
@@ -2040,15 +2043,71 @@ void main() {
               );
           await expectLater(setujui('apj-pembuat', baca: peringatan),
               throwsA(isA<AuthorizationException>()));
-          await expectLater(setujui('apj-kedua'),
-              throwsA(isA<DomainValidationException>()));
+          if (peringatan != null) {
+            await expectLater(setujui('apj-kedua'),
+                throwsA(isA<DomainValidationException>()));
+          }
           return setujui('apj-kedua', baca: peringatan);
         }
 
-        final lebihA = await setujuiDraf(devA, 2000, 2000);
-        final lebihB = await setujuiDraf(devB, 3000, 3000);
-        expect(detail((await aktif(devA)).single)['kelebihan_refund'], 2000);
-        expect(detail((await aktif(devB)).single)['kelebihan_refund'], 3000);
+        final balikSisa = await setujuiDraf(
+          devA, 6000, balik: true, jurnalAsalId: koreksiSisa,
+        );
+        await kirim();
+
+        Future<void> periksaPembalikan(int sisa, List<String> bukti) async {
+          for (final dev in [devA, devB]) {
+            final data = detail((await aktif(dev)).single);
+            expect(data['selisih_refund'], sisa);
+            expect(data['kelebihan_refund'], isNull);
+            final jurnal = data['jurnal_koreksi_retur'] as List;
+            expect(jurnal.map((row) => (row as Map)['id']), unorderedEquals(bukti));
+          }
+        }
+
+        final buktiBalik = [koreksiAwal, koreksiSisa, balikSisa];
+        await periksaPembalikan(6000, buktiBalik);
+
+        if (penandaDulu) {
+          final induk = await catatBuktiRefund(
+            devA, target.jurnalId, 6000, peran: 'induk-uji-tertunda',
+          );
+          await ubahAntrean(induk, tahan: true);
+          final anak = await setujuiDraf(
+            devA, 6000, balik: true, jurnalAsalId: induk,
+          );
+          expect((await devA.syncRepo.syncNow()).failedCount, 0);
+          expect((await devB.syncRepo.syncNow()).failedCount, greaterThan(0));
+          expect(await dbB.query('jurnal', where: 'id = ?', whereArgs: [anak]), isEmpty);
+          expect(detail((await aktif(devB)).single)['selisih_refund'], 6000);
+          await ubahAntrean(induk, tahan: false);
+          await kirim();
+          expect(await dbB.query('jurnal', where: 'id = ?', whereArgs: [anak]), hasLength(1));
+          final draf = (await dbA.query(
+            'jurnal_manual_draf', where: 'jurnal_id = ?', whereArgs: [anak],
+          )).single;
+          final dipulihkan = (await dbB.query(
+            'jurnal_manual_draf', where: 'id = ?', whereArgs: [draf['id']],
+          )).single;
+          expect(dipulihkan['status'], StatusJurnalManualDraf.disetujui.value);
+          expect(dipulihkan['jurnal_id'], anak);
+          buktiBalik.addAll([induk, anak]);
+          await periksaPembalikan(6000, buktiBalik);
+        }
+
+        final balikAwal = await setujuiDraf(
+          devA, 4000, balik: true, jurnalAsalId: koreksiAwal,
+        );
+        buktiBalik.add(balikAwal);
+        await kirim();
+        await periksaPembalikan(10000, buktiBalik);
+
+        final lebihA = await setujuiDraf(devA, 8000);
+        final lebihB = await setujuiDraf(devB, 7000);
+        expect(detail((await aktif(devA)).single)['selisih_refund'], 2000);
+        expect(detail((await aktif(devB)).single)['selisih_refund'], 3000);
+        final buktiLebih = [...buktiBalik, lebihA, lebihB];
+        final jurnalBaru = buktiLebih.where((id) => ![koreksiAwal, koreksiSisa].contains(id)).toSet();
 
         final pertama = penandaDulu ? devA : devB;
         final kedua = penandaDulu ? devB : devA;
@@ -2069,20 +2128,27 @@ void main() {
             expect(tiket.ringkasan, allOf(
               contains(nota.transaksi.nomorNota),
               contains('Rp 5.000'),
-              contains('UJIAN-2000'),
-              contains('UJIAN-3000'),
+              contains('UJIAN-8000'),
+              contains('UJIAN-7000'),
             ));
             final daftarBukti = data['jurnal_koreksi_retur'] as List;
             expect(daftarBukti.map((jurnal) => (jurnal as Map)['id']),
-                unorderedEquals([koreksiAwal, koreksiSisa, lebihA, lebihB]));
+                unorderedEquals(buktiLebih));
             final db = dev.appDb.db;
             expect(await db.rawQuery(bukuMutasiPatch), mutasi);
             for (final (table, columns) in jejak) {
-              expect(await db.query(table, columns: columns, orderBy: 'id'), buku[table]);
+              final rows = await db.query(table, columns: columns, orderBy: 'id');
+              expect(rows.where((row) => !jurnalBaru.contains(row[
+                table == 'jurnal_baris' ? 'jurnal_id' : 'id'
+              ])), buku[table]);
+              if (table == 'jurnal_baris') {
+                final tambahan = rows.where((row) => jurnalBaru.contains(row['jurnal_id']));
+                expect(tambahan, hasLength(jurnalBaru.length * 2));
+              }
             }
-            expect(await db.query(
-              'jurnal', where: "tipe_sumber = 'koreksi'",
-            ), hasLength(5));
+            expect((await db.query(
+              'jurnal', columns: ['id'], where: "tipe_sumber = 'koreksi'",
+            )).map((row) => row['id']), unorderedEquals([koreksiLain, ...buktiLebih]));
             idPerangkat[nama] = (await db.query('sync_konflik', orderBy: 'id'))
                 .map((row) => row['id'] as String).toList();
           }
@@ -2092,14 +2158,15 @@ void main() {
         }
 
         final pembalikan = await setujuiDraf(
-          devA, refundAwal + 18000, 0, pembalikan: 3000,
+          devA, refundAwal + 18000, balik: true, pembalikan: 3000,
         );
         await kirim();
         for (final dev in [devA, devB]) {
           final tiket = (await aktif(dev)).single;
           final data = detail(tiket);
           expect(tiket.isBuktiRefundReturTidakKonsisten, isTrue);
-          expect(tiket.ringkasan, contains('pembalikan'));
+          expect(tiket.ringkasan, contains('Rp 3.000'));
+          expect(data['pembalikan_tanpa_bukti'], 3000);
           expect(data.keys, isNot(contains(anyOf(
             'selisih_refund', 'kelebihan_refund', 'refund_tercatat',
             'refund_koreksi_retur',

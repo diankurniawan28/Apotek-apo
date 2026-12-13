@@ -1,9 +1,12 @@
+import 'dart:convert';
+
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/akuntansi_repository.dart';
 import 'package:apotek_app/data/repositories/keuangan_repository.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
 import 'package:apotek_app/data/repositories/pengguna_repository.dart';
+import 'package:apotek_app/data/repositories/shift_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
 import 'package:apotek_app/data/repositories/sync_repository.dart';
 import 'package:apotek_app/data/repositories/transaksi_repository.dart';
@@ -341,12 +344,16 @@ void main() {
       final pengguna = PenggunaRepository(appDb, clock: () => fixedToday);
       final akun = AkuntansiRepository(appDb, clock: () => fixedToday);
       final keuangan = KeuanganRepository(appDb, clock: () => fixedToday);
-      for (final (nama, sipa) in [('APJ Pembuat', 'UJI-1'), ('APJ Kedua', 'UJI-2')]) {
-        await pengguna.buatPengguna(
-          nama: nama, peran: PeranPengguna.apj, pin: '123456',
-          nomorSipa: sipa,
-        );
-      }
+      final pembuat = await pengguna.buatPengguna(
+        nama: 'APJ Pembuat', peran: PeranPengguna.apj, pin: '123456',
+        nomorSipa: 'UJI-1',
+      );
+      await pengguna.buatPengguna(
+        nama: 'APJ Kedua', peran: PeranPengguna.apj, pin: '123456',
+        nomorSipa: 'UJI-2',
+      );
+      final shift = await ShiftRepository(appDb, clock: () => fixedToday)
+          .bukaShift(penggunaId: pembuat.id, modalAwal: 0);
 
       const obat = Obat(
         id: 'obat-tempo-ui', kodeSku: 'UJI-TEMPO-UI', namaObat: 'Obat Uji Tempo',
@@ -369,7 +376,7 @@ void main() {
       final nota = await trxRepo.simpanPenjualan(
         items: [const CartItemRequest(obat: obat, satuan: satuan, qtyInput: 10)],
         infoFarmasi: const InfoFarmasiInput(),
-        metodeBayar: MetodeBayar.tempo,
+        metodeBayar: MetodeBayar.tempo, shiftId: shift.id, petugasId: pembuat.id,
       );
       final piutang = await keuangan.buatPiutangDariTransaksi(
         transaksiId: nota.transaksi.id, namaDebitur: 'Contoh Uji',
@@ -379,6 +386,7 @@ void main() {
       await keuangan.catatPembayaranPiutang(
         piutangId: piutang.piutang.id, tanggalInput: '2026-12-06',
         nominal: 60000, metode: MetodeBayar.tunai,
+        kasirId: pembuat.id, shiftId: shift.id,
       );
       final item = nota.items.single;
       await trxRepo.catatReturPenjualan(
@@ -391,6 +399,7 @@ void main() {
       );
       final retur = (await appDb.db.query('retur_penjualan')).single;
       expect(retur['nilai_potong_piutang'], 40000);
+      expect(await syncRepo.listConflicts(statusFilter: StatusKonflikSync.terbuka), isEmpty);
       final jurnalAsal = (await appDb.db.query(
         'jurnal', where: 'kunci_idempoten = ?',
         whereArgs: ['retur_penjualan:${retur['id']}:nilai'],
@@ -414,26 +423,41 @@ void main() {
         await tester.tap(find.textContaining('$kode - ').last);
         await tester.pumpAndSettle();
       }
-      final fields = find.byType(TextFormField);
-      await tester.enterText(fields.at(0), '13000');
-      await tester.enterText(fields.at(2), 'BUKTI-BALIK-UI');
-      await tester.enterText(fields.at(3), jurnalAsal);
-      await tester.enterText(fields.at(4), 'Pembalikan yang sudah dicatat petugas.');
-      await tester.tap(find.text('Simpan Draf'));
-      await tester.pumpAndSettle();
+      Future<void> isiDraf(int nominal) async {
+        final fields = find.byType(TextFormField);
+        await tester.enterText(fields.at(0), '$nominal');
+        await tester.enterText(fields.at(2), 'BUKTI-BALIK-$nominal');
+        await tester.enterText(fields.at(3), jurnalAsal);
+        await tester.enterText(fields.at(4), 'Pembalikan yang sudah dicatat petugas.');
+        await tester.tap(find.text('Simpan Draf'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Setujui'));
+        await tester.pumpAndSettle();
+      }
 
-      await tester.tap(find.byTooltip('Setujui'));
+      await isiDraf(10000);
+      expect(find.text('Setujui jurnal manual?'), findsOneWidget);
+      expect(find.textContaining('melebihi pengembalian tercatat'), findsNothing);
+      await tester.tap(find.widgetWithText(FilledButton, 'Setujui'));
       await tester.pumpAndSettle();
+      final terbuka = await syncRepo.listConflicts(
+        statusFilter: StatusKonflikSync.terbuka,
+      );
+      final data = jsonDecode(terbuka.single.detailJson!) as Map<String, Object?>;
+      expect(data['selisih_refund'], 10000);
+      expect(data['refund_tercatat'], 0);
+
+      await isiDraf(3000);
       expect(find.textContaining('melebihi pengembalian tercatat sebesar Rp 3.000'),
           findsOneWidget);
       expect(find.textContaining(nota.transaksi.nomorNota), findsOneWidget);
-      expect(await appDb.db.query('jurnal', where: "tipe_sumber = 'koreksi'"), isEmpty);
+      expect(await appDb.db.query('jurnal', where: "tipe_sumber = 'koreksi'"), hasLength(1));
       await tester.tap(find.widgetWithText(FilledButton, 'Setujui'));
       await tester.pumpAndSettle();
       final koreksi = (await appDb.db.query(
-        'jurnal', where: "tipe_sumber = 'koreksi'",
+        'jurnal', where: 'no_bukti = ?', whereArgs: ['BUKTI-BALIK-3000'],
       )).single;
-      expect(koreksi['total_debit'], 13000);
+      expect(koreksi['total_debit'], 3000);
       expect(koreksi['jurnal_asal_id'], jurnalAsal);
 
       await tester.pumpWidget(MaterialApp(
@@ -441,13 +465,13 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(find.text('Periksa Bukti Pengembalian Retur Tempo'), findsOneWidget);
-      expect(find.textContaining('BUKTI-BALIK-UI'), findsOneWidget);
+      expect(find.textContaining('BUKTI-BALIK-3000'), findsOneWidget);
       await tester.tap(find.text('Catat Hasil Pemeriksaan'));
       await tester.pumpAndSettle();
       expect(find.text('Tindakan ini hanya menyimpan catatan pemeriksaan.'),
           findsOneWidget);
       expect(await appDb.db.query('jurnal', where: "tipe_sumber = 'koreksi'"),
-          hasLength(1));
+          hasLength(2));
     });
 
     testWidgets(

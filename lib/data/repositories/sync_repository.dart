@@ -1590,7 +1590,7 @@ class SyncRepository {
           cursorSeq = nextSeq;
           if (!pullRes.hasMore || pullRes.events.isEmpty) break;
         }
-        failedCount -= await _retryMasterObatDependencies(
+        failedCount -= await _retryObatDependencies(
           serverUrl: serverUrl,
           authToken: authToken,
           cursorBeforePull: startState.lastPulledSeq,
@@ -2214,7 +2214,7 @@ class SyncRepository {
     };
   }
 
-  Future<int> _retryMasterObatDependencies({
+  Future<int> _retryObatDependencies({
     required String serverUrl,
     required String authToken,
     required int cursorBeforePull,
@@ -2233,7 +2233,8 @@ class SyncRepository {
           OR
           (e.event_type IN ('obat_upserted', 'batch_snapshot_synced',
               'stok_masuk_recorded', 'stok_keluar_fefo_recorded',
-              'stok_mutasi_spesifik_recorded', 'batch_status_changed')
+              'stok_mutasi_spesifik_recorded', 'batch_status_changed',
+              'transaksi_created')
             AND k.ringkasan LIKE '%FOREIGN KEY constraint failed%')
         )
       ORDER BY CASE WHEN e.event_type = 'obat_upserted' THEN 0 ELSE 1 END,

@@ -598,34 +598,91 @@ void main() {
       expect(payload['analitik_obat'], {'lead_time_hari': 7, 'safety_stock': 12});
     });
 
-    test('event obat yang gagal di v0.8.0 pulih tanpa reset cursor',
+    test('obat, stok masuk, dan nota yang gagal di v0.8.0 pulih berurutan',
         () async {
       await pairAandB();
+      await devA.obatRepo.saveObat(
+        obat: obatPatch.copyWith(leadTimeHari: 7, safetyStock: 12),
+        satuanList: satuanObatPatch,
+      );
+      await devA.stokRepo.catatStokMasuk(
+        obatId: obatPatch.id,
+        jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'PATCH-A',
+        tanggalEdInput: '12/2027',
+        satuan: satuanObatPatch.last,
+        qtyInput: 2,
+        hargaBeliSatuanInput: 4000,
+      );
+      final penjualan = await devA.trxRepo.simpanPenjualan(
+        items: [
+          CartItemRequest(
+            obat: obatPatch, satuan: satuanObatPatch.first, qtyInput: 5,
+          ),
+        ],
+        infoFarmasi: const InfoFarmasiInput(),
+        metodeBayar: MetodeBayar.tunai,
+        nominalDiterima: 2500,
+      );
+      final outbox = await devA.appDb.db.query(
+        'sync_outbox',
+        where: "event_type IN ('stok_masuk_recorded', 'transaksi_created')",
+        orderBy: 'id',
+      );
+      expect(outbox, hasLength(2));
+      await kirimEventLama([
+        eventUji('gagal-v080', 'obat_upserted', 'obat', payloadObat({
+          ...obatPatch.toDbMap(), 'lead_time_hari': 7, 'safety_stock': 12,
+        })),
+        for (final row in outbox)
+          {...row, 'payload': jsonDecode(row['payload_json'] as String)},
+      ]);
+
       final db = devB.appDb.db;
       await db.execute('ALTER TABLE obat DROP COLUMN lead_time_hari');
       await db.execute('ALTER TABLE obat DROP COLUMN safety_stock');
-      final mapObat = obatPatch.toDbMap();
-      await kirimEventLama([
-        eventUji('gagal-v080', 'obat_upserted', 'obat', payloadObat(mapObat)),
-      ]);
       final balasan = await HttpSyncClient().pullEvents(
         serverUrl: server.baseUrl,
         authToken: (await devB.syncRepo.getSyncState()).authToken!,
         sinceSeq: 0,
       );
-      final event = balasan.events.single;
-      await expectLater(db.insert('obat', mapObat), throwsA(isA<DatabaseException>()));
-      await db.insert('sync_applied_events', {
-        'event_id': event.eventId, 'server_seq': event.serverSeq,
-        'source_device_id': event.sourceDeviceId, 'event_type': event.eventType,
-        'applied_at': '2026-12-06T10:00:00Z', 'status': 'gagal',
-      });
-      await db.insert('sync_konflik', {
-        'id': 'konflik-kolom', 'tipe_konflik': 'jurnal_beracun',
-        'tingkat': 'sedang', 'status': 'terbuka', 'entitas_id': event.eventId,
-        'ringkasan': 'table obat has no column named lead_time_hari',
-        'created_at': '2026-12-06T10:00:00Z',
-      });
+      expect(balasan.events.map((e) => e.eventType), [
+        'obat_upserted', 'stok_masuk_recorded', 'transaksi_created',
+      ]);
+
+      // Rekam hasil kegagalan SQLite pada skema lama sebagaimana disimpan v0.8.0.
+      for (final event in balasan.events) {
+        final payload = event.payload;
+        final (tabel, baris, pesan) = switch (event.eventType) {
+          'obat_upserted' => (
+            'obat', payload['obat'], 'no column named lead_time_hari',
+          ),
+          'stok_masuk_recorded' => (
+            'batch_obat', payload['batch'], 'FOREIGN KEY constraint failed',
+          ),
+          _ => (
+            'batch_obat', (payload['batches'] as List).single,
+            'FOREIGN KEY constraint failed',
+          ),
+        };
+        try {
+          await db.insert(tabel, (baris as Map).cast<String, Object?>());
+          fail('Event ${event.eventType} seharusnya gagal di skema lama.');
+        } on DatabaseException catch (error) {
+          expect(error.toString(), contains(pesan));
+          await db.insert('sync_applied_events', {
+            'event_id': event.eventId, 'server_seq': event.serverSeq,
+            'source_device_id': event.sourceDeviceId, 'event_type': event.eventType,
+            'applied_at': '2026-12-06T10:00:00Z', 'status': 'gagal',
+          });
+          await db.insert('sync_konflik', {
+            'id': 'konflik-${event.eventId}', 'tipe_konflik': 'jurnal_beracun',
+            'tingkat': 'sedang', 'status': 'terbuka', 'entitas_id': event.eventId,
+            'ringkasan': error.toString(),
+            'created_at': '2026-12-06T10:00:00Z',
+          });
+        }
+      }
       await db.update('sync_state', {'last_pulled_seq': balasan.nextSeq});
       await expectLater(
         devB.syncRepo.syncNow(),
@@ -634,19 +691,39 @@ void main() {
         )),
       );
       expect((await devB.syncRepo.getSyncState()).lastPulledSeq, balasan.nextSeq);
-      expect((await db.query('sync_applied_events')).single['status'], 'gagal');
+      expect((await db.query('sync_applied_events')).map((r) => r['status']),
+          everyElement('gagal'));
+      expect(await db.query('transaksi'), isEmpty);
+      expect(await db.query('mutasi_stok'), isEmpty);
       await AppDatabase.applyV13Schema(db);
+
+      const bukuMutasi = '''
+        SELECT id, batch_id, efek_stok_aktif FROM mutasi_stok ORDER BY id
+      ''';
+      final mutasiA = await devA.appDb.db.rawQuery(bukuMutasi);
+      expect(mutasiA, hasLength(2));
+      expect(mutasiA.map((row) => row['efek_stok_aktif']),
+          unorderedEquals([20, -5]));
 
       for (var i = 0; i < 2; i++) {
         final hasil = await devB.syncRepo.syncNow();
-        expect(hasil.appliedCount, i == 0 ? 1 : 0);
+        expect(hasil.appliedCount, i == 0 ? 3 : 0);
         expect((await devB.syncRepo.getSyncState()).lastPulledSeq, balasan.nextSeq);
-        expect(await db.query('obat'), hasLength(1));
+        expect((await db.query('obat')).single['lead_time_hari'], 7);
         expect(await db.query('satuan_obat'), hasLength(2));
-        expect(await db.query('mutasi_stok'), isEmpty);
+        expect((await db.query('transaksi')).single['id'], penjualan.transaksi.id);
+        final detail = (await devB.trxRepo.getTransaksiDetail(penjualan.transaksi.id))!;
+        expect(detail.items.single.batches.single.qtyDasar, 5);
+        expect(await db.rawQuery(bukuMutasi), mutasiA);
+        expect(await db.rawQuery(
+          'SELECT SUM(efek_stok_aktif) AS saldo FROM mutasi_stok',
+        ), [{'saldo': 15}]);
+        expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
       }
-      expect((await db.query('sync_applied_events')).single['status'], 'applied');
-      expect((await db.query('sync_konflik')).single['status'], 'selesai');
+      expect((await db.query('sync_applied_events')).map((r) => r['status']),
+          orderedEquals(['applied', 'applied', 'applied']));
+      expect((await db.query('sync_konflik')).map((r) => r['status']),
+          orderedEquals(['selesai', 'selesai', 'selesai']));
     });
 
     test('Validasi HTTPS wajib selain loopback pada HttpSyncClient', () {

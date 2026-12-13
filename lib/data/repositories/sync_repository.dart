@@ -7926,7 +7926,7 @@ class SyncRepository {
       'transaksi_id': trxId,
       'nomor_nota': nomorNota,
       'piutang_lokal_id': piutangId,
-      if (jenisSelisih != null) 'jenis_selisih': jenisSelisih,
+      'jenis_selisih': ?jenisSelisih,
       if (kelebihanRefund) 'kelebihan_refund': -sisaRefund,
       if (jenisSelisih == null) 'selisih_refund': sisaRefund,
       if (!buktiTidakKonsisten) 'refund_tercatat': refundTercatat,

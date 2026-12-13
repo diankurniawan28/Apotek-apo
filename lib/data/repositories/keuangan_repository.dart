@@ -774,7 +774,8 @@ class KeuanganRepository {
       SELECT k.detail_json
       FROM sync_konflik k JOIN sync_applied_events e ON e.event_id = k.entitas_id
       WHERE k.tipe_konflik = 'jurnal_beracun' AND k.status = 'terbuka'
-        AND e.event_type IN ('piutang_created', 'piutang_payment_recorded')
+        AND e.event_type IN ('piutang_created', 'piutang_payment_recorded',
+          'transaksi_voided', 'retur_penjualan_created')
         AND k.detail_json IS NOT NULL
     ''');
     for (final row in conflicts) {
@@ -953,12 +954,23 @@ class KeuanganRepository {
       );
 
       if (await hasV5SyncSchema(txn)) {
+        final aliases = await txn.query(
+          'sync_id_alias',
+          columns: ['alias_id'],
+          where: "entity_type = 'piutang' AND canonical_id = ?",
+          whereArgs: [piutangId],
+          orderBy: 'alias_id',
+        );
         await enqueueOutboxEvent(
           txn,
           aggregateType: 'piutang_pembayaran',
           aggregateId: payment.id,
           eventType: 'piutang_payment_recorded',
-          payload: <String, Object?>{'pembayaran': payment.toDbMap()},
+          payload: <String, Object?>{
+            'pembayaran': payment.toDbMap(),
+            if (piutang.sourceDeviceId == state?.deviceId && aliases.isNotEmpty)
+              'piutang_asal_ids': aliases.map((row) => row['alias_id']).toList(),
+          },
           now: now,
           uuid: _uuid,
         );

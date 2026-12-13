@@ -27,6 +27,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.9.1 — Audit Analitik & Sinkronisasi** | `v0.9.1+18` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.9.1) | Pemulihan ringkasan nota Tempo, sinkronisasi master obat/rak, PIN pada tiga laporan, Pareto sesuai total faktur, sisa pesanan aktif, dan KPI stok layak jual. |
 | **Patch v0.9.2 · Pemulihan Piutang dan Inisialisasi Stok** | `v0.9.2+19` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.9.2) | Pemulihan tagihan Piutang dan pembayaran yang gagal masuk setelah nota Tempo. Inisialisasi membawa mutasi stok dari nota batal yang nomor lokalnya berubah saat sinkronisasi. |
 | **Patch v0.9.3 · Kelebihan Cicilan Tempo** | `v0.9.3+20` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.9.3) | Menemukan kelebihan cicilan yang tersimpan dan menyinkronkan catatan penyelesaian berdasarkan nota dan bukti pembayarannya. |
+| **Patch v0.9.4 · Koreksi Pengembalian Retur Tempo** | `v0.9.4+21` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.9.4) | Menghitung sisa pengembalian dari cicilan, retur, dan bukti jurnal koreksi untuk nota yang sama. |
 
 ## Arsitektur & Invarian Inti
 
@@ -160,7 +161,7 @@ Uji sintetis v0.9.2 mencakup catatan kegagalan dari skema v0.8.0 dan dari perang
 
 ### Memeriksa Kelebihan Cicilan Tempo
 
-1. Gunakan v0.9.3 pada kedua perangkat dan jalankan **Sinkronisasi**. Buka **Rekonsiliasi** dan cari **Kelebihan Cicilan Tempo**. Data yang sudah tersimpan di v0.9.2 juga diperiksa saat daftar Rekonsiliasi dibuka, termasuk saat offline.
+1. Gunakan v0.9.4 pada kedua perangkat dan jalankan **Sinkronisasi**. Di **Keuangan**, ketuk ikon **Rekonsiliasi Sync** di bagian atas. Cari **Kelebihan Cicilan Tempo** dalam daftar konflik terbuka. Aplikasi juga memeriksa data yang sudah tersimpan saat daftar ini dibuka offline.
 2. Pada nota Rp100.000 yang menerima dua cicilan Rp60.000, **Riwayat** dan **Piutang Pelanggan** menampilkan lunas dengan sisa Rp0. Temuan Rekonsiliasi menampilkan kelebihan Rp20.000 dan rincian kedua pembayaran. Cari nomor nota di **Keuangan → Piutang Pelanggan**, lalu cocokkan kode **Bukti** dengan yang tampil di riwayat pembayaran.
 3. Setelah bukti diperiksa dan tindak lanjut dicatat, pilih **Catat Penyelesaian** di Perangkat Utama. Sinkronkan kembali kedua perangkat agar temuan untuk nota, bukti pembayaran, dan selisih yang sama berstatus **Selesai**. Aksi ini hanya mencatat penyelesaian pemeriksaan. Pembayaran, kas, jurnal, dan mutasi stok tetap mengikuti pencatatan aslinya.
 
@@ -170,9 +171,13 @@ Tiket retur v0.9.2 bisa sudah mencakup kelebihan cicilan. Pada nota Rp100.000 de
 
 Jika cicilan Rp10.000 menyusul temuan Rp20.000, daftar Konflik Terbuka menampilkan Rp30.000. Temuan sebelumnya tetap bisa dilihat di **Riwayat**, termasuk catatan penyelesaiannya. Bukti baru perlu diperiksa tersendiri.
 
+Pada contoh nota Rp100.000 yang menerima cicilan total Rp130.000 dan retur Rp40.000 yang memotong Piutang, total kelebihan pembayaran Rp70.000. Jika jurnal koreksi yang tertaut ke retur mencatat pengembalian Rp60.000, daftar menampilkan satu temuan Rp10.000 beserta kode bukti koreksi. Jika bukti mencatat pengembalian penuh Rp70.000, temuan sebelumnya tampil di **Riwayat**. Cocokkan bukti jurnal sebelum mencatat penyelesaian. Rekonsiliasi tidak mengeluarkan dana atau memposting jurnal.
+
+Saat memperbarui dari v0.9.3, penyelesaian yang sudah tercatat berlaku jika nota, bukti cicilan dan retur, serta sisa setelah koreksi masih cocok. Aplikasi memeriksa jurnal koreksi yang tertaut ke retur sebelum memakai penyelesaian lama, termasuk saat catatan penyelesaian tiba lebih dulu lewat sinkronisasi.
+
 Saat Inisialisasi, bukti pembatalan Tempo menyertakan pengembalian yang tercatat dan ID jurnal asalnya. Nota batal dengan cicilan Rp120.000 menampilkan selisih Rp20.000 jika pengembalian terbukti Rp100.000. Jika pengembalian tercatat Rp120.000, selisihnya Rp0. Saat bukti belum tiba, Rekonsiliasi menampilkan **Menunggu bukti pengembalian**. Bukti dipakai untuk pemeriksaan tanpa memposting ulang jurnal.
 
-Regresi v0.9.3 memakai SQLite dengan data contoh dan server uji lokal di GitHub Actions. Uji pembaruan memakai berkas SQLite skema v13 dengan kondisi tersimpan seperti v0.9.2, termasuk tiket retur terbuka dan selesai. Uji dua SQLite mencakup cicilan susulan, penyelesaian dalam dua bentuk tiket, serta Inisialisasi ketika penanda selesai atau bukti pengembalian tiba terpisah dari cicilan. APK v0.9.2 aktual dan dua HP fisik belum diuji.
+Regresi memakai dua SQLite skema v13 dan server uji di GitHub Actions. Data contoh mencakup tiket retur lama v0.9.2, temuan terbuka dan penyelesaian tersimpan dari v0.9.3, serta kedatangan cicilan, jurnal koreksi, dan penanda selesai dalam urutan berbeda. Inisialisasi saat bukti pembatalan tertunda juga diuji. Pembaruan dari APK v0.9.2 atau v0.9.3 aktual dan sinkronisasi pada dua HP fisik belum diuji.
 
 Saat memilih **Unggah Data Awal ke Server (Inisialisasi)**, aplikasi mencocokkan mutasi pembatalan lama dengan nota dan alokasi batch asalnya. Jika satu mutasi memiliki beberapa calon nota, atau jumlahnya tidak cocok dengan alokasi penjualan, seluruh antrean inisialisasi yang baru ditolak. Gunakan nomor nota pada pesan untuk memeriksa Riwayat dan buku mutasi sebelum mencoba lagi. Uji server kosong memakai dua nota bentrok dengan stok awal 20 dan dua penjualan masing-masing 5. Pembatalan satu nota mengembalikan saldo ke 15 aktif dan 0 karantina di kedua basis, dengan ID mutasi asli. Unggah dan sinkronisasi ulang tidak menggandakan mutasi atau mengubah jurnal yang sudah ada.
 
@@ -181,7 +186,7 @@ Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanj
 ## Struktur Direktori
 - `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync/fase4, model data (termasuk `pengguna`, `shift_kasir`, `resep`, `keuangan`, `mutasi_stok`), aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), pembelian (`BigInt`), RBAC, BUD racikan, aging utang/piutang, builder CSV Register NPP, dan hasher PIN, serta pemformat struk ESC/POS dan layout PDF etiket/dokumen.
 - `lib/data/db/`: skema SQLite `v1–v13`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
-- `lib/data/repositories/`: akses data obat, stok, pembelian, kasir, resep, SDM, dan keuangan. `sync_repository.dart` menangani kiriman antarperangkat, deteksi kelebihan cicilan dari buku pembayaran, dan status Rekonsiliasi. `keuangan_repository.dart` menyediakan buku Piutang dan Utang PBF.
+- `lib/data/repositories/`: akses data obat, stok, pembelian, kasir, resep, SDM, dan keuangan. `sync_repository.dart` menangani kiriman antarperangkat dan Rekonsiliasi, termasuk pencocokan pembayaran, retur, dan jurnal koreksi. `keuangan_repository.dart` menyediakan buku Piutang dan Utang PBF.
 - `lib/services/`: layanan scanner barcode, printer thermal Bluetooth, layanan cetak dokumen PDF Android System Print (`document_printer_service.dart`, `receipt_pdf_layout.dart`), ekspor CSV Register NPP via Android `ACTION_CREATE_DOCUMENT` (`register_npp_export_service.dart`), dan `HttpSyncClient` (`dart:io`).
 - `docs/`: panduan pengujian fisik perangkat & printer (`docs/qa-fisik-v041.md`, `docs/qa-fisik-v050.md`, `docs/qa-fisik-v060.md`).
 - `lib/ui/`: tema aplikasi, widget kepatuhan farmasi, shell 8 tab (`Kasir`, `Resep`, `Stok`, `Pembelian`, `Keuangan`, `SDM`, `Riwayat`, `Pengaturan`), hub Resep/Racikan, hub SDM (Shift, Absensi, Jadwal, Target, Member) dengan Pengguna dan Jejak Otorisasi di tab Shift, hub Keuangan (Utang PBF, Piutang Pelanggan, Saldo Awal, Jurnal Manual, Laporan, Tutup Buku, Akun Kas, Buku Kas, KPI), layar Defecta, Master Rak, Analitik Pembelian, Usul Belanja, layar Register NPP baca-saja (`register_npp_screen.dart`), layar `SyncScreen`, `SyncReconciliationScreen`, serta banner peringatan konflik sync.

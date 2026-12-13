@@ -111,6 +111,8 @@ class SyncOutboxEntry {
 }
 
 class SyncKonflik {
+  static const kelebihanCicilanTempoPrefix = 'kelebihan-cicilan-tempo:';
+
   const SyncKonflik({
     required this.id,
     this.nomorRekonsiliasi,
@@ -163,6 +165,9 @@ class SyncKonflik {
 
   bool get holdsBatch =>
       status == StatusKonflikSync.terbuka && tipeKonflik.holdsBatch;
+
+  bool get isKelebihanCicilanTempo =>
+      entitasId?.startsWith(kelebihanCicilanTempoPrefix) ?? false;
 
   Map<String, Object?> toDbMap() {
     return <String, Object?>{

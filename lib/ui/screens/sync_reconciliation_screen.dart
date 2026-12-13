@@ -240,7 +240,9 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                 runSpacing: 6,
                 children: <Widget>[
                   StatusPill(
-                    text: konflik.tipeKonflik.label,
+                    text: konflik.isKelebihanCicilanTempo
+                        ? 'Kelebihan Cicilan Tempo'
+                        : konflik.tipeKonflik.label,
                     color: AppTheme.brandBlue,
                   ),
                   StatusPill(
@@ -342,7 +344,9 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                     onPressed: () => _openResolveDialog(konflik),
                     icon: const Icon(Icons.assignment_turned_in_outlined),
                     label: Text(
-                      konflik.tipeKonflik ==
+                      konflik.isKelebihanCicilanTempo
+                          ? 'Catat Penyelesaian'
+                          : konflik.tipeKonflik ==
                               TipeKonflikSync.konflikSaldoAwalNominal
                           ? 'Buat Jurnal Koreksi Saldo Awal'
                           : konflik.tipeKonflik ==
@@ -941,7 +945,11 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
     return PopScope(
       canPop: !_isSaving,
       child: AlertDialog(
-        title: const Text('Selesaikan Konflik Atribut'),
+        title: Text(
+          widget.konflik.isKelebihanCicilanTempo
+              ? 'Catat Penyelesaian Kelebihan Cicilan'
+              : 'Selesaikan Konflik Atribut',
+        ),
       content: SizedBox(
         width: 440,
         child: SingleChildScrollView(
@@ -955,6 +963,11 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
                   widget.konflik.ringkasan,
                   style: const TextStyle(fontSize: 13),
                 ),
+                if (widget.konflik.isKelebihanCicilanTempo)
+                  const Text(
+                    'Tindakan ini hanya menyimpan catatan pemeriksaan.',
+                    style: TextStyle(fontSize: 13),
+                  ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _alasanCtrl,

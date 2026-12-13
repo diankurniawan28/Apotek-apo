@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
@@ -380,6 +382,7 @@ class SyncRepository {
 
   Future<int> countOpenConflicts({bool criticalOnly = false}) async {
     if (!await hasV5SyncSchema(_db)) return 0;
+    if (!criticalOnly) await _detectTempoOverpayments();
     final where = criticalOnly
         ? "status = 'terbuka' AND tingkat = 'kritis_terkendali'"
         : "status = 'terbuka'";
@@ -394,6 +397,7 @@ class SyncRepository {
     bool onlyCritical = false,
   }) async {
     if (!await hasV5SyncSchema(_db)) return const <SyncKonflik>[];
+    if (!onlyCritical) await _detectTempoOverpayments();
     final clauses = <String>[];
     final args = <Object?>[];
     if (statusFilter != null) {
@@ -4530,13 +4534,37 @@ class SyncRepository {
         localId: localId,
       );
     }
+    final bills = await txn.rawQuery('''
+      SELECT total_piutang + retur_offset_awal AS tagihan_awal
+      FROM piutang WHERE id = ?
+    ''', [localId]);
     throw _piutangRefundConflict(
       transaksiId: transaksiId,
       incomingId: incomingId,
       localId: localId,
       paid: paid,
+      initialBill: bills.single['tagihan_awal'] as int,
       refund: refund,
     );
+  }
+
+  Future<int?> _recordedPiutangVoidRefund(
+    DatabaseExecutor db,
+    String transaksiId,
+  ) async {
+    if (!await hasV9AkuntansiSchema(db)) return null;
+    final rows = await db.rawQuery('''
+      SELECT SUM(CASE WHEN a.kode IN (?, ?, ?) THEN b.kredit ELSE 0 END) AS refund
+      FROM jurnal j
+      JOIN jurnal_baris b ON b.jurnal_id = j.id
+      JOIN akun a ON a.id = b.akun_id
+      WHERE j.kunci_idempoten = ?
+      GROUP BY j.id
+    ''', [
+      AkunKode.kas, AkunKode.bank, AkunKode.saldoPelanggan,
+      'void_penjualan:$transaksiId:pendapatan',
+    ]);
+    return rows.firstOrNull?['refund'] as int?;
   }
 
   _PiutangRecoveryConflict _piutangRefundConflict({
@@ -4544,14 +4572,22 @@ class SyncRepository {
     required String incomingId,
     required String localId,
     required int paid,
+    required int initialBill,
     required int? refund,
   }) {
-    final detail = refund == null
-        ? 'Jumlah pengembalian belum dapat diverifikasi.'
-        : paid == refund
-            ? 'Pengembalian tercatat ${formatRupiah(refund)}, dengan rincian cicilan berbeda.'
-            : 'Pengembalian tercatat ${formatRupiah(refund)}. '
-                'Selisih ${formatRupiah((paid - refund).abs())}.';
+    final String detail;
+    if (refund == null) {
+      detail = 'Jumlah pengembalian belum dapat diverifikasi.';
+    } else if (paid == refund) {
+      detail = 'Pengembalian tercatat ${formatRupiah(refund)}, '
+          'dengan rincian cicilan berbeda.';
+    } else {
+      final overpayment = min(max(0, paid - initialBill), max(0, paid - refund));
+      final additional = (paid - refund).abs() - overpayment;
+      detail = 'Pengembalian tercatat ${formatRupiah(refund)}.'
+          '${additional > 0 ? ' Selisih ${formatRupiah(additional)}.' : ''}'
+          '${overpayment > 0 ? ' Periksa bagian kelebihan cicilan pada temuan nota yang sama.' : ''}';
+    }
     return _PiutangRecoveryConflict(
       'Pembayaran Piutang ${formatRupiah(paid)} pada nota yang dibatalkan. '
       '$detail Periksa Rekonsiliasi.',
@@ -7238,7 +7274,8 @@ class SyncRepository {
     final changes = await txn.rawQuery('SELECT changes() AS inserted');
     if (changes.single['inserted'] != 0) {
       final cancelled = await txn.rawQuery('''
-        SELECT p.transaksi_id, SUM(b.nominal) AS paid
+        SELECT p.transaksi_id, p.total_piutang + p.retur_offset_awal AS tagihan_awal,
+               SUM(b.nominal) AS paid
         FROM piutang p JOIN piutang_pembayaran b ON b.piutang_id = p.id
         WHERE p.id = ? AND p.status = 'dibatalkan'
         GROUP BY p.id
@@ -7246,22 +7283,7 @@ class SyncRepository {
       if (cancelled.isNotEmpty) {
         final transaksiId = cancelled.single['transaksi_id'] as String;
         final paid = cancelled.single['paid'] as int;
-        int? refund;
-        if (await hasV9AkuntansiSchema(txn)) {
-          final reversal = await txn.rawQuery('''
-            SELECT COALESCE(SUM(CASE WHEN a.kode IN (?, ?, ?) THEN b.kredit
-                                  ELSE 0 END), 0) AS refund
-            FROM jurnal j
-            JOIN jurnal_baris b ON b.jurnal_id = j.id
-            JOIN akun a ON a.id = b.akun_id
-            WHERE j.kunci_idempoten = ?
-            GROUP BY j.id
-          ''', [
-            AkunKode.kas, AkunKode.bank, AkunKode.saldoPelanggan,
-            'void_penjualan:$transaksiId:pendapatan',
-          ]);
-          refund = reversal.firstOrNull?['refund'] as int?;
-        }
+        final refund = await _recordedPiutangVoidRefund(txn, transaksiId);
         if (refund == null ? !event.eventId.startsWith('init-') : paid > refund) {
           await _recordEventConflict(
             txn,
@@ -7271,6 +7293,7 @@ class SyncRepository {
               incomingId: incomingId,
               localId: ptgId,
               paid: paid,
+              initialBill: cancelled.single['tagihan_awal'] as int,
               refund: refund,
             ),
             nowIso: nowIso,
@@ -7342,15 +7365,17 @@ class SyncRepository {
     final statusTrx = StatusTransaksi.fromDb(row['status_transaksi'] as String);
     final voided = statusTrx == StatusTransaksi.dibatalkan;
     final potonganRetur = row['potongan_retur'] as int;
-    final sisaMentah =
-        (row['tagihan_awal'] as int) - (row['pembayaran'] as int) - potonganRetur;
-    if (!voided && potonganRetur > 0 && sisaMentah < 0) {
+    final tagihanAwal = row['tagihan_awal'] as int;
+    final dibayar = row['pembayaran'] as int;
+    final sisaMentah = tagihanAwal - dibayar - potonganRetur;
+    final selisihRetur = -sisaMentah - max(0, dibayar - tagihanAwal);
+    if (!voided && selisihRetur > 0) {
       await _recordReturPiutangConflict(
         txn,
         trxId: row['transaksi_id'] as String,
         nomorNota: row['nomor_nota'] as String,
         piutangId: piutangId,
-        selisih: -sisaMentah,
+        selisih: selisihRetur,
         sourceDeviceId: sourceDeviceId,
         nowIso: nowIso,
       );
@@ -7394,6 +7419,85 @@ class SyncRepository {
       );
     }
     return voided ? 0 : sisa;
+  }
+
+  Future<void> _detectTempoOverpayments() async {
+    if (!await hasV7Fase4Schema(_db)) return;
+    final nowIso = _clock().toUtc().toIso8601String();
+    await _db.transaction((txn) async {
+      final candidates = await txn.rawQuery('''
+        SELECT p.id, t.id AS transaksi_id, t.nomor_nota, t.status_transaksi,
+               p.total_piutang + p.retur_offset_awal AS tagihan_awal,
+               SUM(b.nominal) AS dibayar
+        FROM piutang p JOIN transaksi t ON t.id = p.transaksi_id
+        JOIN piutang_pembayaran b ON b.piutang_id = p.id
+        WHERE t.metode_bayar = 'tempo'
+        GROUP BY p.id
+        HAVING SUM(b.nominal) > p.total_piutang + p.retur_offset_awal
+      ''');
+      for (final row in candidates) {
+        final trxId = row['transaksi_id'] as String;
+        final tagihanAwal = row['tagihan_awal'] as int;
+        final dibayar = row['dibayar'] as int;
+        var selisih = dibayar - tagihanAwal;
+        if (row['status_transaksi'] == StatusTransaksi.dibatalkan.dbValue) {
+          final refund = await _recordedPiutangVoidRefund(txn, trxId);
+          if (refund == null || refund >= dibayar) continue;
+          selisih = min(selisih, dibayar - refund);
+        }
+        final payments = await txn.query(
+          'piutang_pembayaran',
+          columns: ['id', 'nominal', 'tanggal', 'metode', 'nomor_referensi'],
+          where: 'piutang_id = ?',
+          whereArgs: [row['id']],
+          orderBy: 'id',
+        );
+        final entitasId = '${SyncKonflik.kelebihanCicilanTempoPrefix}$trxId';
+        final evidence = jsonEncode([
+          entitasId,
+          selisih,
+          for (final payment in payments) [payment['id'], payment['nominal']],
+        ]);
+        final id = sha256.convert(utf8.encode(evidence)).toString();
+        final nomorNota = row['nomor_nota'] as String;
+        final ringkasan = StringBuffer(
+          'Kelebihan cicilan Tempo ${formatRupiah(selisih)} pada nota $nomorNota. '
+          'Total cicilan ${formatRupiah(dibayar)}. '
+          'Cocokkan bukti di Keuangan → Piutang Pelanggan.',
+        );
+        for (final payment in payments) {
+          final nominal = formatRupiah(payment['nominal'] as int);
+          final metode = MetodeBayar.fromDb(payment['metode'] as String).label;
+          final ref = payment['nomor_referensi'];
+          ringkasan.write(
+            '\n${payment['tanggal']} · $metode · $nominal'
+            '${ref == null ? '' : ' · Ref. $ref'}',
+          );
+        }
+        // ID sama juga saat penanda selesai sudah tiba sebelum pembayaran.
+        await txn.insert(
+          'sync_konflik',
+          SyncKonflik(
+            id: id,
+            tipeKonflik: TipeKonflikSync.jurnalBeracun,
+            tingkat: TingkatKonflikSync.sedang,
+            status: StatusKonflikSync.terbuka,
+            entitasId: entitasId,
+            ringkasan: ringkasan.toString(),
+            detailJson: jsonEncode({
+              'transaksi_id': trxId,
+              'nomor_nota': nomorNota,
+              'tagihan_awal': tagihanAwal,
+              'total_dibayar': dibayar,
+              'selisih_refund': selisih,
+              'pembayaran': payments,
+            }),
+            createdAt: nowIso,
+          ).toDbMap(),
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+    });
   }
 
   Future<void> _recordReturPiutangConflict(

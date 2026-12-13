@@ -674,7 +674,7 @@ void main() {
         final tipeEvent = [
           'stok_masuk_recorded',
           'transaksi_created',
-          if (eventLanjutan != null) eventLanjutan,
+          ?eventLanjutan,
         ];
         final outbox = await devA.appDb.db.query(
           'sync_outbox',

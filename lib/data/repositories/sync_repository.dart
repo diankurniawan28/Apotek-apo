@@ -4599,7 +4599,7 @@ class SyncRepository {
     if (journal != null) {
       final id = journal['jurnal_id'] as String;
       final adjustment = await _recordedRefundAdjustment(db, [id]);
-      return (jurnalId: id, nominal: (journal['nominal'] as int) + adjustment);
+      return (jurnalId: id, nominal: max(0, (journal['nominal'] as int) + adjustment));
     }
     Map<String, Object?>? evidence;
     if (await _hasPiutangVoidRefundSnapshot(db)) {
@@ -7609,8 +7609,9 @@ class SyncRepository {
                   bukti != null &&
                   _decodeDetailJsonMap(ticket['detail_json'] as String?)
                       ['bukti_gabungan'] == bukti);
-              final keep = tambahan == 0 && !reviewed
-                  ? open.firstOrNull?['id'] as String?
+              final openTicket = open.firstOrNull;
+              final keep = tambahan == 0 && !reviewed && openTicket != null
+                  ? openTicket['id'] as String
                   : null;
               await _archiveTempoConflictHistory(txn, 'retur-piutang:$trxId',
                   currentId: keep);
@@ -7634,7 +7635,7 @@ class SyncRepository {
           entitasId,
           selisih,
           for (final payment in payments) [payment['id'], payment['nominal']],
-          if (buktiReturLama != null) buktiReturLama,
+          ?buktiReturLama,
         ]);
         final id = sha256.convert(utf8.encode(evidence)).toString();
         final ringkasan = StringBuffer(
@@ -7676,7 +7677,7 @@ class SyncRepository {
             'total_dibayar': dibayar,
             'selisih_refund': selisih,
             'pembayaran': payments,
-            if (buktiReturLama != null) 'bukti_retur_lama': buktiReturLama,
+            'bukti_retur_lama': ?buktiReturLama,
             if (selisih == null) 'menunggu_bukti_refund': true,
             if (refundVoid != null) ...{
               'refund_tercatat': refundVoid.nominal,
@@ -7706,6 +7707,7 @@ class SyncRepository {
     Transaction txn,
     String entitasId, {
     String? currentId,
+    bool onlyLegacyReturn = false,
   }) async {
     // Simpan laporan lama tanpa menandainya selesai oleh petugas.
     final rows = await txn.query(
@@ -7716,7 +7718,10 @@ class SyncRepository {
     );
     for (final row in rows) {
       final detail = _decodeDetailJsonMap(row['detail_json'] as String?);
-      if (detail['riwayat_saja'] == 1) continue;
+      if (detail['riwayat_saja'] == 1 ||
+          (onlyLegacyReturn && detail['cakupan'] != null)) {
+        continue;
+      }
       await txn.update(
         'sync_konflik', {'detail_json': jsonEncode({...detail, 'riwayat_saja': 1})},
         where: 'id = ?', whereArgs: [row['id']],
@@ -7740,6 +7745,9 @@ class SyncRepository {
         txn, trxId, selisihGabungan, refundTercatat,
       );
       if (legacy.isNotEmpty) return;
+      await _archiveTempoConflictHistory(
+        txn, 'retur-piutang:$trxId', onlyLegacyReturn: true,
+      );
     }
     final ringkasan = 'Kelebihan pembayaran ${formatRupiah(selisih)} setelah '
         'retur pada nota $nomorNota. Pengembalian dana tercatat '
@@ -7762,7 +7770,9 @@ class SyncRepository {
     );
     final existing = rows.where((row) {
       final detail = _decodeDetailJsonMap(row['detail_json'] as String?);
-      return detail['riwayat_saja'] != 1 && detail['cakupan'] == 'retur';
+      final scope = detail['cakupan'];
+      return detail['riwayat_saja'] != 1 &&
+          (scope == 'retur' || (scope == null && selisihGabungan == selisih));
     }).firstOrNull;
     if (existing == null) {
       await _insertConflictTicket(

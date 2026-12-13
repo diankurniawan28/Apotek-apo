@@ -166,7 +166,11 @@ Uji sintetis v0.9.2 mencakup catatan kegagalan dari skema v0.8.0 dan dari perang
 
 Jika nota kemudian diretur atau dibatalkan, periksa juga bukti pengembalian yang tercatat. Kelebihan cicilan di atas nilai nota awal diperiksa pada temuan cicilan. Temuan retur atau pembatalan menunjukkan bagian selisih tambahan untuk tindakan tersebut.
 
-Regresi v0.9.3 memakai SQLite dengan data contoh dan server uji lokal di GitHub Actions. Uji pembaruan memakai berkas SQLite skema v13 dengan saldo, pembayaran, dan jurnal seperti keadaan tersimpan di v0.9.2. Uji Inisialisasi memeriksa penanda selesai yang sampai di perangkat kosong sebelum pembayaran. APK v0.9.2 aktual dan dua HP fisik belum diuji.
+Tiket retur v0.9.2 kadang sudah mencakup kelebihan cicilan. Jika nota Rp100.000 menerima cicilan Rp120.000 dan retur memotong Piutang Rp40.000, tiket gabungan Rp60.000 yang cocok dengan buku tetap memakai status lama. Bukti penyelesaian yang dicatat setelah pembaruan mencocokkan ID cicilan dan retur sebelum menutup tiket lama terkait di perangkat lain.
+
+Saat Inisialisasi, bukti pembatalan Tempo menyertakan nominal pengembalian dari jurnal sumber dan ID jurnalnya. Perangkat penerima memakai bukti itu untuk menghitung ulang kelebihan cicilan. Bukti tersebut hanya dipakai untuk Rekonsiliasi.
+
+Regresi v0.9.3 memakai SQLite dengan data contoh dan server uji lokal di GitHub Actions. Uji pembaruan memakai berkas SQLite skema v13 dengan kondisi tersimpan seperti v0.9.2, termasuk tiket retur terbuka dan selesai. Uji Inisialisasi mencakup penanda selesai yang datang sebelum pembayaran dan pembuatan ulang temuan terbuka pada nota batal. APK v0.9.2 aktual dan dua HP fisik belum diuji.
 
 Saat memilih **Unggah Data Awal ke Server (Inisialisasi)**, aplikasi mencocokkan mutasi pembatalan lama dengan nota dan alokasi batch asalnya. Jika satu mutasi memiliki beberapa calon nota, atau jumlahnya tidak cocok dengan alokasi penjualan, seluruh antrean inisialisasi yang baru ditolak. Gunakan nomor nota pada pesan untuk memeriksa Riwayat dan buku mutasi sebelum mencoba lagi. Uji server kosong memakai dua nota bentrok dengan stok awal 20 dan dua penjualan masing-masing 5. Pembatalan satu nota mengembalikan saldo ke 15 aktif dan 0 karantina di kedua basis, dengan ID mutasi asli. Unggah dan sinkronisasi ulang tidak menggandakan mutasi atau mengubah jurnal yang sudah ada.
 

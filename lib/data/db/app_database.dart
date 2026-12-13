@@ -121,6 +121,7 @@ class AppDatabase {
     }
     await db.transaction((txn) async {
       await _addObatAnalitikColumns(txn);
+      await txn.execute(kSchemaTempoVoidRefundSnapshot);
       await _repairTempoSummary(txn);
     });
   }

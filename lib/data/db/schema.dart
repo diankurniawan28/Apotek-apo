@@ -2861,6 +2861,15 @@ const List<String> kSchemaV12IndexStatements = <String>[
 // v13 (v0.8.0): absensi, jadwal kerja, target penjualan, member poin
 // ---------------------------------------------------------------------------
 
+const String kSchemaTempoVoidRefundSnapshot = '''
+  CREATE TABLE IF NOT EXISTS piutang_void_refund_snapshot (
+    transaksi_id TEXT PRIMARY KEY REFERENCES transaksi(id),
+    dibatalkan_pada TEXT NOT NULL,
+    jurnal_id TEXT NOT NULL,
+    nominal INTEGER NOT NULL CHECK (typeof(nominal) = 'integer' AND nominal >= 0)
+  )
+''';
+
 const List<String> kSchemaV13TablesStatements = <String>[
   '''
   CREATE TABLE IF NOT EXISTS absensi (

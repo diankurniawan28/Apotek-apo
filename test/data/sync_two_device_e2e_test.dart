@@ -1732,6 +1732,8 @@ void main() {
         final sebelum = (await tiketAktif(utama)).single;
         expect(selisih(sebelum), 60000);
         expect(sebelum.ringkasan, contains('Perlu verifikasi'));
+        final tiketLamaB = await tiketAktif(devB);
+        expect(tiketLamaB.map(selisih), unorderedEquals([30000, 40000]));
 
         final retur = (await dbB.query(
           'retur_penjualan', where: 'transaksi_id = ?',
@@ -1762,6 +1764,10 @@ void main() {
           expect(tiketSebelumKoreksi.map(selisih), unorderedEquals([30000, 40000]));
         }
         final jurnalKoreksi = await catatBuktiRefund(devB, jurnalRetur, nominalKoreksi);
+        final sisaDiharapkan = <int>[
+          if (notaLain) ...[30000, 40000] else if (nominalKoreksi < 70000) 10000,
+        ];
+        expect((await tiketAktif(devB)).map(selisih), unorderedEquals(sisaDiharapkan));
         await kirimDariPendamping();
         if (koreksiDulu) {
           expect(await tiketAktif(utama), isEmpty);
@@ -1793,11 +1799,8 @@ void main() {
           for (final dev in [utama, devB]) {
             final db = dev.appDb.db;
             final aktif = await tiketAktif(dev);
-            if (notaLain) {
-              expect(aktif.map(selisih), unorderedEquals([30000, 40000]));
-            } else if (nominalKoreksi == 70000) {
-              expect(aktif, isEmpty);
-            } else {
+            expect(aktif.map(selisih), unorderedEquals(sisaDiharapkan));
+            if (!notaLain && nominalKoreksi < 70000) {
               final tiket = aktif.single;
               idTemuan ??= tiket.id;
               expect(tiket.id, idTemuan);
@@ -1819,19 +1822,22 @@ void main() {
             for (final (table, columns) in jejakRetur) {
               expect(await db.query(table, columns: columns, orderBy: 'id'), buku[table]);
             }
+            if (!notaLain) {
+              final riwayat = await dev.syncRepo.listConflicts();
+              final tiketTerdahulu = identical(dev, utama)
+                  ? tiketSebelumKoreksi
+                  : tiketLamaB;
+              for (final tiket in tiketTerdahulu) {
+                final lama = riwayat.singleWhere((temuan) => temuan.id == tiket.id);
+                expect(lama.isRiwayatSaja, isTrue);
+                expect(lama.ringkasan, tiket.ringkasan);
+              }
+            }
           }
           final dbUtama = utama.appDb.db;
           expect((await dbUtama.query(
             'sync_konflik', where: 'id = ?', whereArgs: [idLama],
           )).single, riwayatLama);
-          final riwayat = await utama.syncRepo.listConflicts();
-          if (!notaLain) {
-            for (final tiket in tiketSebelumKoreksi) {
-              final lama = riwayat.singleWhere((temuan) => temuan.id == tiket.id);
-              expect(lama.isRiwayatSaja, isTrue);
-              expect(lama.ringkasan, tiket.ringkasan);
-            }
-          }
           if (putaran < 2) {
             expect((await devB.syncRepo.syncNow()).appliedCount, 0);
             expect((await utama.syncRepo.syncNow()).appliedCount, 0);

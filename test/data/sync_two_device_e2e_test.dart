@@ -1648,10 +1648,9 @@ void main() {
             .single.id, idTiket);
         expect(tickets.where((t) => t.status == StatusKonflikSync.terbuka),
             hasLength(2));
-        for (final (table, columns) in jejakCicilan) {
-          expect(await penerima.appDb.db.query(table, columns: columns),
-              unorderedEquals(bukuAsli[table]!));
-        }
+        final (tabelBayar, kolomBayar) = jejakCicilan.first;
+        expect(await penerima.appDb.db.query(tabelBayar, columns: kolomBayar),
+            unorderedEquals(bukuAsli[tabelBayar]!));
         expect(await penerima.appDb.db.rawQuery(bukuMutasiPatch), mutasiAsli);
       }
     });

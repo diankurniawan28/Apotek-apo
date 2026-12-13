@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../enums/sync_enums.dart';
 
 class SyncState {
@@ -165,6 +167,23 @@ class SyncKonflik {
 
   bool get holdsBatch =>
       status == StatusKonflikSync.terbuka && tipeKonflik.holdsBatch;
+
+  bool get isRiwayatSaja => _detailFlag('riwayat_saja') == 1;
+
+  bool get isTerbuka => status == StatusKonflikSync.terbuka && !isRiwayatSaja;
+
+  bool get menungguBuktiRefund => _detailFlag('menunggu_bukti_refund') == true;
+
+  Object? _detailFlag(String key) {
+    final raw = detailJson;
+    if (raw == null) return null;
+    try {
+      final detail = jsonDecode(raw);
+      return detail is Map ? detail[key] : null;
+    } on FormatException {
+      return null;
+    }
+  }
 
   bool get isKelebihanCicilanTempo =>
       entitasId?.startsWith(kelebihanCicilanTempoPrefix) ?? false;

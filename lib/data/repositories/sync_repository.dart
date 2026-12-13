@@ -4694,9 +4694,7 @@ class SyncRepository {
             ? StatusTransaksi.returPenuh.dbValue
             : (targetStatus ?? StatusTransaksi.returSebagian.dbValue);
 
-        // Patch piutang dihitung lebih dulu agar status transaksi dan mirror
-        // sisa_piutang/status_bayar ditulis dalam SATU UPDATE. Trigger immutable
-        // menolak UPDATE lanjutan setelah status menjadi retur_penuh.
+        // Trigger SQLite mengunci nota begitu statusnya menjadi retur_penuh.
         final piutangUpdate = _asMap(payload['piutang_update']);
         final pid = piutangUpdate?['id'] as String?;
         final piutangTransaksiPatch = <String, Object?>{};
@@ -4704,23 +4702,17 @@ class SyncRepository {
             pid != null &&
             cur != StatusTransaksi.dibatalkan.dbValue) {
           final canonicalId = await _resolvePiutangForReceipt(txn, pid, trxId);
-          final sisa = (piutangUpdate['sisa_piutang'] as int?) ?? 0;
-          final statusPiutang =
-              (piutangUpdate['status'] as String?) ??
-                  (sisa == 0 ? 'lunas' : 'aktif');
+          final sisaSnapshot = piutangUpdate['sisa_piutang'] as int?;
+          var sisa = sisaSnapshot ?? 0;
           if (canonicalId != null) {
-            await txn.update(
-              'piutang',
-              <String, Object?>{
-                'sisa_piutang': sisa,
-                'status': statusPiutang,
-                'updated_at':
-                    (piutangUpdate['updated_at'] as String?) ?? nowIso,
-                'synced_at': nowIso,
-              },
-              where: 'id = ?',
-              whereArgs: <Object?>[canonicalId],
+            final sisaBuku = await _refreshRemotePiutangBalance(
+              txn,
+              piutangId: canonicalId,
+              nowIso: nowIso,
+              snapshotBalance: sisaSnapshot,
+              updateNota: false,
             );
+            sisa = sisaBuku ?? sisa;
           }
           piutangTransaksiPatch['sisa_piutang'] = sisa;
           piutangTransaksiPatch['status_bayar'] = StatusBayar.hitung(
@@ -7317,11 +7309,12 @@ class SyncRepository {
     );
   }
 
-  Future<void> _refreshRemotePiutangBalance(
+  Future<int?> _refreshRemotePiutangBalance(
     Transaction txn, {
     required String piutangId,
     required String nowIso,
     int? snapshotBalance,
+    bool updateNota = true,
   }) async {
     final rows = await txn.rawQuery('''
       SELECT p.status, p.transaksi_id,
@@ -7338,14 +7331,14 @@ class SyncRepository {
       FROM piutang p JOIN transaksi t ON t.id = p.transaksi_id
       WHERE p.id = ?
     ''', <Object?>[piutangId]);
-    if (rows.isEmpty) return;
+    if (rows.isEmpty) return null;
     final row = rows.single;
-    if (row['status'] == StatusPiutang.dibatalkan.dbValue) return;
+    if (row['status'] == StatusPiutang.dibatalkan.dbValue) return null;
 
     final statusTrx = StatusTransaksi.fromDb(row['status_transaksi'] as String);
     final sisaMentah = row['sisa'] as int;
     var sisa = sisaMentah > 0 ? sisaMentah : 0;
-    // Snapshot awal dapat memuat sisa setelah pembayaran yang belum ditarik.
+    // Snapshot pengirim bisa sudah memperhitungkan pembayaran yang belum ditarik.
     if (snapshotBalance != null && snapshotBalance < sisa) {
       sisa = snapshotBalance;
     }
@@ -7366,8 +7359,9 @@ class SyncRepository {
       whereArgs: <Object?>[piutangId],
     );
     // Nota final dikunci oleh trigger SQLite.
-    if (statusTrx == StatusTransaksi.selesai ||
-        statusTrx == StatusTransaksi.returSebagian) {
+    if (updateNota &&
+        (statusTrx == StatusTransaksi.selesai ||
+            statusTrx == StatusTransaksi.returSebagian)) {
       await txn.update(
         'transaksi',
         <String, Object?>{
@@ -7382,6 +7376,7 @@ class SyncRepository {
         whereArgs: <Object?>[row['transaksi_id']],
       );
     }
+    return voided ? 0 : sisa;
   }
 
   // ---------------------------------------------------------------------------

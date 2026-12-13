@@ -53,6 +53,9 @@ enum _LanjutanPiutang {
   voidSetelahPemetaan,
   cicilanSetelahPemetaan,
   voidSemuaCicilanDikenal,
+  returOfflineDikirimDulu,
+  cicilanOfflineDikirimDulu,
+  returSetelahCicilanTiba,
 }
 
 class _DeviceEnv {
@@ -555,6 +558,15 @@ void main() {
       FROM mutasi_stok GROUP BY batch_id
     ''';
 
+    Future<void> bayarSepuluhRibuPiutang(_DeviceEnv dev, String id) async {
+      await dev.keuanganRepo.catatPembayaranPiutang(
+        piutangId: id,
+        tanggalInput: '2026-12-06',
+        nominal: 10000,
+        metode: MetodeBayar.tunai,
+      );
+    }
+
     Future<void> periksaVoidDanCicilanOffline({
       required String notaId,
       required String piutangIdA,
@@ -563,21 +575,12 @@ void main() {
       required bool voidDikirimDulu,
       required bool adaCicilanOffline,
     }) async {
-      Future<void> bayar(_DeviceEnv dev, String id) async {
-        await dev.keuanganRepo.catatPembayaranPiutang(
-          piutangId: id,
-          tanggalInput: '2026-12-06',
-          nominal: 10000,
-          metode: MetodeBayar.tunai,
-        );
-      }
-
       final dbA = devA.appDb.db;
       final dbB = devB.appDb.db;
       if (sudahDipetakan) {
-        await bayar(devB, piutangIdB);
+        await bayarSepuluhRibuPiutang(devB, piutangIdB);
       } else {
-        await bayar(devA, piutangIdA);
+        await bayarSepuluhRibuPiutang(devA, piutangIdA);
       }
       await syncBothDirections();
       expect(await dbA.query('sync_id_alias',
@@ -592,7 +595,7 @@ void main() {
         expect(piutang.piutang.sisaPiutang, 55000);
       }
 
-      if (adaCicilanOffline) await bayar(devA, piutangIdA);
+      if (adaCicilanOffline) await bayarSepuluhRibuPiutang(devA, piutangIdA);
       final pembayaranAsli = (await devA.keuanganRepo.listPiutang()).single
           .riwayat.map((p) => (p.id, p.nominal)).toList();
       expect(pembayaranAsli.map((p) => p.$2),
@@ -669,6 +672,113 @@ void main() {
       }
     }
 
+    Future<void> periksaReturDanCicilanOffline({
+      required TransaksiDetail penjualan,
+      required String piutangIdA,
+      required String piutangIdB,
+      required bool returDikirimDulu,
+      required bool cicilanTibaSebelumRetur,
+    }) async {
+      final notaId = penjualan.transaksi.id;
+      final dbA = devA.appDb.db;
+      final dbB = devB.appDb.db;
+      await bayarSepuluhRibuPiutang(devB, piutangIdB);
+      await syncBothDirections();
+      for (final (dev, alias, canonical) in
+          [(devA, piutangIdB, piutangIdA), (devB, piutangIdA, piutangIdB)]) {
+        final db = dev.appDb.db;
+        final kaitan = await db.query('sync_id_alias',
+            where: "entity_type = 'piutang' AND alias_id = ?",
+            whereArgs: [alias]);
+        expect(kaitan.single['canonical_id'], canonical);
+        final piutang = (await dev.keuanganRepo.listPiutang()).single;
+        expect(piutang.totalDibayar, 45000);
+        expect(piutang.piutang.sisaPiutang, 55000);
+      }
+
+      await bayarSepuluhRibuPiutang(devA, piutangIdA);
+      if (cicilanTibaSebelumRetur) await syncBothDirections();
+      final pembayaranAsli = (await devA.keuanganRepo.listPiutang()).single
+          .riwayat.map((p) => (p.id, p.nominal)).toList();
+      expect(pembayaranAsli.map((p) => p.$2),
+          unorderedEquals([35000, 10000, 10000]));
+
+      final item = penjualan.items.single;
+      await devB.trxRepo.catatReturPenjualan(
+        transaksiId: notaId,
+        alasanRetur: 'Retur Rp40.000 untuk mengurangi Piutang',
+        items: [
+          ReturItemRequest(
+            transaksiItemId: item.item.id,
+            batchId: item.batches.single.batchId,
+            qtyDasar: 2,
+          ),
+        ],
+      );
+      const kolomRetur = [
+        'id', 'transaksi_id', 'total_nilai_retur', 'nilai_potong_piutang',
+      ];
+      final returAsli =
+          (await dbB.query('retur_penjualan', columns: kolomRetur)).single;
+      expect(returAsli['total_nilai_retur'], 40000);
+      expect(returAsli['nilai_potong_piutang'], 40000);
+      expect((await devB.keuanganRepo.listPiutang()).single.piutang.sisaPiutang,
+          cicilanTibaSebelumRetur ? 5000 : 15000);
+      final mutasiAsli = await dbB.rawQuery(bukuMutasiPatch);
+      expect(mutasiAsli, hasLength(3));
+
+      const kolomJurnal = ['id', 'tipe_sumber', 'kunci_idempoten'];
+      final jurnalAsli = {
+        for (final db in [dbA, dbB])
+          for (final row in await db.query('jurnal', columns: kolomJurnal))
+            row['id']: row,
+      }.values.toList();
+      final barisAsli = {
+        for (final db in [dbA, dbB])
+          for (final row in await db.query('jurnal_baris')) row['id']: row,
+      }.values.toList();
+      expect(jurnalAsli.where((j) => j['tipe_sumber'] == 'pelunasan_piutang'),
+          hasLength(3));
+      expect(jurnalAsli.where((j) => j['tipe_sumber'] == 'retur_penjualan'),
+          isNotEmpty);
+
+      final urutan = returDikirimDulu ? [devB, devA] : [devA, devB];
+      for (final dev in [...urutan, urutan.first]) {
+        expect((await dev.syncRepo.syncNow()).failedCount, 0);
+      }
+      for (final (dev, id) in [(devA, piutangIdA), (devB, piutangIdB)]) {
+        final db = dev.appDb.db;
+        final cursor = (await dev.syncRepo.getSyncState()).lastPulledSeq;
+        for (var i = 0; i < 3; i++) {
+          final nota =
+              (await dev.trxRepo.listTransaksiSummaries()).single.transaksi;
+          final piutang = (await dev.keuanganRepo.listPiutang()).single;
+          expect(nota.id, notaId);
+          expect(nota.statusTransaksi, StatusTransaksi.returSebagian);
+          expect(nota.statusBayar, StatusBayar.returSebagian);
+          expect(nota.sisaPiutang, 5000);
+          expect(piutang.piutang.id, id);
+          expect(piutang.piutang.status, StatusPiutang.aktif);
+          expect(piutang.piutang.sisaPiutang, 5000);
+          expect(piutang.riwayat.map((p) => (p.id, p.nominal)),
+              unorderedEquals(pembayaranAsli));
+          expect(await db.query('retur_penjualan', columns: kolomRetur),
+              [returAsli]);
+          expect(await db.rawQuery(bukuMutasiPatch), mutasiAsli);
+          expect(await db.rawQuery(saldoBatchPatch), [{'aktif': 15, 'karantina': 2}]);
+          expect(await db.query('jurnal', columns: kolomJurnal),
+              unorderedEquals(jurnalAsli));
+          expect(await db.query('jurnal_baris'), unorderedEquals(barisAsli));
+          expect(await dev.syncRepo.countOpenConflicts(), 0);
+          if (i == 2) break;
+          final ulang = await dev.syncRepo.syncNow();
+          expect(ulang.appliedCount, 0);
+          expect(ulang.failedCount, 0);
+          expect((await dev.syncRepo.getSyncState()).lastPulledSeq, cursor);
+        }
+      }
+    }
+
     Future<void> catatKegagalanVersiLama(
       SyncPullEvent event,
       String tabel,
@@ -733,6 +843,12 @@ void main() {
           false, 35000, 0, false, 65000, true, 0, false, _LanjutanPiutang.cicilanSetelahPemetaan),
       ('void dengan semua cicilan dikenal dan alias tersimpan',
           false, 35000, 0, false, 65000, true, 0, false, _LanjutanPiutang.voidSemuaCicilanDikenal),
+      ('retur offline dikirim sebelum cicilan',
+          false, 35000, 0, false, 65000, true, 0, false, _LanjutanPiutang.returOfflineDikirimDulu),
+      ('cicilan offline dikirim sebelum retur',
+          false, 35000, 0, false, 65000, true, 0, false, _LanjutanPiutang.cicilanOfflineDikirimDulu),
+      ('retur dibuat setelah cicilan tiba',
+          false, 35000, 0, false, 65000, true, 0, false, _LanjutanPiutang.returSetelahCicilanTiba),
       ('pengganti dengan pembayaran sendiri',
           false, 100000, 0, false, 0, true, 25000, false, null),
       ('pengganti dengan data tagihan yang berbeda',
@@ -1071,6 +1187,20 @@ void main() {
               sudahDipetakan: dipetakan,
               voidDikirimDulu: voidDulu,
               adaCicilanOffline: adaCicilanOffline,
+            );
+            return;
+          }
+          if (lanjutan == _LanjutanPiutang.returOfflineDikirimDulu ||
+              lanjutan == _LanjutanPiutang.cicilanOfflineDikirimDulu ||
+              lanjutan == _LanjutanPiutang.returSetelahCicilanTiba) {
+            await periksaReturDanCicilanOffline(
+              penjualan: penjualan,
+              piutangIdA: piutangId,
+              piutangIdB: piutangIdB,
+              returDikirimDulu:
+                  lanjutan == _LanjutanPiutang.returOfflineDikirimDulu,
+              cicilanTibaSebelumRetur:
+                  lanjutan == _LanjutanPiutang.returSetelahCicilanTiba,
             );
             return;
           }

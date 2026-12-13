@@ -5,6 +5,7 @@ import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/laporan.dart';
 import '../../domain/utils/rbac_evaluator.dart';
 import '../db/app_database.dart';
+import 'analitik_db_helper.dart';
 import 'fase4_db_helper.dart';
 import 'jurnal_repository.dart';
 
@@ -453,7 +454,7 @@ class LaporanRepository {
     String? aktorId,
   }) async {
     await _wajibBolehBacaLaporan(aktorId);
-    final modePkp = await _modePkp();
+    final modePkp = await bacaModePkp(_db);
     final saldo = await _agregatPerAkun(tanggalSampai: tanggal);
     final nilaiJurnalPersediaan = saldo.sisi('1-1300');
     final nilaiJurnalPiutang = saldo.sisi('1-1200');
@@ -483,9 +484,11 @@ class LaporanRepository {
       final efekKarantina = (row['efek_karantina'] as int?) ?? 0;
       final hppTanpaPpn = (row['hpp_tanpa_ppn'] as int?) ?? 0;
       final hargaBeli = (row['harga_beli'] as int?) ?? 0;
-      final biaya = modePkp
-          ? (hppTanpaPpn > 0 ? hppTanpaPpn : hargaBeli)
-          : hargaBeli;
+      final biaya = biayaPersediaanSatuan(
+        modePkp: modePkp,
+        hargaBeli: hargaBeli,
+        hppTanpaPpn: hppTanpaPpn,
+      );
       final qty = efekAktif + efekKarantina;
       if (biaya <= 0) {
         if (qty > 0) {
@@ -655,16 +658,6 @@ class LaporanRepository {
     );
     if (rows.isEmpty) return 2;
     return ((rows.first['ambang_materialitas_persen'] as int?) ?? 2);
-  }
-
-  Future<bool> _modePkp() async {
-    final rows = await _db.query(
-      'pengaturan_apotek',
-      columns: <String>['mode_pkp'],
-      limit: 1,
-    );
-    if (rows.isEmpty) return false;
-    return ((rows.first['mode_pkp'] as int?) ?? 0) == 1;
   }
 
   Future<int> _labaBersihSampai(String tanggal) async {

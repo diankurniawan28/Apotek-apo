@@ -1512,7 +1512,7 @@ class SyncRepository {
     var pulledCount = 0;
     var appliedCount = 0;
     var skippedCount = 0;
-    var failedCount = 0;
+    final failedInPull = <String>{};
     var latestServerSeq = startState.lastPulledSeq;
 
     try {
@@ -1607,6 +1607,11 @@ class SyncRepository {
           snapshotTouchedBatchIds.addAll(touched.keys);
         }
       }
+      void trackRecovered(SyncPullEvent event, Map<String, String> touched) {
+        failedInPull.remove(event.eventId);
+        if (event.serverSeq <= startState.lastPulledSeq) pulledCount++;
+        trackApplied(event, touched);
+      }
 
       var pullCompleted = false;
       try {
@@ -1623,19 +1628,20 @@ class SyncRepository {
             for (final event in pullRes.events) {
               pulledCount++;
               final eventTouched = <String, String>{};
+              final legacyPiutang = await _findLegacyPiutangCreation(
+                dependent: event,
+                serverUrl: serverUrl,
+                authToken: authToken,
+                checkedEvents: legacyPiutangCreations,
+                includePayments: false,
+              );
               try {
-                final legacyPiutang = await _findLegacyPiutangCreation(
-                  dependent: event,
-                  serverUrl: serverUrl,
-                  authToken: authToken,
-                  checkedEvents: legacyPiutangCreations,
-                  includePayments: false,
-                );
                 final outcome = await _applyRemoteEventInTransaction(
                   event,
                   deferNegativeCheck: true,
                   touchedBatchesOut: eventTouched,
                   legacyPiutang: legacyPiutang,
+                  onRecoveredPiutang: (creation) => trackRecovered(creation, const {}),
                 );
                 if (outcome == 'applied') {
                   trackApplied(event, eventTouched);
@@ -1648,7 +1654,7 @@ class SyncRepository {
                 // Catat tiket konflik dengan sebab sebenarnya, tandai event
                 // sudah diproses, lalu lanjut ke event berikutnya sehingga
                 // last_pulled_seq tetap maju.
-                failedCount++;
+                failedInPull.add(event.eventId);
                 await _catatEventGagal(event, e);
               }
             }
@@ -1681,14 +1687,10 @@ class SyncRepository {
           cursorSeq = nextSeq;
           if (!pullRes.hasMore || pullRes.events.isEmpty) break;
         }
-        failedCount -= await _retryDependencyFailures(
+        await _retryDependencyFailures(
           serverUrl: serverUrl,
           authToken: authToken,
-          cursorBeforePull: startState.lastPulledSeq,
-          onApplied: (event, touched) {
-            if (event.serverSeq <= startState.lastPulledSeq) pulledCount++;
-            trackApplied(event, touched);
-          },
+          onApplied: trackRecovered,
         );
         final legacyVoidsRepaired = await _repairLegacyVoidHeaders(
           serverUrl: serverUrl,
@@ -1744,7 +1746,7 @@ class SyncRepository {
         pulledCount: pulledCount,
         appliedCount: appliedCount,
         skippedCount: skippedCount,
-        failedCount: failedCount,
+        failedCount: failedInPull.length,
         openConflictCount: openCount,
         openCriticalConflictCount: openCriticalCount,
         latestServerSeq: latestServerSeq,
@@ -2318,10 +2320,9 @@ class SyncRepository {
     };
   }
 
-  Future<int> _retryDependencyFailures({
+  Future<void> _retryDependencyFailures({
     required String serverUrl,
     required String authToken,
-    required int cursorBeforePull,
     required void Function(SyncPullEvent, Map<String, String>) onApplied,
   }) async {
     final failures = await _db.rawQuery('''
@@ -2351,7 +2352,6 @@ class SyncRepository {
         e.server_seq
     ''', <Object?>[_voidWithoutSale, _piutangWithoutMatch]);
     final legacyCreations = <String, SyncPullEvent?>{};
-    var recoveredFromThisPull = 0;
     for (final row in failures) {
       final seq = row['server_seq'] as int;
       final event = await _fetchStoredEvent(
@@ -2375,14 +2375,10 @@ class SyncRepository {
           touchedBatchesOut: touched,
           retryFailed: true,
           legacyPiutang: legacyPiutang,
-          onRecoveredPiutang: (creation) {
-            onApplied(creation, const {});
-            if (creation.serverSeq > cursorBeforePull) recoveredFromThisPull++;
-          },
+          onRecoveredPiutang: (creation) => onApplied(creation, const {}),
         );
         if (outcome == 'applied') {
           onApplied(event, touched);
-          if (seq > cursorBeforePull) recoveredFromThisPull++;
         }
       } on DatabaseException catch (error) {
         if (event.eventType == 'piutang_created' || legacyPiutang != null) {
@@ -2400,7 +2396,6 @@ class SyncRepository {
         }
       }
     }
-    return recoveredFromThisPull;
   }
 
   Future<SyncPullEvent?> _findLegacyPiutangCreation({
@@ -2410,18 +2405,15 @@ class SyncRepository {
     required Map<String, SyncPullEvent?> checkedEvents,
     bool includePayments = true,
   }) async {
-    final payload = dependent.payload;
-    final (piutangId, transaksiId) = switch (dependent.eventType) {
-      'piutang_payment_recorded' when includePayments =>
-        (_asMap(payload['pembayaran'])?['piutang_id'], null),
-      'transaksi_voided' =>
-        (_asMap(payload['piutang_void'])?['id'], payload['transaksi_id']),
-      'retur_penjualan_created' =>
-        (_asMap(payload['piutang_update'])?['id'],
-          _asMap(payload['retur'])?['transaksi_id']),
-      _ => (null, null),
-    };
-    if (piutangId is! String) return null;
+    final (piutangId, transaksiId) = piutangSyncReference(
+      dependent.eventType, dependent.payload,
+    );
+    if (piutangId == null) return null;
+    final hasLink = _piutangLink(dependent) != null;
+    if (!includePayments && !hasLink &&
+        dependent.eventType == 'piutang_payment_recorded') {
+      return null;
+    }
     final canonicalId = await _resolveCanonicalId(_db, 'piutang', piutangId);
     final existing = await _db.query(
       'piutang', columns: ['id'], where: 'id = ?', whereArgs: [canonicalId],
@@ -2437,7 +2429,6 @@ class SyncRepository {
 
     // v0.9.1 bisa menandai event sebagai applied meski INSERT OR IGNORE
     // melewatkan tagihan. Hanya payload asli yang membuktikan ID notanya.
-    final returnPayment = _piutangOriginIds(dependent).isNotEmpty;
     final candidates = await _db.rawQuery('''
       SELECT e.server_seq, e.event_id, e.status
       FROM sync_applied_events e
@@ -2452,7 +2443,7 @@ class SyncRepository {
           )
         ))
       ORDER BY e.server_seq DESC
-    ''', [dependent.serverSeq, returnPayment ? 1 : 0,
+    ''', [dependent.serverSeq, hasLink ? 1 : 0,
       dependent.sourceDeviceId, _piutangReplacementConflict]);
     for (final row in candidates) {
       final id = row['event_id'] as String;
@@ -2477,11 +2468,18 @@ class SyncRepository {
     return null;
   }
 
-  List<String> _piutangOriginIds(SyncPullEvent event) {
-    final ids = event.payload['piutang_asal_ids'];
-    return event.eventType == 'piutang_payment_recorded' && ids is List
-        ? ids.whereType<String>().toList()
-        : const [];
+  ({Set<String> originIds, Set<String> paymentIds})? _piutangLink(
+    SyncPullEvent event,
+  ) {
+    final link = _asMap(event.payload['piutang_kaitan']);
+    final origins = link?['asal_ids'];
+    final payments = link?['pembayaran_ids'];
+    if (origins is! List || origins.isEmpty || payments is! List) return null;
+    if (origins.any((id) => id is! String) || payments.any((id) => id is! String)) {
+      return null;
+    }
+    return (originIds: origins.cast<String>().toSet(),
+        paymentIds: payments.cast<String>().toSet());
   }
 
   Future<SyncPullEvent?> _fetchStoredEvent({
@@ -2565,6 +2563,9 @@ class SyncRepository {
             if (stored.isEmpty) return false;
           }
           final nowIso = _clock().toIso8601String();
+          final link = legacyPiutang?.sourceDeviceId == event.sourceDeviceId
+              ? _piutangLink(event)
+              : null;
           if (legacyPiutang != null) {
             await _applyRemotePiutangCreated(
               txn,
@@ -2572,6 +2573,7 @@ class SyncRepository {
               remoteCode: _extractRemoteDeviceCode(legacyPiutang.hlcTimestamp),
               sourceDeviceId: legacyPiutang.sourceDeviceId,
               nowIso: nowIso,
+              link: link,
             );
           }
           if (rows.single['status_transaksi'] == 'dibatalkan') {
@@ -2584,6 +2586,9 @@ class SyncRepository {
             await _updateRemoteVoidHeader(
               txn, trxId: trxId, payload: event.payload, nowIso: nowIso,
             );
+          }
+          if (legacyPiutang != null && link != null) {
+            await _markRecovered(txn, legacyPiutang.eventId, nowIso);
           }
           await _markRecovered(txn, event.eventId, nowIso);
           return true;
@@ -2654,9 +2659,9 @@ class SyncRepository {
       final remoteCode = _extractRemoteDeviceCode(event.hlcTimestamp);
       final touchedBatchIds = <String>{};
 
-      final originIds = legacyPiutang?.sourceDeviceId == event.sourceDeviceId
-          ? _piutangOriginIds(event)
-          : const <String>[];
+      final link = legacyPiutang?.sourceDeviceId == event.sourceDeviceId
+          ? _piutangLink(event)
+          : null;
       if (legacyPiutang != null) {
         await _applyRemotePiutangCreated(
           txn,
@@ -2664,7 +2669,7 @@ class SyncRepository {
           remoteCode: _extractRemoteDeviceCode(legacyPiutang.hlcTimestamp),
           sourceDeviceId: legacyPiutang.sourceDeviceId,
           nowIso: nowIso,
-          originIds: originIds,
+          link: link,
         );
       }
       await _dispatchRemoteEvent(
@@ -2697,12 +2702,12 @@ class SyncRepository {
         }
       }
 
+      if (legacyPiutang != null && link != null) {
+        creationRecovered = await _markRecovered(
+          txn, legacyPiutang.eventId, nowIso,
+        );
+      }
       if (retryFailed) {
-        if (legacyPiutang != null && originIds.isNotEmpty) {
-          creationRecovered = await _markRecovered(
-            txn, legacyPiutang.eventId, nowIso,
-          );
-        }
         await _markRecovered(txn, event.eventId, nowIso);
         return 'applied';
       }
@@ -7041,7 +7046,7 @@ class SyncRepository {
     required String remoteCode,
     required String sourceDeviceId,
     required String nowIso,
-    List<String> originIds = const [],
+    ({Set<String> originIds, Set<String> paymentIds})? link,
   }) async {
     if (!await hasV7Fase4Schema(txn)) return;
     final ptgMap = _asMap(payload['piutang']);
@@ -7085,8 +7090,15 @@ class SyncRepository {
       ];
       final conflicting = evidence.any((key) =>
           local[key] != (key == 'retur_offset_awal' ? ptgMap[key] ?? 0 : ptgMap[key]));
-      if (conflicting ||
-          (local['punya_pembayaran'] == 1 && !originIds.contains(localId))) {
+      var paymentsMatch = local['punya_pembayaran'] == 0;
+      if (!paymentsMatch && link != null && link.originIds.contains(localId)) {
+        final payments = await txn.query(
+          'piutang_pembayaran', columns: ['id'], where: 'piutang_id = ?',
+          whereArgs: [localId],
+        );
+        paymentsMatch = payments.every((row) => link.paymentIds.contains(row['id']));
+      }
+      if (conflicting || !paymentsMatch) {
         throw _PiutangRecoveryConflict(
           'Piutang pengganti untuk nota ${local['nomor_nota']} '
           '$_piutangReplacementConflict. Periksa Rekonsiliasi.',

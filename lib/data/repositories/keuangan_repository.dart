@@ -954,24 +954,12 @@ class KeuanganRepository {
       );
 
       if (await hasV5SyncSchema(txn)) {
-        // Perangkat asal perlu bukti bahwa cicilan ini meneruskan tagihan yang sama.
-        final aliases = await txn.query(
-          'sync_id_alias',
-          columns: ['alias_id'],
-          where: "entity_type = 'piutang' AND canonical_id = ?",
-          whereArgs: [piutangId],
-          orderBy: 'alias_id',
-        );
         await enqueueOutboxEvent(
           txn,
           aggregateType: 'piutang_pembayaran',
           aggregateId: payment.id,
           eventType: 'piutang_payment_recorded',
-          payload: <String, Object?>{
-            'pembayaran': payment.toDbMap(),
-            if (piutang.sourceDeviceId == state?.deviceId && aliases.isNotEmpty)
-              'piutang_asal_ids': aliases.map((row) => row['alias_id']).toList(),
-          },
+          payload: <String, Object?>{'pembayaran': payment.toDbMap()},
           now: now,
           uuid: _uuid,
         );

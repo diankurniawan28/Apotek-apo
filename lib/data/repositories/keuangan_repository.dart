@@ -954,6 +954,7 @@ class KeuanganRepository {
       );
 
       if (await hasV5SyncSchema(txn)) {
+        // Perangkat asal perlu bukti bahwa cicilan ini meneruskan tagihan yang sama.
         final aliases = await txn.query(
           'sync_id_alias',
           columns: ['alias_id'],

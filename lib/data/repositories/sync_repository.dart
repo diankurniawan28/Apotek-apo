@@ -2375,6 +2375,10 @@ class SyncRepository {
           touchedBatchesOut: touched,
           retryFailed: true,
           legacyPiutang: legacyPiutang,
+          onRecoveredPiutang: (creation) {
+            onApplied(creation, const {});
+            if (creation.serverSeq > cursorBeforePull) recoveredFromThisPull++;
+          },
         );
         if (outcome == 'applied') {
           onApplied(event, touched);
@@ -2598,8 +2602,10 @@ class SyncRepository {
     Map<String, String>? touchedBatchesOut,
     bool retryFailed = false,
     SyncPullEvent? legacyPiutang,
+    void Function(SyncPullEvent)? onRecoveredPiutang,
   }) async {
-    return _db.transaction((txn) async {
+    var creationRecovered = false;
+    final outcome = await _db.transaction((txn) async {
       final localState = (await getSyncStateInExecutor(txn))!;
       final now = _clock();
       final nowIso = now.toIso8601String();
@@ -2693,7 +2699,9 @@ class SyncRepository {
 
       if (retryFailed) {
         if (legacyPiutang != null && originIds.isNotEmpty) {
-          await _markRecovered(txn, legacyPiutang.eventId, nowIso);
+          creationRecovered = await _markRecovered(
+            txn, legacyPiutang.eventId, nowIso,
+          );
         }
         await _markRecovered(txn, event.eventId, nowIso);
         return 'applied';
@@ -2712,14 +2720,16 @@ class SyncRepository {
       );
       return 'applied';
     });
+    if (creationRecovered) onRecoveredPiutang?.call(legacyPiutang!);
+    return outcome;
   }
 
-  Future<void> _markRecovered(
+  Future<bool> _markRecovered(
     Transaction txn,
     String eventId,
     String nowIso,
   ) async {
-    await txn.update(
+    final updated = await txn.update(
       'sync_applied_events',
       <String, Object?>{'status': 'applied', 'applied_at': nowIso},
       where: "event_id = ? AND status = 'gagal'",
@@ -2736,6 +2746,7 @@ class SyncRepository {
           "AND status = 'terbuka'",
       whereArgs: <Object?>[eventId],
     );
+    return updated != 0;
   }
 
   /// Menandai satu event pull yang gagal diterapkan: tiket konflik

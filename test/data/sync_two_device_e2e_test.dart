@@ -575,24 +575,26 @@ void main() {
     }
 
     for (final (skenario, notaTertinggal, nominal, qtyRetur, voided, sisa,
-        pengganti, pembayaranLokal, dataBeda) in [
-      ('v0.8.0: master hingga pelunasan tertinggal', true, 100000, 0, false, 0, false, 0, false),
-      ('v0.9.1: nota pulih, pelunasan tertinggal', false, 100000, 0, false, 0, false, 0, false),
-      ('belum lunas', false, 0, 0, false, 100000, false, 0, false),
-      ('pembayaran parsial', false, 35000, 0, false, 65000, false, 0, false),
-      ('retur parsial dan pembayaran', false, 10000, 2, false, 50000, false, 0, false),
-      ('retur penuh', false, 0, 5, false, 0, false, 0, false),
-      ('void setelah pembayaran parsial', false, 35000, 0, true, 0, false, 0, false),
+        pengganti, pembayaranLokal, dataBeda, voidLama) in [
+      ('v0.8.0: master hingga pelunasan tertinggal', true, 100000, 0, false, 0, false, 0, false, false),
+      ('v0.9.1: nota pulih, pelunasan tertinggal', false, 100000, 0, false, 0, false, 0, false, false),
+      ('belum lunas', false, 0, 0, false, 100000, false, 0, false, false),
+      ('pembayaran parsial', false, 35000, 0, false, 65000, false, 0, false, false),
+      ('retur parsial dan pembayaran', false, 10000, 2, false, 50000, false, 0, false, false),
+      ('retur penuh', false, 0, 5, false, 0, false, 0, false, false),
+      ('void setelah pembayaran parsial', false, 35000, 0, true, 0, false, 0, false, false),
       ('pengganti kosong, tagihan asli sudah ditandai applied',
-          false, 100000, 0, false, 0, true, 0, false),
+          false, 100000, 0, false, 0, true, 0, false, false),
       ('void tiba setelah tagihan pengganti dibuat',
-          false, 0, 0, false, 100000, true, 0, false),
+          false, 0, 0, false, 100000, true, 0, false, false),
+      ('void versi lama sudah diterapkan kecuali ke tagihan pengganti',
+          false, 0, 0, false, 100000, true, 0, false, true),
       ('cicilan pengganti dikirim balik ke tagihan asal',
-          false, 35000, 0, false, 65000, true, 0, false),
+          false, 35000, 0, false, 65000, true, 0, false, false),
       ('pengganti dengan pembayaran sendiri',
-          false, 100000, 0, false, 0, true, 25000, false),
+          false, 100000, 0, false, 0, true, 25000, false, false),
       ('pengganti dengan data tagihan yang berbeda',
-          false, 100000, 0, false, 0, true, 0, true),
+          false, 100000, 0, false, 0, true, 0, true, false),
     ]) {
       test('pemulihan Piutang Tempo $skenario', () async {
         await pairAandB();
@@ -870,6 +872,42 @@ void main() {
             konfirmasiFisikBelumKeluar: true,
           );
           await devA.syncRepo.syncNow();
+          if (voidLama) {
+            final ditarik = await HttpSyncClient().pullEvents(
+              serverUrl: server.baseUrl,
+              authToken: authB,
+              sinceSeq: cursor,
+            );
+            final event = ditarik.events.singleWhere(
+              (event) => event.eventType == 'transaksi_voided',
+            );
+            final payload = event.payload;
+            const appliedAt = '2026-12-06T10:00:00Z';
+            await dbB.transaction((txn) async {
+              for (final row in payload['mutasi_list'] as List) {
+                await txn.insert('mutasi_stok', {
+                  ...Map<String, Object?>.from(row as Map),
+                  'synced_at': appliedAt,
+                });
+              }
+              await txn.update('transaksi', {
+                for (final key in ['status_transaksi', 'status_bayar',
+                  'sisa_piutang', 'dibatalkan_pada', 'alasan_batal',
+                  'dibatalkan_oleh'])
+                  key: payload[key],
+              }, where: 'id = ?', whereArgs: [notaId]);
+              await txn.insert('sync_applied_events', {
+                'event_id': event.eventId,
+                'server_seq': event.serverSeq,
+                'source_device_id': event.sourceDeviceId,
+                'event_type': event.eventType,
+                'applied_at': appliedAt,
+                'status': 'applied',
+              });
+            });
+            expect((await devB.keuanganRepo.listPiutang())
+                .single.piutang.sisaPiutang, 100000);
+          }
         } else if (nominal == 35000) {
           await devA.syncRepo.syncNow();
           expect(await devA.syncRepo.countOpenConflicts(), 1);
@@ -884,7 +922,7 @@ void main() {
           expect(dibayar.riwayat.map((row) => row.nominal),
               unorderedEquals([35000, 65000]));
           await devB.syncRepo.syncNow();
-          await devA.syncRepo.syncNow();
+          expect((await devA.syncRepo.syncNow()).failedCount, 0);
         } else {
           return;
         }

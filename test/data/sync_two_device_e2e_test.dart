@@ -1466,6 +1466,10 @@ void main() {
                 contains('BUKTI-A'),
                 contains('BUKTI-B'),
               ));
+              for (final pembayaran in piutang.riwayat) {
+                expect(temuan.ringkasan,
+                    contains('Bukti ${pembayaran.kodeBukti}'));
+              }
               final detail = jsonDecode(temuan.detailJson!) as Map;
               expect(detail['transaksi_id'], notaId);
               expect(detail['selisih_refund'], 20000);
@@ -1604,6 +1608,51 @@ void main() {
                 unorderedEquals(bukuAsli[table]!));
           }
         }
+      }
+
+      final serverBaru = _LocalSyncTestServer();
+      await serverBaru.start();
+      addTearDown(serverBaru.stop);
+      final penerima = _DeviceEnv(
+        appDb: await AppDatabase.openForTesting(
+          factory: databaseFactoryFfiNoIsolate,
+        ),
+        clock: () => clockB,
+      );
+      addTearDown(penerima.close);
+      await devA.syncRepo.bootstrapAsPrimary(
+        serverUrl: serverBaru.baseUrl,
+        bootstrapSecret: serverBaru.bootstrapSecret,
+        deviceName: 'Utama dengan Rekonsiliasi',
+      );
+      final pairing = await devA.syncRepo.createPairingCode();
+      await penerima.syncRepo.claimAsCompanion(
+        serverUrl: serverBaru.baseUrl,
+        pairingCode: pairing.pairingCode,
+        deviceName: 'Penerima kosong',
+      );
+      await devA.syncRepo.enqueueInitialSnapshot();
+      expect((await devA.syncRepo.syncNow()).failedCount, 0);
+      final indexSelesai = serverBaru._events.indexWhere(
+        (event) => event['event_type'] == 'rekonsiliasi_sync_selesai',
+      );
+      final indexPembayaran = serverBaru._events.indexWhere(
+        (event) => event['event_type'] == 'piutang_payment_recorded',
+      );
+      expect(indexSelesai, inInclusiveRange(0, indexPembayaran - 1));
+      for (var i = 0; i < 3; i++) {
+        expect((await penerima.syncRepo.syncNow()).failedCount, 0);
+        final tickets = await temuanCicilan(penerima);
+        expect(tickets, hasLength(3));
+        expect(tickets.where((t) => t.status == StatusKonflikSync.selesai)
+            .single.id, idTiket);
+        expect(tickets.where((t) => t.status == StatusKonflikSync.terbuka),
+            hasLength(2));
+        for (final (table, columns) in jejakCicilan) {
+          expect(await penerima.appDb.db.query(table, columns: columns),
+              unorderedEquals(bukuAsli[table]!));
+        }
+        expect(await penerima.appDb.db.rawQuery(bukuMutasiPatch), mutasiAsli);
       }
     });
 

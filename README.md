@@ -161,12 +161,12 @@ Uji sintetis v0.9.2 mencakup catatan kegagalan dari skema v0.8.0 dan dari perang
 ### Memeriksa Kelebihan Cicilan Tempo
 
 1. Gunakan v0.9.3 pada kedua perangkat dan jalankan **Sinkronisasi**. Buka **Rekonsiliasi** dan cari **Kelebihan Cicilan Tempo**. Data yang sudah tersimpan di v0.9.2 juga diperiksa saat daftar Rekonsiliasi dibuka, termasuk saat offline.
-2. Pada nota Rp100.000 yang menerima dua cicilan Rp60.000, **Riwayat** dan **Piutang Pelanggan** menampilkan lunas dengan sisa Rp0. Temuan Rekonsiliasi menampilkan kelebihan Rp20.000 dan rincian kedua pembayaran. Gunakan nomor nota untuk membuka **Keuangan → Piutang Pelanggan** dan mencocokkan tanggal, nominal, metode, serta referensi pembayaran jika tersedia.
+2. Pada nota Rp100.000 yang menerima dua cicilan Rp60.000, **Riwayat** dan **Piutang Pelanggan** menampilkan lunas dengan sisa Rp0. Temuan Rekonsiliasi menampilkan kelebihan Rp20.000 dan rincian kedua pembayaran. Cari nomor nota di **Keuangan → Piutang Pelanggan**, lalu cocokkan kode **Bukti** dengan yang tampil di riwayat pembayaran.
 3. Setelah bukti diperiksa dan tindak lanjut dicatat, pilih **Catat Penyelesaian** di Perangkat Utama. Sinkronkan kembali kedua perangkat agar temuan untuk nota, bukti pembayaran, dan selisih yang sama berstatus **Selesai**. Aksi ini hanya mencatat penyelesaian pemeriksaan. Pembayaran, kas, jurnal, dan mutasi stok tetap mengikuti pencatatan aslinya.
 
 Jika nota kemudian diretur atau dibatalkan, periksa juga bukti pengembalian yang tercatat. Kelebihan cicilan di atas nilai nota awal diperiksa pada temuan cicilan. Temuan retur atau pembatalan menunjukkan bagian selisih tambahan untuk tindakan tersebut.
 
-Regresi v0.9.3 memakai dua SQLite dengan data contoh dan server uji lokal di GitHub Actions. Uji pembaruan memakai berkas SQLite skema v13 dengan saldo, pembayaran, dan jurnal seperti keadaan tersimpan di v0.9.2. APK v0.9.2 aktual dan dua HP fisik belum diuji.
+Regresi v0.9.3 memakai SQLite dengan data contoh dan server uji lokal di GitHub Actions. Uji pembaruan memakai berkas SQLite skema v13 dengan saldo, pembayaran, dan jurnal seperti keadaan tersimpan di v0.9.2. Uji Inisialisasi memeriksa penanda selesai yang sampai di perangkat kosong sebelum pembayaran. APK v0.9.2 aktual dan dua HP fisik belum diuji.
 
 Saat memilih **Unggah Data Awal ke Server (Inisialisasi)**, aplikasi mencocokkan mutasi pembatalan lama dengan nota dan alokasi batch asalnya. Jika satu mutasi memiliki beberapa calon nota, atau jumlahnya tidak cocok dengan alokasi penjualan, seluruh antrean inisialisasi yang baru ditolak. Gunakan nomor nota pada pesan untuk memeriksa Riwayat dan buku mutasi sebelum mencoba lagi. Uji server kosong memakai dua nota bentrok dengan stok awal 20 dan dua penjualan masing-masing 5. Pembatalan satu nota mengembalikan saldo ke 15 aktif dan 0 karantina di kedua basis, dengan ID mutasi asli. Unggah dan sinkronisasi ulang tidak menggandakan mutasi atau mengubah jurnal yang sudah ada.
 

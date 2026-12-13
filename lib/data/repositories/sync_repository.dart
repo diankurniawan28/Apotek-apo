@@ -4708,6 +4708,7 @@ class SyncRepository {
             final sisaBuku = await _refreshRemotePiutangBalance(
               txn,
               piutangId: canonicalId,
+              sourceDeviceId: sourceDeviceId,
               nowIso: nowIso,
               snapshotBalance: sisaSnapshot,
               updateNota: false,
@@ -7208,6 +7209,7 @@ class SyncRepository {
     await _refreshRemotePiutangBalance(
       txn,
       piutangId: pid,
+      sourceDeviceId: sourceDeviceId,
       nowIso: nowIso,
       snapshotBalance: resolved['sisa_piutang'] as int?,
     );
@@ -7277,7 +7279,12 @@ class SyncRepository {
         }
       }
     }
-    await _refreshRemotePiutangBalance(txn, piutangId: ptgId, nowIso: nowIso);
+    await _refreshRemotePiutangBalance(
+      txn,
+      piutangId: ptgId,
+      sourceDeviceId: event.sourceDeviceId,
+      nowIso: nowIso,
+    );
   }
 
   Future<String?> _resolvePiutangForReceipt(
@@ -7312,22 +7319,19 @@ class SyncRepository {
   Future<int?> _refreshRemotePiutangBalance(
     Transaction txn, {
     required String piutangId,
+    required String sourceDeviceId,
     required String nowIso,
     int? snapshotBalance,
     bool updateNota = true,
   }) async {
     final rows = await txn.rawQuery('''
-      SELECT p.status, p.transaksi_id,
+      SELECT p.status, p.transaksi_id, t.nomor_nota,
              t.status_transaksi, t.metode_bayar, t.dibatalkan_pada,
-             p.total_piutang + p.retur_offset_awal
-               - COALESCE((
-                   SELECT SUM(b.nominal) FROM piutang_pembayaran b
-                   WHERE b.piutang_id = p.id
-                 ), 0)
-               - COALESCE((
-                   SELECT SUM(r.nilai_potong_piutang) FROM retur_penjualan r
-                   WHERE r.transaksi_id = p.transaksi_id
-                 ), 0) AS sisa
+             p.total_piutang + p.retur_offset_awal AS tagihan_awal,
+             COALESCE((SELECT SUM(b.nominal) FROM piutang_pembayaran b
+                       WHERE b.piutang_id = p.id), 0) AS pembayaran,
+             COALESCE((SELECT SUM(r.nilai_potong_piutang) FROM retur_penjualan r
+                       WHERE r.transaksi_id = p.transaksi_id), 0) AS potongan_retur
       FROM piutang p JOIN transaksi t ON t.id = p.transaksi_id
       WHERE p.id = ?
     ''', <Object?>[piutangId]);
@@ -7336,13 +7340,26 @@ class SyncRepository {
     if (row['status'] == StatusPiutang.dibatalkan.dbValue) return null;
 
     final statusTrx = StatusTransaksi.fromDb(row['status_transaksi'] as String);
-    final sisaMentah = row['sisa'] as int;
+    final voided = statusTrx == StatusTransaksi.dibatalkan;
+    final potonganRetur = row['potongan_retur'] as int;
+    final sisaMentah =
+        (row['tagihan_awal'] as int) - (row['pembayaran'] as int) - potonganRetur;
+    if (!voided && potonganRetur > 0 && sisaMentah < 0) {
+      await _recordReturPiutangConflict(
+        txn,
+        trxId: row['transaksi_id'] as String,
+        nomorNota: row['nomor_nota'] as String,
+        piutangId: piutangId,
+        selisih: -sisaMentah,
+        sourceDeviceId: sourceDeviceId,
+        nowIso: nowIso,
+      );
+    }
     var sisa = sisaMentah > 0 ? sisaMentah : 0;
     // Snapshot pengirim bisa sudah memperhitungkan pembayaran yang belum ditarik.
     if (snapshotBalance != null && snapshotBalance < sisa) {
       sisa = snapshotBalance;
     }
-    final voided = statusTrx == StatusTransaksi.dibatalkan;
     final statusPiutang = voided
         ? StatusPiutang.dibatalkan
         : sisa == 0 ? StatusPiutang.lunas : StatusPiutang.aktif;
@@ -7377,6 +7394,61 @@ class SyncRepository {
       );
     }
     return voided ? 0 : sisa;
+  }
+
+  Future<void> _recordReturPiutangConflict(
+    Transaction txn, {
+    required String trxId,
+    required String nomorNota,
+    required String piutangId,
+    required int selisih,
+    required String sourceDeviceId,
+    required String nowIso,
+  }) async {
+    final refundRows = await txn.rawQuery('''
+      SELECT COALESCE(SUM(total_nilai_retur - COALESCE(nilai_potong_piutang, 0)), 0)
+             AS refund_tercatat
+      FROM retur_penjualan WHERE transaksi_id = ?
+    ''', [trxId]);
+    final refundTercatat = refundRows.single['refund_tercatat'] as int;
+    final ringkasan = 'Kelebihan pembayaran ${formatRupiah(selisih)} setelah '
+        'retur pada nota $nomorNota. Pengembalian dana tercatat '
+        '${formatRupiah(refundTercatat)}. Cocokkan bukti pembayaran dan retur.';
+    final detail = <String, Object?>{
+      'transaksi_id': trxId,
+      'nomor_nota': nomorNota,
+      'piutang_lokal_id': piutangId,
+      'selisih_refund': selisih,
+      'refund_tercatat': refundTercatat,
+    };
+    final entitasId = 'retur-piutang:$trxId';
+    const tipe = TipeKonflikSync.jurnalBeracun;
+    final existing = await txn.query(
+      'sync_konflik', columns: ['id'],
+      where: "tipe_konflik = ? AND entitas_id = ? AND status = 'terbuka'",
+      whereArgs: [tipe.dbValue, entitasId],
+      limit: 1,
+    );
+    if (existing.isEmpty) {
+      await _insertConflictTicket(
+        txn,
+        tipe: tipe,
+        tingkat: TingkatKonflikSync.sedang,
+        isObatTerkendali: false,
+        entitasId: entitasId,
+        ringkasan: ringkasan,
+        detail: detail,
+        sourceDeviceId: sourceDeviceId,
+        nowIso: nowIso,
+      );
+    } else {
+      await txn.update(
+        'sync_konflik',
+        {'ringkasan': ringkasan, 'detail_json': jsonEncode(detail)},
+        where: 'id = ?',
+        whereArgs: [existing.single['id']],
+      );
+    }
   }
 
   // ---------------------------------------------------------------------------

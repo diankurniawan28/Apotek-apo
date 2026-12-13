@@ -5780,9 +5780,22 @@ class SyncRepository {
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
       } else {
+        final update = Map<String, Object?>.from(toUpsert)..remove('id');
+        if (kId != konflikMap['id']) {
+          final local = existingById.single;
+          final remoteDetail = _decodeDetailJsonMap(konflikMap['detail_json'] as String?);
+          update
+            ..['ringkasan'] = local['ringkasan']
+            ..['created_at'] = local['created_at']
+            ..['source_device_id'] = local['source_device_id']
+            ..['detail_json'] = jsonEncode({
+              ..._decodeDetailJsonMap(local['detail_json'] as String?),
+              'bukti_gabungan': remoteDetail['bukti_gabungan'],
+            });
+        }
         await txn.update(
           'sync_konflik',
-          Map<String, Object?>.from(toUpsert)..remove('id'),
+          update,
           where: 'id = ?',
           whereArgs: <Object?>[kId],
         );

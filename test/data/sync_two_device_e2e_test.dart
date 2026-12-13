@@ -1642,6 +1642,7 @@ void main() {
           await dbB.insert('sync_konflik', {
             ...tiketLama,
             'id': idTiketB,
+            'ringkasan': 'Temuan lokal B untuk retur Rp 60.000.',
           });
           expect((await upgraded.syncRepo.syncNow()).failedCount, 0);
           expect((await devB.syncRepo.syncNow()).failedCount, 0);
@@ -1659,6 +1660,7 @@ void main() {
               final selesai = (await devB.syncRepo.listConflicts()).single;
               expect(selesai.id, idTiketB);
               expect(selesai.status, StatusKonflikSync.selesai);
+              expect(selesai.ringkasan, 'Temuan lokal B untuk retur Rp 60.000.');
               expect(selesai.alasanRekonsiliasi,
                   'Penyelesaian berdasarkan bukti yang sama.');
             }
@@ -1805,6 +1807,7 @@ void main() {
         konfirmasiFisikBelumKeluar: true,
         tujuanRefund: TujuanRefundVoid.kas,
       );
+      await syncBothDirections();
       final dbA = devA.appDb.db;
       final sumber = (await devA.syncRepo.listConflicts()).single;
       final buktiJurnal = await dbA.rawQuery('''
@@ -1822,7 +1825,12 @@ void main() {
       final db = penerima.appDb.db;
       for (var i = 0; i < 3; i++) {
         expect((await penerima.syncRepo.syncNow()).failedCount, 0);
-        final temuan = (await penerima.syncRepo.listConflicts()).single;
+        final tickets = await penerima.syncRepo.listConflicts(
+          statusFilter: StatusKonflikSync.terbuka,
+        );
+        expect(tickets, hasLength(1),
+            reason: tickets.map((ticket) => ticket.ringkasan).join('\n'));
+        final temuan = tickets.single;
         expect(temuan.id, sumber.id);
         expect(temuan.status, StatusKonflikSync.terbuka);
         final detail = jsonDecode(temuan.detailJson!) as Map;

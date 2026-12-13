@@ -12,6 +12,7 @@ import '../../domain/enums/pembelian_enums.dart';
 import '../../domain/enums/sync_enums.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/akuntansi.dart';
+import '../../domain/models/keuangan.dart';
 import '../../domain/models/mutasi_stok.dart';
 import '../../domain/models/obat.dart';
 import '../../domain/models/pengguna.dart';
@@ -7368,7 +7369,8 @@ class SyncRepository {
     final tagihanAwal = row['tagihan_awal'] as int;
     final dibayar = row['pembayaran'] as int;
     final sisaMentah = tagihanAwal - dibayar - potonganRetur;
-    final selisihRetur = -sisaMentah - max(0, dibayar - tagihanAwal);
+    final kelebihanCicilan = dibayar > tagihanAwal ? dibayar - tagihanAwal : 0;
+    final selisihRetur = -sisaMentah - kelebihanCicilan;
     if (!voided && selisihRetur > 0) {
       await _recordReturPiutangConflict(
         txn,
@@ -7468,33 +7470,41 @@ class SyncRepository {
         for (final payment in payments) {
           final nominal = formatRupiah(payment['nominal'] as int);
           final metode = MetodeBayar.fromDb(payment['metode'] as String).label;
+          final kode = PiutangPembayaran.kodeBuktiDariId(payment['id'] as String);
           final ref = payment['nomor_referensi'];
           ringkasan.write(
-            '\n${payment['tanggal']} · $metode · $nominal'
+            '\n${payment['tanggal']} · $metode · $nominal · Bukti $kode'
             '${ref == null ? '' : ' · Ref. $ref'}',
           );
         }
+        final temuan = SyncKonflik(
+          id: id,
+          tipeKonflik: TipeKonflikSync.jurnalBeracun,
+          tingkat: TingkatKonflikSync.sedang,
+          status: StatusKonflikSync.terbuka,
+          entitasId: entitasId,
+          ringkasan: ringkasan.toString(),
+          detailJson: jsonEncode({
+            'transaksi_id': trxId,
+            'nomor_nota': nomorNota,
+            'tagihan_awal': tagihanAwal,
+            'total_dibayar': dibayar,
+            'selisih_refund': selisih,
+            'pembayaran': payments,
+          }),
+          createdAt: nowIso,
+        );
         // ID sama juga saat penanda selesai sudah tiba sebelum pembayaran.
         await txn.insert(
           'sync_konflik',
-          SyncKonflik(
-            id: id,
-            tipeKonflik: TipeKonflikSync.jurnalBeracun,
-            tingkat: TingkatKonflikSync.sedang,
-            status: StatusKonflikSync.terbuka,
-            entitasId: entitasId,
-            ringkasan: ringkasan.toString(),
-            detailJson: jsonEncode({
-              'transaksi_id': trxId,
-              'nomor_nota': nomorNota,
-              'tagihan_awal': tagihanAwal,
-              'total_dibayar': dibayar,
-              'selisih_refund': selisih,
-              'pembayaran': payments,
-            }),
-            createdAt: nowIso,
-          ).toDbMap(),
+          temuan.toDbMap(),
           conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+        await txn.update(
+          'sync_konflik',
+          {'ringkasan': temuan.ringkasan, 'detail_json': temuan.detailJson},
+          where: 'id = ? AND ringkasan != ?',
+          whereArgs: [id, temuan.ringkasan],
         );
       }
     });

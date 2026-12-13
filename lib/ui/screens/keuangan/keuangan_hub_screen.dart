@@ -1386,7 +1386,7 @@ class _PiutangDetailView extends StatelessWidget {
               leading: const Icon(Icons.payments_outlined),
               title: Text(formatRupiah(r.nominal)),
               subtitle: Text(
-                '${r.tanggal} · ${r.metode.label}'
+                '${r.tanggal} · ${r.metode.label} · Bukti ${r.kodeBukti}'
                 '${r.nomorReferensi == null ? '' : ' · ${r.nomorReferensi}'}',
               ),
               trailing: onCetakKuitansi == null

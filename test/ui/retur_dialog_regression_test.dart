@@ -1,4 +1,5 @@
 import 'package:apotek_app/data/db/app_database.dart';
+import 'package:apotek_app/data/repositories/keuangan_repository.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
@@ -87,6 +88,71 @@ void main() {
         matching: find.byType(Scrollable),
       )
       .first;
+
+  testWidgets('Detail nota Tempo menampilkan status dan sisa setelah pelunasan',
+      (tester) async {
+    final obat = await seedObatDanStok(
+      id: 'o-tempo-ui',
+      sku: 'OBT-TEMPO-UI',
+      nama: 'Obat Uji Tempo',
+      hargaJual: 20000,
+    );
+    final trx = await trxRepo.simpanPenjualan(
+      items: [
+        CartItemRequest(
+          obat: obat.obat,
+          satuan: obat.satuanList.single,
+          qtyInput: 5,
+        ),
+      ],
+      infoFarmasi: const InfoFarmasiInput(),
+      metodeBayar: MetodeBayar.tempo,
+    );
+    final repo = KeuanganRepository(appDb, clock: () => fixedToday);
+    final tagihan = await repo.buatPiutangDariTransaksi(
+      transaksiId: trx.transaksi.id,
+      namaDebitur: 'Contoh Uji',
+      noHpDebitur: '080000000000',
+      alamatDebitur: 'Alamat Dummy',
+      jatuhTempoInput: '2026-12-31',
+    );
+
+    Future<void> bukaDetail() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TransaksiDetailScreen(
+            transaksiId: trx.transaksi.id,
+            transaksiRepository: trxRepo,
+            pengaturanRepository: pengaturanRepo,
+            thermalPrinterService: FakeThermalPrinterService(),
+            clock: () => fixedToday,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final barisSisa = find.ancestor(
+      of: find.text('Sisa Piutang'),
+      matching: find.byType(Row),
+    ).first;
+    await bukaDetail();
+    expect(find.text('Belum Lunas'), findsOneWidget);
+    expect(find.descendant(of: barisSisa, matching: find.text('Rp 100.000')),
+        findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await repo.catatPembayaranPiutang(
+      piutangId: tagihan.piutang.id,
+      tanggalInput: '2026-12-10',
+      nominal: 100000,
+      metode: MetodeBayar.tunai,
+    );
+    await bukaDetail();
+    expect(find.text('Lunas'), findsOneWidget);
+    expect(find.descendant(of: barisSisa, matching: find.text('Rp 0')),
+        findsOneWidget);
+  });
 
   group('Regresi UI Dialog Retur Pelanggan v0.3.1+4', () {
     testWidgets(

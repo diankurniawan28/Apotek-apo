@@ -349,7 +349,10 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
                   formatRupiah(trx.totalBayar),
                   bold: true,
                 ),
-                if (trx.metodeBayar == MetodeBayar.tunai) ...<Widget>[
+                if (trx.metodeBayar == MetodeBayar.tempo) ...<Widget>[
+                  _RowVal('Status Bayar', trx.statusBayarEfektif.label),
+                  _RowVal('Sisa Piutang', formatRupiah(trx.sisaPiutangEfektif)),
+                ] else if (trx.metodeBayar == MetodeBayar.tunai) ...<Widget>[
                   _RowVal('Diterima', formatRupiah(trx.nominalDiterima)),
                   _RowVal('Kembalian', formatRupiah(trx.kembalian)),
                 ] else if ((trx.referensiPembayaran ?? '').isNotEmpty)

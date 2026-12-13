@@ -1911,6 +1911,28 @@ void main() {
 
       final (server: serverBaru, :penerima) = await inisialisasiTempo();
       final db = penerima.appDb.db;
+      final buktiAsli = serverBaru._events.singleWhere(
+        (event) => event['event_type'] == 'piutang_void_refund_snapshot',
+      );
+      final buktiDitahan = Map<String, Object?>.from(buktiAsli);
+      buktiAsli['event_type'] = 'qa_bukti_refund_ditahan';
+      expect((await penerima.syncRepo.syncNow()).failedCount, 0);
+      final sebelumBukti = await penerima.syncRepo.listConflicts(
+        statusFilter: StatusKonflikSync.terbuka,
+      );
+      final piutangTanpaBukti = (await penerima.keuanganRepo.listPiutang()).single;
+      expect(piutangTanpaBukti.piutang.status, StatusPiutang.dibatalkan);
+      expect(piutangTanpaBukti.totalDibayar, 120000);
+      expect(await db.query('piutang_void_refund_snapshot'), isEmpty);
+      serverBaru.injectRawEvent(
+        eventId: '${buktiDitahan['event_id']}-tiba',
+        sourceDeviceId: buktiDitahan['source_device_id'] as String,
+        aggregateType: buktiDitahan['aggregate_type'] as String,
+        aggregateId: buktiDitahan['aggregate_id'] as String,
+        eventType: buktiDitahan['event_type'] as String,
+        hlcTimestamp: buktiDitahan['hlc_timestamp'] as String,
+        payload: (buktiDitahan['payload'] as Map).cast<String, Object?>(),
+      );
       for (var i = 0; i < 3; i++) {
         expect((await penerima.syncRepo.syncNow()).failedCount, 0);
         final tickets = await penerima.syncRepo.listConflicts(
@@ -1945,38 +1967,6 @@ void main() {
         (event) => event['event_type'] == 'piutang_void_refund_snapshot',
       ), hasLength(1));
 
-      final (server: serverBelumAdaBukti, penerima: penerimaBelumAdaBukti) =
-          await inisialisasiTempo();
-      final buktiAsli = serverBelumAdaBukti._events.singleWhere(
-        (event) => event['event_type'] == 'piutang_void_refund_snapshot',
-      );
-      final buktiDitahan = Map<String, Object?>.from(buktiAsli);
-      buktiAsli['event_type'] = 'qa_bukti_refund_ditahan';
-      expect((await penerimaBelumAdaBukti.syncRepo.syncNow()).failedCount, 0);
-      final sebelumBukti = await penerimaBelumAdaBukti.syncRepo.listConflicts(
-        statusFilter: StatusKonflikSync.terbuka,
-      );
-      final piutangTanpaBukti =
-          (await penerimaBelumAdaBukti.keuanganRepo.listPiutang()).single;
-      expect(piutangTanpaBukti.piutang.status, StatusPiutang.dibatalkan);
-      expect(piutangTanpaBukti.totalDibayar, 120000);
-      serverBelumAdaBukti.injectRawEvent(
-        eventId: '${buktiDitahan['event_id']}-tiba',
-        sourceDeviceId: buktiDitahan['source_device_id'] as String,
-        aggregateType: buktiDitahan['aggregate_type'] as String,
-        aggregateId: buktiDitahan['aggregate_id'] as String,
-        eventType: buktiDitahan['event_type'] as String,
-        hlcTimestamp: buktiDitahan['hlc_timestamp'] as String,
-        payload: (buktiDitahan['payload'] as Map).cast<String, Object?>(),
-      );
-      for (var i = 0; i < 3; i++) {
-        expect((await penerimaBelumAdaBukti.syncRepo.syncNow()).failedCount, 0);
-        final setelahBukti = await penerimaBelumAdaBukti.syncRepo.listConflicts(
-          statusFilter: StatusKonflikSync.terbuka,
-        );
-        expect(setelahBukti.single.id, sumber.id);
-        expect(jsonDecode(setelahBukti.single.detailJson!)['selisih_refund'], 20000);
-      }
       expect(sebelumBukti, isNotEmpty,
           reason: 'Nota batal dengan dua cicilan masih perlu verifikasi pengembalian.');
     });

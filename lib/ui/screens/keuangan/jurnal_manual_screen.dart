@@ -198,32 +198,47 @@ class _JurnalManualScreenState extends State<JurnalManualScreen> {
       );
       return;
     }
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Setujui jurnal manual?'),
-        content: Text(
-          'Jurnal akan diposting atas nama ${penyetuju.nama} sebagai '
-          'otorisasi kedua.',
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Setujui'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true) return;
     try {
+      final peringatan =
+          await widget.akuntansiRepository.peringatanKoreksiReturTempo(draf);
+      if (!mounted) return;
+      final pesan = peringatan == null
+          ? null
+          : peringatan.pembalikanTanpaBukti > 0
+              ? 'Periksa bukti nota ${peringatan.nomorNota}. Pembalikan '
+                  'melebihi pengembalian tercatat sebesar '
+                  '${formatRupiah(peringatan.pembalikanTanpaBukti)}.'
+              : 'Pengembalian pada nota ${peringatan.nomorNota} akan melebihi '
+                  'sisa sebesar ${formatRupiah(peringatan.kelebihan)}.';
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Setujui jurnal manual?'),
+          content: SingleChildScrollView(
+            child: Text(
+              'Jurnal akan diposting atas nama ${penyetuju.nama} sebagai '
+              'otorisasi kedua.'
+              '${pesan == null ? '' : '\n\n$pesan\n\nCocokkan bukti sebelum mencatat kejadian ini.'}',
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Setujui'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
       await widget.akuntansiRepository.setujuiJurnalManualDraf(
         drafId: draf.id,
         disetujuiOleh: penyetuju.id,
         aktorPeran: penyetuju.peran,
+        peringatanTerbaca: peringatan,
       );
       widget.onDataMutated?.call();
       await _muat();

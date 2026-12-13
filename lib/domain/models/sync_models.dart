@@ -176,6 +176,12 @@ class SyncKonflik {
 
   bool get menungguBuktiRetur => _detailFlag('menunggu_bukti_retur') == true;
 
+  bool get isKelebihanRefundRetur =>
+      _detailFlag('jenis_selisih') == 'kelebihan_refund';
+
+  bool get isBuktiRefundReturTidakKonsisten =>
+      _detailFlag('jenis_selisih') == 'bukti_tidak_konsisten';
+
   Object? _detailFlag(String key) {
     final raw = detailJson;
     if (raw == null) return null;

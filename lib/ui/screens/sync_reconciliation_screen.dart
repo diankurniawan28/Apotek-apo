@@ -240,11 +240,13 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                 runSpacing: 6,
                 children: <Widget>[
                   StatusPill(
-                    text: konflik.isKelebihanCicilanTempo
-                        ? 'Kelebihan Cicilan Tempo'
-                        : konflik.isReturPiutang
-                            ? 'Selisih Retur Tempo'
-                            : konflik.tipeKonflik.label,
+                    text: switch (konflik) {
+                      _ when konflik.isKelebihanCicilanTempo => 'Kelebihan Cicilan Tempo',
+                      _ when konflik.isKelebihanRefundRetur => 'Kelebihan Pengembalian Retur Tempo',
+                      _ when konflik.isBuktiRefundReturTidakKonsisten => 'Periksa Bukti Pengembalian Retur Tempo',
+                      _ when konflik.isReturPiutang => 'Selisih Retur Tempo',
+                      _ => konflik.tipeKonflik.label,
+                    },
                     color: AppTheme.brandBlue,
                   ),
                   StatusPill(
@@ -354,7 +356,10 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                     onPressed: () => _openResolveDialog(konflik),
                     icon: const Icon(Icons.assignment_turned_in_outlined),
                     label: Text(
-                      konflik.isKelebihanCicilanTempo || konflik.isReturPiutang
+                      konflik.isKelebihanRefundRetur ||
+                              konflik.isBuktiRefundReturTidakKonsisten
+                          ? 'Catat Hasil Pemeriksaan'
+                          : konflik.isKelebihanCicilanTempo || konflik.isReturPiutang
                           ? 'Catat Penyelesaian'
                           : konflik.tipeKonflik ==
                               TipeKonflikSync.konflikSaldoAwalNominal
@@ -956,7 +961,10 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
       canPop: !_isSaving,
       child: AlertDialog(
         title: Text(
-          widget.konflik.isKelebihanCicilanTempo
+          widget.konflik.isKelebihanRefundRetur ||
+                  widget.konflik.isBuktiRefundReturTidakKonsisten
+              ? 'Catat Hasil Pemeriksaan Retur Tempo'
+              : widget.konflik.isKelebihanCicilanTempo
               ? 'Catat Penyelesaian Kelebihan Cicilan'
               : widget.konflik.isReturPiutang
                   ? 'Catat Penyelesaian Retur Tempo'
@@ -975,7 +983,8 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
                   widget.konflik.ringkasan,
                   style: const TextStyle(fontSize: 13),
                 ),
-                if (widget.konflik.isKelebihanCicilanTempo)
+                if (widget.konflik.isKelebihanCicilanTempo ||
+                    widget.konflik.isReturPiutang)
                   const Text(
                     'Tindakan ini hanya menyimpan catatan pemeriksaan.',
                     style: TextStyle(fontSize: 13),

@@ -7,7 +7,14 @@ import '../../domain/models/akuntansi.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../db/app_database.dart';
 import 'jurnal_repository.dart';
+import 'retur_tempo_refund.dart';
 import 'sync_db_helper.dart';
+
+typedef PeringatanKoreksiReturTempo = ({
+  String nomorNota,
+  int kelebihan,
+  int pembalikanTanpaBukti,
+});
 
 /// Akuntansi Fase 5: saldo awal per akun (draft -> final) dan jurnal manual
 /// bertemplate dengan otorisasi kedua APJ. Semua operasi divalidasi RBAC di
@@ -518,12 +525,80 @@ class AkuntansiRepository {
     return JurnalManualDraf.fromDb(saved.first);
   }
 
+  Future<PeringatanKoreksiReturTempo?> peringatanKoreksiReturTempo(
+    JurnalManualDraf draf,
+  ) => _db.transaction((txn) async {
+    if (draf.jurnalAsalId == null) return null;
+    final debit = await _akunAktifById(txn, draf.akunDebitId);
+    final kredit = await _akunAktifById(txn, draf.akunKreditId);
+    return _peringatanKoreksiReturTempo(txn, draf, debit.kode, kredit.kode);
+  });
+
+  Future<PeringatanKoreksiReturTempo?> _peringatanKoreksiReturTempo(
+    DatabaseExecutor db,
+    JurnalManualDraf draf,
+    String kodeDebit,
+    String kodeKredit,
+  ) async {
+    if (draf.template != TemplateJurnalManual.koreksi) return null;
+    final perubahan =
+        (akunPengembalianRetur.contains(kodeKredit) ? draf.nominal : 0) -
+        (akunPengembalianRetur.contains(kodeDebit) ? draf.nominal : 0);
+    if (perubahan == 0) return null;
+
+    final rows = await db.rawQuery('''
+      WITH RECURSIVE asal(id, kunci_idempoten, tipe_sumber, jurnal_asal_id) AS (
+        SELECT id, kunci_idempoten, tipe_sumber, jurnal_asal_id
+        FROM jurnal WHERE id = ?
+        UNION
+        SELECT induk.id, induk.kunci_idempoten, induk.tipe_sumber, induk.jurnal_asal_id
+        FROM asal anak JOIN jurnal induk ON induk.id = anak.jurnal_asal_id
+        WHERE anak.tipe_sumber = 'koreksi'
+      )
+      SELECT r.id AS retur_id, t.id AS transaksi_id, t.nomor_nota,
+             p.total_piutang + p.retur_offset_awal AS tagihan_awal,
+             COALESCE((SELECT SUM(b.nominal) FROM piutang_pembayaran b
+                       WHERE b.piutang_id = p.id), 0) AS pembayaran,
+             COALESCE((SELECT SUM(r2.nilai_potong_piutang) FROM retur_penjualan r2
+                       WHERE r2.transaksi_id = t.id), 0) AS potongan_retur
+      FROM asal j
+      JOIN retur_penjualan r ON j.kunci_idempoten = 'retur_penjualan:' || r.id || ':nilai'
+      JOIN transaksi t ON t.id = r.transaksi_id
+      JOIN piutang p ON p.transaksi_id = t.id
+      WHERE j.tipe_sumber = 'retur_penjualan' AND t.metode_bayar = 'tempo'
+        AND t.status_transaksi IN ('retur_sebagian', 'retur_penuh')
+    ''', [draf.jurnalAsalId]);
+    if (rows.isEmpty) return null;
+    final row = rows.single;
+    final bukti = await bacaBuktiPengembalianRetur(db, row['transaksi_id'] as String);
+    final saldoPerRetur = bukti.saldoPerRetur;
+    final returId = row['retur_id'] as String;
+    saldoPerRetur[returId] = saldoPerRetur[returId]! + perubahan;
+    final pembalikanTanpaBukti = saldoPerRetur.values.fold<int>(
+      0, (total, saldo) => saldo < 0 ? total - saldo : total,
+    );
+    final nomorNota = row['nomor_nota'] as String;
+    if (pembalikanTanpaBukti > 0) {
+      return (nomorNota: nomorNota, kelebihan: 0,
+          pembalikanTanpaBukti: pembalikanTanpaBukti);
+    }
+    final pembayaran = row['pembayaran'] as int;
+    final tagihanAwal = row['tagihan_awal'] as int;
+    final selisih = pembayaran + (row['potongan_retur'] as int) - tagihanAwal;
+    if (pembayaran > tagihanAwal || selisih < 0) return null;
+    final kelebihan = bukti.nominal + perubahan - selisih;
+    return kelebihan > 0
+        ? (nomorNota: nomorNota, kelebihan: kelebihan, pembalikanTanpaBukti: 0)
+        : null;
+  }
+
   /// Otorisasi kedua: posting jurnal manual setelah disetujui APJ kedua yang
   /// berbeda dari pembuat. Idempoten lewat kunci `<tipe_sumber>:<draf_id>`.
   Future<String> setujuiJurnalManualDraf({
     required String drafId,
     required String disetujuiOleh,
     required PeranPengguna aktorPeran,
+    PeringatanKoreksiReturTempo? peringatanTerbaca,
   }) async {
     _wajibApj(aktorPeran, 'menyetujui jurnal manual');
     final cleanPenyetuju = disetujuiOleh.trim();
@@ -559,6 +634,14 @@ class AkuntansiRepository {
 
       final akunDebit = await _akunAktifById(txn, draf.akunDebitId);
       final akunKredit = await _akunAktifById(txn, draf.akunKreditId);
+      final peringatan = await _peringatanKoreksiReturTempo(
+        txn, draf, akunDebit.kode, akunKredit.kode,
+      );
+      if (peringatan != peringatanTerbaca) {
+        throw const DomainValidationException(
+          'Periksa peringatan bukti retur terbaru sebelum menyetujui jurnal.',
+        );
+      }
       final sentuhKas = akunDebit.kode == AkunKode.kas ||
           akunDebit.kode == AkunKode.bank ||
           akunKredit.kode == AkunKode.kas ||

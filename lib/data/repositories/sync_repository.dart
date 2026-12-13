@@ -1599,6 +1599,12 @@ class SyncRepository {
             trackApplied(event, touched);
           },
         );
+        final legacyVoidsRepaired = await _repairLegacyVoidHeaders(
+          serverUrl: serverUrl,
+          authToken: authToken,
+        );
+        pulledCount += legacyVoidsRepaired;
+        appliedCount += legacyVoidsRepaired;
         pullCompleted = true;
       } finally {
         if (pullTouchedBatches.isNotEmpty || pullCompleted) {
@@ -2198,6 +2204,8 @@ class SyncRepository {
   }
 
   static const _obatAnalitikKeys = ['lead_time_hari', 'safety_stock'];
+  static const _voidWithoutSale =
+      'Event void menunggu nota penjualan dari sinkronisasi.';
 
   Map<String, Object?> _obatPayloadForSync(Map<String, Object?> payload) {
     final obat = _asMap(payload['obat']);
@@ -2234,24 +2242,24 @@ class SyncRepository {
           (e.event_type IN ('obat_upserted', 'batch_snapshot_synced',
               'stok_masuk_recorded', 'stok_keluar_fefo_recorded',
               'stok_mutasi_spesifik_recorded', 'batch_status_changed',
-              'transaksi_created')
+              'transaksi_created', 'retur_penjualan_created', 'transaksi_voided')
             AND k.ringkasan LIKE '%FOREIGN KEY constraint failed%')
+          OR
+          (e.event_type = 'transaksi_voided' AND instr(k.ringkasan, ?) > 0)
         )
       ORDER BY CASE WHEN e.event_type = 'obat_upserted' THEN 0 ELSE 1 END,
         e.server_seq
-    ''');
+    ''', <Object?>[_voidWithoutSale]);
     var recoveredFromThisPull = 0;
     for (final row in failures) {
       final seq = row['server_seq'] as int;
-      final response = await _client.pullEvents(
+      final event = await _fetchStoredEvent(
         serverUrl: serverUrl,
         authToken: authToken,
-        sinceSeq: seq - 1,
-        limit: 1,
+        seq: seq,
+        eventId: row['event_id'] as String,
       );
-      if (response.events.isEmpty) continue;
-      final event = response.events.first;
-      if (event.serverSeq != seq || event.eventId != row['event_id']) continue;
+      if (event == null) continue;
       final touched = <String, String>{};
       try {
         final outcome = await _applyRemoteEventInTransaction(
@@ -2267,9 +2275,85 @@ class SyncRepository {
       } on DatabaseException {
         // Ketergantungan mungkin baru tiba pada sinkronisasi berikutnya.
         continue;
+      } on DomainValidationException catch (error) {
+        if (error.message != _voidWithoutSale) rethrow;
       }
     }
     return recoveredFromThisPull;
+  }
+
+  Future<SyncPullEvent?> _fetchStoredEvent({
+    required String serverUrl,
+    required String authToken,
+    required int seq,
+    required String eventId,
+  }) async {
+    final response = await _client.pullEvents(
+      serverUrl: serverUrl,
+      authToken: authToken,
+      sinceSeq: seq - 1,
+      limit: 1,
+    );
+    if (response.events.isEmpty) return null;
+    final event = response.events.first;
+    return event.serverSeq == seq && event.eventId == eventId ? event : null;
+  }
+
+  Future<int> _repairLegacyVoidHeaders({
+    required String serverUrl,
+    required String authToken,
+  }) async {
+    // Penerima lama bisa mencatat mutasi dan event pada waktu yang sama tanpa nota.
+    final candidates = await _db.rawQuery('''
+      SELECT DISTINCT e.event_id, e.server_seq
+      FROM sync_applied_events e
+      JOIN mutasi_stok m ON m.synced_at = e.applied_at
+      JOIN transaksi t ON t.nomor_nota = m.no_dokumen_ref
+      WHERE e.event_type = 'transaksi_voided' AND e.status = 'applied'
+        AND e.server_seq > 0 AND m.jenis_ref = 'void_transaksi'
+        AND t.status_transaksi = 'selesai'
+      ORDER BY e.server_seq
+    ''');
+    var repaired = 0;
+    for (final row in candidates) {
+      final event = await _fetchStoredEvent(
+        serverUrl: serverUrl,
+        authToken: authToken,
+        seq: row['server_seq'] as int,
+        eventId: row['event_id'] as String,
+      );
+      if (event == null || event.eventType != 'transaksi_voided') continue;
+      final trxId = event.payload['transaksi_id'] as String?;
+      final mutations = _asMapList(event.payload['mutasi_list']);
+      if (trxId == null || mutations.isEmpty) continue;
+      final updated = await _db.transaction((txn) async {
+        final rows = await txn.query(
+          'transaksi',
+          columns: <String>['id'],
+          where: "id = ? AND status_transaksi = 'selesai'",
+          whereArgs: <Object?>[trxId],
+        );
+        if (rows.isEmpty) return false;
+        for (final mutation in mutations) {
+          final stored = await txn.query(
+            'mutasi_stok',
+            columns: <String>['id'],
+            where: "id = ? AND jenis_ref = 'void_transaksi'",
+            whereArgs: <Object?>[mutation['id']],
+          );
+          if (stored.isEmpty) return false;
+        }
+        await _updateRemoteVoidHeader(
+          txn,
+          trxId: trxId,
+          payload: event.payload,
+          nowIso: _clock().toIso8601String(),
+        );
+        return true;
+      });
+      if (updated) repaired++;
+    }
+    return repaired;
   }
 
   Future<String> _applyRemoteEventInTransaction(
@@ -3982,6 +4066,16 @@ class SyncRepository {
     required String nowIso,
     required Set<String> touchedBatchIds,
   }) async {
+    final trxId = payload['transaksi_id'] as String;
+    final rows = await txn.query(
+      'transaksi',
+      columns: <String>['status_transaksi', 'nomor_nota'],
+      where: 'id = ?',
+      whereArgs: <Object?>[trxId],
+      limit: 1,
+    );
+    if (rows.isEmpty) throw const DomainValidationException(_voidWithoutSale);
+
     final voidMutasiList = _asMapList(payload['mutasi_list']);
     final voidBatchIds = <String>{};
     for (final mMap in voidMutasiList) {
@@ -3998,57 +4092,18 @@ class SyncRepository {
         touchedBatchIds: touchedBatchIds,
       );
     }
-    final trxId = payload['transaksi_id'] as String?;
-    if (trxId == null) return;
-    final rows = await txn.query(
-      'transaksi',
-      columns: <String>['status_transaksi', 'nomor_nota'],
-      where: 'id = ?',
-      whereArgs: <Object?>[trxId],
-      limit: 1,
-    );
-    if (rows.isEmpty) return;
     final currentStatus = rows.first['status_transaksi'] as String;
     final nomorNota = (rows.first['nomor_nota'] as String?) ?? trxId;
     if (currentStatus == StatusTransaksi.dibatalkan.dbValue) {
       return;
     }
     if (currentStatus == StatusTransaksi.selesai.dbValue) {
-      final rawAlasan = (payload['alasan_batal'] as String?)?.trim() ?? '';
-      final rawDibatalkanPada =
-          (payload['dibatalkan_pada'] as String?)?.trim() ?? '';
-      await txn.update(
-        'transaksi',
-        <String, Object?>{
-          'status_transaksi': StatusTransaksi.dibatalkan.dbValue,
-          'status_bayar': 'void',
-          'sisa_piutang': 0,
-          'dibatalkan_pada':
-              rawDibatalkanPada.isNotEmpty ? rawDibatalkanPada : nowIso,
-          'alasan_batal':
-              rawAlasan.isNotEmpty ? rawAlasan : 'Pembatalan dari sinkronisasi',
-          'dibatalkan_oleh': payload['dibatalkan_oleh'],
-        },
-        where: 'id = ?',
-        whereArgs: <Object?>[trxId],
+      await _updateRemoteVoidHeader(
+        txn,
+        trxId: trxId,
+        payload: payload,
+        nowIso: nowIso,
       );
-      final piutangVoid = _asMap(payload['piutang_void']);
-      final piutangVoidId = piutangVoid?['id'] as String?;
-      if (piutangVoidId != null) {
-        await txn.update(
-          'piutang',
-          <String, Object?>{
-            'status': 'dibatalkan',
-            'voided_at':
-                (piutangVoid!['voided_at'] as String?) ?? nowIso,
-            'sisa_piutang': 0,
-            'updated_at': nowIso,
-            'synced_at': nowIso,
-          },
-          where: 'id = ?',
-          whereArgs: <Object?>[piutangVoidId],
-        );
-      }
       return;
     }
 
@@ -4064,6 +4119,46 @@ class SyncRepository {
       affectedBatchIds: voidBatchIds,
       sourceDeviceId: sourceDeviceId,
       nowIso: nowIso,
+    );
+  }
+
+  Future<void> _updateRemoteVoidHeader(
+    Transaction txn, {
+    required String trxId,
+    required Map<String, Object?> payload,
+    required String nowIso,
+  }) async {
+    final alasan = (payload['alasan_batal'] as String?)?.trim() ?? '';
+    final dibatalkanPada =
+        (payload['dibatalkan_pada'] as String?)?.trim() ?? '';
+    await txn.update(
+      'transaksi',
+      <String, Object?>{
+        'status_transaksi': StatusTransaksi.dibatalkan.dbValue,
+        'status_bayar': StatusBayar.voided.dbValue,
+        'sisa_piutang': 0,
+        'dibatalkan_pada': dibatalkanPada.isNotEmpty ? dibatalkanPada : nowIso,
+        'alasan_batal':
+            alasan.isNotEmpty ? alasan : 'Pembatalan dari sinkronisasi',
+        'dibatalkan_oleh': payload['dibatalkan_oleh'],
+      },
+      where: 'id = ?',
+      whereArgs: <Object?>[trxId],
+    );
+    final piutangVoid = _asMap(payload['piutang_void']);
+    final piutangVoidId = piutangVoid?['id'] as String?;
+    if (piutangVoidId == null) return;
+    await txn.update(
+      'piutang',
+      <String, Object?>{
+        'status': 'dibatalkan',
+        'voided_at': (piutangVoid!['voided_at'] as String?) ?? nowIso,
+        'sisa_piutang': 0,
+        'updated_at': nowIso,
+        'synced_at': nowIso,
+      },
+      where: 'id = ?',
+      whereArgs: <Object?>[piutangVoidId],
     );
   }
 

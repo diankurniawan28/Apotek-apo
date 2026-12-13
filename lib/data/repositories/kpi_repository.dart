@@ -4,6 +4,7 @@ import '../../domain/enums/fase4_enums.dart';
 import '../../domain/models/analitik.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
+import 'analitik_db_helper.dart';
 import 'pengguna_repository.dart';
 import 'sync_db_helper.dart';
 
@@ -93,25 +94,8 @@ class KpiRepository {
     final mulai = _tanggalIso(
       DateTime.parse(today).subtract(const Duration(days: 29)),
     );
-    final rows = await _db.rawQuery(
-      '''
-      SELECT ti.obat_id,
-        SUM(MAX(0, ti.qty_dasar - COALESCE((
-          SELECT SUM(ri.qty_dasar)
-          FROM retur_penjualan_item ri
-          JOIN retur_penjualan r ON r.id = ri.retur_penjualan_id
-          WHERE ri.transaksi_item_id = ti.id AND r.transaksi_id = t.id
-            AND substr(r.waktu_retur, 1, 10) <= ?
-        ), 0))) AS qty
-      FROM transaksi_item ti
-      JOIN transaksi t ON t.id = ti.transaksi_id
-      WHERE t.status_transaksi IN ('selesai', 'retur_sebagian', 'retur_penuh')
-        AND t.status_bayar != 'void'
-        AND substr(t.waktu_transaksi, 1, 10) >= ?
-        AND substr(t.waktu_transaksi, 1, 10) <= ?
-      GROUP BY ti.obat_id
-      ''',
-      <Object?>[today, mulai, today],
+    final rows = await pemakaianBersihPerObat(
+      _db, mulai: mulai, sampai: today,
     );
     var fast = 0;
     var slow = 0;
@@ -127,9 +111,10 @@ class KpiRepository {
   }
 
   Future<_StokLayakJual> _stokLayakJual(DateTime hariIni) async {
+    final modePkp = await bacaModePkp(_db);
     final ditahan = await getHeldBatchIds(_db);
     final rows = await _db.rawQuery('''
-      SELECT b.id, b.tanggal_ed, b.harga_beli_satuan_dasar,
+      SELECT b.id, b.tanggal_ed, b.harga_beli_satuan_dasar, b.hpp_tanpa_ppn,
              SUM(m.efek_stok_aktif) AS saldo
       FROM batch_obat b
       JOIN obat o ON o.id = b.obat_id
@@ -146,7 +131,12 @@ class KpiRepository {
       if (ditahan.contains(row['id'])) continue;
       final sisa = hitungSisaHariEd(row['tanggal_ed'] as String, hariIni);
       if (sisa <= 0) continue;
-      nilai += (row['saldo'] as int) * (row['harga_beli_satuan_dasar'] as int);
+      final biaya = biayaPersediaanSatuan(
+        modePkp: modePkp,
+        hargaBeli: row['harga_beli_satuan_dasar'] as int,
+        hppTanpaPpn: (row['hpp_tanpa_ppn'] as int?) ?? 0,
+      );
+      nilai += (row['saldo'] as int) * biaya;
       if (sisa <= 90) hingga90++;
       if (sisa <= 60) hingga60++;
       if (sisa <= 30) hingga30++;

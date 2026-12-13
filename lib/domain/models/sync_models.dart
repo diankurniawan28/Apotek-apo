@@ -174,6 +174,8 @@ class SyncKonflik {
 
   bool get menungguBuktiRefund => _detailFlag('menunggu_bukti_refund') == true;
 
+  bool get menungguBuktiRetur => _detailFlag('menunggu_bukti_retur') == true;
+
   Object? _detailFlag(String key) {
     final raw = detailJson;
     if (raw == null) return null;
@@ -187,6 +189,10 @@ class SyncKonflik {
 
   bool get isKelebihanCicilanTempo =>
       entitasId?.startsWith(kelebihanCicilanTempoPrefix) ?? false;
+
+  bool get isReturPiutang =>
+      tipeKonflik == TipeKonflikSync.jurnalBeracun &&
+      (entitasId?.startsWith('retur-piutang:') ?? false);
 
   Map<String, Object?> toDbMap() {
     return <String, Object?>{

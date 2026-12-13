@@ -509,6 +509,76 @@ void main() {
 
     });
 
+    test('pemakaian bersih menjumlahkan retur sampai akhir periode', () async {
+      final obat = await buatObat(
+        obatRepo, id: 'neto', nama: 'Obat Uji Neto', stokMinimal: 100,
+      );
+      final satuan = obat.satuanList.single;
+      await stokRepo.catatStokMasuk(
+        obatId: obat.obat.id,
+        jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'B-NETO',
+        tanggalEdInput: '12/2027',
+        satuan: satuan,
+        qtyInput: 50,
+        hargaBeliSatuanInput: 600,
+      );
+      final shift = await ShiftRepository(
+        appDb,
+        penggunaRepository: PenggunaRepository(appDb, clock: () => now),
+        clock: () => now,
+      ).bukaShift(penggunaId: analitikAktor.id, modalAwal: 0);
+      final transaksi = TransaksiRepository(
+        appDb,
+        pengaturanRepository: PengaturanRepository(appDb, clock: () => now),
+        clock: () => now,
+      );
+      final batal = await transaksi.simpanPenjualan(
+        items: [CartItemRequest(obat: obat.obat, satuan: satuan, qtyInput: 2)],
+        infoFarmasi: const InfoFarmasiInput(),
+        metodeBayar: MetodeBayar.tunai,
+        nominalDiterima: 2000,
+        shiftId: shift.id,
+        petugasId: analitikAktor.id,
+      );
+      await transaksi.batalkanTransaksi(
+        transaksiId: batal.transaksi.id,
+        alasanBatal: 'Nota uji dibatalkan.',
+        konfirmasiFisikBelumKeluar: true,
+      );
+      final nota = await transaksi.simpanPenjualan(
+        items: [CartItemRequest(obat: obat.obat, satuan: satuan, qtyInput: 21)],
+        infoFarmasi: const InfoFarmasiInput(),
+        metodeBayar: MetodeBayar.tunai,
+        nominalDiterima: 21000,
+        shiftId: shift.id,
+        petugasId: analitikAktor.id,
+      );
+      final item = nota.items.single;
+      for (final (qty, hari) in [(6, 12), (8, 12), (7, 13)]) {
+        await transaksi.catatReturPenjualan(
+          transaksiId: nota.transaksi.id,
+          items: [
+            ReturItemRequest(
+              transaksiItemId: item.item.id,
+              batchId: item.batches.single.batchId,
+              qtyDasar: qty,
+            ),
+          ],
+          alasanRetur: 'Retur uji pemakaian bersih.',
+          waktuReturOverride: DateTime(2026, 12, hari, 12),
+        );
+      }
+      for (final (hari, periode, harapan) in [(11, 7, 0), (12, 1, 7), (13, 7, 0), (13, 1, 0)]) {
+        final rekap = await repo.susun(
+          hariIni: DateTime(2026, 12, hari),
+          periodeHari: periode,
+          akses: aksesAnalitik,
+        );
+        expect(rekap.items.single.pemakaianPeriode, harapan);
+      }
+    });
+
     test('obat tanpa pemakaian di bawah stok minimal tetap diusulkan',
         () async {
       await buatObat(
@@ -752,6 +822,37 @@ void main() {
       final sesudah = await kpi.ringkasan(akses: aksesAnalitik);
       expect(sesudah.jumlahFastMoving, 0);
       expect(sesudah.jumlahSlowMoving, 1);
+    });
+
+    test('nilai stok mengikuti dasar batch yang sama dengan diagnostik Neraca',
+        () async {
+      final db = appDb.db;
+      final arsipJurnal = await db.query('jurnal', orderBy: 'id');
+      final arsipBaris = await db.query('jurnal_baris', orderBy: 'id');
+      final arsipMutasi = await db.query('mutasi_stok', orderBy: 'id');
+      for (final (pkp, hpp, nilaiSatuan) in [
+        (true, 100000, 100000),
+        (true, 0, 111000),
+        (false, 100000, 111000),
+      ]) {
+        expect(await db.update('pengaturan_apotek', {'mode_pkp': pkp ? 1 : 0}), 1);
+        expect(await db.update(
+          'batch_obat', {'hpp_tanpa_ppn': hpp, 'harga_beli_satuan_dasar': 111000},
+          where: 'nomor_batch = ?', whereArgs: ['B-STOK'],
+        ), 1);
+        final ringkasan = await kpi.ringkasan(akses: aksesAnalitik);
+        final diagnostik = await laporan.diagnostikSubledger(
+          tanggal: '2026-12-12', ambangPersen: 2, aktorId: analitikAktor.id,
+        );
+        final persediaan = diagnostik.baris.singleWhere(
+          (baris) => baris.nama.startsWith('Persediaan'),
+        );
+        expect(ringkasan.nilaiStok, 10 * nilaiSatuan);
+        expect(ringkasan.nilaiStok, persediaan.nilaiSubledger);
+        expect(await db.query('jurnal', orderBy: 'id'), arsipJurnal);
+        expect(await db.query('jurnal_baris', orderBy: 'id'), arsipBaris);
+        expect(await db.query('mutasi_stok', orderBy: 'id'), arsipMutasi);
+      }
     });
 
     test('nilai dan hitungan ED memakai batch aktif layak jual', () async {

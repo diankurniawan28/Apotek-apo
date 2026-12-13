@@ -5,6 +5,7 @@ import '../../domain/models/analitik.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/utils/usul_belanja_calculator.dart';
 import '../db/app_database.dart';
+import 'analitik_db_helper.dart';
 import 'obat_repository.dart';
 import 'pengguna_repository.dart';
 
@@ -102,18 +103,8 @@ class UsulBelanjaRepository {
     String mulai,
     String sampai,
   ) async {
-    final rows = await _db.rawQuery(
-      '''
-      SELECT ti.obat_id, SUM(ti.qty_dasar) AS qty
-      FROM transaksi_item ti
-      JOIN transaksi t ON t.id = ti.transaksi_id
-      WHERE t.status_transaksi IN ('selesai', 'retur_sebagian', 'retur_penuh')
-        AND t.status_bayar != 'void'
-        AND substr(t.waktu_transaksi, 1, 10) >= ?
-        AND substr(t.waktu_transaksi, 1, 10) <= ?
-      GROUP BY ti.obat_id
-      ''',
-      <Object?>[mulai, sampai],
+    final rows = await pemakaianBersihPerObat(
+      _db, mulai: mulai, sampai: sampai,
     );
     return <String, int>{
       for (final row in rows)

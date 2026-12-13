@@ -242,7 +242,9 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                   StatusPill(
                     text: konflik.isKelebihanCicilanTempo
                         ? 'Kelebihan Cicilan Tempo'
-                        : konflik.tipeKonflik.label,
+                        : konflik.isReturPiutang
+                            ? 'Selisih Retur Tempo'
+                            : konflik.tipeKonflik.label,
                     color: AppTheme.brandBlue,
                   ),
                   StatusPill(
@@ -258,7 +260,9 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                         ? 'Diperbarui oleh bukti terbaru'
                         : konflik.menungguBuktiRefund && isOpen
                             ? 'Menunggu bukti pengembalian'
-                            : konflik.status.label,
+                            : konflik.menungguBuktiRetur && isOpen
+                                ? 'Menunggu bukti pembayaran dan retur'
+                                : konflik.status.label,
                     color: isOpen ? AppTheme.dangerRed : AppTheme.submitTeal,
                   ),
                   if (konflik.holdsBatch && isOpen)
@@ -341,7 +345,8 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                     ),
                   ),
               ],
-              if (isOpen && !konflik.menungguBuktiRefund) ...<Widget>[
+              if (isOpen && !konflik.menungguBuktiRefund &&
+                  !konflik.menungguBuktiRetur) ...<Widget>[
                 const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
@@ -349,7 +354,7 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                     onPressed: () => _openResolveDialog(konflik),
                     icon: const Icon(Icons.assignment_turned_in_outlined),
                     label: Text(
-                      konflik.isKelebihanCicilanTempo
+                      konflik.isKelebihanCicilanTempo || konflik.isReturPiutang
                           ? 'Catat Penyelesaian'
                           : konflik.tipeKonflik ==
                               TipeKonflikSync.konflikSaldoAwalNominal
@@ -953,7 +958,9 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
         title: Text(
           widget.konflik.isKelebihanCicilanTempo
               ? 'Catat Penyelesaian Kelebihan Cicilan'
-              : 'Selesaikan Konflik Atribut',
+              : widget.konflik.isReturPiutang
+                  ? 'Catat Penyelesaian Retur Tempo'
+                  : 'Selesaikan Konflik Atribut',
         ),
       content: SizedBox(
         width: 440,

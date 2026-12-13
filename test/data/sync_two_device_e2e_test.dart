@@ -797,11 +797,13 @@ void main() {
       });
     }
 
-    for (final voidSudahTercatat in [false, true]) {
+    for (final (voidSudahTercatat, nomorBentrok, skenario) in [
+      (false, false, 'void menunggu nota meski batch sudah ada'),
+      (true, false, 'nota terlambat melengkapi void yang tercatat di versi lama'),
+      (true, true, 'void lama pulih saat nomor nota diberi akhiran sinkronisasi'),
+    ]) {
       test(
-        voidSudahTercatat
-            ? 'nota terlambat melengkapi void yang sudah tercatat di versi lama'
-            : 'void menunggu nota meski batch sudah ada',
+        skenario,
         () async {
           await pairAandB();
           await buatStokPatch();
@@ -826,6 +828,12 @@ void main() {
           await kirimEventLama([eventVoid]);
 
           final db = devB.appDb.db;
+          final notaBentrok = <String, Object?>{
+            ...voidA.transaksi.toDbMap(),
+            'id': 'nota-b-lain',
+            'alasan_batal': 'Pembatalan nota lain di B',
+          };
+          if (nomorBentrok) await db.insert('transaksi', notaBentrok);
           final cursorAwal = (await devB.syncRepo.getSyncState()).lastPulledSeq;
           final voidSeq = cursorAwal + 1;
           final eventVoidId = eventVoid['event_id'] as String;
@@ -863,7 +871,10 @@ void main() {
               {'aktif': 20, 'karantina': 0},
             ]);
           }
-          expect(await db.query('transaksi'), isEmpty);
+          expect(
+            await db.query('transaksi', where: 'id = ?', whereArgs: [notaId]),
+            isEmpty,
+          );
           expect((await devB.syncRepo.getSyncState()).lastPulledSeq, voidSeq);
 
           final voidSebelum = (await db.query(
@@ -888,8 +899,31 @@ void main() {
             expect(notaB.transaksi.statusTransaksi, StatusTransaksi.dibatalkan);
             expect(notaB.transaksi.statusBayar, StatusBayar.voided);
             expect(notaB.transaksi.alasanBatal, voidA.transaksi.alasanBatal);
-            expect(await db.query('transaksi'), hasLength(1));
+            if (nomorBentrok) {
+              expect(
+                notaB.transaksi.nomorNota,
+                startsWith('${nota.transaksi.nomorNota}-SYNC-'),
+              );
+              final notaLain = (await db.query(
+                'transaksi',
+                where: 'id = ?',
+                whereArgs: [notaBentrok['id']],
+              )).single;
+              for (final kolom in [
+                'nomor_nota', 'status_transaksi', 'alasan_batal',
+              ]) {
+                expect(notaLain[kolom], notaBentrok[kolom]);
+              }
+            } else {
+              expect(notaB.transaksi.nomorNota, nota.transaksi.nomorNota);
+            }
+            expect(await db.query('transaksi'), hasLength(nomorBentrok ? 2 : 1));
             expect(await db.rawQuery(bukuMutasiPatch), ledgerA);
+            final mutasiVoid = (await db.query(
+              'mutasi_stok',
+              where: "jenis_ref = 'void_transaksi'",
+            )).single;
+            expect(mutasiVoid['no_dokumen_ref'], nota.transaksi.nomorNota);
             expect(await db.rawQuery(saldoBatchPatch), [
               {'aktif': 20, 'karantina': 0},
             ]);
@@ -902,7 +936,16 @@ void main() {
           expect(voidSesudah['status'], 'applied');
           expect(voidSesudah['server_seq'], voidSeq);
           if (voidSudahTercatat) expect(voidSesudah, voidSebelum);
-          expect(await devB.syncRepo.countOpenConflicts(), 0);
+          final konflik = await db.query('sync_konflik', where: "status = 'terbuka'");
+          if (nomorBentrok) {
+            expect(konflik.single['entitas_id'], notaId);
+            expect(
+              konflik.single['tipe_konflik'],
+              TipeKonflikSync.konflikKodeUnik.dbValue,
+            );
+          } else {
+            expect(konflik, isEmpty);
+          }
           expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
         },
       );

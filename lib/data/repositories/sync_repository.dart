@@ -2204,6 +2204,7 @@ class SyncRepository {
   }
 
   static const _obatAnalitikKeys = ['lead_time_hari', 'safety_stock'];
+  static const _syncCodeSuffix = '-SYNC-';
   static const _voidWithoutSale =
       'Event void menunggu nota penjualan dari sinkronisasi.';
 
@@ -2308,12 +2309,15 @@ class SyncRepository {
       SELECT DISTINCT e.event_id, e.server_seq
       FROM sync_applied_events e
       JOIN mutasi_stok m ON m.synced_at = e.applied_at
-      JOIN transaksi t ON t.nomor_nota = m.no_dokumen_ref
+      JOIN transaksi t ON (
+        t.nomor_nota = m.no_dokumen_ref
+        OR instr(t.nomor_nota, m.no_dokumen_ref || ?) = 1
+      )
       WHERE e.event_type = 'transaksi_voided' AND e.status = 'applied'
         AND e.server_seq > 0 AND m.jenis_ref = 'void_transaksi'
         AND t.status_transaksi = 'selesai'
       ORDER BY e.server_seq
-    ''');
+    ''', <Object?>[_syncCodeSuffix]);
     var repaired = 0;
     for (final row in candidates) {
       final event = await _fetchStoredEvent(
@@ -5834,7 +5838,7 @@ class SyncRepository {
       return (value: clean, conflicted: false);
     }
 
-    final firstTry = '$clean-SYNC-$remoteCode';
+    final firstTry = '$clean$_syncCodeSuffix$remoteCode';
     final checkFirst = await executor.rawQuery(
       'SELECT 1 FROM $table WHERE $column = ? AND id != ? LIMIT 1',
       <Object?>[firstTry, excludeId],

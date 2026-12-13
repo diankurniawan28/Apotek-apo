@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/absensi_repository.dart';
 import 'package:apotek_app/data/repositories/jadwal_shift_repository.dart';
+import 'package:apotek_app/data/repositories/jurnal_repository.dart';
 import 'package:apotek_app/data/repositories/member_repository.dart';
 import 'package:apotek_app/data/repositories/keuangan_repository.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
@@ -41,7 +42,18 @@ import 'package:apotek_app/services/sync_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-enum _LanjutanPiutang { voidAsal, voidLama, cicilanBalik, voidBalik, returBalik }
+enum _LanjutanPiutang {
+  voidAsal,
+  voidLama,
+  cicilanBalik,
+  voidBalik,
+  returBalik,
+  voidSebelumPemetaan,
+  cicilanSebelumPemetaan,
+  voidSetelahPemetaan,
+  cicilanSetelahPemetaan,
+  voidSemuaCicilanDikenal,
+}
 
 class _DeviceEnv {
   _DeviceEnv({
@@ -543,6 +555,120 @@ void main() {
       FROM mutasi_stok GROUP BY batch_id
     ''';
 
+    Future<void> periksaVoidDanCicilanOffline({
+      required String notaId,
+      required String piutangIdA,
+      required String piutangIdB,
+      required bool sudahDipetakan,
+      required bool voidDikirimDulu,
+      required bool adaCicilanOffline,
+    }) async {
+      Future<void> bayar(_DeviceEnv dev, String id) async {
+        await dev.keuanganRepo.catatPembayaranPiutang(
+          piutangId: id,
+          tanggalInput: '2026-12-06',
+          nominal: 10000,
+          metode: MetodeBayar.tunai,
+        );
+      }
+
+      final dbA = devA.appDb.db;
+      final dbB = devB.appDb.db;
+      if (sudahDipetakan) {
+        await bayar(devB, piutangIdB);
+      } else {
+        await bayar(devA, piutangIdA);
+      }
+      await syncBothDirections();
+      expect(await dbA.query('sync_id_alias',
+          where: "entity_type = 'piutang' AND alias_id = ?",
+          whereArgs: [piutangIdB]), hasLength(sudahDipetakan ? 1 : 0));
+      expect(await dbB.query('sync_id_alias',
+          where: "entity_type = 'piutang' AND alias_id = ?",
+          whereArgs: [piutangIdA]), hasLength(1));
+      for (final dev in [devA, devB]) {
+        final piutang = (await dev.keuanganRepo.listPiutang()).single;
+        expect(piutang.totalDibayar, 45000);
+        expect(piutang.piutang.sisaPiutang, 55000);
+      }
+
+      if (adaCicilanOffline) await bayar(devA, piutangIdA);
+      final pembayaranAsli = (await devA.keuanganRepo.listPiutang()).single
+          .riwayat.map((p) => (p.id, p.nominal)).toList();
+      expect(pembayaranAsli.map((p) => p.$2),
+          unorderedEquals([35000, 10000, if (adaCicilanOffline) 10000]));
+      await devB.trxRepo.batalkanTransaksi(
+        transaksiId: notaId,
+        alasanBatal: 'Void dengan refund Rp45.000',
+        konfirmasiFisikBelumKeluar: true,
+        tujuanRefund: TujuanRefundVoid.kas,
+      );
+      final mutasiVoid = (await dbB.query('mutasi_stok',
+          where: "jenis_ref = 'void_transaksi'")).single;
+      final refundAsli = (await dbB.query('jurnal',
+          where: 'kunci_idempoten = ?',
+          whereArgs: ['void_penjualan:$notaId:pendapatan'])).single;
+
+      final urutan = voidDikirimDulu ? [devB, devA] : [devA, devB];
+      for (final dev in [...urutan, urutan.first]) {
+        await dev.syncRepo.syncNow();
+      }
+
+      const jurnal = 'SELECT id, kunci_idempoten FROM jurnal ORDER BY id';
+      final arsipJurnal = await dbA.rawQuery(jurnal);
+      final arsipBaris = await dbA.query('jurnal_baris', orderBy: 'id');
+      expect(arsipJurnal.where((j) =>
+          (j['kunci_idempoten'] as String).startsWith('pelunasan_piutang:')),
+          hasLength(pembayaranAsli.length));
+      for (final (dev, id) in [(devA, piutangIdA), (devB, piutangIdB)]) {
+        final db = dev.appDb.db;
+        final ditahan = adaCicilanOffline && dev == devA;
+        final cursor = (await dev.syncRepo.getSyncState()).lastPulledSeq;
+        for (var i = 0; i < 2; i++) {
+          expect((await dev.syncRepo.syncNow()).appliedCount, 0);
+          expect((await dev.syncRepo.getSyncState()).lastPulledSeq, cursor);
+          final nota = (await dev.trxRepo.listTransaksiSummaries()).single.transaksi;
+          final piutang = (await dev.keuanganRepo.listPiutang()).single;
+          expect(nota.statusTransaksi,
+              ditahan ? StatusTransaksi.selesai : StatusTransaksi.dibatalkan);
+          expect(nota.sisaPiutang, ditahan ? 45000 : 0);
+          expect(piutang.piutang.id, id);
+          expect(piutang.piutang.sisaPiutang, nota.sisaPiutang);
+          expect(piutang.piutang.status,
+              ditahan ? StatusPiutang.aktif : StatusPiutang.dibatalkan);
+          expect(piutang.riwayat.map((p) => (p.id, p.nominal)),
+              unorderedEquals(pembayaranAsli));
+          expect(await db.rawQuery(saldoBatchPatch),
+              [{'aktif': ditahan ? 15 : 20, 'karantina': 0}]);
+          final stokVoid = await db.query('mutasi_stok', columns: ['id'],
+              where: "jenis_ref = 'void_transaksi'");
+          expect(stokVoid, ditahan ? isEmpty : [{'id': mutasiVoid['id']}]);
+          expect(await db.rawQuery(jurnal), arsipJurnal);
+          expect(await db.query('jurnal_baris', orderBy: 'id'), arsipBaris);
+          expect(await db.rawQuery('''
+            SELECT b.kredit FROM jurnal_baris b JOIN akun a ON a.id = b.akun_id
+            WHERE b.jurnal_id = ? AND a.kode = ? AND b.kredit > 0
+          ''', [refundAsli['id'], AkunKode.kas]), [{'kredit': 45000}]);
+          final konflik = await db.query('sync_konflik',
+              where: "status = 'terbuka' AND ringkasan LIKE '%Pengembalian tercatat%'");
+          expect(konflik, hasLength(adaCicilanOffline ? 1 : 0));
+          if (adaCicilanOffline) {
+            final tiket = konflik.single;
+            final detail = jsonDecode(tiket['detail_json'] as String) as Map;
+            expect(detail['transaksi_id'], notaId);
+            expect(detail['event_type'],
+                ditahan ? 'transaksi_voided' : 'piutang_payment_recorded');
+            expect(tiket['ringkasan'], allOf(
+              contains('Pembayaran Piutang Rp 55.000'),
+              contains('Pengembalian tercatat Rp 45.000'),
+              contains('Selisih Rp 10.000'),
+            ));
+          }
+          expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+        }
+      }
+    }
+
     Future<void> catatKegagalanVersiLama(
       SyncPullEvent event,
       String tabel,
@@ -597,6 +723,16 @@ void main() {
           false, 35000, 0, false, 65000, true, 0, false, _LanjutanPiutang.voidBalik),
       ('retur sebagian pengganti dikirim balik setelah cicilan pulih',
           false, 35000, 0, false, 65000, true, 0, false, _LanjutanPiutang.returBalik),
+      ('void dikirim dulu sebelum alias balik tersimpan',
+          false, 35000, 0, false, 65000, true, 0, false, _LanjutanPiutang.voidSebelumPemetaan),
+      ('cicilan dikirim dulu sebelum alias balik tersimpan',
+          false, 35000, 0, false, 65000, true, 0, false, _LanjutanPiutang.cicilanSebelumPemetaan),
+      ('void dikirim dulu setelah alias tersimpan di kedua perangkat',
+          false, 35000, 0, false, 65000, true, 0, false, _LanjutanPiutang.voidSetelahPemetaan),
+      ('cicilan dikirim dulu setelah alias tersimpan di kedua perangkat',
+          false, 35000, 0, false, 65000, true, 0, false, _LanjutanPiutang.cicilanSetelahPemetaan),
+      ('void dengan semua cicilan dikenal dan alias tersimpan',
+          false, 35000, 0, false, 65000, true, 0, false, _LanjutanPiutang.voidSemuaCicilanDikenal),
       ('pengganti dengan pembayaran sendiri',
           false, 100000, 0, false, 0, true, 25000, false, null),
       ('pengganti dengan data tagihan yang berbeda',
@@ -918,6 +1054,26 @@ void main() {
         } else {
           await devA.syncRepo.syncNow();
           expect(await devA.syncRepo.countOpenConflicts(), 1);
+          final offlineCase = switch (lanjutan) {
+            _LanjutanPiutang.voidSebelumPemetaan => (false, true, true),
+            _LanjutanPiutang.cicilanSebelumPemetaan => (false, false, true),
+            _LanjutanPiutang.voidSetelahPemetaan => (true, true, true),
+            _LanjutanPiutang.cicilanSetelahPemetaan => (true, false, true),
+            _LanjutanPiutang.voidSemuaCicilanDikenal => (true, true, false),
+            _ => null,
+          };
+          if (offlineCase != null) {
+            final (dipetakan, voidDulu, adaCicilanOffline) = offlineCase;
+            await periksaVoidDanCicilanOffline(
+              notaId: notaId,
+              piutangIdA: piutangId,
+              piutangIdB: piutangIdB,
+              sudahDipetakan: dipetakan,
+              voidDikirimDulu: voidDulu,
+              adaCicilanOffline: adaCicilanOffline,
+            );
+            return;
+          }
           switch (lanjutan) {
             case _LanjutanPiutang.cicilanBalik:
               final dibayar = await devB.keuanganRepo.catatPembayaranPiutang(

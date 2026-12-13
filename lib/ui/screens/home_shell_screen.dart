@@ -314,6 +314,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       akuntansiRepository: widget.akuntansiRepository,
       akunKasRepository: widget.akunKasRepository,
       bukuKasRepository: widget.bukuKasRepository,
+      syncRepository: widget.syncRepository,
       laporanRepository: widget.laporanRepository,
       kpiRepository: widget.kpiRepository,
       tutupBukuRepository: widget.tutupBukuRepository,

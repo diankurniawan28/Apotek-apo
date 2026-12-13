@@ -7619,8 +7619,9 @@ class SyncRepository {
                     bukti != null &&
                     _decodeDetailJsonMap(ticket['detail_json'] as String?)
                         ['bukti_gabungan'] == bukti);
-                final keep = !reviewed && koreksi.nominal == 0
-                    ? open.firstOrNull?['id'] as String?
+                final openTicket = open.firstOrNull;
+                final keep = !reviewed && koreksi.nominal == 0 && openTicket != null
+                    ? openTicket['id'] as String
                     : null;
                 await _archiveTempoConflictHistory(txn, 'retur-piutang:$trxId',
                     currentId: keep);
@@ -7838,7 +7839,9 @@ class SyncRepository {
     DatabaseExecutor db,
     String trxId,
   ) async {
-    if (!await hasV9AkuntansiSchema(db)) return (nominal: 0, jurnal: []);
+    if (!await hasV9AkuntansiSchema(db)) {
+      return (nominal: 0, jurnal: const <Map<String, Object?>>[]);
+    }
     final journals = await db.rawQuery('''
       SELECT j.id FROM retur_penjualan r
       JOIN jurnal j ON j.kunci_idempoten = 'retur_penjualan:' || r.id || ':nilai'
@@ -7854,7 +7857,9 @@ class SyncRepository {
     DatabaseExecutor db,
     List<String> journalIds,
   ) async {
-    if (journalIds.isEmpty) return (nominal: 0, jurnal: []);
+    if (journalIds.isEmpty) {
+      return (nominal: 0, jurnal: const <Map<String, Object?>>[]);
+    }
     final placeholders = List.filled(journalIds.length, '?').join(', ');
     final rows = await db.rawQuery('''
       SELECT koreksi.id, koreksi.no_bukti, SUM(b.kredit - b.debit) AS nominal

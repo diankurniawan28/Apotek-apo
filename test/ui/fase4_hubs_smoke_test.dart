@@ -2,6 +2,7 @@ import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/keuangan_repository.dart';
 import 'package:apotek_app/data/repositories/pengguna_repository.dart';
 import 'package:apotek_app/data/repositories/shift_repository.dart';
+import 'package:apotek_app/data/repositories/sync_repository.dart';
 import 'package:apotek_app/data/repositories/transaksi_repository.dart';
 import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
 import 'package:apotek_app/ui/screens/keuangan/keuangan_hub_screen.dart';
@@ -56,7 +57,7 @@ void main() {
     expect(find.textContaining('Belum ada pengguna'), findsOneWidget);
   });
 
-  testWidgets('Hub Keuangan tampil dengan sub-tab Utang dan Piutang',
+  testWidgets('Hub Keuangan membuka Utang, Piutang, dan Rekonsiliasi',
       (tester) async {
     final pengaturanRepo = PengaturanRepository(appDb, clock: () => now);
     final trxRepo = TransaksiRepository(
@@ -72,6 +73,7 @@ void main() {
         home: KeuanganHubScreen(
           keuanganRepository: keuanganRepo,
           transaksiRepository: trxRepo,
+          syncRepository: SyncRepository(appDb, clock: () => now),
           clock: () => now,
         ),
       ),
@@ -86,5 +88,10 @@ void main() {
     await tester.tap(find.text('Piutang Pelanggan'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Belum ada piutang pelanggan'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Rekonsiliasi Sync'));
+    await tester.pumpAndSettle();
+    expect(find.text('Rekonsiliasi Konflik Sync'), findsOneWidget);
+    expect(find.text('Konflik Terbuka (0)'), findsOneWidget);
   });
 }

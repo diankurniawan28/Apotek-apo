@@ -161,7 +161,7 @@ Uji sintetis v0.9.2 mencakup catatan kegagalan dari skema v0.8.0 dan dari perang
 
 ### Memeriksa Kelebihan Cicilan Tempo
 
-1. Gunakan v0.9.4 pada kedua perangkat dan jalankan **Sinkronisasi**. Buka **Keuangan → Rekonsiliasi Sync** dan cari **Kelebihan Cicilan Tempo**. Aplikasi juga memeriksa data yang sudah tersimpan saat daftar ini dibuka offline.
+1. Gunakan v0.9.4 pada kedua perangkat dan jalankan **Sinkronisasi**. Di **Keuangan**, ketuk ikon **Rekonsiliasi Sync** di bagian atas. Cari **Kelebihan Cicilan Tempo** dalam daftar konflik terbuka. Aplikasi juga memeriksa data yang sudah tersimpan saat daftar ini dibuka offline.
 2. Pada nota Rp100.000 yang menerima dua cicilan Rp60.000, **Riwayat** dan **Piutang Pelanggan** menampilkan lunas dengan sisa Rp0. Temuan Rekonsiliasi menampilkan kelebihan Rp20.000 dan rincian kedua pembayaran. Cari nomor nota di **Keuangan → Piutang Pelanggan**, lalu cocokkan kode **Bukti** dengan yang tampil di riwayat pembayaran.
 3. Setelah bukti diperiksa dan tindak lanjut dicatat, pilih **Catat Penyelesaian** di Perangkat Utama. Sinkronkan kembali kedua perangkat agar temuan untuk nota, bukti pembayaran, dan selisih yang sama berstatus **Selesai**. Aksi ini hanya mencatat penyelesaian pemeriksaan. Pembayaran, kas, jurnal, dan mutasi stok tetap mengikuti pencatatan aslinya.
 

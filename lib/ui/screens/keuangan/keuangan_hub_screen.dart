@@ -11,6 +11,7 @@ import '../../../data/repositories/tutup_buku_repository.dart';
 import '../../../data/repositories/pengguna_repository.dart';
 import '../../../data/repositories/pengaturan_repository.dart';
 import '../../../data/repositories/shift_repository.dart';
+import '../../../data/repositories/sync_repository.dart';
 import '../../../data/repositories/transaksi_repository.dart';
 import '../../../domain/enums/fase4_enums.dart';
 import '../../../domain/enums/kasir_enums.dart';
@@ -23,6 +24,7 @@ import '../../../domain/utils/rupiah.dart';
 import '../../../services/thermal_printer_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/farmasi_badges.dart';
+import '../sync_reconciliation_screen.dart';
 import 'akun_kas_screen.dart';
 import 'buku_kas_screen.dart';
 import 'jurnal_manual_screen.dart';
@@ -46,6 +48,7 @@ class KeuanganHubScreen extends StatefulWidget {
     this.tutupBukuRepository,
     this.akunKasRepository,
     this.bukuKasRepository,
+    this.syncRepository,
     this.thermalPrinterService,
     this.clock,
     this.refreshSignal,
@@ -64,6 +67,7 @@ class KeuanganHubScreen extends StatefulWidget {
   final TutupBukuRepository? tutupBukuRepository;
   final AkunKasRepository? akunKasRepository;
   final BukuKasRepository? bukuKasRepository;
+  final SyncRepository? syncRepository;
   final ThermalPrinterService? thermalPrinterService;
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
@@ -837,10 +841,24 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
   @override
   Widget build(BuildContext context) {
     final tabIdx = _tabController.index;
+    final syncRepo = widget.syncRepository;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Keuangan'),
         actions: <Widget>[
+          if (syncRepo != null)
+            IconButton(
+              tooltip: 'Rekonsiliasi Sync',
+              icon: const Icon(Icons.fact_check_outlined),
+              onPressed: () => Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => SyncReconciliationScreen(
+                    syncRepository: syncRepo,
+                    onReconciled: widget.onDataMutated,
+                  ),
+                ),
+              ),
+            ),
           IconButton(
             tooltip: 'Muat ulang',
             onPressed: _loadData,

@@ -1590,7 +1590,7 @@ class SyncRepository {
           cursorSeq = nextSeq;
           if (!pullRes.hasMore || pullRes.events.isEmpty) break;
         }
-        failedCount -= await _retryObatDependencies(
+        failedCount -= await _retryDependencyFailures(
           serverUrl: serverUrl,
           authToken: authToken,
           cursorBeforePull: startState.lastPulledSeq,
@@ -2223,7 +2223,7 @@ class SyncRepository {
     };
   }
 
-  Future<int> _retryObatDependencies({
+  Future<int> _retryDependencyFailures({
     required String serverUrl,
     required String authToken,
     required int cursorBeforePull,
@@ -2243,7 +2243,8 @@ class SyncRepository {
           (e.event_type IN ('obat_upserted', 'batch_snapshot_synced',
               'stok_masuk_recorded', 'stok_keluar_fefo_recorded',
               'stok_mutasi_spesifik_recorded', 'batch_status_changed',
-              'transaksi_created', 'retur_penjualan_created', 'transaksi_voided')
+              'transaksi_created', 'retur_penjualan_created', 'transaksi_voided',
+              'piutang_created', 'piutang_payment_recorded')
             AND k.ringkasan LIKE '%FOREIGN KEY constraint failed%')
           OR
           (e.event_type = 'transaksi_voided' AND instr(k.ringkasan, ?) > 0)
@@ -6759,7 +6760,12 @@ class SyncRepository {
         ...resolved,
         'synced_at': nowIso,
       },
-      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    await _refreshRemotePiutangBalance(
+      txn,
+      piutangId: pid,
+      nowIso: nowIso,
+      snapshotBalance: resolved['sisa_piutang'] as int?,
     );
   }
 
@@ -6771,6 +6777,8 @@ class SyncRepository {
     if (!await hasV7Fase4Schema(txn)) return;
     final payMap = _asMap(payload['pembayaran']);
     if (payMap == null) return;
+    final ptgId = payMap['piutang_id'] as String?;
+    if (ptgId == null) return;
     await txn.insert(
       'piutang_pembayaran',
       <String, Object?>{
@@ -6779,82 +6787,73 @@ class SyncRepository {
       },
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
-    final ptgId = payMap['piutang_id'] as String?;
-    if (ptgId == null) return;
-    final ptgRows = await txn.query(
-      'piutang',
-      columns: <String>[
-        'total_piutang',
-        'status',
-        'transaksi_id',
-        'retur_offset_awal',
-      ],
-      where: 'id = ?',
-      whereArgs: <Object?>[ptgId],
-      limit: 1,
-    );
-    if (ptgRows.isEmpty) return;
-    if (ptgRows.first['status'] == 'dibatalkan') return;
-    final total = (ptgRows.first['total_piutang'] as int?) ?? 0;
-    final offsetAwal = (ptgRows.first['retur_offset_awal'] as int?) ?? 0;
-    final paidRows = await txn.rawQuery(
-      'SELECT COALESCE(SUM(nominal), 0) AS s FROM piutang_pembayaran WHERE piutang_id = ?',
-      <Object?>[ptgId],
-    );
-    final paid = (paidRows.first['s'] as int?) ?? 0;
-    final offsetRows = await txn.rawQuery('''
-      SELECT COALESCE(SUM(r.nilai_potong_piutang), 0) AS s
-      FROM retur_penjualan r
-      JOIN piutang p ON p.transaksi_id = r.transaksi_id
+    await _refreshRemotePiutangBalance(txn, piutangId: ptgId, nowIso: nowIso);
+  }
+
+  Future<void> _refreshRemotePiutangBalance(
+    Transaction txn, {
+    required String piutangId,
+    required String nowIso,
+    int? snapshotBalance,
+  }) async {
+    final rows = await txn.rawQuery('''
+      SELECT p.status, p.transaksi_id,
+             t.status_transaksi, t.metode_bayar, t.dibatalkan_pada,
+             p.total_piutang + p.retur_offset_awal
+               - COALESCE((
+                   SELECT SUM(b.nominal) FROM piutang_pembayaran b
+                   WHERE b.piutang_id = p.id
+                 ), 0)
+               - COALESCE((
+                   SELECT SUM(r.nilai_potong_piutang) FROM retur_penjualan r
+                   WHERE r.transaksi_id = p.transaksi_id
+                 ), 0) AS sisa
+      FROM piutang p JOIN transaksi t ON t.id = p.transaksi_id
       WHERE p.id = ?
-    ''', <Object?>[ptgId]);
-    final offset = (offsetRows.first['s'] as int?) ?? 0;
-    // offset_awal = nilai retur yang sudah tercatat SEBELUM piutang dibooking,
-    // sehingga retur tersebut tidak memotong sisa dua kali di penerima sinkron.
-    final sisaMentah = total + offsetAwal - paid - offset;
-    final sisa = sisaMentah > 0 ? sisaMentah : 0;
+    ''', <Object?>[piutangId]);
+    if (rows.isEmpty) return;
+    final row = rows.single;
+    if (row['status'] == StatusPiutang.dibatalkan.dbValue) return;
+
+    final statusTrx = StatusTransaksi.fromDb(row['status_transaksi'] as String);
+    final sisaMentah = row['sisa'] as int;
+    var sisa = sisaMentah > 0 ? sisaMentah : 0;
+    // Snapshot awal dapat memuat sisa setelah pembayaran yang belum ditarik.
+    if (snapshotBalance != null && snapshotBalance < sisa) {
+      sisa = snapshotBalance;
+    }
+    final voided = statusTrx == StatusTransaksi.dibatalkan;
+    final statusPiutang = voided
+        ? StatusPiutang.dibatalkan
+        : sisa == 0 ? StatusPiutang.lunas : StatusPiutang.aktif;
     await txn.update(
       'piutang',
       <String, Object?>{
-        'sisa_piutang': sisa,
-        'status': sisa == 0 ? 'lunas' : 'aktif',
+        'sisa_piutang': voided ? 0 : sisa,
+        'status': statusPiutang.dbValue,
+        if (voided) 'voided_at': row['dibatalkan_pada'],
         'updated_at': nowIso,
         'synced_at': nowIso,
       },
       where: 'id = ?',
-      whereArgs: <Object?>[ptgId],
+      whereArgs: <Object?>[piutangId],
     );
-    final trxId = ptgRows.first['transaksi_id'] as String?;
-    if (trxId != null) {
-      // Trigger immutable menolak UPDATE saat status transaksi sudah
-      // dibatalkan/retur_penuh; mirror hanya untuk status yang masih boleh berubah.
-      final statusRows = await txn.query(
+    // Nota final dikunci oleh trigger SQLite.
+    if (statusTrx == StatusTransaksi.selesai ||
+        statusTrx == StatusTransaksi.returSebagian) {
+      await txn.update(
         'transaksi',
-        columns: <String>['status_transaksi', 'metode_bayar'],
+        <String, Object?>{
+          'sisa_piutang': sisa,
+          'status_bayar': StatusBayar.hitung(
+            statusTransaksi: statusTrx,
+            metodeBayar: MetodeBayar.fromDb(row['metode_bayar'] as String),
+            sisaPiutang: sisa,
+          ).dbValue,
+        },
         where: 'id = ?',
-        whereArgs: <Object?>[trxId],
-        limit: 1,
+        whereArgs: <Object?>[row['transaksi_id']],
       );
-      final statusTrx =
-          statusRows.isEmpty ? null : statusRows.first['status_transaksi'] as String?;
-      if (statusTrx == StatusTransaksi.selesai.dbValue ||
-          statusTrx == StatusTransaksi.returSebagian.dbValue) {
-        await txn.update(
-          'transaksi',
-          <String, Object?>{
-            'sisa_piutang': sisa,
-            'status_bayar': StatusBayar.hitung(
-              statusTransaksi: StatusTransaksi.fromDb(statusTrx!),
-              metodeBayar: MetodeBayar.fromDb(
-                statusRows.first['metode_bayar'] as String,
-              ),
-              sisaPiutang: sisa,
-            ).dbValue,
-          },
-          where: 'id = ?',
-          whereArgs: <Object?>[trxId],
-        );
-      }
     }
   }
 

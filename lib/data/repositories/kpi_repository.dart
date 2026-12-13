@@ -88,15 +88,21 @@ class KpiRepository {
     return rows.isEmpty ? 0 : (rows.first['jumlah'] as int?) ?? 0;
   }
 
-  /// Fast moving: terjual >= 30 satuan dasar dalam 30 hari (rata-rata >= 1/hari).
-  /// Slow moving: terjual 1..4 satuan dasar dalam 30 hari.
+  /// Kuantitas per item penjualan 30 hari dikurangi retur sampai tanggal laporan.
   Future<_PergerakanObat> _pergerakanObat(String today) async {
     final mulai = _tanggalIso(
       DateTime.parse(today).subtract(const Duration(days: 29)),
     );
     final rows = await _db.rawQuery(
       '''
-      SELECT ti.obat_id, SUM(ti.qty_dasar) AS qty
+      SELECT ti.obat_id,
+        SUM(MAX(0, ti.qty_dasar - COALESCE((
+          SELECT SUM(ri.qty_dasar)
+          FROM retur_penjualan_item ri
+          JOIN retur_penjualan r ON r.id = ri.retur_penjualan_id
+          WHERE ri.transaksi_item_id = ti.id AND r.transaksi_id = t.id
+            AND substr(r.waktu_retur, 1, 10) <= ?
+        ), 0))) AS qty
       FROM transaksi_item ti
       JOIN transaksi t ON t.id = ti.transaksi_id
       WHERE t.status_transaksi IN ('selesai', 'retur_sebagian', 'retur_penuh')
@@ -105,7 +111,7 @@ class KpiRepository {
         AND substr(t.waktu_transaksi, 1, 10) <= ?
       GROUP BY ti.obat_id
       ''',
-      <Object?>[mulai, today],
+      <Object?>[today, mulai, today],
     );
     var fast = 0;
     var slow = 0;

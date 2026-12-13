@@ -5,14 +5,19 @@ import 'package:apotek_app/data/repositories/analitik_pembelian_repository.dart'
 import 'package:apotek_app/data/repositories/kpi_repository.dart';
 import 'package:apotek_app/data/repositories/laporan_repository.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
+import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
 import 'package:apotek_app/data/repositories/pengguna_repository.dart';
+import 'package:apotek_app/data/repositories/shift_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
+import 'package:apotek_app/data/repositories/transaksi_repository.dart';
 import 'package:apotek_app/data/repositories/usul_belanja_repository.dart';
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
 import 'package:apotek_app/domain/enums/fase4_enums.dart';
+import 'package:apotek_app/domain/enums/kasir_enums.dart';
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/models/obat.dart';
 import 'package:apotek_app/domain/models/pengguna.dart';
+import 'package:apotek_app/domain/models/transaksi.dart';
 import 'package:apotek_app/domain/utils/pin_hasher.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -678,6 +683,75 @@ void main() {
       expect(hasil.marginKotorBulan, 28000);
       expect(hasil.marginKotorBulan, nilai('Laba kotor'));
       expect(hasil.tren.last.marginKotor, hasil.marginKotorBulan);
+    });
+
+    test('retur penuh dan parsial mengurangi pergerakan obat', () async {
+      final obatRepo = ObatRepository(appDb);
+      final stokRepo = StokRepository(appDb, clock: () => now);
+      final shiftRepo = ShiftRepository(
+        appDb,
+        penggunaRepository: PenggunaRepository(appDb, clock: () => now),
+        clock: () => now,
+      );
+      final shift = await shiftRepo.bukaShift(
+        penggunaId: analitikAktor.id,
+        modalAwal: 0,
+      );
+      final transaksiRepo = TransaksiRepository(
+        appDb,
+        pengaturanRepository: PengaturanRepository(appDb, clock: () => now),
+        clock: () => now,
+      );
+
+      Future<TransaksiDetail> jual(String id, int qty) async {
+        final obat = await buatObat(obatRepo, id: id, nama: 'Obat Uji $id');
+        final satuan = obat.satuanList.single;
+        await stokRepo.catatStokMasuk(
+          obatId: id,
+          jenisMutasi: JenisMutasi.saldoAwal,
+          nomorBatch: 'B-$id',
+          tanggalEdInput: '12/2027',
+          satuan: satuan,
+          qtyInput: qty,
+          hargaBeliSatuanInput: 600,
+        );
+        return transaksiRepo.simpanPenjualan(
+          items: [CartItemRequest(obat: obat.obat, satuan: satuan, qtyInput: qty)],
+          infoFarmasi: const InfoFarmasiInput(),
+          metodeBayar: MetodeBayar.tunai,
+          nominalDiterima: 1000 * qty,
+          shiftId: shift.id,
+          petugasId: analitikAktor.id,
+        );
+      }
+
+      Future<void> retur(TransaksiDetail nota, int qty) async {
+        final detail = nota.items.single;
+        await transaksiRepo.catatReturPenjualan(
+          transaksiId: nota.transaksi.id,
+          items: [
+            ReturItemRequest(
+              transaksiItemId: detail.item.id,
+              batchId: detail.batches.single.batchId,
+              qtyDasar: qty,
+            ),
+          ],
+          alasanRetur: 'Retur uji KPI',
+        );
+      }
+
+      final notaReturPenuh = await jual('retur-penuh', 30);
+      final notaReturParsial = await jual('retur-parsial', 32);
+      final sebelum = await kpi.ringkasan(akses: aksesAnalitik);
+      expect(sebelum.jumlahFastMoving, 2);
+      expect(sebelum.jumlahSlowMoving, 0);
+
+      await retur(notaReturPenuh, 30);
+      await retur(notaReturParsial, 10);
+      await retur(notaReturParsial, 19);
+      final sesudah = await kpi.ringkasan(akses: aksesAnalitik);
+      expect(sesudah.jumlahFastMoving, 0);
+      expect(sesudah.jumlahSlowMoving, 1);
     });
 
     test('nilai dan hitungan ED memakai batch aktif layak jual', () async {

@@ -135,9 +135,9 @@ class _KpiScreenState extends State<KpiScreen> {
         const SizedBox(height: 10),
         const Text(
           'Margin mengikuti Laba Rugi (akun 4-* dikurangi HPP 5-1000). '
-          'Fast moving: terjual >= 30 satuan dasar dalam 30 hari; slow '
-          'moving: 1-4 satuan. Nilai stok memakai harga beli per satuan '
-          'dasar batch.',
+          'Dari penjualan 30 hari setelah dikurangi retur, fast moving minimal '
+          '30 satuan dasar dan slow moving 1–4 satuan. Nilai stok memakai '
+          'harga beli per satuan dasar batch.',
           style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
         ),
       ],

@@ -2698,7 +2698,9 @@ void main() {
             final hasil = await dev.syncRepo.konsinyasi.ringkasan(supplierId, akses);
             expect((hasil.totalSetor, hasil.nilaiTerjual - hasil.totalSetor), (10000, 11000));
             expect(hasil.buktiDitahan, 0);
-            final statusC = hasil.riwayat.singleWhere((r) => r['id'] == c);
+            final statusC = (await dev.appDb.db.query(
+              'konsinyasi_status_setoran', where: 'id = ?', whereArgs: [c],
+            )).single;
             expect(statusC['status_setoran'], 'dikoreksi');
             final koreksiC = (await dev.appDb.db.query(
               'jurnal', where: 'id = ?', whereArgs: [statusC['jurnal_koreksi_id']],

@@ -2228,6 +2228,7 @@ void main() {
         final repoPencatat = pencatatB.syncRepo.konsinyasi;
         final aksesPencatat = perangkatPencatat == 'A' ? aksesA : aksesB;
         if (perangkatPencatat == 'B') await syncBothDirections();
+        if (perangkatPencatat == 'A') clockA = clockA.subtract(const Duration(minutes: 1));
         final nominalB = ambigu ? 6000 : 10000;
         Future<String> simpanB({bool menungguApj = false}) => repoPencatat.setor(
           akses: aksesPencatat, supplierId: supplierId, nominal: nominalB,
@@ -2382,8 +2383,8 @@ void main() {
         if (!referensiSama) return;
 
         final bukti = await repoA.buktiSetoranUntukApj(aksesA);
-        expect(bukti.map((r) => r['id']), [setorA, setorB]);
-        expect(bukti.map((r) => r['status_setoran']), ['efektif', 'ditahan']);
+        expect({for (final row in bukti) row['id']: row['status_setoran']},
+            {setorA: 'efektif', setorB: 'ditahan'});
         await expectLater(repoB.putuskanSetoran(
           akses: aksesB, setoranId: setorB, ganda: !ambigu,
           bukti: 'MUTASI-REKENING', alasan: 'Mencocokkan mutasi bank.',

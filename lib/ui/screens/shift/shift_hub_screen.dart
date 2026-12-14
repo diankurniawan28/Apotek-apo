@@ -909,10 +909,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
     if (pembayar == null) {
       return bukti == null
           ? 'Menunggu keputusan petugas'
-          : 'Perlu ditinjau ulang. Bukti sinkronisasi menunjuk ${nomorShift[bukti] ?? bukti}.';
-    }
-    if (item.keputusanAktif.isEmpty) {
-      return 'Bukti sinkronisasi menunjuk ${nomorShift[pembayar] ?? pembayar}.';
+          : 'Menunggu keputusan petugas. Bukti sinkronisasi menunjuk ${nomorShift[bukti] ?? bukti}.';
     }
     return 'Keputusan petugas: ${nomorShift[pembayar] ?? pembayar}.';
   }

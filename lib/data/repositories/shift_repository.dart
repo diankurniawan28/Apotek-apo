@@ -227,9 +227,7 @@ class ShiftRepository {
       final butuhTinjauBuktiBaru = shiftSinkron != null &&
           aktif.any((item) => item.shiftId != shiftSinkron &&
               item.shiftBuktiSinkron != shiftSinkron);
-      final perluKeputusan = aktif.isEmpty
-          ? shiftSinkron == null
-          : hasil.length != 1 || butuhTinjauBuktiBaru;
+      final perluKeputusan = hasil.length != 1 || butuhTinjauBuktiBaru;
       final retur = entry.value.first;
       sengketa.add((
         returId: entry.key,
@@ -237,9 +235,7 @@ class ShiftRepository {
         nomorNota: retur.nomorNota,
         nominal: (dataPembayaran?['nominal'] as int?) ?? retur.nominal,
         shiftTerkait: terkait,
-        shiftPembayar: perluKeputusan
-            ? null
-            : (aktif.isEmpty ? shiftSinkron : hasil.single),
+        shiftPembayar: perluKeputusan ? null : hasil.single,
         shiftBuktiSinkron: shiftSinkron,
         keputusanAktif: aktif.map((item) => item.id).toSet(),
         perluKeputusan: perluKeputusan,
@@ -262,12 +258,10 @@ class ShiftRepository {
       }
     }
     for (final sengketa in await _sengketaRetur(db, kelompok)) {
-      if (sengketa.keputusanAktif.isNotEmpty) {
-        alokasi[sengketa.returId] = (
-          shiftId: sengketa.shiftPembayar,
-          nominal: sengketa.nominal,
-        );
-      }
+      alokasi[sengketa.returId] = (
+        shiftId: sengketa.shiftPembayar,
+        nominal: sengketa.nominal,
+      );
     }
     return alokasi;
   }

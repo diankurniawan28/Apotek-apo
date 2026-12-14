@@ -1840,7 +1840,13 @@ void main() {
         final koreksiLain = await catatBuktiRefund(devA, jurnalNotaLain, 4000);
         await syncBothDirections();
         final dbA = devA.appDb.db;
-        final pembayaran = await dbA.query('piutang_pembayaran', orderBy: 'id');
+        const kolomPembayaran = [
+          'id', 'piutang_id', 'tanggal', 'nominal', 'metode',
+          'nomor_referensi', 'catatan', 'kasir_id',
+        ];
+        final pembayaran = await dbA.query(
+          'piutang_pembayaran', columns: kolomPembayaran, orderBy: 'id',
+        );
         final mutasi = await dbA.rawQuery(bukuMutasiPatch);
         final entitasId = '${SyncKonflik.kelebihanCicilanTempoPrefix}${nota.transaksi.id}';
 
@@ -1965,7 +1971,9 @@ void main() {
             final db = dev.appDb.db;
             expect(await periksaHasil(dev.syncRepo), idHasil);
             expect(await db.rawQuery(bukuMutasiPatch), mutasi);
-            expect(await db.query('piutang_pembayaran', orderBy: 'id'), pembayaran);
+            expect(await db.query(
+              'piutang_pembayaran', columns: kolomPembayaran, orderBy: 'id',
+            ), pembayaran);
             expect(await db.query(
               'jurnal', columns: ['id', 'tipe_sumber', 'jurnal_asal_id', 'total_kredit'],
               orderBy: 'id',

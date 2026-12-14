@@ -38,7 +38,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.3 · Bukti Bank Terlambat** | `v0.10.3+29` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.3) | Menahan salinan yang datang setelah APJ mengoreksi bukti awal dan mengesahkan bukti pengganti. |
 | **Patch v0.10.4 · Periksa Bukti Bank Lama** | `v0.10.4+30` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.4) | Bukti bank lama yang masih ambigu tetap menunggu APJ. Ringkasan Konsinyasi dan Arus Kas menampilkan nominal tertahan. |
 | **Patch v0.10.5 · Bukti Pembanding Setoran Bank** | `v0.10.5+31` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.5) | Menautkan bukti pembanding saat APJ memeriksa catatan bank, termasuk setoran yang dicatat offline tanpa peringatan formulir. Bukti lama tanpa tautan tetap menunggu pemeriksaan APJ. |
-| **Patch v0.10.6 · Berita Acara Tutup Shift** | `v0.10.6+32` | Kandidat QA | Menampilkan setoran titipan dari laci pada berita acara tutup shift. |
+| **Patch v0.10.6 · Berita Acara Tutup Shift** | `v0.10.6+32` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.6) | Menampilkan setoran titipan dari laci pada berita acara. Cetak ulang mempertahankan kas ekspektasi saat penutupan. |
 
 ## Konsinyasi
 

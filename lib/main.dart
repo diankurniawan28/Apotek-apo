@@ -17,6 +17,7 @@ import 'data/repositories/member_repository.dart';
 import 'data/repositories/rak_repository.dart';
 import 'data/repositories/tutup_buku_repository.dart';
 import 'data/repositories/obat_repository.dart';
+import 'data/repositories/konsinyasi_repository.dart';
 import 'data/repositories/pembelian_repository.dart';
 import 'data/repositories/pengaturan_repository.dart';
 import 'data/repositories/pengguna_repository.dart';
@@ -85,6 +86,7 @@ Future<void> main() async {
       pengaturanRepository: pengaturanRepository,
       supplierRepository: supplierRepository,
       pembelianRepository: pembelianRepository,
+      konsinyasiRepository: KonsinyasiRepository(appDb),
       stokOpnameRepository: stokOpnameRepository,
       penggunaRepository: penggunaRepository,
       shiftRepository: shiftRepository,

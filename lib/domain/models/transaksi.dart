@@ -263,6 +263,7 @@ class TransaksiItemBatch {
     required this.nomorBatchSnapshot,
     required this.tanggalEdSnapshot,
     required this.qtyDasar,
+    this.setoranSatuanDasar,
     this.urutanBaris = 0,
   });
 
@@ -273,6 +274,7 @@ class TransaksiItemBatch {
   final String nomorBatchSnapshot;
   final String tanggalEdSnapshot;
   final int qtyDasar;
+  final int? setoranSatuanDasar;
   final int urutanBaris;
 
   Map<String, Object?> toDbMap({bool includeV5 = true}) {
@@ -284,6 +286,7 @@ class TransaksiItemBatch {
       'nomor_batch_snapshot': nomorBatchSnapshot,
       'tanggal_ed_snapshot': tanggalEdSnapshot,
       'qty_dasar': qtyDasar,
+      if (setoranSatuanDasar != null) 'setoran_satuan_dasar': setoranSatuanDasar,
       if (includeV5) 'urutan_baris': urutanBaris,
     };
   }
@@ -297,6 +300,7 @@ class TransaksiItemBatch {
       nomorBatchSnapshot: map['nomor_batch_snapshot'] as String,
       tanggalEdSnapshot: map['tanggal_ed_snapshot'] as String,
       qtyDasar: map['qty_dasar'] as int,
+      setoranSatuanDasar: map['setoran_satuan_dasar'] as int?,
       urutanBaris: (map['urutan_baris'] as int?) ?? 0,
     );
   }

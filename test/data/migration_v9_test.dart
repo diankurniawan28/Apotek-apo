@@ -116,7 +116,7 @@ void main() {
       final db = await openLatest(dbPath);
       addTearDown(db.close);
 
-      expect(AppDatabase.schemaVersion, 13);
+      expect(AppDatabase.schemaVersion, 14);
 
       // Enam tabel baru + indeks ada.
       for (final table in <String>[
@@ -135,12 +135,12 @@ void main() {
         expect(rows, isNotEmpty, reason: 'tabel $table harus ada');
       }
 
-      // COA seed lengkap: 30 akun sistem, kode unik, jurnal masih kosong.
+      // COA seed lengkap termasuk Utang Konsinyasi, kode unik, jurnal masih kosong.
       final coa = await db.db.query('akun', orderBy: 'kode');
-      expect(coa.length, kSchemaV9CoaSeedRows.length);
+      expect(coa.length, kSchemaV9CoaSeedRows.length + 1);
       expect(
         coa.map((r) => r['kode']).toSet(),
-        kSchemaV9CoaSeedRows.map((r) => r[0]).toSet(),
+        {...kSchemaV9CoaSeedRows.map((r) => r[0]), '2-1400'},
       );
       expect(coa.every((r) => r['is_sistem'] == 1), isTrue);
       final kas = coa.firstWhere((r) => r['kode'] == '1-1000');
@@ -237,7 +237,7 @@ void main() {
       final db = await openLatest(dbPath);
       addTearDown(db.close);
       final coa = await db.db.rawQuery('SELECT COUNT(*) AS c FROM akun');
-      expect(coa.first['c'], kSchemaV9CoaSeedRows.length);
+      expect(coa.first['c'], kSchemaV9CoaSeedRows.length + 1);
     });
 
     group('trigger v9 pada DB hasil migrasi', () {

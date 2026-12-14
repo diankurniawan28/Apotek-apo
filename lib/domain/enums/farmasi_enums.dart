@@ -139,6 +139,8 @@ enum StatusBatch {
 enum JenisMutasi {
   saldoAwal('saldo_awal', 'Saldo Awal'),
   pembelianPbf('pembelian_pbf', 'Pembelian PBF'),
+  titipanMasuk('titipan_masuk', 'Terima Titipan'),
+  titipanKembali('titipan_kembali', 'Kembalikan Titipan'),
   penyesuaianOpnameMasuk('penyesuaian_opname_masuk', 'Penyesuaian Opname Masuk'),
   batalTransaksiMasuk('batal_transaksi_masuk', 'Batal Transaksi Masuk'),
   penjualanDispensing('penjualan_dispensing', 'Penjualan / Dispensing'),

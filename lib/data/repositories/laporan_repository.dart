@@ -8,6 +8,7 @@ import '../db/app_database.dart';
 import 'analitik_db_helper.dart';
 import 'fase4_db_helper.dart';
 import 'jurnal_repository.dart';
+import 'konsinyasi_repository.dart';
 
 /// Laporan Fase 5 (brief Bagian 5): Laba Rugi (akrual), Arus Kas (basis kas),
 /// Neraca (posisi), diagnostik subledger, dan label Parsial. Semua laporan
@@ -28,6 +29,7 @@ class LaporanRepository {
     'void_penjualan',
     'void_hpp',
     'pembayaran_utang',
+    'setoran_konsinyasi',
     'potongan_retur_pbf',
     'penyesuaian_batal',
     'piutang',
@@ -459,6 +461,9 @@ class LaporanRepository {
     final nilaiJurnalPersediaan = saldo.sisi('1-1300');
     final nilaiJurnalPiutang = saldo.sisi('1-1200');
     final nilaiJurnalUtang = saldo.sisi('2-1000');
+    final hanyaMilik = await hasKonsinyasiSchema(_db)
+        ? 'AND b.supplier_konsinyasi_id IS NULL'
+        : '';
 
     // Subledger persediaan: qty batch aktif/karantina x biaya batch.
     final batchRows = await _db.rawQuery(
@@ -471,7 +476,7 @@ class LaporanRepository {
       'SUM(efek_stok_karantina) AS efek_karantina FROM mutasi_stok '
       'GROUP BY batch_id) m JOIN batch_obat b ON b.id = m.batch_id '
       'JOIN obat o ON o.id = b.obat_id '
-      'WHERE m.efek_aktif != 0 OR m.efek_karantina != 0',
+      'WHERE (m.efek_aktif != 0 OR m.efek_karantina != 0) $hanyaMilik',
     );
     var subledgerPersediaan = 0;
     var subledgerLayakJual = 0;

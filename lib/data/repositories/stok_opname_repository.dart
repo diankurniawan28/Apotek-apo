@@ -15,6 +15,7 @@ import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
 import 'jurnal_repository.dart';
+import 'konsinyasi_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'pengaturan_repository.dart';
 import 'sync_db_helper.dart';
@@ -250,7 +251,9 @@ class StokOpnameRepository {
         final stokAwal = isCekKarantina ? saldoKarantina : saldoAktif;
         final hppBatch = (row['harga_beli_satuan_dasar'] as int?) ?? 0;
         final hppRef = (row['harga_beli_referensi'] as int?) ?? 0;
-        final hpp = hppBatch > 0 ? hppBatch : hppRef;
+        final hpp = row['supplier_konsinyasi_id'] != null
+            ? 0
+            : (hppBatch > 0 ? hppBatch : hppRef);
         final tanggalEd = row['tanggal_ed'] as String;
         final isExpiredBatch =
             !isCekKarantina && hitungSisaHariEd(tanggalEd, todayUtc) <= 0;
@@ -506,7 +509,8 @@ class StokOpnameRepository {
 
       final existingBatchRows = await txn.query(
         'batch_obat',
-        where: 'obat_id = ? AND nomor_batch = ? AND tanggal_ed = ?',
+        where: 'obat_id = ? AND nomor_batch = ? AND tanggal_ed = ?'
+            '${await filterBatchMilikApotek(txn)}',
         whereArgs: <Object?>[obat.id, cleanBatch, edIso],
         limit: 1,
       );
@@ -854,7 +858,8 @@ class StokOpnameRepository {
         } else {
           final existingBatchRows = await txn.query(
             'batch_obat',
-            where: 'obat_id = ? AND nomor_batch = ? AND tanggal_ed = ?',
+            where: 'obat_id = ? AND nomor_batch = ? AND tanggal_ed = ?'
+            '${await filterBatchMilikApotek(txn)}',
             whereArgs: <Object?>[
               item.obatId,
               item.nomorBatchSnapshot,

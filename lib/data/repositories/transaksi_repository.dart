@@ -676,6 +676,7 @@ class TransaksiRepository {
             nomorBatchSnapshot: alloc.batchSummary.batch.nomorBatch,
             tanggalEdSnapshot: alloc.batchSummary.batch.tanggalEd,
             qtyDasar: take,
+            setoranSatuanDasar: alloc.batchSummary.batch.setoranSatuanDasar,
             urutanBaris: bIdx + 1,
           );
           await txn.insert(
@@ -843,6 +844,21 @@ class TransaksiRepository {
         itemDetails: itemDetails,
         modePkp: pengaturan.modePkp,
       );
+      final nilaiTitipan = itemDetails
+          .expand((item) => item.batches)
+          .fold(0, (total, batch) =>
+              total + batch.qtyDasar * (batch.setoranSatuanDasar ?? 0));
+      if (nilaiTitipan > 0) {
+        await _jurnalRepository.postInTxn(
+          txn, tipeSumber: 'konsinyasi_terjual', sumberId: transaksiId,
+          peran: 'titipan', tanggal: tanggalJurnal, noBukti: nomorNota,
+          dibuatOleh: petugas?.id, now: now,
+          baris: [
+            JurnalBarisInput(kodeAkun: AkunKode.hppPenjualan, debit: nilaiTitipan),
+            JurnalBarisInput(kodeAkun: AkunKode.utangKonsinyasi, kredit: nilaiTitipan),
+          ],
+        );
+      }
       if (totalHpp > 0) {
         await _jurnalRepository.postInTxn(
           txn,
@@ -1277,6 +1293,13 @@ class TransaksiRepository {
           dibuatOleh: aktorId,
           now: now,
         );
+        await _jurnalRepository.postReversalInTxn(
+          txn, tipeSumberSumber: 'konsinyasi_terjual', sumberId: transaksiId,
+          peranSumber: 'titipan', tipeSumberBalik: 'konsinyasi_balik',
+          sumberIdBalik: transaksiId, peranBalik: 'titipan', tanggal: tanggalVoid,
+          keterangan: 'Void titipan ${detail.transaksi.nomorNota}',
+          dibuatOleh: aktorId, now: now,
+        );
       }
 
       if (hasV5) {
@@ -1431,6 +1454,7 @@ class TransaksiRepository {
               batch: batchById[row.batchAlloc.batchId]!,
               qtyDasar: row.qtyDasar,
               nilaiReturItem: row.nilaiReturItem,
+              setoranSatuanDasar: row.batchAlloc.setoranSatuanDasar ?? 0,
             ),
           )
           .toList();
@@ -1625,6 +1649,19 @@ class TransaksiRepository {
       // mengembalikan persediaan seharga biaya batch yang diretur.
       if (hasV9) {
         final tanggalJurnal = waktuStr.substring(0, 10);
+        final nilaiTitipan = pendingRows.fold(0, (total, line) =>
+            total + line.qtyDasar * line.setoranSatuanDasar);
+        if (nilaiTitipan > 0) {
+          await _jurnalRepository.postInTxn(
+            txn, tipeSumber: 'konsinyasi_balik', sumberId: returId,
+            peran: 'titipan', tanggal: tanggalJurnal, noBukti: nomorRetur,
+            dibuatOleh: petugasFinal, now: now,
+            baris: [
+              JurnalBarisInput(kodeAkun: AkunKode.utangKonsinyasi, debit: nilaiTitipan),
+              JurnalBarisInput(kodeAkun: AkunKode.hppPenjualan, kredit: nilaiTitipan),
+            ],
+          );
+        }
         if (totalNilaiRetur > 0) {
         final akunRefund =
             effectiveMetodeRefund == MetodeBayar.transfer ||
@@ -2286,10 +2323,12 @@ class _PendingReturLine {
     required this.batch,
     required this.qtyDasar,
     required this.nilaiReturItem,
+    required this.setoranSatuanDasar,
   });
 
   final TransaksiItemDetail itemDetail;
   final BatchObat batch;
   final int qtyDasar;
   final int nilaiReturItem;
+  final int setoranSatuanDasar;
 }

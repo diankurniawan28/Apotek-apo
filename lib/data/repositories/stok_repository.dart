@@ -13,6 +13,7 @@ import '../../domain/utils/satuan_converter.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'jurnal_repository.dart';
+import 'konsinyasi_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'sync_db_helper.dart';
 
@@ -146,7 +147,8 @@ class StokRepository {
 
       final existingBatchRows = await txn.query(
         'batch_obat',
-        where: 'obat_id = ? AND nomor_batch = ? AND tanggal_ed = ?',
+        where: 'obat_id = ? AND nomor_batch = ? AND tanggal_ed = ?'
+            '${await filterBatchMilikApotek(txn)}',
         whereArgs: <Object?>[obatId, batchNumber, tanggalEdIso],
         limit: 1,
       );
@@ -342,7 +344,7 @@ class StokRepository {
 
       final batches = await _fetchBatchSummariesInExecutor(txn, obatId, now);
       final preview = previewFefoAllocation(
-        batches: batches,
+        batches: batches.where((entry) => entry.batch.supplierKonsinyasiId == null).toList(),
         qtyDasarDiminta: qtyDasar,
         hariIni: now,
       );
@@ -580,6 +582,9 @@ class StokRepository {
         throw const DomainValidationException('Batch obat tidak ditemukan.');
       }
       final batch = BatchObat.fromDbMap(batchRows.first);
+      if (batch.supplierKonsinyasiId != null && jenisMutasi == JenisMutasi.returPbf) {
+        throw const DomainValidationException('Gunakan Konsinyasi untuk mengembalikan batch titipan.');
+      }
 
       final saldoAktifBatch = await _getSaldoAktifBatch(txn, batchId);
       final saldoKarantinaBatch = await _getSaldoKarantinaBatch(txn, batchId);

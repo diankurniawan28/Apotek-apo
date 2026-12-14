@@ -18,6 +18,7 @@ abstract final class AkunKode {
   static const ppnKeluaran = '2-1100';
   static const utangLain = '2-1200';
   static const saldoPelanggan = '2-1300';
+  static const utangKonsinyasi = '2-1400';
   static const modalPemilik = '3-1000';
   static const prive = '3-1100';
   static const saldoAwalLabaDitahan = '3-2000';

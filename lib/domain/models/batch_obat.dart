@@ -10,6 +10,8 @@ class BatchObat {
     this.hargaBeliSatuanDasar = 0,
     this.hppTanpaPpn = 0,
     this.ppnSatuanDasar = 0,
+    this.supplierKonsinyasiId,
+    this.setoranSatuanDasar,
     this.statusBatch = StatusBatch.aktif,
     required this.createdAt,
   });
@@ -27,6 +29,8 @@ class BatchObat {
 
   /// PPN masukan per unit satuan dasar; 0 = biaya termasuk PPN (non-PKP).
   final int ppnSatuanDasar;
+  final String? supplierKonsinyasiId;
+  final int? setoranSatuanDasar;
   final StatusBatch statusBatch;
   final String createdAt;
 
@@ -51,6 +55,8 @@ class BatchObat {
       hargaBeliSatuanDasar: hargaBeliSatuanDasar ?? this.hargaBeliSatuanDasar,
       hppTanpaPpn: hppTanpaPpn ?? this.hppTanpaPpn,
       ppnSatuanDasar: ppnSatuanDasar ?? this.ppnSatuanDasar,
+      supplierKonsinyasiId: supplierKonsinyasiId,
+      setoranSatuanDasar: setoranSatuanDasar,
       statusBatch: statusBatch ?? this.statusBatch,
       createdAt: createdAt ?? this.createdAt,
     );
@@ -66,6 +72,10 @@ class BatchObat {
       'harga_beli_satuan_dasar': hargaBeliSatuanDasar,
       'hpp_tanpa_ppn': hppTanpaPpn,
       'ppn_satuan_dasar': ppnSatuanDasar,
+      if (supplierKonsinyasiId != null) ...{
+        'supplier_konsinyasi_id': supplierKonsinyasiId,
+        'setoran_satuan_dasar': setoranSatuanDasar,
+      },
       'status_batch': statusBatch.dbValue,
       'created_at': createdAt,
     };
@@ -81,6 +91,8 @@ class BatchObat {
       hargaBeliSatuanDasar: map['harga_beli_satuan_dasar'] as int,
       hppTanpaPpn: (map['hpp_tanpa_ppn'] as int?) ?? 0,
       ppnSatuanDasar: (map['ppn_satuan_dasar'] as int?) ?? 0,
+      supplierKonsinyasiId: map['supplier_konsinyasi_id'] as String?,
+      setoranSatuanDasar: map['setoran_satuan_dasar'] as int?,
       statusBatch: StatusBatch.fromDb(map['status_batch'] as String),
       createdAt: map['created_at'] as String,
     );

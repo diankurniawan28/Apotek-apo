@@ -406,11 +406,20 @@ class AksesLaporan {
   final String _pinHash;
 
   Future<void> wajibBerwenang(Database db, AksiRbac aksi) async {
+    await aktorBerwenang(db, aksi);
+  }
+
+  Future<Pengguna> aktorBerwenang(
+    Database db, AksiRbac aksi, {DatabaseExecutor? executor}
+  ) async {
     final pengguna =
-        identical(db, _db) ? await loadPenggunaInExecutor(db, _penggunaId) : null;
+        identical(db, _db)
+            ? await loadPenggunaInExecutor(executor ?? db, _penggunaId)
+            : null;
     if (pengguna == null || pengguna.pinHash != _pinHash) {
       throw const AuthorizationException('Verifikasi ulang PIN petugas.');
     }
     RbacEvaluator.assertAllowed(aktor: pengguna, aksi: aksi);
+    return pengguna;
   }
 }

@@ -17,6 +17,7 @@ import 'package:apotek_app/domain/models/transaksi.dart';
 import 'package:apotek_app/domain/utils/kepatuhan_evaluator.dart';
 import 'package:apotek_app/domain/utils/pin_hasher.dart';
 import 'package:apotek_app/services/thermal_printer_service.dart';
+import 'package:apotek_app/services/document_printer_service.dart';
 import 'package:apotek_app/ui/screens/keuangan/keuangan_hub_screen.dart';
 import 'package:apotek_app/ui/screens/kasir_checkout_screen.dart';
 import 'package:apotek_app/ui/screens/resep/resep_detail_screen.dart';
@@ -367,6 +368,7 @@ void main() {
   testWidgets(
       'Shift: buka dengan PIN, tolak tutup selisih tanpa catatan, tutup dengan catatan',
       (tester) async {
+    final printer = FakeDocumentPrinterService(shouldFail: true);
     await buatApj(nama: 'Apt. Nadia Shift');
     await penggunaRepo.buatPengguna(
       nama: 'Budi Kasir Shift',
@@ -382,6 +384,8 @@ void main() {
         home: ShiftHubScreen(
           shiftRepository: shiftRepo,
           penggunaRepository: penggunaRepo,
+          pengaturanRepository: pengaturanRepo,
+          documentPrinterService: printer,
           clock: () => now,
         ),
       ),
@@ -452,13 +456,24 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text('Shift ditutup dan berita acara tersimpan.'),
+      find.textContaining('Shift ditutup. Gagal membuka dialog cetak:'),
       findsOneWidget,
     );
     expect(
       find.widgetWithText(FloatingActionButton, 'Buka Shift'),
       findsOneWidget,
     );
+    expect(await shiftRepo.getShiftAktif(), isNull);
+    expect(printer.jobs, isEmpty);
+
+    printer.shouldFail = false;
+    await tester.ensureVisible(find.byTooltip('Cetak berita acara'));
+    await tester.tap(find.byTooltip('Cetak berita acara'));
+    await tester.pumpAndSettle();
+    final cetak = printer.jobs.single;
+    expect(cetak.jobName, startsWith('Berita Acara Shift '));
+    expect((cetak.pageWidthMm, cetak.pageHeightMm), (210, 297));
+    expect(cetak.lines.map((line) => line.text), contains('Catatan: Selisih uji widget'));
     expect(await shiftRepo.getShiftAktif(), isNull);
   });
 

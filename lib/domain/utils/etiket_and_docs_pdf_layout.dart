@@ -343,6 +343,12 @@ class EtiketAndDocsPdfLayout {
         text: 'Total Void        : ${formatRupiah(s.totalVoid)}',
         sizeSp: 9,
       ),
+      if (ringkasan.totalSetoranKonsinyasiTunai > 0)
+        DocumentPrintLine(
+          text: 'Setoran titipan dari laci: '
+              '${formatRupiah(ringkasan.totalSetoranKonsinyasiTunai)}',
+          sizeSp: 9,
+        ),
       const DocumentPrintLine.divider(),
       DocumentPrintLine(
         text: 'Ekspektasi Kas    : ${formatRupiah(ringkasan.ekspektasiKas)}',

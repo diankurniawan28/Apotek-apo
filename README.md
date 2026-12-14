@@ -38,6 +38,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.3 · Bukti Bank Terlambat** | `v0.10.3+29` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.3) | Menahan salinan yang datang setelah APJ mengoreksi bukti awal dan mengesahkan bukti pengganti. |
 | **Patch v0.10.4 · Periksa Bukti Bank Lama** | `v0.10.4+30` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.4) | Bukti bank lama yang masih ambigu tetap menunggu APJ. Ringkasan Konsinyasi dan Arus Kas menampilkan nominal tertahan. |
 | **Patch v0.10.5 · Bukti Pembanding Setoran Bank** | `v0.10.5+31` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.5) | Menautkan bukti pembanding saat APJ memeriksa catatan bank, termasuk setoran yang dicatat offline tanpa peringatan formulir. Bukti lama tanpa tautan tetap menunggu pemeriksaan APJ. |
+| **Patch v0.10.6 · Berita Acara Tutup Shift** | `v0.10.6+32` | Kandidat QA | Menampilkan setoran titipan dari laci pada berita acara tutup shift. |
 
 ## Konsinyasi
 
@@ -127,7 +128,7 @@ Cakupan uji sintetis meliputi formulir dengan konfirmasi bukti, pencatatan kedua
 - **Shift Kasir & Berita Acara:**
   - Satu shift `buka` per perangkat, nomor `SFT-<CODE>-...`, modal awal, apoteker jaga opsional, verifikasi PIN kasir, dan ringkasan tunai/non-tunai/retur/void/pelunasan piutang.
   - Tutup shift menghitung ekspektasi kas, mewajibkan catatan saat selisih kas tidak nol, dan mewajibkan otorisasi APJ saat shift memuat transaksi obat terkendali.
-  - Berita acara tutup shift dapat dicetak melalui jalur dokumen PDF/thermal yang sama dengan dokumen lain.
+  - Setelah menutup shift, dialog cetak Android membuka berita acara A4. Untuk mencetak lagi, pilih ikon cetak di **SDM → Shift → Riwayat Shift**. Baris **Setoran titipan dari laci** muncul jika ada nominal yang mengurangi ekspektasi kas shift. Uji printer fisik masih terbuka.
 - **RBAC & Pengguna:**
   - 4 peran (`APJ`, `Apoteker Pendamping`, `TTK/TVF`, `Kasir`) dengan matriks aksi sesuai UU 17/2023 dan Permenkes 5/2026, termasuk pembatasan kasir hanya menutup shift miliknya dan akses Register NPP khusus APJ/Apoteker Pendamping.
   - PIN 6 digit disimpan sebagai PBKDF2-HMAC-SHA256 dengan salt acak dan jumlah iterasi per pengguna; PIN polos tidak pernah disimpan atau disinkronkan. Salah PIN 5 kali mengunci akun selama 5 menit.
@@ -225,7 +226,7 @@ Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanj
 
 ## Struktur Direktori
 - `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync/fase4, model data (termasuk `pengguna`, `shift_kasir`, `resep`, `keuangan`, `mutasi_stok`), aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), pembelian (`BigInt`), RBAC, BUD racikan, aging utang/piutang, builder CSV Register NPP, dan hasher PIN, serta pemformat struk ESC/POS dan layout PDF etiket/dokumen.
-- `lib/data/db/`: skema SQLite `v1–v17`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
+- `lib/data/db/`: skema SQLite `v1–v21`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
 - `lib/data/repositories/konsinyasi_repository.dart`: mutasi titipan, saldo per penitip, bukti setoran bank, keputusan APJ, dan tautan bukti pembanding.
 - `lib/data/db/app_database.dart`: migrasi v16–v21 untuk keputusan setoran, jurnal efektif, posting ulang, dan penahanan berdasarkan bukti pembanding.
 - `lib/ui/screens/sync_reconciliation_screen.dart`: pemeriksaan bukti bank serta konflik sinkronisasi.

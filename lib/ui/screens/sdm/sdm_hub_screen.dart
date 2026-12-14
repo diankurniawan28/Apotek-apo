@@ -4,9 +4,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../../data/repositories/absensi_repository.dart';
 import '../../../data/repositories/jadwal_shift_repository.dart';
 import '../../../data/repositories/member_repository.dart';
+import '../../../data/repositories/pengaturan_repository.dart';
 import '../../../data/repositories/pengguna_repository.dart';
 import '../../../data/repositories/shift_repository.dart';
 import '../../../data/repositories/target_penjualan_repository.dart';
+import '../../../services/document_printer_service.dart';
 import '../../../services/register_npp_export_service.dart';
 import '../shift/shift_hub_screen.dart';
 import 'absensi_screen.dart';
@@ -20,6 +22,8 @@ class SdmHubScreen extends StatefulWidget {
     super.key,
     required this.shiftRepository,
     required this.penggunaRepository,
+    required this.pengaturanRepository,
+    required this.documentPrinterService,
     required this.absensiRepository,
     required this.jadwalShiftRepository,
     required this.targetPenjualanRepository,
@@ -32,6 +36,8 @@ class SdmHubScreen extends StatefulWidget {
 
   final ShiftRepository shiftRepository;
   final PenggunaRepository penggunaRepository;
+  final PengaturanRepository pengaturanRepository;
+  final DocumentPrinterService documentPrinterService;
   final AbsensiRepository absensiRepository;
   final JadwalShiftRepository jadwalShiftRepository;
   final TargetPenjualanRepository targetPenjualanRepository;
@@ -90,6 +96,8 @@ class _SdmHubScreenState extends State<SdmHubScreen>
               ShiftHubScreen(
                 shiftRepository: widget.shiftRepository,
                 penggunaRepository: widget.penggunaRepository,
+                pengaturanRepository: widget.pengaturanRepository,
+                documentPrinterService: widget.documentPrinterService,
                 clock: widget.clock,
                 refreshSignal: widget.refreshSignal,
                 onDataMutated: widget.onDataMutated,

@@ -5,6 +5,7 @@ import 'package:apotek_app/data/repositories/shift_repository.dart';
 import 'package:apotek_app/data/repositories/sync_repository.dart';
 import 'package:apotek_app/data/repositories/transaksi_repository.dart';
 import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
+import 'package:apotek_app/services/document_printer_service.dart';
 import 'package:apotek_app/ui/screens/keuangan/keuangan_hub_screen.dart';
 import 'package:apotek_app/ui/screens/shift/shift_hub_screen.dart';
 import 'package:apotek_app/ui/theme/app_theme.dart';
@@ -40,6 +41,8 @@ void main() {
         home: ShiftHubScreen(
           shiftRepository: shiftRepo,
           penggunaRepository: penggunaRepo,
+          pengaturanRepository: PengaturanRepository(appDb),
+          documentPrinterService: FakeDocumentPrinterService(),
           clock: () => now,
         ),
       ),

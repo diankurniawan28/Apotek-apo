@@ -326,6 +326,7 @@ class KonsinyasiRepository {
     required bool ganda,
     required String bukti,
     required String alasan,
+    ({String? id})? pembandingDiperiksa,
   }) => _db.transaction((txn) async {
     final apj = await _wajibApj(txn, akses);
     if ((await getSyncStateInExecutor(txn))?.deviceRole != DeviceRole.utama) {
@@ -355,6 +356,12 @@ class KonsinyasiRepository {
           AND status_setoran = 'efektif' AND tindakan IS NULL
       ''', [setoran['supplier_id'], setoran['referensi']]);
       if (aktif.length == 1) pembandingId = aktif.single['id'] as String;
+      if (pembandingDiperiksa != null &&
+          pembandingDiperiksa.id != pembandingId) {
+        throw const DomainValidationException(
+          'Bukti pembanding berubah. Tutup dialog dan periksa daftar kembali.',
+        );
+      }
     } else if (versi >= 19 && !ganda && setoran['tunggu_apj'] == 1) {
       final pembanding = await txn.rawQuery('''
         SELECT COALESCE(

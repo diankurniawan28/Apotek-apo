@@ -2482,6 +2482,11 @@ void main() {
               repost ? 'JU-2027-01-C-001' : 'JU-2026-12-C-001');
           await syncBothDirections();
           clockA = clockA.add(const Duration(minutes: 5));
+          await expectLater(repoA.putuskanSetoran(
+            akses: aksesA, setoranId: 'salinan-d', ganda: true,
+            bukti: 'MUTASI-REKENING', alasan: 'Salinan pembayaran Rp10.000.',
+            pembandingDiperiksa: (id: setorB),
+          ), throwsA(isA<DomainValidationException>()));
           await repoA.putuskanSetoran(
             akses: aksesA, setoranId: 'salinan-d', ganda: true,
             bukti: 'MUTASI-REKENING', alasan: 'Salinan pembayaran Rp10.000.',

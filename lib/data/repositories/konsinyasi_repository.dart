@@ -49,6 +49,7 @@ typedef KonsinyasiRingkasan = ({
   int totalSetor,
   bool bolehSetor,
   int buktiDitahan,
+  int nominalDitahan,
 });
 
 class KonsinyasiRepository {
@@ -121,6 +122,7 @@ class KonsinyasiRepository {
         final saldo = bolehSetor
             ? await _saldoSetoran(txn, supplierId)
             : (nilaiTerjual: 0, totalSetor: 0);
+        final ditahanApj = riwayat.where((row) => row['status_setoran'] == 'ditahan').toList();
         return (
           batch: [
             for (final row in batch)
@@ -133,7 +135,8 @@ class KonsinyasiRepository {
           ],
           riwayat: riwayat, bolehSetor: bolehSetor,
           nilaiTerjual: saldo.nilaiTerjual, totalSetor: saldo.totalSetor,
-          buktiDitahan: riwayat.where((row) => row['status_setoran'] == 'ditahan').length,
+          buktiDitahan: ditahanApj.length,
+          nominalDitahan: ditahanApj.fold<int>(0, (total, row) => total + (row['nominal'] as int)),
         );
       });
 

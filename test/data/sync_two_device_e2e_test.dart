@@ -41,6 +41,7 @@ import 'package:apotek_app/domain/models/sync_models.dart';
 import 'package:apotek_app/domain/models/target_penjualan.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
 import 'package:apotek_app/domain/utils/hlc_clock.dart';
+import 'package:apotek_app/domain/utils/laporan_csv.dart';
 import 'package:apotek_app/domain/utils/obat_rules.dart';
 import 'package:apotek_app/domain/utils/pin_hasher.dart';
 import 'package:apotek_app/services/sync_client.dart';
@@ -2717,6 +2718,13 @@ void main() {
               tanggalAwal: '2026-12-06', tanggalAkhir: '2027-01-31', aktorId: apj.id,
             );
             expect(arus.arusBersihBank, -10000);
+            expect(arus.setoranBankDitahan, 10000);
+            if (repost) {
+              final arusDesember = await LaporanRepository(dev.appDb).arusKas(
+                tanggalAwal: '2026-12-01', tanggalAkhir: '2026-12-31', aktorId: apj.id,
+              );
+              expect(arusDesember.setoranBankDitahan, 0);
+            }
             expect(await BukuKasRepository(dev.appDb).saldoSampai('akunkas-bank'), -10000);
             expect(await db.query('sync_applied_events', where: "status = 'gagal'"), isEmpty);
           }
@@ -2746,23 +2754,27 @@ void main() {
       });
     }
 
-    for (final versiAsal in [18, 19]) {
-      test('Migrasi v$versiAsal ke v20 mempertahankan dua pembayaran bank yang sah',
+    for (final (versiAsal, duaTransferSah) in [
+      (18, false), (18, true), (19, false), (19, true),
+    ]) {
+      test('Migrasi v$versiAsal ke v20 menunggu APJ: dua transfer sah $duaTransferSah',
           () async {
         const supplierId = 'penitip-pulih-v20';
         final dir = await Directory.systemTemp.createTemp('apotek-pulih-v20-');
         addTearDown(() => dir.delete(recursive: true));
-        final path = '${dir.path}/utama.db';
+        final pathA = '${dir.path}/utama.db';
+        final pathB = '${dir.path}/pendamping.db';
+        Future<_DeviceEnv> buka(String path, DateTime Function() clock, int version) async {
+          final db = await AppDatabase.openAtPath(
+            path, factory: databaseFactoryFfiNoIsolate, version: version,
+          );
+          return _DeviceEnv(appDb: db, clock: clock);
+        }
         await devA.close();
-        devA = _DeviceEnv(
-          appDb: await AppDatabase.openAtPath(
-            path, factory: databaseFactoryFfiNoIsolate, version: 18,
-          ),
-          clock: () => clockA,
-        );
+        await devB.close();
+        devA = await buka(pathA, () => clockA, 18);
+        devB = await buka(pathB, () => clockB, 18);
         await pairAandB();
-        await devA.syncRepo.syncNow();
-        await devB.syncRepo.syncNow();
         final apj = await devA.penggunaRepo.buatPengguna(
           nama: 'APJ Pulih v20', peran: PeranPengguna.apj,
           nomorSipa: 'SIPA-PULIH', sipaKadaluarsa: '2027-12-31',
@@ -2794,21 +2806,20 @@ void main() {
           shiftId: shift.id, petugasId: apj.id,
         );
         await syncBothDirections();
-        // Basis v18 benar: A efektif, B disimpan untuk APJ, D salinan A dikoreksi,
-        // B disahkan sebagai pembayaran terpisah.
+        // Kedua kasus memiliki catatan lama yang sama sampai APJ memeriksa mutasi bank.
         final aksesB = await verifikasi(devB);
         final a = await repoA.setor(
-          akses: aksesA, supplierId: supplierId, nominal: 10000,
+          akses: aksesA, supplierId: supplierId, nominal: 6000,
           bukti: 'BANK-PULIH', lewatBank: true,
         );
         clockA = clockA.add(const Duration(seconds: 30));
         final b = await repoA.setor(
-          akses: aksesA, supplierId: supplierId, nominal: 6000,
+          akses: aksesA, supplierId: supplierId, nominal: 10000,
           bukti: ' bank-pulih ', lewatBank: true, simpanMenungguApj: true,
         );
         clockB = clockB.add(const Duration(minutes: 2));
         final d = await repoB.setor(
-          akses: aksesB, supplierId: supplierId, nominal: 10000,
+          akses: aksesB, supplierId: supplierId, nominal: 6000,
           bukti: 'BANK-PULIH', lewatBank: true,
         );
         await syncBothDirections();
@@ -2821,33 +2832,30 @@ void main() {
           bukti: 'REKENING-PULIH', alasan: 'Catatan B cocok dengan satu transfer.',
         );
         await syncBothDirections();
-        final statusV18 = await devA.appDb.db.query('konsinyasi_status_setoran');
-        expect({for (final row in statusV18) row['id']: row['status_setoran']},
-            {a: 'efektif', b: 'efektif', d: 'dikoreksi'});
-        expect((await repoA.ringkasan(supplierId, aksesA)).totalSetor, 16000);
-
-        await devA.close();
-        if (versiAsal == 19) {
-          final v19 = await AppDatabase.openAtPath(
-            path, factory: databaseFactoryFfiNoIsolate, version: 19,
-          );
-          final status = await v19.db.query('konsinyasi_status_setoran');
-          expect({for (final row in status) row['id']: row['status_setoran']},
-              {a: 'ditahan', b: 'efektif', d: 'dikoreksi'});
-          await v19.close();
+        for (final (dev, akses) in [(devA, aksesA), (devB, aksesB)]) {
+          expect((await dev.syncRepo.konsinyasi.ringkasan(supplierId, akses)).totalSetor, 16000);
+          await dev.close();
         }
-        devA = _DeviceEnv(
-          appDb: await AppDatabase.openAtPath(path, factory: databaseFactoryFfiNoIsolate),
-          clock: () => clockA,
-        );
+        if (versiAsal == 19) {
+          for (final (path, clock) in [(pathA, () => clockA), (pathB, () => clockB)]) {
+            final v19 = await buka(path, clock, 19);
+            final status = await v19.appDb.db.query('konsinyasi_status_setoran');
+            expect({for (final row in status) row['id']: row['status_setoran']},
+                {a: 'ditahan', b: 'efektif', d: 'dikoreksi'});
+            await v19.close();
+          }
+        }
+        devA = await buka(pathA, () => clockA, AppDatabase.schemaVersion);
+        devB = await buka(pathB, () => clockB, AppDatabase.schemaVersion);
         final aksesA20 = await verifikasi(devA);
+        final aksesB20 = await verifikasi(devB);
         await syncBothDirections();
         for (var putaran = 0; putaran <= 3; putaran++) {
-          for (final (dev, akses) in [(devA, aksesA20), (devB, aksesB)]) {
+          for (final (dev, akses) in [(devA, aksesA20), (devB, aksesB20)]) {
             final db = dev.appDb.db;
             final status = await db.query('konsinyasi_status_setoran');
             expect({for (final row in status) row['id']: row['status_setoran']},
-                {a: 'efektif', b: 'efektif', d: 'dikoreksi'});
+                {a: 'ditahan', b: 'efektif', d: 'dikoreksi'});
             final keputusan = await db.query('konsinyasi_keputusan_setoran');
             expect({for (final row in keputusan) row['setoran_id']: row['tindakan']},
                 {b: 'sah', d: 'ganda'});
@@ -2859,15 +2867,53 @@ void main() {
                 whereArgs: ['setoran_konsinyasi:$d:setor'])).single;
             expect(jurnalKoreksi['jurnal_asal_id'], jurnalD['id']);
             final hasil = await dev.syncRepo.konsinyasi.ringkasan(supplierId, akses);
-            expect((hasil.totalSetor, hasil.nilaiTerjual - hasil.totalSetor), (16000, 5000));
+            expect((hasil.totalSetor, hasil.nilaiTerjual - hasil.totalSetor), (10000, 11000));
+            expect(hasil.nominalDitahan, 6000);
             final arus = await LaporanRepository(dev.appDb).arusKas(
               tanggalAwal: '2026-12-06', tanggalAkhir: '2026-12-31', aktorId: apj.id,
             );
-            expect(arus.arusBersihBank, -16000);
-            expect(await BukuKasRepository(dev.appDb).saldoSampai('akunkas-bank'), -16000);
+            expect(arus.arusBersihBank, -10000);
+            expect(arus.setoranBankDitahan, 6000);
+            expect(buildArusKasCsv(arus), contains('Setoran konsinyasi menunggu rekonsiliasi'));
+            expect(await BukuKasRepository(dev.appDb).saldoSampai('akunkas-bank'), -10000);
             expect(await db.query('sync_applied_events', where: "status = 'gagal'"), isEmpty);
           }
           if (putaran < 3) await syncBothDirections();
+        }
+        final antrean = await devA.syncRepo.konsinyasi.buktiSetoranUntukApj(aksesA20);
+        expect(antrean.map((r) => r['id']), unorderedEquals([a, b]));
+        await devA.syncRepo.konsinyasi.putuskanSetoran(
+          akses: aksesA20, setoranId: a, ganda: !duaTransferSah,
+          bukti: 'MUTASI-BANK-UJI',
+          alasan: duaTransferSah ? 'Transfer Rp6.000 terpisah.' : 'Nominal salah.',
+        );
+        for (var putaran = 0; putaran < 3; putaran++) {
+          await syncBothDirections();
+          for (final (dev, akses) in [(devA, aksesA20), (devB, aksesB20)]) {
+            final total = duaTransferSah ? 16000 : 10000;
+            final hasil = await dev.syncRepo.konsinyasi.ringkasan(supplierId, akses);
+            expect((hasil.totalSetor, hasil.nilaiTerjual - hasil.totalSetor),
+                (total, 21000 - total));
+            expect(hasil.nominalDitahan, 0);
+            final arus = await LaporanRepository(dev.appDb).arusKas(
+              tanggalAwal: '2026-12-06', tanggalAkhir: '2026-12-31', aktorId: apj.id,
+            );
+            expect(arus.arusBersihBank, -total);
+            expect(arus.setoranBankDitahan, 0);
+            final db = dev.appDb.db;
+            final keputusan = await db.query('konsinyasi_keputusan_setoran');
+            expect({for (final row in keputusan) row['setoran_id']: row['tindakan']},
+                {a: duaTransferSah ? 'sah' : 'ganda', b: 'sah', d: 'ganda'});
+            if (!duaTransferSah) {
+              final putusan = keputusan.singleWhere((r) => r['setoran_id'] == a);
+              final koreksi = (await db.query('jurnal',
+                  where: 'id = ?', whereArgs: [putusan['jurnal_koreksi_id']])).single;
+              final asal = (await db.query('jurnal',
+                  where: 'kunci_idempoten = ?',
+                  whereArgs: ['setoran_konsinyasi:$a:setor'])).single;
+              expect(koreksi['jurnal_asal_id'], asal['id']);
+            }
+          }
         }
       });
     }

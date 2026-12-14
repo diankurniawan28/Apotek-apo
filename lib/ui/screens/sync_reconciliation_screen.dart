@@ -1346,7 +1346,9 @@ class _RekonsiliasiSetoranScreenState extends State<_RekonsiliasiSetoranScreen> 
                             Text("${formatRupiah(row['nominal'] as int)} · ${row['petugas']}"),
                             Text("${row['created_at']} · Jurnal ${row['nomor_jurnal']}"),
                             Text(row['status_setoran'] == 'ditahan'
-                                ? 'Ditahan sementara'
+                                ? 'Menunggu rekonsiliasi. Nomor bukti sama. '
+                                    '${formatRupiah(row['nominal'] as int)} belum mengurangi '
+                                    'sisa setoran atau masuk ke pengeluaran bank.'
                                 : 'Dihitung dalam saldo'),
                             if (row['tindakan'] == null)
                               Wrap(children: [

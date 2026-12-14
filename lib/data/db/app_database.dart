@@ -371,44 +371,7 @@ class AppDatabase {
         AND (lain.created_at < s.created_at OR
              (lain.created_at = s.created_at AND lain.id < s.id))
     ''';
-    // Keputusan v18 tidak menyimpan pembanding. Jurnal pada perangkat lain
-    // yang mendahului bukti sah belum tentu diketahui APJ saat mengoreksi.
-    final pulihPembanding = version >= 20 ? '''
-      , pembanding_lama AS (
-        SELECT sah.supplier_id, sah.referensi, MIN(cal.id) AS id
-        FROM konsinyasi_bukti_setoran sah
-        JOIN jurnal jurnal_sah
-          ON jurnal_sah.kunci_idempoten = 'setoran_konsinyasi:' || sah.id || ':setor'
-        JOIN konsinyasi_bukti_setoran cal
-          ON cal.supplier_id = sah.supplier_id AND cal.referensi = sah.referensi
-        JOIN jurnal jurnal_cal
-          ON jurnal_cal.kunci_idempoten = 'setoran_konsinyasi:' || cal.id || ':setor'
-        WHERE sah.bank = 1 AND sah.tunggu_apj = 1 AND sah.tindakan = 'sah'
-          AND sah.pembanding_id IS NULL
-          AND cal.bank = 1 AND cal.tunggu_apj = 0 AND cal.tindakan IS NOT 'ganda'
-          AND cal.nominal <> sah.nominal
-          AND jurnal_cal.source_device_id IS jurnal_sah.source_device_id
-          AND RTRIM(jurnal_sah.nomor_jurnal, '0123456789') =
-              RTRIM(jurnal_cal.nomor_jurnal, '0123456789')
-          AND CAST(SUBSTR(jurnal_cal.nomor_jurnal,
-              LENGTH(RTRIM(jurnal_cal.nomor_jurnal, '0123456789')) + 1) AS INTEGER) <
-              CAST(SUBSTR(jurnal_sah.nomor_jurnal,
-              LENGTH(RTRIM(jurnal_sah.nomor_jurnal, '0123456789')) + 1) AS INTEGER)
-          AND EXISTS (
-            SELECT 1 FROM konsinyasi_bukti_setoran ganda
-            JOIN jurnal koreksi ON koreksi.id = ganda.jurnal_koreksi_id
-            JOIN jurnal asal ON asal.id = koreksi.jurnal_asal_id
-            WHERE ganda.supplier_id = cal.supplier_id AND ganda.referensi = cal.referensi
-              AND ganda.tunggu_apj = 0 AND ganda.tindakan = 'ganda' AND ganda.bank = 1
-              AND ganda.nominal = cal.nominal AND asal.sumber_id = ganda.id
-              AND koreksi.source_device_id IS jurnal_cal.source_device_id
-              AND SUBSTR(RTRIM(koreksi.nomor_jurnal, '0123456789'), 12) =
-                  SUBSTR(RTRIM(jurnal_cal.nomor_jurnal, '0123456789'), 12)
-          )
-        GROUP BY sah.supplier_id, sah.referensi
-        HAVING COUNT(DISTINCT cal.id) = 1
-      )
-    ''' : '';
+    // Pengesahan lama tanpa pembanding belum memastikan bukti lain pada nomor yang sama.
     final duplikat = version >= 19 ? '''
       CASE
         WHEN EXISTS (
@@ -417,7 +380,7 @@ class AppDatabase {
           WHERE asal.supplier_id = s.supplier_id AND LOWER(TRIM(asal.no_bukti)) = s.referensi
             AND asal.tunggu_apj = 0 AND koreksi.tindakan = 'ganda'
             AND sah.ada_pengesahan_lama = 1
-        ) THEN ${version >= 20 ? 'pulih.id IS NULL OR s.id <> pulih.id' : '1'}
+        ) THEN 1
         WHEN sah.pembanding_id IS NOT NULL THEN s.id <> sah.pembanding_id
         ELSE EXISTS (
           $pendahulu AND lain.tunggu_apj = 0
@@ -442,7 +405,6 @@ class AppDatabase {
         WHERE s.tunggu_apj = 1 AND k.tindakan = 'sah'
         GROUP BY s.supplier_id, LOWER(TRIM(s.no_bukti))
       )
-      $pulihPembanding
       """ : ''}
       SELECT s.*, CASE
         WHEN s.tindakan = 'ganda' THEN 'dikoreksi'
@@ -454,10 +416,6 @@ class AppDatabase {
       ${version >= 19 ? """
       LEFT JOIN sah_manual sah ON sah.supplier_id = s.supplier_id AND sah.referensi = s.referensi
       """ : ''}
-      ${version >= 20 ? '''
-      LEFT JOIN pembanding_lama pulih
-        ON pulih.supplier_id = s.supplier_id AND pulih.referensi = s.referensi
-      ''' : ''}
     ''');
     await db.execute('''
       CREATE VIEW jurnal_efektif AS

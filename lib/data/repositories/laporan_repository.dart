@@ -229,10 +229,16 @@ class LaporanRepository {
     required String tanggalAkhir,
     String? aktorId,
   }) async {
-    final jurnal = await tabelJurnalEfektif(_db);
     await _wajibBolehBacaLaporan(aktorId);
+    return _db.transaction((txn) => _arusKas(txn, tanggalAwal, tanggalAkhir));
+  }
+
+  Future<LaporanArusKas> _arusKas(
+    DatabaseExecutor db, String tanggalAwal, String tanggalAkhir,
+  ) async {
+    final jurnal = await tabelJurnalEfektif(db);
     // Saldo awal kas/bank: jurnal saldo_awal dengan tanggal_kas < awal.
-    final saldoAwalRows = await _db.rawQuery(
+    final saldoAwalRows = await db.rawQuery(
       'SELECT a.kode AS kode, b.debit AS debit, b.kredit AS kredit '
       'FROM $jurnal j '
       'JOIN jurnal_baris b ON b.jurnal_id = j.id '
@@ -254,7 +260,7 @@ class LaporanRepository {
     }
 
     // Mutasi kas/bank dalam periode, per tipe_sumber dan akun.
-    final rows = await _db.rawQuery(
+    final rows = await db.rawQuery(
       'SELECT a.kode AS kode, j.tipe_sumber AS tipe, '
       'b.debit AS debit, b.kredit AS kredit '
       'FROM $jurnal j '
@@ -344,6 +350,14 @@ class LaporanRepository {
       }
     }
 
+    final bankDitahan = await hasSetoranReviewSchema(db)
+        ? (await db.rawQuery('''
+            SELECT COALESCE(SUM(s.nominal), 0)
+            FROM konsinyasi_status_setoran s JOIN jurnal j ON j.id = s.jurnal_id
+            WHERE s.status_setoran = 'ditahan' AND s.bank = 1
+              AND j.tanggal_kas BETWEEN ? AND ?
+          ''', [tanggalAwal, tanggalAkhir])).single.values.single as int
+        : 0;
     return LaporanArusKas(
       tanggalAwal: tanggalAwal,
       tanggalAkhir: tanggalAkhir,
@@ -352,6 +366,7 @@ class LaporanRepository {
       saldoAwalBank: saldoAwalBank,
       saldoAkhirKas: saldoAwalKas + mutasiKas,
       saldoAkhirBank: saldoAwalBank + mutasiBank,
+      setoranBankDitahan: bankDitahan,
     );
   }
 

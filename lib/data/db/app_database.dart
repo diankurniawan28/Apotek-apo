@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 14;
+  static const int schemaVersion = 15;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -208,6 +208,7 @@ class AppDatabase {
       await applyV13Schema(db);
     }
     if (version >= 14) await _applyV14Schema(db);
+    if (version >= 15) await _applyV15Schema(db);
   }
 
   static Future<void> _onUpgrade(
@@ -255,6 +256,18 @@ class AppDatabase {
       await applyV13Schema(db);
     }
     if (oldVersion < 14 && newVersion >= 14) await _applyV14Schema(db);
+    if (oldVersion < 15 && newVersion >= 15) await _applyV15Schema(db);
+  }
+
+  static Future<void> _applyV15Schema(DatabaseExecutor db) async {
+    await db.execute('''
+      ALTER TABLE konsinyasi_setoran ADD COLUMN shift_kasir_id
+      TEXT REFERENCES shift_kasir(id)
+    ''');
+    await db.execute('''
+      CREATE INDEX idx_konsinyasi_setoran_shift
+      ON konsinyasi_setoran(shift_kasir_id) WHERE shift_kasir_id IS NOT NULL
+    ''');
   }
 
   static Future<void> _applyV14Schema(DatabaseExecutor db) async {

@@ -906,20 +906,24 @@ class StokRepository {
 
     return rows.map((row) {
       final batch = BatchObat.fromDbMap(row);
+      final ditahan = heldIds.contains(batch.id);
+      final titipan = batch.supplierKonsinyasiId != null;
       final saldoAktif = row['saldo_aktif'] as int;
       final saldoKarantina = row['saldo_karantina'] as int;
       final sisaHari = hitungSisaHariEd(batch.tanggalEd, hariIni);
       return BatchStokSummary(
         batch: batch,
-        saldoAktif: saldoAktif,
-        saldoKarantina: saldoKarantina,
+        saldoAktif: titipan && (ditahan || saldoAktif < 0) ? 0 : saldoAktif,
+        saldoKarantina: titipan && (ditahan || saldoKarantina < 0)
+            ? 0
+            : saldoKarantina,
         sisaHari: sisaHari,
         statusEd: evaluasiStatusEdDariSisaHari(
           sisaHari: sisaHari,
           statusReturPbf: obat.statusReturPbf,
           batasReturEdHari: obat.batasReturEdHari,
         ),
-        ditahanRekonsiliasi: heldIds.contains(batch.id),
+        ditahanRekonsiliasi: ditahan,
       );
     }).toList();
   }

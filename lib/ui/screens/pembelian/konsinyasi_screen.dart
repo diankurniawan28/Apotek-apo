@@ -191,7 +191,7 @@ class _KonsinyasiScreenState extends State<KonsinyasiScreen> {
                     TextButton(
                       onPressed: () => _aksiBukti(
                         judul: 'Catat Setoran', labelJumlah: 'Nominal Rupiah',
-                        labelPilihan: 'Bayar dari bank',
+                        labelPilihan: 'Bayar dari bank (kas mengikuti shift perangkat ini)',
                         simpan: (nominal, bukti, bank) async {
                           await widget.repository.setor(
                             akses: akses, supplierId: supplier.id,
@@ -214,7 +214,8 @@ class _KonsinyasiScreenState extends State<KonsinyasiScreen> {
             subtitle: Text(
               'ED ${batch['tanggal_ed']} · Aktif ${batch['aktif']} · '
               'Karantina ${batch['karantina']} · Terjual ${batch['terjual']} '
-              '${batch['satuan_dasar']}',
+              '${batch['satuan_dasar']}'
+              '${batch['ditahan'] == true ? '\nDitahan · Periksa Rekonsiliasi Sync' : ''}',
             ),
             trailing: (batch['aktif'] as int) > 0 || (batch['karantina'] as int) > 0
                 ? TextButton(

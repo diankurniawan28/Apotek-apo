@@ -16,6 +16,7 @@ import '../db/app_database.dart';
 import 'jurnal_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'pengguna_repository.dart';
+import 'shift_repository.dart';
 import 'sync_db_helper.dart';
 
 Future<bool> hasKonsinyasiSchema(DatabaseExecutor db) async =>
@@ -55,6 +56,7 @@ class KonsinyasiRepository {
           _db, AksiRbac.siapkanEtiketStokEntri, executor: txn,
         );
         final bolehSetor = petugas.peran.isApoteker;
+        final ditahan = await getHeldBatchIds(txn);
         final batch = await txn.rawQuery('''
           WITH stok AS (
             SELECT batch_id, SUM(efek_stok_aktif) aktif,
@@ -99,7 +101,16 @@ class KonsinyasiRepository {
             ? await _saldoSetoran(txn, supplierId)
             : (nilaiTerjual: 0, totalSetor: 0);
         return (
-          batch: batch, riwayat: riwayat, bolehSetor: bolehSetor,
+          batch: [
+            for (final row in batch)
+              {
+                ...row,
+                'ditahan': ditahan.contains(row['id']),
+                'aktif': ditahan.contains(row['id']) ? 0 : max(0, row['aktif'] as int),
+                'karantina': ditahan.contains(row['id']) ? 0 : max(0, row['karantina'] as int),
+              },
+          ],
+          riwayat: riwayat, bolehSetor: bolehSetor,
           nilaiTerjual: saldo.nilaiTerjual, totalSetor: saldo.totalSetor,
         );
       });
@@ -176,6 +187,11 @@ class KonsinyasiRepository {
     if (batch.statusBatch == StatusBatch.dimusnahkanLot) {
       throw const DomainValidationException('Batch sudah dimusnahkan.');
     }
+    if ((await getHeldBatchIds(txn, obatId: batch.obatId)).contains(batchId)) {
+      throw const DomainValidationException(
+        'Batch ditahan. Selesaikan temuan stok di Rekonsiliasi Sync sebelum retur.',
+      );
+    }
     final saldo = (await txn.rawQuery('''
       SELECT COALESCE(SUM(efek_stok_aktif), 0) aktif,
              COALESCE(SUM(efek_stok_karantina), 0) karantina
@@ -212,11 +228,13 @@ class KonsinyasiRepository {
     }
     final now = _clock();
     final tanggal = formatWaktuMutasi(now).substring(0, 10);
+    final shift = lewatBank ? null : await ShiftRepository.getShiftAktifInExecutor(txn);
     final id = _uuid.v4();
     final row = <String, Object?>{
       'id': id, 'supplier_id': supplierId, 'nominal': nominal,
       'no_bukti': bukti.trim(), 'petugas': petugas.nama,
       'created_at': now.toIso8601String(),
+      'shift_kasir_id': shift?.id,
     };
     await txn.insert('konsinyasi_setoran', row);
     await _jurnal.postInTxn(

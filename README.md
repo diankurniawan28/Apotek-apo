@@ -45,9 +45,9 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 
 Buka shift di perangkat yang membayar, lalu pilih **Riwayat → Detail transaksi → Retur Pelanggan → Tunai**. Nota tetap tertaut ke shift asal. Nominal yang dibayarkan tunai muncul pada **Pengembalian tunai dari laci** saat menutup shift pembayar dan pada kelompok shift tersebut di Buku Kas. Transfer dan potongan piutang tidak mengurangi laci. Jika perangkat belum membuka shift, retur tetap masuk Buku Kas di luar shift dan Arus Kas pada tanggal pembayaran.
 
-SQLite v22 menambah tautan pembayaran tunai pada retur baru. Retur lama tanpa tautan tetap dapat dilihat di Buku Kas dan Arus Kas. Laci pembayar untuk data lama tidak ditetapkan dari jam, perangkat, atau shift nota. Perbarui kedua perangkat sebelum mencatat dan menyinkronkan retur baru agar tautan laci ikut tersimpan di keduanya.
+Setelah memperbarui perangkat, jalankan **Sinkronisasi** untuk memulihkan tautan laci yang sempat terlewat. Tautan dipulihkan jika catatan pengiriman asli masih tersedia di server dan mencantumkan shift pembayar. Retur lama tanpa bukti tersebut tetap muncul di Buku Kas dan Arus Kas tanpa laci. Cetak ulang shift tertutup tetap memakai angka yang disimpan saat penutupan.
 
-Uji otomatis mencakup retur shift asal dan shift berikutnya, transfer, pengembalian di luar shift, migrasi v21, cetak ulang shift asal, dan tiga kali sinkronisasi pada dua SQLite. Uji layar dan dialog cetak pada APK terpasang, printer fisik, pembaruan dari APK terpasang, dua HP fisik, serta riwayat besar masih terbuka.
+Uji otomatis mencakup retur shift asal dan shift berikutnya, transfer, pengembalian di luar shift, cetak ulang shift asal, serta tiga kali sinkronisasi pada dua SQLite. Uji pembaruan mencakup retur bertautan dari SQLite v22 yang diterima v21 dan retur asli v21 tanpa tautan. Uji layar dan dialog cetak pada APK terpasang, printer fisik, pembaruan dari APK terpasang, dua HP fisik, serta riwayat besar masih terbuka.
 
 ## Konsinyasi
 
@@ -235,9 +235,9 @@ Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanj
 
 ## Struktur Direktori
 - `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync/fase4, model data (termasuk `pengguna`, `shift_kasir`, `resep`, `keuangan`, `mutasi_stok`), aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), pembelian (`BigInt`), RBAC, BUD racikan, aging utang/piutang, builder CSV Register NPP, dan hasher PIN, serta pemformat struk ESC/POS dan layout PDF etiket/dokumen.
-- `lib/data/db/`: skema SQLite `v1–v22`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
+- `lib/data/db/`: skema SQLite `v1–v23`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
 - `lib/data/repositories/konsinyasi_repository.dart`: mutasi titipan, saldo per penitip, bukti setoran bank, keputusan APJ, dan tautan bukti pembanding.
-- `lib/data/db/app_database.dart`: migrasi v16–v21 untuk keputusan setoran, jurnal efektif, posting ulang, dan penahanan berdasarkan bukti pembanding. Migrasi v22 menambah tautan retur tunai ke shift pembayar.
+- `lib/data/db/app_database.dart`: migrasi v16–v21 untuk keputusan setoran, jurnal efektif, posting ulang, dan penahanan berdasarkan bukti pembanding. Migrasi v22 menambah tautan retur tunai ke shift pembayar. Migrasi v23 menandai catatan retur yang perlu diperiksa ulang saat sinkronisasi.
 - `lib/ui/screens/sync_reconciliation_screen.dart`: pemeriksaan bukti bank serta konflik sinkronisasi.
 - `lib/ui/screens/pembelian/konsinyasi_screen.dart`: ringkasan penitip, formulir dan Riwayat.
 - `lib/data/repositories/`: akses data obat, stok, pembelian, kasir, resep, SDM, dan keuangan. `sync_repository.dart` menangani kiriman antarperangkat dan Rekonsiliasi, termasuk hitungan sisa atau kelebihan pengembalian untuk retur Tempo biasa dan gabungan, serta pencocokan bukti pembayaran, retur, dan jurnal koreksi. `retur_tempo_refund.dart` membaca bukti jurnal tertaut untuk Rekonsiliasi dan peringatan persetujuan jurnal manual. `keuangan_repository.dart` menyediakan buku Piutang dan Utang PBF. `analitik_db_helper.dart` memuat perhitungan pemakaian bersih dan dasar biaya persediaan yang dipakai oleh laporan terkait.

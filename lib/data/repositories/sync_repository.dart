@@ -24,6 +24,7 @@ import '../../domain/utils/rupiah.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../../services/sync_client.dart';
 import '../db/app_database.dart';
+import '../db/schema.dart';
 import 'akuntansi_repository.dart';
 import 'jurnal_repository.dart';
 import 'konsinyasi_repository.dart';
@@ -1765,6 +1766,14 @@ class SyncRepository {
           authToken: authToken,
           onApplied: trackRecovered,
         );
+        if (await _db.getVersion() >= 23) {
+          final refundLinks = await _repairLegacyRefundLinks(
+            serverUrl: serverUrl,
+            authToken: authToken,
+          );
+          pulledCount += refundLinks;
+          appliedCount += refundLinks;
+        }
         final legacyVoidsRepaired = await _repairLegacyVoidHeaders(
           serverUrl: serverUrl,
           authToken: authToken,
@@ -2391,6 +2400,8 @@ class SyncRepository {
       'Event menunggu bukti kecocokan Piutang dari sinkronisasi.';
   static const _jurnalWithoutReference =
       'Jurnal menunggu bukti jurnal asal dari sinkronisasi.';
+  static const _refundWithoutShift =
+      'Retur tunai menunggu shift pembayar dari sinkronisasi.';
   static const _piutangReplacementConflict =
       'memiliki pembayaran atau data tagihan berbeda';
 
@@ -2446,6 +2457,9 @@ class SyncRepository {
           (e.event_type IN ('transaksi_voided', 'retur_penjualan_created')
             AND instr(k.ringkasan, ?) > 0)
           OR
+          (e.event_type = 'retur_penjualan_created'
+            AND instr(k.ringkasan, ?) > 0)
+          OR
           (e.event_type IN ('jurnal_posted', 'jurnal_manual_draf_upserted')
             AND (instr(k.ringkasan, ?) > 0
               OR k.ringkasan LIKE '%FOREIGN KEY constraint failed%'))
@@ -2454,7 +2468,7 @@ class SyncRepository {
         e.server_seq
     ''', <Object?>[
       schemaVersion, _voidWithoutSale, _voidWithoutPayments,
-      _piutangWithoutMatch, _jurnalWithoutReference,
+      _piutangWithoutMatch, _refundWithoutShift, _jurnalWithoutReference,
     ]);
     final legacyCreations = <String, SyncPullEvent?>{};
     for (final row in failures) {
@@ -2603,6 +2617,83 @@ class SyncRepository {
     if (response.events.isEmpty) return null;
     final event = response.events.first;
     return event.serverSeq == seq && event.eventId == eventId ? event : null;
+  }
+
+  Future<int> _repairLegacyRefundLinks({
+    required String serverUrl,
+    required String authToken,
+  }) async {
+    final pending = await _db.query(
+      'sync_applied_events',
+      columns: ['event_id', 'server_seq'],
+      where: 'refund_link_checked = 0',
+      orderBy: 'server_seq',
+    );
+    var repaired = 0;
+    for (final row in pending) {
+      final event = await _fetchStoredEvent(
+        serverUrl: serverUrl,
+        authToken: authToken,
+        seq: row['server_seq'] as int,
+        eventId: row['event_id'] as String,
+      );
+      if (event == null || event.eventType != 'retur_penjualan_created') {
+        continue;
+      }
+      final linked = await _db.transaction((txn) async {
+        final shiftId = event.payload['shift_refund_id'];
+        final retur = _asMap(event.payload['retur']);
+        final restored = shiftId is String && retur != null
+            ? await _restoreRefundLink(txn, retur, shiftId)
+            : false;
+        if (restored != null) {
+          await txn.update(
+            'sync_applied_events',
+            {'refund_link_checked': 1},
+            where: 'event_id = ?',
+            whereArgs: [event.eventId],
+          );
+        }
+        return restored;
+      });
+      if (linked == true) repaired++;
+    }
+    return repaired;
+  }
+
+  Future<bool?> _restoreRefundLink(
+    Transaction txn,
+    Map<String, Object?> retur,
+    String shiftId,
+  ) async {
+    if (retur['metode_refund'] != 'tunai' || shiftId.isEmpty) return false;
+    final id = retur['id'];
+    final match = await txn.query(
+      'retur_penjualan',
+      columns: ['id'],
+      where: "id = ? AND transaksi_id = ? AND total_nilai_retur = ? "
+          "AND metode_refund = 'tunai' AND shift_refund_id IS NULL",
+      whereArgs: [id, retur['transaksi_id'], retur['total_nilai_retur']],
+    );
+    if (match.isEmpty) return false;
+    final shift = await txn.query(
+      'shift_kasir',
+      columns: ['id'],
+      where: 'id = ?',
+      whereArgs: [shiftId],
+    );
+    if (shift.isEmpty) return null;
+
+    // Izinkan hanya pengisian tautan yang hilang, dalam transaksi yang sama.
+    await txn.execute('DROP TRIGGER trg_retur_penjualan_no_update');
+    await txn.update(
+      'retur_penjualan',
+      {'shift_refund_id': shiftId},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    await txn.execute(kTriggerReturPenjualanNoUpdate);
+    return true;
   }
 
   Future<int> _repairLegacyVoidHeaders({
@@ -4803,6 +4894,7 @@ class SyncRepository {
     String? origRetur;
     String? resolvedReturNo;
     Map<String, Object?>? resolvedRetur;
+    var returSudahAda = false;
     if (returMap != null) {
       origRetur = (returMap['nomor_retur'] as String?)?.trim();
       final existingRetur = await txn.query(
@@ -4812,7 +4904,8 @@ class SyncRepository {
         whereArgs: <Object?>[returMap['id']],
         limit: 1,
       );
-      resolvedRetur = existingRetur.isEmpty
+      returSudahAda = existingRetur.isNotEmpty;
+      resolvedRetur = !returSudahAda
           ? await _resolveUniqueHeaderDocs(
               txn,
               table: 'retur_penjualan',
@@ -4841,14 +4934,22 @@ class SyncRepository {
       );
     }
     if (returMap != null && resolvedRetur != null) {
-      final shiftRefundId = payload['shift_refund_id'] as String?;
-      final simpanShiftRefund = shiftRefundId != null &&
-          await AppDatabase.hasShiftRefundSchema(txn);
+      final explicitShift = payload['shift_refund_id'] as String?;
+      final shiftRefundId = explicitShift != null &&
+              await AppDatabase.hasShiftRefundSchema(txn)
+          ? explicitShift
+          : null;
+      if (returSudahAda && shiftRefundId != null) {
+        final restored = await _restoreRefundLink(txn, returMap, shiftRefundId);
+        if (restored == null) {
+          throw const DomainValidationException(_refundWithoutShift);
+        }
+      }
       await txn.insert(
         'retur_penjualan',
         <String, Object?>{
           ...resolvedRetur,
-          if (simpanShiftRefund) 'shift_refund_id': shiftRefundId,
+          if (shiftRefundId != null) 'shift_refund_id': shiftRefundId,
           'synced_at': nowIso,
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,

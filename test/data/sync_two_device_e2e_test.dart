@@ -1812,19 +1812,31 @@ void main() {
       ));
     }
 
-    for (final (label, sama, lokal, bukaLaci, lewatBank, riwayatLama) in [
-      ('shift berikutnya pada HP yang sama', false, true, true, false, false),
-      ('shift pendamping, retur tiba sebelum shift', false, false, true, false, false),
-      ('shift asal masih aktif', true, true, false, false, false),
-      ('pengembalian melalui bank', false, false, true, true, false),
-      ('tanpa laci aktif pada HP pembayar', false, false, false, false, false),
-      ('retur SQLite v21 tanpa tautan setelah migrasi', false, false, true, false, true),
+    for (final (label, sama, lokal, bukaLaci, lewatBank, riwayatLama, campuran) in [
+      ('shift berikutnya pada HP yang sama', false, true, true, false, false, false),
+      ('shift pendamping, retur tiba sebelum shift', false, false, true, false, false, false),
+      ('shift asal masih aktif', true, true, false, false, false, false),
+      ('pengembalian melalui bank', false, false, true, true, false, false),
+      ('tanpa laci aktif pada HP pembayar', false, false, false, false, false, false),
+      ('retur SQLite v21 tanpa tautan setelah migrasi', false, false, true, false, true, false),
+      ('retur v22 diterima v21, tautan pulih setelah pembaruan', false, true, true, false, false, true),
+      ('retur asli v21 tanpa tautan tetap kosong', false, true, false, false, false, true),
     ]) {
       test('Laci retur penjualan lintas dua SQLite: $label', () async {
         String? pathLama;
-        if (riwayatLama) {
+        if (riwayatLama || campuran) {
           final dir = await Directory.systemTemp.createTemp('apotek-refund-v21-');
           addTearDown(() => dir.delete(recursive: true));
+          if (campuran) {
+            await devA.close();
+            devA = _DeviceEnv(
+              appDb: await AppDatabase.openAtPath(
+                '${dir.path}/utama.db', factory: databaseFactoryFfiNoIsolate,
+                version: bukaLaci ? 22 : 21,
+              ),
+              clock: () => clockA,
+            );
+          }
           pathLama = '${dir.path}/pendamping.db';
           await devB.close();
           devB = _DeviceEnv(
@@ -1913,6 +1925,15 @@ void main() {
           expect(tutup.shift.selisihKas, 0);
         }
 
+        if (campuran) {
+          await syncBothDirections();
+          final before = (await devB.trxRepo.getTransaksiDetail(nota.transaksi.id))!;
+          expect(before.returList.single.retur.shiftRefundId, isNull);
+          if (shiftB != null) {
+            final beforeShift = await devB.shiftRepo.hitungRingkasanShift(shiftB.id);
+            expect(beforeShift.ekspektasiKas, 20000);
+          }
+        }
         if (pathLama != null) {
           await devB.close();
           devB = _DeviceEnv(
@@ -1921,6 +1942,10 @@ void main() {
             ),
             clock: () => clockB,
           );
+        }
+        if (campuran) {
+          final afterUpgrade = (await devB.trxRepo.getTransaksiDetail(nota.transaksi.id))!;
+          expect(afterUpgrade.returList.single.retur.shiftRefundId, isNull);
         }
         if (!lokal && shiftRefundId != null) {
           server.urutanPushBerikutnya =
@@ -1972,6 +1997,14 @@ void main() {
                 (10000, shiftRefundId, nota.transaksi.nomorNota));
             final batch = (await dev.stokRepo.listBatchSummaries(obat.id)).single;
             expect((batch.saldoAktif, batch.saldoKarantina), (3, 1));
+          }
+          if (campuran) {
+            final checked = await devB.appDb.db.query(
+              'sync_applied_events',
+              columns: ['refund_link_checked'],
+              where: "event_type = 'retur_penjualan_created' AND status = 'applied'",
+            );
+            expect(checked, [{'refund_link_checked': 1}]);
           }
         }
       });

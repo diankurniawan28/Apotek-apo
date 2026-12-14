@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 22;
+  static const int schemaVersion = 23;
 
   static Future<bool> hasShiftRefundSchema(DatabaseExecutor db) async {
     final rows = await db.rawQuery('PRAGMA user_version');
@@ -221,6 +221,7 @@ class AppDatabase {
       await _buatViewSetoranKonsinyasi(db, version: version);
     }
     if (version >= 22) await _applyV22Schema(db);
+    if (version >= 23) await _applyV23Schema(db);
   }
 
   static Future<void> _onUpgrade(
@@ -285,6 +286,7 @@ class AppDatabase {
       await _buatViewSetoranKonsinyasi(db, version: newVersion);
     }
     if (oldVersion < 22 && newVersion >= 22) await _applyV22Schema(db);
+    if (oldVersion < 23 && newVersion >= 23) await _applyV23Schema(db);
   }
 
   static Future<void> _applyV22Schema(DatabaseExecutor db) async {
@@ -296,6 +298,22 @@ class AppDatabase {
     await db.execute('''
       CREATE INDEX idx_retur_penjualan_shift_refund
       ON retur_penjualan(shift_refund_id) WHERE shift_refund_id IS NOT NULL
+    ''');
+  }
+
+  static Future<void> _applyV23Schema(DatabaseExecutor db) async {
+    await db.execute('''
+      ALTER TABLE sync_applied_events
+      ADD COLUMN refund_link_checked INTEGER NOT NULL DEFAULT 1
+    ''');
+    await db.execute('''
+      UPDATE sync_applied_events SET refund_link_checked = 0
+      WHERE event_type = 'retur_penjualan_created' AND status = 'applied'
+        AND server_seq > 0
+    ''');
+    await db.execute('''
+      CREATE INDEX idx_sync_refund_link_pending ON sync_applied_events(server_seq)
+      WHERE refund_link_checked = 0
     ''');
   }
 

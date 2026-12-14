@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 19;
+  static const int schemaVersion = 20;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -213,6 +213,7 @@ class AppDatabase {
       await _applyV16Schema(db);
       if (version >= 18) await _applyV18Schema(db);
       if (version >= 19) await _applyV19Schema(db);
+      if (version >= 20) await _applyV20Schema(db);
       await _buatViewSetoranKonsinyasi(db, version: version);
     }
   }
@@ -264,7 +265,7 @@ class AppDatabase {
     if (oldVersion < 14 && newVersion >= 14) await _applyV14Schema(db);
     if (oldVersion < 15 && newVersion >= 15) await _applyV15Schema(db);
     final buatReview = oldVersion < 16 && newVersion >= 16;
-    final gantiViewReview = oldVersion >= 16 && oldVersion < 19 &&
+    final gantiViewReview = oldVersion >= 16 && oldVersion < 20 &&
         newVersion > oldVersion;
     if (buatReview) await _applyV16Schema(db);
     if (gantiViewReview) {
@@ -275,9 +276,75 @@ class AppDatabase {
     }
     if (oldVersion < 18 && newVersion >= 18) await _applyV18Schema(db);
     if (oldVersion < 19 && newVersion >= 19) await _applyV19Schema(db);
+    if (oldVersion < 20 && newVersion >= 20) await _applyV20Schema(db);
     if (buatReview || gantiViewReview) {
       await _buatViewSetoranKonsinyasi(db, version: newVersion);
     }
+  }
+
+  // v0.10.2→v0.10.3 menahan kembali bukti bank yang di bawah aturan v18 sudah
+  // efektif dan terhitung. Pulihkan keputusan 'sah' append-only untuk bukti
+  // itu; keputusan APJ asli dan jejak jurnal tidak disentuh.
+  static Future<void> _applyV20Schema(DatabaseExecutor db) async {
+    final adaPulih = await db.rawQuery('''
+      SELECT s.id FROM konsinyasi_setoran s
+      LEFT JOIN konsinyasi_keputusan_setoran k ON k.setoran_id = s.id
+      WHERE k.setoran_id IS NULL AND (
+        SELECT COUNT(*) FROM konsinyasi_setoran lain
+        JOIN konsinyasi_keputusan_setoran koreksi ON koreksi.setoran_id = lain.id
+        WHERE lain.supplier_id = s.supplier_id
+          AND LOWER(TRIM(lain.no_bukti)) = LOWER(TRIM(s.no_bukti))
+          AND lain.id <> s.id AND lain.tunggu_apj = 0
+          AND koreksi.tindakan = 'ganda'
+      ) > 0
+    ''');
+    if (adaPulih.isEmpty) return;
+    final now = DateTime.now().toUtc().toIso8601String();
+    await db.execute('''
+      INSERT INTO konsinyasi_keputusan_setoran
+        (setoran_id, tindakan, bukti, alasan, petugas, jurnal_koreksi_id,
+         pembanding_id, created_at)
+      SELECT p.id, 'sah', 'PULIH-MIGRASI-V20',
+        'Migrasi v20: bukti sudah efektif di skema v18, dipertahankan.',
+        'Migrasi Aplikasi', NULL, NULL, ?
+      FROM (
+        SELECT s.id FROM konsinyasi_setoran s
+        LEFT JOIN konsinyasi_keputusan_setoran k ON k.setoran_id = s.id
+        WHERE k.setoran_id IS NULL AND (
+          SELECT COUNT(*) FROM konsinyasi_setoran lain
+          JOIN konsinyasi_keputusan_setoran koreksi ON koreksi.setoran_id = lain.id
+          WHERE lain.supplier_id = s.supplier_id
+            AND LOWER(TRIM(lain.no_bukti)) = LOWER(TRIM(s.no_bukti))
+            AND lain.id <> s.id AND lain.tunggu_apj = 0
+            AND koreksi.tindakan = 'ganda'
+        ) > 0
+      ) p
+      WHERE EXISTS (
+        SELECT 1 FROM konsinyasi_bukti_setoran ini
+        WHERE ini.id = p.id AND ini.bank = 1
+      ) AND EXISTS (
+        SELECT 1 FROM konsinyasi_setoran lain
+        JOIN konsinyasi_bukti_setoran bukti_lain ON bukti_lain.id = lain.id
+        WHERE lain.supplier_id = (
+            SELECT supplier_id FROM konsinyasi_setoran WHERE id = p.id)
+          AND LOWER(TRIM(lain.no_bukti)) = (
+            SELECT LOWER(TRIM(no_bukti)) FROM konsinyasi_setoran WHERE id = p.id)
+          AND lain.id <> p.id AND (bukti_lain.tunggu_apj = 1 OR bukti_lain.bank = 1)
+          AND lain.id IN (SELECT setoran_id FROM konsinyasi_keputusan_setoran)
+      ) AND NOT EXISTS (
+        SELECT 1 FROM konsinyasi_setoran lebih_dulu
+        JOIN konsinyasi_keputusan_setoran koreksi_dulu
+          ON koreksi_dulu.setoran_id = lebih_dulu.id
+        WHERE lebih_dulu.supplier_id = (
+            SELECT supplier_id FROM konsinyasi_setoran WHERE id = p.id)
+          AND LOWER(TRIM(lebih_dulu.no_bukti)) = (
+            SELECT LOWER(TRIM(no_bukti)) FROM konsinyasi_setoran WHERE id = p.id)
+          AND lebih_dulu.id <> p.id AND lebih_dulu.tunggu_apj = 0
+          AND koreksi_dulu.tindakan = 'ganda'
+          AND lebih_dulu.created_at < (
+            SELECT created_at FROM konsinyasi_setoran WHERE id = p.id)
+      )
+    ''', [now]);
   }
 
   static Future<void> _applyV19Schema(DatabaseExecutor db) => db.execute('''

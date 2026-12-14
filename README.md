@@ -33,7 +33,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.9.7 · Kelebihan Pengembalian Retur Tempo** | `v0.9.7+24` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.9.7) | Menandai pengembalian yang melebihi sisa dan membuka kembali sisa saat bukti pembalikan yang sah tiba. |
 | **Patch v0.9.8 · Pengembalian Gabungan Retur Tempo** | `v0.9.8+25` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.9.8) | Menampilkan kelebihan pengembalian saat cicilan gabungan melampaui tagihan awal dan ada retur yang memotong Piutang. |
 | **Fase 8 · Konsinyasi** | `v0.10.0+26` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.0) | Penerimaan titipan, penjualan FEFO, setoran sebagian atau lunas, retur, dan bukti antarperangkat. |
-| **Patch v0.10.1 · Pemeriksaan Bukti Bank Konsinyasi** | `v0.10.1+27` | Kandidat QA | Menahan pencatatan bank yang memakai nomor bukti sama, termasuk setelah jurnal diposting ulang ke periode terbuka. |
+| **Patch v0.10.1 · Pemeriksaan Bukti Bank Konsinyasi** | `v0.10.1+27` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.1) | Menahan pencatatan bank yang memakai nomor bukti sama, termasuk setelah jurnal diposting ulang ke periode terbuka. |
 
 ## Konsinyasi
 
@@ -219,9 +219,9 @@ Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanj
 
 ## Struktur Direktori
 - `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync/fase4, model data (termasuk `pengguna`, `shift_kasir`, `resep`, `keuangan`, `mutasi_stok`), aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), pembelian (`BigInt`), RBAC, BUD racikan, aging utang/piutang, builder CSV Register NPP, dan hasher PIN, serta pemformat struk ESC/POS dan layout PDF etiket/dokumen.
-- `lib/data/db/`: skema SQLite `v1–v13`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
+- `lib/data/db/`: skema SQLite `v1–v17`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
 - `lib/data/repositories/konsinyasi_repository.dart`: mutasi titipan, saldo per penitip, bukti setoran bank, dan keputusan APJ.
-- `lib/data/db/app_database.dart`: migrasi v16 untuk keputusan setoran dan saldo jurnal efektif.
+- `lib/data/db/app_database.dart`: migrasi v16–v17 untuk keputusan setoran, saldo jurnal efektif, dan posting ulang jurnal setoran.
 - `lib/ui/screens/sync_reconciliation_screen.dart`: pemeriksaan bukti bank serta konflik sinkronisasi.
 - `lib/ui/screens/pembelian/konsinyasi_screen.dart`: ringkasan penitip, formulir dan Riwayat.
 - `lib/data/repositories/`: akses data obat, stok, pembelian, kasir, resep, SDM, dan keuangan. `sync_repository.dart` menangani kiriman antarperangkat dan Rekonsiliasi, termasuk hitungan sisa atau kelebihan pengembalian untuk retur Tempo biasa dan gabungan, serta pencocokan bukti pembayaran, retur, dan jurnal koreksi. `retur_tempo_refund.dart` membaca bukti jurnal tertaut untuk Rekonsiliasi dan peringatan persetujuan jurnal manual. `keuangan_repository.dart` menyediakan buku Piutang dan Utang PBF. `analitik_db_helper.dart` memuat perhitungan pemakaian bersih dan dasar biaya persediaan yang dipakai oleh laporan terkait.
@@ -236,7 +236,7 @@ Workflow `.github/workflows/ci.yml` berjalan otomatis pada `push`, `pull_request
 1. **Job `analyze_and_test`:**
    - `flutter pub get`
    - `flutter analyze --fatal-infos --fatal-warnings`
-   - `flutter test` (seluruh unit, integrasi SQLite, migrasi `v1–v13`, sync 2 perangkat, RBAC/shift/resep/keuangan/Register NPP Fase 4, defecta/rak/buku kas v0.7.0–v0.7.1, SDM v0.8.0, analitik/usul belanja/KPI v0.9.0–v0.9.1, dan widget test)
+   - `flutter test` (seluruh unit, integrasi SQLite, migrasi sampai v17, sync 2 perangkat, RBAC/shift/resep/keuangan/Register NPP Fase 4, defecta/rak/buku kas v0.7.0–v0.7.1, SDM v0.8.0, analitik/usul belanja/KPI v0.9.0–v0.9.1, dan widget test)
    - `python3 -m unittest discover -s sync_server/tests -v` (pengujian server sync, pairing, push/pull idempoten, revoke, dan backup + verify-restore)
 2. **Job `build_android_apk`:**
    - Membangun APK rilis Android (`flutter build apk --release`) dan memverifikasi tanda tangan APK.

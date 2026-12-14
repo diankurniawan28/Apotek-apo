@@ -2048,11 +2048,20 @@ void main() {
 
           expect((await jual(1)).items.single.batches.single.batchId, penerimaan);
           await syncBothDirections();
-          for (final (repo, akses) in [(repoA, aksesA), (repoB, aksesB)]) {
+          Future<Iterable<SyncKonflik>> tiketBatch(_DeviceEnv dev) async =>
+              (await dev.syncRepo.listConflicts()).where((k) =>
+                  k.batchId == penerimaan && k.tipeKonflik == TipeKonflikSync.stokNegatifGabungan);
+          final riwayatTiket = <_DeviceEnv, List<String>>{};
+          for (final (dev, repo, akses) in [(devA, repoA, aksesA), (devB, repoB, aksesB)]) {
             final pulih = (await repo.ringkasan(supplierId, akses)).batch.single;
             expect((pulih['aktif'], pulih['ditahan']), (3, false));
+            final tiket = await tiketBatch(dev);
+            expect(tiket.where((k) => k.isTerbuka), isEmpty);
+            riwayatTiket[dev] = tiket.map((k) => k.id).toList();
+            expect(riwayatTiket[dev], contains(selesai.id));
           }
-          expect((await jual(2)).items.single.batches.single.batchId, penerimaan);
+          final jualBaru = await jual(2);
+          expect(jualBaru.items.single.batches.single.batchId, penerimaan);
           await repoB.returKePenitip(
             akses: aksesB, batchId: penerimaan, qtyDasar: 2,
             bukti: 'BENTURAN-BARU', dariKarantina: false,
@@ -2060,15 +2069,23 @@ void main() {
           for (final dev in [pertama, kedua, pertama]) {
             expect((await dev.syncRepo.syncNow()).failedCount, 0);
           }
+          final idTiketBaru = <_DeviceEnv, String>{};
           for (var putaran = 0; putaran <= 3; putaran++) {
             for (final (dev, repo, akses) in [(devA, repoA, aksesA), (devB, repoB, aksesB)]) {
               final stok = (await repo.ringkasan(supplierId, akses)).batch.single;
               expect((stok['aktif'], stok['ditahan']), (0, true));
-              final tiket = (await dev.syncRepo.listConflicts())
-                  .where((k) => k.batchId == penerimaan && k.tipeKonflik == TipeKonflikSync.stokNegatifGabungan);
-              expect(tiket.where((k) => !k.isTerbuka), hasLength(1));
+              final tiket = await tiketBatch(dev);
+              expect(tiket.where((k) => !k.isTerbuka).map((k) => k.id),
+                  unorderedEquals(riwayatTiket[dev]!));
               final aktif = tiket.singleWhere((k) => k.isTerbuka);
               expect(aktif.saldoGabungan, -1);
+              expect(aktif.id, idTiketBaru.putIfAbsent(dev, () => aktif.id));
+              final buktiBaru = await dev.appDb.db.query('mutasi_stok',
+                where: 'batch_id = ? AND no_dokumen_ref IN (?, ?)',
+                whereArgs: [penerimaan, jualBaru.transaksi.nomorNota, 'BENTURAN-BARU'],
+              );
+              expect(buktiBaru.map((m) => (m['no_dokumen_ref'], m['efek_stok_aktif'])),
+                  unorderedEquals([(jualBaru.transaksi.nomorNota, -2), ('BENTURAN-BARU', -2)]));
             }
             if (putaran < 3) await syncBothDirections();
           }

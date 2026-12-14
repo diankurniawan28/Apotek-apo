@@ -431,6 +431,7 @@ class ReturPenjualan {
     required this.totalNilaiRetur,
     this.nilaiPotongPiutang = 0,
     this.metodeRefund,
+    this.shiftRefundId,
     this.dppRetur = 0,
     this.ppnRetur = 0,
     this.tuslahRetur = 0,
@@ -450,6 +451,7 @@ class ReturPenjualan {
   final int totalNilaiRetur;
   final int nilaiPotongPiutang;
   final MetodeBayar? metodeRefund;
+  final String? shiftRefundId;
 
   /// Pemisahan nilai retur per komponen nota (Fase 5, brief Bagian 4.5):
   /// dpp + ppn + tuslah + pembulatan = total_nilai_retur tepat.
@@ -477,6 +479,7 @@ class ReturPenjualan {
       if (includeV9) 'tuslah_retur': tuslahRetur,
       if (includeV9) 'pembulatan_retur': pembulatanRetur,
       'metode_refund': metodeRefund?.dbValue,
+      if (shiftRefundId != null) 'shift_refund_id': shiftRefundId,
       'petugas': petugas.trim().isEmpty ? 'Owner' : petugas.trim(),
       'catatan': _trimOrNull(catatan),
       if (includeV5) 'source_device_id': _trimOrNull(sourceDeviceId),
@@ -501,6 +504,7 @@ class ReturPenjualan {
       pembulatanRetur: (map['pembulatan_retur'] as int?) ?? 0,
       metodeRefund:
           rawMetode == null ? null : MetodeBayar.fromDb(rawMetode),
+      shiftRefundId: map['shift_refund_id'] as String?,
       petugas: map['petugas'] as String,
       catatan: map['catatan'] as String?,
       sourceDeviceId: map['source_device_id'] as String?,

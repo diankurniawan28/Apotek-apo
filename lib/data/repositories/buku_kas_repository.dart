@@ -145,8 +145,8 @@ class BukuKasRepository {
   }
 
   /// Laporan serah terima kas per shift untuk rentang tanggal kas. Angka per
-  /// shift diturunkan dari jurnal kas yang menempel pada transaksi ber-shift;
-  /// tidak ada tabel saldo baru. RBAC: APJ dan Apoteker Pendamping melihat
+  /// shift membaca jurnal kas dari penjualan dan pengembalian yang tertaut
+  /// ke laci. RBAC: APJ dan Apoteker Pendamping melihat
   /// semua shift, Kasir hanya shift miliknya sendiri, TTK ditolak.
   Future<BukuKasShiftRekap> bukuKasShift({
     required String akunKasId,
@@ -256,6 +256,9 @@ class BukuKasRepository {
     required String tanggalAkhir,
   }) async {
     final jurnal = await tabelJurnalEfektif(_db);
+    final shiftRefund = await AppDatabase.hasShiftRefundSchema(_db)
+        ? 'r.shift_refund_id'
+        : 'NULL';
     return _db.rawQuery('''
       SELECT j.id AS jurnal_id,
              j.nomor_jurnal,
@@ -267,13 +270,16 @@ class BukuKasRepository {
              j.tipe_sumber,
              jb.debit,
              jb.kredit,
-             t.shift_id,
-             t.nomor_nota AS nomor_bukti_sumber,
+             COALESCE(t.shift_id, $shiftRefund) AS shift_id,
+             COALESCE(t.nomor_nota, nota_retur.nomor_nota) AS nomor_bukti_sumber,
              COALESCE(pg.nama, t.nama_kasir) AS nama_petugas
       FROM jurnal_baris jb
       JOIN $jurnal j ON j.id = jb.jurnal_id
       LEFT JOIN transaksi t
         ON t.id = j.sumber_id AND j.tipe_sumber = 'penjualan'
+      LEFT JOIN retur_penjualan r
+        ON r.id = j.sumber_id AND j.tipe_sumber = 'retur_penjualan'
+      LEFT JOIN transaksi nota_retur ON nota_retur.id = r.transaksi_id
       LEFT JOIN pengguna pg ON pg.id = t.petugas_id
       WHERE jb.akun_id = ?
         AND $_tanggalKasSql >= ?

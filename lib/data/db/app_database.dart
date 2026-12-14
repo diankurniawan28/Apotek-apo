@@ -12,7 +12,12 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 21;
+  static const int schemaVersion = 22;
+
+  static Future<bool> hasShiftRefundSchema(DatabaseExecutor db) async {
+    final rows = await db.rawQuery('PRAGMA user_version');
+    return (rows.single.values.single as int) >= 22;
+  }
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -215,6 +220,7 @@ class AppDatabase {
       if (version >= 19) await _applyV19Schema(db);
       await _buatViewSetoranKonsinyasi(db, version: version);
     }
+    if (version >= 22) await _applyV22Schema(db);
   }
 
   static Future<void> _onUpgrade(
@@ -278,6 +284,20 @@ class AppDatabase {
     if (buatReview || gantiViewReview) {
       await _buatViewSetoranKonsinyasi(db, version: newVersion);
     }
+    if (oldVersion < 22 && newVersion >= 22) await _applyV22Schema(db);
+  }
+
+  static Future<void> _applyV22Schema(DatabaseExecutor db) async {
+    await db.execute('''
+      ALTER TABLE retur_penjualan ADD COLUMN shift_refund_id
+      TEXT REFERENCES shift_kasir(id)
+      CHECK (shift_refund_id IS NULL OR
+        (metode_refund IS 'tunai' AND total_nilai_retur > nilai_potong_piutang))
+    ''');
+    await db.execute('''
+      CREATE INDEX idx_retur_penjualan_shift_refund
+      ON retur_penjualan(shift_refund_id) WHERE shift_refund_id IS NOT NULL
+    ''');
   }
 
   static Future<void> _applyV19Schema(DatabaseExecutor db) => db.execute('''

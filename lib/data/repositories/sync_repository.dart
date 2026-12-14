@@ -1307,7 +1307,9 @@ class SyncRepository {
             aggregateId: rId,
             eventType: 'retur_penjualan_created',
             payload: <String, Object?>{
-              'retur': Map<String, Object?>.from(rRow),
+              'retur': Map<String, Object?>.of(rRow)..remove('shift_refund_id'),
+              if (rRow['shift_refund_id'] != null)
+                'shift_refund_id': rRow['shift_refund_id'],
               'items':
                   riRows.map((r) => Map<String, Object?>.from(r)).toList(),
               'mutasi_list':
@@ -4839,10 +4841,14 @@ class SyncRepository {
       );
     }
     if (returMap != null && resolvedRetur != null) {
+      final shiftRefundId = payload['shift_refund_id'] as String?;
+      final simpanShiftRefund = shiftRefundId != null &&
+          await AppDatabase.hasShiftRefundSchema(txn);
       await txn.insert(
         'retur_penjualan',
         <String, Object?>{
           ...resolvedRetur,
+          if (simpanShiftRefund) 'shift_refund_id': shiftRefundId,
           'synced_at': nowIso,
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,

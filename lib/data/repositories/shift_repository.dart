@@ -230,10 +230,7 @@ class ShiftRepository {
 
     final returRows = await executor.rawQuery('''
       SELECT
-        COALESCE(SUM(r.total_nilai_retur), 0) AS total_retur,
-        COALESCE(SUM(CASE WHEN r.metode_refund = 'tunai'
-          THEN MAX(r.total_nilai_retur - COALESCE(r.nilai_potong_piutang, 0), 0)
-          ELSE 0 END), 0) AS total_retur_tunai
+        COALESCE(SUM(r.total_nilai_retur), 0) AS total_retur
       FROM retur_penjualan r
       JOIN transaksi t ON t.id = r.transaksi_id
       WHERE t.shift_id = ?
@@ -248,6 +245,13 @@ class ShiftRepository {
       WHERE shift_id = ?
     ''', <Object?>[shiftId]);
 
+    final returTunai = await AppDatabase.hasShiftRefundSchema(executor)
+        ? (await executor.rawQuery('''
+            SELECT COALESCE(SUM(total_nilai_retur - nilai_potong_piutang), 0)
+            FROM retur_penjualan
+            WHERE shift_refund_id = ?
+          ''', [shiftId])).single.values.single as int
+        : 0;
     final setoranTunai = await _totalSetoranKonsinyasiTunai(executor, shiftId);
     final terkendaliRows = await executor.rawQuery('''
       SELECT 1
@@ -277,7 +281,7 @@ class ShiftRepository {
       totalTunai: (trxRows.first['total_tunai'] as int?) ?? 0,
       totalNonTunai: (trxRows.first['total_non_tunai'] as int?) ?? 0,
       totalRetur: (returRows.first['total_retur'] as int?) ?? 0,
-      totalReturTunai: (returRows.first['total_retur_tunai'] as int?) ?? 0,
+      totalReturTunai: returTunai,
       totalVoid: (trxRows.first['total_void'] as int?) ?? 0,
       totalPelunasanPiutang:
           (piutangRows.first['total_pelunasan'] as int?) ?? 0,

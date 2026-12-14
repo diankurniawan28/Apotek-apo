@@ -1055,6 +1055,11 @@ class _RingkasanShiftView extends StatelessWidget {
         row('Pelunasan piutang', formatRupiah(ringkasan.totalPelunasanPiutang)),
         const Divider(height: 16),
         row('Modal awal', formatRupiah(shift.modalAwal)),
+        if (ringkasan.totalReturTunai > 0)
+          row(
+            'Pengembalian tunai dari laci',
+            formatRupiah(ringkasan.totalReturTunai),
+          ),
         if (ringkasan.totalSetoranKonsinyasiTunai > 0)
           row(
             'Setoran titipan dari laci',

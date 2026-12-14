@@ -50,6 +50,11 @@ Future<bool> hasV9AkuntansiSchema(DatabaseExecutor executor) async {
   return rows.isNotEmpty;
 }
 
+Future<String> tabelJurnalEfektif(DatabaseExecutor executor) async =>
+    ((await executor.rawQuery('PRAGMA user_version')).single.values.single as int) >= 16
+        ? 'jurnal_efektif'
+        : 'jurnal';
+
 /// Satu baris jurnal yang akan diposting; tepat satu sisi harus > 0.
 class JurnalBarisInput {
   const JurnalBarisInput({
@@ -263,13 +268,22 @@ class JurnalRepository {
     String? tanggalKas,
     String? keterangan,
     String? dibuatOleh,
+    String? noBukti,
     DateTime? now,
     bool tautkanJurnalAsal = false,
+    String? jurnalSumberPenggantiId,
   }) async {
     final kunciSumber = '$tipeSumberSumber:$sumberId:$peranSumber';
-    final sumberRows = await txn.rawQuery(
-      'SELECT id, tanggal_kas FROM jurnal WHERE kunci_idempoten = ? LIMIT 1',
-      <Object?>[kunciSumber],
+    final sumberRows = await txn.query(
+      'jurnal',
+      columns: ['id', 'tanggal_kas'],
+      where: jurnalSumberPenggantiId == null
+          ? 'kunci_idempoten = ?'
+          : 'id = ? AND sumber_id = ?',
+      whereArgs: jurnalSumberPenggantiId == null
+          ? [kunciSumber]
+          : [jurnalSumberPenggantiId, sumberId],
+      limit: 1,
     );
     if (sumberRows.isEmpty) return null;
     final jurnalSumberId = sumberRows.first['id'] as String;
@@ -304,6 +318,7 @@ class JurnalRepository {
       tanggalKas: tanggalKas ?? (tanggalKasSumber != null ? tanggal : null),
       baris: barisBalik,
       keterangan: keterangan,
+      noBukti: noBukti,
       dibuatOleh: dibuatOleh,
       now: now,
     );

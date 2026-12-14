@@ -187,7 +187,12 @@ class _KonsinyasiScreenState extends State<KonsinyasiScreen> {
                   Text(saldo >= 0
                       ? 'Sisa setoran ${formatRupiah(saldo)}'
                       : 'Kelebihan setoran ${formatRupiah(-saldo)}. Periksa bukti dengan APJ.'),
-                  if (saldo > 0)
+                  if (data.buktiDitahan > 0)
+                    const Text(
+                      'Ada bukti bank dengan nomor sama. Sebagian setoran ditahan. '
+                      'Periksa di Sinkronisasi → Rekonsiliasi Sync sebelum menyetor lagi.',
+                    ),
+                  if (saldo > 0 && data.buktiDitahan == 0)
                     TextButton(
                       onPressed: () => _aksiBukti(
                         judul: 'Catat Setoran', labelJumlah: 'Nominal Rupiah',
@@ -240,11 +245,28 @@ class _KonsinyasiScreenState extends State<KonsinyasiScreen> {
                 ? 'Setoran ${formatRupiah(row['nominal'] as int)}'
                 : '${JenisMutasi.fromDb(row['jenis'] as String).label} · '
                   '${row['nama']} (${row['nomor_batch']}) · ${row['qty']} unit'),
-            subtitle: Text('${row['waktu']} · Bukti ${row['bukti'] ?? row['id']}'),
+            subtitle: Text(_rincianRiwayat(row)),
           ),
       ],
     );
   }
+  String _rincianRiwayat(Map<String, Object?> row) {
+    final status = switch (row['status_setoran']) {
+      'ditahan' => 'Ditahan untuk APJ',
+      'menunggu_jurnal' => 'Menunggu jurnal dari sinkronisasi',
+      'dikoreksi' => 'Dikoreksi sebagai pencatatan ganda',
+      _ => row['bukti_keputusan'] == null ? null : 'Dikonfirmasi sebagai pembayaran terpisah',
+    };
+    return [
+      '${row['waktu']} · Bukti ${row['bukti'] ?? row['id']}',
+      ?status,
+      if (row['nomor_jurnal'] != null) "Jurnal ${row['nomor_jurnal']}",
+      if (row['nomor_jurnal_koreksi'] != null) "Koreksi ${row['nomor_jurnal_koreksi']}",
+      if (row['bukti_keputusan'] != null)
+        "Bukti pemeriksaan ${row['bukti_keputusan']} · ${row['apj']} · ${row['alasan']}",
+    ].join('\n');
+  }
+
 }
 
 class _PenerimaanTitipanScreen extends StatefulWidget {

@@ -33,6 +33,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.9.7 · Kelebihan Pengembalian Retur Tempo** | `v0.9.7+24` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.9.7) | Menandai pengembalian yang melebihi sisa dan membuka kembali sisa saat bukti pembalikan yang sah tiba. |
 | **Patch v0.9.8 · Pengembalian Gabungan Retur Tempo** | `v0.9.8+25` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.9.8) | Menampilkan kelebihan pengembalian saat cicilan gabungan melampaui tagihan awal dan ada retur yang memotong Piutang. |
 | **Fase 8 · Konsinyasi** | `v0.10.0+26` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.0) | Penerimaan titipan, penjualan FEFO, setoran sebagian atau lunas, retur, dan bukti antarperangkat. |
+| **Patch v0.10.1 · Pemeriksaan Bukti Bank Konsinyasi** | `v0.10.1+27` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.1) | Menahan pencatatan bank yang memakai nomor bukti sama, termasuk setelah jurnal diposting ulang ke periode terbuka. |
 
 ## Konsinyasi
 
@@ -42,7 +43,13 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 4. Apoteker dapat memilih **Catat Setoran** dengan nomor bukti dan memilih kas atau bank. Penjualan membentuk kewajiban titipan. Setoran mengurangi kewajiban dan tercatat satu kali di jurnal serta laporan arus kas. Setoran tunai saat shift lokal terbuka mengurangi kas laci shift tersebut. Setoran bank atau kas di luar shift tercatat di jurnal tanpa mengurangi laci.
 5. Pilih **Retur** pada batch titipan untuk mengembalikan stok aktif atau karantina kepada penitip. Gunakan **Riwayat** untuk memeriksa bukti. Void mengembalikan stok yang belum keluar. Retur pelanggan masuk karantina. Keduanya menurunkan kewajiban titipan. Jika setoran sudah melebihi kewajiban, periksa kelebihan yang tampil di ringkasan. Jika dua perangkat memakai stok yang sama saat offline, batch ditahan dari penjualan dan retur ke penitip. Kedua bukti dan besarnya selisih tampak di Riwayat dan **Rekonsiliasi Sync**. APJ memeriksa bukti dan stok fisik, membuat **Berita Acara Rekonsiliasi** pada temuan batch, lalu menjalankan Sinkronisasi pada kedua perangkat.
 
-Skema SQLite v15 menyimpan penitip dan tarif per batch, snapshot tarif di alokasi penjualan, serta bukti setoran dengan tautan ke shift asal untuk kas laci. Bukti dari kandidat lama tanpa tautan tetap tercatat, dan shift untuk bukti tersebut tidak ditebak. Pengujian memakai data sintetis di dua SQLite dan server uji, mencakup tutup shift kas versus bank, void sebelum setoran, setelah setoran sebagian dan lunas, serta rekonsiliasi stok dalam dua urutan kirim dan tiga kali sinkronisasi ulang. Pembaruan dari APK lama yang terpasang, dua HP fisik, dan riwayat besar belum diuji.
+6. Setelah memperbarui semua perangkat ke v0.10.1, jalankan **Sinkronisasi**. Jika nomor bukti bank sama untuk penitip yang sama, satu catatan dihitung sementara dan catatan lain ditahan dari saldo setoran, buku kas dan laporan keuangan. Perbedaan huruf besar dan spasi tepi diabaikan. Ketentuan ini juga berlaku untuk bukti yang sudah tersimpan sebelum pembaruan. Nomor bukti untuk setoran tunai tetap mengikuti bukti kas laci.
+7. Buka **Sinkronisasi → Rekonsiliasi Sync → Periksa Bukti Bank Konsinyasi** dan cocokkan semua catatan dengan mutasi bank. APJ di Perangkat Utama dapat memilih **Koreksi Ganda** pada catatan yang salah atau **Sahkan Terpisah** jika kedua pembayaran nyata. Isi bukti pemeriksaan dan alasan. Koreksi membuat jurnal pembalikan tertaut dan menyimpan keduanya di Riwayat. Koreksi administrasi ini tidak menambah arus uang. Jalankan Sinkronisasi pada kedua perangkat setelah menyimpan keputusan.
+8. Bila jurnal setoran tertahan karena periode tutup, pilih periode terbuka di **Rekonsiliasi Sync** dan sinkronkan hasil posting ulang. Nomor bukti bank tetap diperiksa. Jika APJ mengesahkan pembayaran, laporan menghitung jurnal itu satu kali di periode tujuan.
+
+Skema SQLite v17 menyatukan jurnal setoran asal dan posting ulang dalam perhitungan saldo. Skema v16 menambah keputusan APJ yang hanya bisa ditambah dan tampilan data untuk saldo efektif. Setoran dan jurnal sumber tetap tersedia di Riwayat, termasuk nomor jurnal koreksi dan bukti pemeriksaan. Saldo historis memakai status pemeriksaan terbaru. Skema v15 sebelumnya sudah menyimpan penitip dan tarif per batch, snapshot tarif di alokasi penjualan, serta tautan shift asal untuk setoran kas laci.
+
+Cakupan uji sintetis meliputi dua SQLite dan server uji, dua urutan kirim dan tiga kali sinkronisasi ulang, basis v15 yang sudah memuat bukti ganda dan pemulihan keputusan setelah perangkat lama diperbarui, nomor berbeda dan nomor sama dengan dua pembayaran sah, posting ulang dari periode tutup dan keputusan APJ pada jurnal itu, buku kas, jurnal, tutup shift, void, serta batch yang kembali dijual setelah berita acara dan ditahan lagi saat benturan baru. Uji layar APK, pembaruan dari APK lama yang terpasang, dua HP fisik dan riwayat besar belum dilakukan.
 
 ## Arsitektur & Invarian Inti
 
@@ -212,8 +219,10 @@ Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanj
 
 ## Struktur Direktori
 - `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync/fase4, model data (termasuk `pengguna`, `shift_kasir`, `resep`, `keuangan`, `mutasi_stok`), aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), pembelian (`BigInt`), RBAC, BUD racikan, aging utang/piutang, builder CSV Register NPP, dan hasher PIN, serta pemformat struk ESC/POS dan layout PDF etiket/dokumen.
-- `lib/data/db/`: skema SQLite `v1–v13`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
-- `lib/data/repositories/konsinyasi_repository.dart`: penerimaan dan retur titipan, saldo per penitip, otorisasi, bukti setoran, dan jurnal kas.
+- `lib/data/db/`: skema SQLite `v1–v17`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
+- `lib/data/repositories/konsinyasi_repository.dart`: mutasi titipan, saldo per penitip, bukti setoran bank, dan keputusan APJ.
+- `lib/data/db/app_database.dart`: migrasi v16–v17 untuk keputusan setoran, saldo jurnal efektif, dan posting ulang jurnal setoran.
+- `lib/ui/screens/sync_reconciliation_screen.dart`: pemeriksaan bukti bank serta konflik sinkronisasi.
 - `lib/ui/screens/pembelian/konsinyasi_screen.dart`: ringkasan penitip, formulir dan Riwayat.
 - `lib/data/repositories/`: akses data obat, stok, pembelian, kasir, resep, SDM, dan keuangan. `sync_repository.dart` menangani kiriman antarperangkat dan Rekonsiliasi, termasuk hitungan sisa atau kelebihan pengembalian untuk retur Tempo biasa dan gabungan, serta pencocokan bukti pembayaran, retur, dan jurnal koreksi. `retur_tempo_refund.dart` membaca bukti jurnal tertaut untuk Rekonsiliasi dan peringatan persetujuan jurnal manual. `keuangan_repository.dart` menyediakan buku Piutang dan Utang PBF. `analitik_db_helper.dart` memuat perhitungan pemakaian bersih dan dasar biaya persediaan yang dipakai oleh laporan terkait.
 - `lib/services/`: layanan scanner barcode, printer thermal Bluetooth, layanan cetak dokumen PDF Android System Print (`document_printer_service.dart`, `receipt_pdf_layout.dart`), ekspor CSV Register NPP via Android `ACTION_CREATE_DOCUMENT` (`register_npp_export_service.dart`), dan `HttpSyncClient` (`dart:io`).
@@ -227,7 +236,7 @@ Workflow `.github/workflows/ci.yml` berjalan otomatis pada `push`, `pull_request
 1. **Job `analyze_and_test`:**
    - `flutter pub get`
    - `flutter analyze --fatal-infos --fatal-warnings`
-   - `flutter test` (seluruh unit, integrasi SQLite, migrasi `v1–v13`, sync 2 perangkat, RBAC/shift/resep/keuangan/Register NPP Fase 4, defecta/rak/buku kas v0.7.0–v0.7.1, SDM v0.8.0, analitik/usul belanja/KPI v0.9.0–v0.9.1, dan widget test)
+   - `flutter test` (seluruh unit, integrasi SQLite, migrasi sampai v17, sync 2 perangkat, RBAC/shift/resep/keuangan/Register NPP Fase 4, defecta/rak/buku kas v0.7.0–v0.7.1, SDM v0.8.0, analitik/usul belanja/KPI v0.9.0–v0.9.1, dan widget test)
    - `python3 -m unittest discover -s sync_server/tests -v` (pengujian server sync, pairing, push/pull idempoten, revoke, dan backup + verify-restore)
 2. **Job `build_android_apk`:**
    - Membangun APK rilis Android (`flutter build apk --release`) dan memverifikasi tanda tangan APK.

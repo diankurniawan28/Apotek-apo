@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../domain/enums/farmasi_enums.dart';
 import '../../domain/enums/fase4_enums.dart';
+import '../../domain/enums/sync_enums.dart';
 import '../../domain/models/batch_obat.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/mutasi_stok.dart';
@@ -24,6 +25,20 @@ Future<bool> hasKonsinyasiSchema(DatabaseExecutor db) async =>
       "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'konsinyasi_setoran'",
     )).isNotEmpty;
 
+Future<bool> hasSetoranReviewSchema(DatabaseExecutor db) async =>
+    ((await db.rawQuery('PRAGMA user_version')).single.values.single as int) >= 16;
+
+Future<int> countKonflikSetoran(DatabaseExecutor db) async {
+  if (!await hasSetoranReviewSchema(db)) return 0;
+  final rows = await db.rawQuery('''
+    SELECT COUNT(*) FROM (
+      SELECT supplier_id, referensi FROM konsinyasi_status_setoran
+      WHERE status_setoran = 'ditahan' GROUP BY supplier_id, referensi
+    )
+  ''');
+  return rows.single.values.single as int;
+}
+
 Future<String> filterBatchMilikApotek(DatabaseExecutor db) async =>
     await hasKonsinyasiSchema(db) ? ' AND supplier_konsinyasi_id IS NULL' : '';
 
@@ -33,6 +48,7 @@ typedef KonsinyasiRingkasan = ({
   int nilaiTerjual,
   int totalSetor,
   bool bolehSetor,
+  int buktiDitahan,
 });
 
 class KonsinyasiRepository {
@@ -83,17 +99,22 @@ class KonsinyasiRepository {
           WHERE b.supplier_konsinyasi_id = ?
           ORDER BY b.tanggal_ed, b.tanggal_masuk, b.id
         ''', [supplierId]);
+        final cekBukti = bolehSetor && await hasSetoranReviewSchema(txn);
         final riwayat = await txn.rawQuery('''
           SELECT m.id, m.jenis_mutasi jenis, m.no_dokumen_ref bukti,
                  m.waktu_mutasi waktu, o.nama_obat nama, b.nomor_batch,
-                 m.qty_masuk + m.qty_keluar qty, NULL nominal
+                 m.qty_masuk + m.qty_keluar qty, NULL nominal, NULL status_setoran,
+                 NULL nomor_jurnal, NULL nomor_jurnal_koreksi,
+                 NULL bukti_keputusan, NULL alasan, NULL apj
           FROM mutasi_stok m JOIN batch_obat b ON b.id = m.batch_id
           JOIN obat o ON o.id = b.obat_id
           WHERE b.supplier_konsinyasi_id = ?
           ${bolehSetor ? """
             UNION ALL
-            SELECT id, 'setoran', no_bukti, created_at, NULL, NULL, NULL, nominal
-            FROM konsinyasi_setoran WHERE supplier_id = ?
+            SELECT id, 'setoran', no_bukti, created_at, NULL, NULL, NULL, nominal,
+                   ${cekBukti ? 'status_setoran, nomor_jurnal, nomor_jurnal_koreksi, bukti_keputusan, alasan, apj' : 'NULL, NULL, NULL, NULL, NULL, NULL'}
+            FROM ${cekBukti ? 'konsinyasi_status_setoran' : 'konsinyasi_setoran'}
+            WHERE supplier_id = ?
           """ : ''}
           ORDER BY waktu DESC, id
         ''', [supplierId, if (bolehSetor) supplierId]);
@@ -112,6 +133,7 @@ class KonsinyasiRepository {
           ],
           riwayat: riwayat, bolehSetor: bolehSetor,
           nilaiTerjual: saldo.nilaiTerjual, totalSetor: saldo.totalSetor,
+          buktiDitahan: riwayat.where((row) => row['status_setoran'] == 'ditahan').length,
         );
       });
 
@@ -221,6 +243,19 @@ class KonsinyasiRepository {
     final petugas = await akses.aktorBerwenang(
       _db, AksiRbac.bacaLaporanKeuangan, executor: txn,
     );
+    if (await hasSetoranReviewSchema(txn)) {
+      final perluPeriksa = await txn.rawQuery("""
+        SELECT 1 FROM konsinyasi_status_setoran WHERE supplier_id = ?
+          AND (status_setoran = 'ditahan' OR
+               (? = 1 AND bank = 1 AND referensi = LOWER(TRIM(?)) AND tindakan IS NOT 'ganda'))
+        LIMIT 1
+      """, [supplierId, lewatBank ? 1 : 0, bukti.trim()]);
+      if (perluPeriksa.isNotEmpty) {
+        throw const DomainValidationException(
+          'Periksa bukti bank di Riwayat dan Rekonsiliasi Sync sebelum mencatat setoran.',
+        );
+      }
+    }
     final saldo = await _saldoSetoran(txn, supplierId);
     final tersisa = saldo.nilaiTerjual - saldo.totalSetor;
     if (nominal <= 0 || nominal > tersisa || bukti.trim().isEmpty) {
@@ -254,9 +289,93 @@ class KonsinyasiRepository {
     return id;
   });
 
+  Future<List<Map<String, Object?>>> buktiSetoranUntukApj(AksesLaporan akses) =>
+      _db.transaction((txn) async {
+        await _wajibApj(txn, akses);
+        return txn.rawQuery('''
+          SELECT s.*, p.nama_supplier FROM konsinyasi_status_setoran s
+          JOIN supplier p ON p.id = s.supplier_id
+          WHERE s.bank = 1 AND s.tindakan IS NOT 'ganda' AND EXISTS (
+            SELECT 1 FROM konsinyasi_status_setoran tahan
+            WHERE tahan.supplier_id = s.supplier_id AND tahan.referensi = s.referensi
+              AND tahan.status_setoran = 'ditahan'
+          )
+          ORDER BY p.nama_supplier, s.supplier_id, s.referensi, s.created_at, s.id
+        ''');
+      });
+
+  Future<void> putuskanSetoran({
+    required AksesLaporan akses,
+    required String setoranId,
+    required bool ganda,
+    required String bukti,
+    required String alasan,
+  }) => _db.transaction((txn) async {
+    final apj = await _wajibApj(txn, akses);
+    if ((await getSyncStateInExecutor(txn))?.deviceRole != DeviceRole.utama) {
+      throw const AuthorizationException('Gunakan Perangkat Utama untuk memutuskan setoran.');
+    }
+    if (bukti.trim().isEmpty || alasan.trim().isEmpty) {
+      throw const DomainValidationException('Isi bukti pemeriksaan bank dan alasan keputusan.');
+    }
+    final rows = await txn.rawQuery('''
+      SELECT s.status_setoran, s.jurnal_id FROM konsinyasi_status_setoran s
+      WHERE s.id = ? AND s.bank = 1 AND s.tindakan IS NULL AND EXISTS (
+        SELECT 1 FROM konsinyasi_status_setoran tahan
+        WHERE tahan.supplier_id = s.supplier_id AND tahan.referensi = s.referensi
+          AND tahan.status_setoran = 'ditahan'
+      )
+    ''', [setoranId]);
+    if (rows.isEmpty || (!ganda && rows.single['status_setoran'] != 'ditahan')) {
+      throw const DomainValidationException('Status bukti sudah berubah. Muat ulang daftar.');
+    }
+    final now = _clock();
+    String? jurnalId;
+    if (ganda) {
+      jurnalId = await _jurnal.postReversalInTxn(
+        txn, tipeSumberSumber: 'setoran_konsinyasi', sumberId: setoranId,
+        peranSumber: 'setor', tipeSumberBalik: 'koreksi', sumberIdBalik: setoranId,
+        peranBalik: 'setoran-konsinyasi-ganda',
+        tanggal: formatWaktuMutasi(now).substring(0, 10),
+        keterangan: alasan.trim(), noBukti: bukti.trim(), dibuatOleh: apj.id,
+        now: now, tautkanJurnalAsal: true,
+        jurnalSumberPenggantiId: rows.single['jurnal_id'] as String,
+      );
+      if (jurnalId == null) {
+        throw const DomainValidationException('Jurnal setoran asal belum tersedia.');
+      }
+    }
+    final row = <String, Object?>{
+      'setoran_id': setoranId,
+      'tindakan': ganda ? 'ganda' : 'sah',
+      'bukti': bukti.trim(),
+      'alasan': alasan.trim(),
+      'petugas': apj.nama,
+      'jurnal_koreksi_id': jurnalId,
+      'created_at': now.toIso8601String(),
+    };
+    await txn.insert('konsinyasi_keputusan_setoran', row);
+    await enqueueOutboxEvent(
+      txn, aggregateType: 'konsinyasi_keputusan_setoran', aggregateId: setoranId,
+      eventType: 'konsinyasi_keputusan_setoran_recorded', payload: {'keputusan': row},
+      now: now, uuid: _uuid,
+    );
+  });
+
+  Future<Pengguna> _wajibApj(DatabaseExecutor txn, AksesLaporan akses) async {
+    final petugas = await akses.aktorBerwenang(
+      _db, AksiRbac.bacaLaporanKeuangan, executor: txn,
+    );
+    if (petugas.peran != PeranPengguna.apj) {
+      throw const AuthorizationException('Keputusan bukti setoran memerlukan APJ.');
+    }
+    return petugas;
+  }
+
   Future<({int nilaiTerjual, int totalSetor})> _saldoSetoran(
     DatabaseExecutor db, String supplierId,
   ) async {
+    final cekBukti = await hasSetoranReviewSchema(db);
     final row = (await db.rawQuery('''
       SELECT COALESCE(SUM(link.setoran_satuan_dasar * (
         link.qty_dasar - MIN(link.qty_dasar, COALESCE((
@@ -264,7 +383,9 @@ class KonsinyasiRepository {
           WHERE ri.transaksi_item_id = link.transaksi_item_id AND ri.batch_id = link.batch_id
         ), 0))
       )), 0) nilai_terjual, (
-        SELECT COALESCE(SUM(nominal), 0) FROM konsinyasi_setoran WHERE supplier_id = ?
+        SELECT COALESCE(SUM(nominal), 0)
+        FROM ${cekBukti ? 'konsinyasi_status_setoran' : 'konsinyasi_setoran'}
+        WHERE supplier_id = ? ${cekBukti ? "AND status_setoran = 'efektif'" : ''}
       ) total_setor
       FROM transaksi_item_batch link
       JOIN transaksi_item i ON i.id = link.transaksi_item_id

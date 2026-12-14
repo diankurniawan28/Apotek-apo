@@ -28,6 +28,7 @@ import 'akuntansi_repository.dart';
 import 'jurnal_repository.dart';
 import 'konsinyasi_repository.dart';
 import 'mutasi_stok_writer.dart';
+import 'pengguna_repository.dart';
 import 'retur_tempo_refund.dart';
 import 'sync_db_helper.dart';
 
@@ -66,6 +67,13 @@ class SyncRepository {
   final JurnalRepository? _jurnalRepository;
 
   Database get _db => _appDb.db;
+
+  KonsinyasiRepository get konsinyasi =>
+      KonsinyasiRepository(_appDb, clock: _clock, uuid: _uuid);
+
+  PenggunaRepository get pengguna => PenggunaRepository(_appDb, clock: _clock);
+
+  Future<int> countKonflikSetoranKonsinyasi() => countKonflikSetoran(_db);
 
   Future<SyncState> getSyncState() async {
     final existing = await getSyncStateInExecutor(_db);
@@ -388,7 +396,7 @@ class SyncRepository {
     return (await listConflicts(
       statusFilter: StatusKonflikSync.terbuka,
       onlyCritical: criticalOnly,
-    )).length;
+    )).length + (criticalOnly ? 0 : await countKonflikSetoranKonsinyasi());
   }
 
   Future<List<SyncKonflik>> listConflicts({
@@ -669,6 +677,20 @@ class SyncRepository {
             aggregateId: id,
             eventType: 'konsinyasi_setoran_recorded',
             payload: {'setoran': row},
+          );
+        }
+      }
+
+      if (await hasSetoranReviewSchema(txn)) {
+        for (final row in await txn.query('konsinyasi_keputusan_setoran')) {
+          final id = row['setoran_id'] as String;
+          await enqueueIfNotExists(
+            txn,
+            eventId: 'init-$did-konsinyasi-keputusan-setoran-$id',
+            aggregateType: 'konsinyasi_keputusan_setoran',
+            aggregateId: id,
+            eventType: 'konsinyasi_keputusan_setoran_recorded',
+            payload: {'keputusan': row},
           );
         }
       }
@@ -2387,10 +2409,12 @@ class SyncRepository {
     final failures = await _db.rawQuery('''
       SELECT DISTINCT e.event_id, e.server_seq, e.event_type
       FROM sync_applied_events e
-      JOIN sync_konflik k ON k.entitas_id = e.event_id
-      WHERE e.status = 'gagal' AND k.tipe_konflik = 'jurnal_beracun'
-        AND k.status = 'terbuka' AND e.server_seq > 0
+      LEFT JOIN sync_konflik k ON k.entitas_id = e.event_id
+        AND k.tipe_konflik = 'jurnal_beracun' AND k.status = 'terbuka'
+      WHERE e.status = 'gagal' AND e.server_seq > 0
         AND (
+          e.event_type = 'konsinyasi_keputusan_setoran_recorded'
+          OR
           (e.event_type = 'obat_upserted'
             AND (k.ringkasan LIKE '%no column named lead_time_hari%'
               OR k.ringkasan LIKE '%no column named safety_stock%'))
@@ -3080,6 +3104,13 @@ class SyncRepository {
         final row = _asMap(p['setoran']);
         if (row != null) {
           await txn.insert('konsinyasi_setoran', row,
+              conflictAlgorithm: ConflictAlgorithm.ignore);
+        }
+      case 'konsinyasi_keputusan_setoran_recorded':
+        if (!await hasSetoranReviewSchema(txn)) break;
+        final row = _asMap(p['keputusan']);
+        if (row != null) {
+          await txn.insert('konsinyasi_keputusan_setoran', row,
               conflictAlgorithm: ConflictAlgorithm.ignore);
         }
       case 'stok_keluar_fefo_recorded':
@@ -9004,6 +9035,7 @@ class SyncRepository {
         jurnalAsalId: jurnalAsalAda ? jurnalAsalId : null,
         keterangan:
             'Koreksi periode tertutup ${detail['periode_kode']}: $cleanAlasan',
+        noBukti: j['no_bukti'] as String?,
         dibuatOleh: aktorId,
         now: now,
         kunciIdempoten: 'koreksi:${j['id']}:$kodeTujuan',

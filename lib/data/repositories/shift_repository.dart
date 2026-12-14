@@ -181,9 +181,14 @@ class ShiftRepository {
     });
   }
 
-  Future<List<SengketaReturTunaiTransisi>> sengketaReturTransisi() async {
-    if (!await AppDatabase.hasShiftRefundSchema(_db)) return [];
-    return _sengketaRetur(_db, await _kelompokKonfirmasiRetur(_db));
+  Future<List<SengketaReturTunaiTransisi>> sengketaReturTransisi() =>
+      _sengketaReturTransisi(_db);
+
+  static Future<List<SengketaReturTunaiTransisi>> _sengketaReturTransisi(
+    DatabaseExecutor db,
+  ) async {
+    if (!await AppDatabase.hasShiftRefundSchema(db)) return [];
+    return _sengketaRetur(db, await _kelompokKonfirmasiRetur(db));
   }
 
   static Future<List<SengketaReturTunaiTransisi>> _sengketaRetur(
@@ -667,6 +672,14 @@ class ShiftRepository {
         now: now,
         targetShiftOwnerId: ringkasan.shift.penggunaId,
       );
+
+      final sengketa = await _sengketaReturTransisi(txn);
+      if (sengketa.any((item) =>
+          item.perluKeputusan && item.shiftTerkait.contains(shiftId))) {
+        throw const DomainValidationException(
+          'Selesaikan sengketa retur tunai di menu Shift sebelum menutup shift ini.',
+        );
+      }
 
       final kandidat = await _kandidatReturTunaiTransisi(txn, shiftId);
       final kandidatIds = kandidat.map((item) => item.id).toSet();

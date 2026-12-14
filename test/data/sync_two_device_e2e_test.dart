@@ -2867,11 +2867,14 @@ void main() {
 
     for (final (versiAsal, duaTransferSah, nominalA) in [
       (18, false, 6000), (18, true, 6000), (19, false, 6000), (19, true, 6000),
-      (18, true, 10000), (19, true, 10000),
+      (18, true, 10000), (19, true, 10000), (20, true, 10000),
     ]) {
-      test('Migrasi v$versiAsal ke v21, nominal awal $nominalA menunggu APJ: dua transfer sah $duaTransferSah',
+      test('Migrasi v$versiAsal ke v21, dua transfer sah $duaTransferSah, nominal awal $nominalA',
           () async {
+        final pembandingTersimpan = versiAsal == 20;
         final nominalB = 16000 - nominalA;
+        final efektifMigrasi = pembandingTersimpan ? 16000 : nominalB;
+        final ditahanMigrasi = pembandingTersimpan ? 0 : nominalA;
         const supplierId = 'penitip-pulih-v20';
         final dir = await Directory.systemTemp.createTemp('apotek-pulih-v20-');
         addTearDown(() => dir.delete(recursive: true));
@@ -2885,8 +2888,8 @@ void main() {
         }
         await devA.close();
         await devB.close();
-        devA = await buka(pathA, () => clockA, 18);
-        devB = await buka(pathB, () => clockB, 18);
+        devA = await buka(pathA, () => clockA, pembandingTersimpan ? 20 : 18);
+        devB = await buka(pathB, () => clockB, pembandingTersimpan ? 20 : 18);
         await pairAandB();
         final apj = await devA.penggunaRepo.buatPengguna(
           nama: 'APJ Pulih v20', peran: PeranPengguna.apj,
@@ -2919,7 +2922,6 @@ void main() {
           shiftId: shift.id, petugasId: apj.id,
         );
         await syncBothDirections();
-        // Kedua kasus memiliki catatan lama yang sama sampai APJ memeriksa mutasi bank.
         final aksesB = await verifikasi(devB);
         final a = await repoA.setor(
           akses: aksesA, supplierId: supplierId, nominal: nominalA,
@@ -2960,16 +2962,19 @@ void main() {
         }
         devA = await buka(pathA, () => clockA, AppDatabase.schemaVersion);
         devB = await buka(pathB, () => clockB, AppDatabase.schemaVersion);
-        final aksesA20 = await verifikasi(devA);
-        final aksesB20 = await verifikasi(devB);
+        final aksesA21 = await verifikasi(devA);
+        final aksesB21 = await verifikasi(devB);
         await syncBothDirections();
         for (var putaran = 0; putaran <= 3; putaran++) {
-          for (final (dev, akses) in [(devA, aksesA20), (devB, aksesB20)]) {
+          for (final (dev, akses) in [(devA, aksesA21), (devB, aksesB21)]) {
             final db = dev.appDb.db;
             final status = await db.query('konsinyasi_status_setoran');
             expect({for (final row in status) row['id']: row['status_setoran']},
-                {a: 'ditahan', b: 'efektif', d: 'dikoreksi'});
+                {a: pembandingTersimpan ? 'efektif' : 'ditahan',
+                 b: 'efektif', d: 'dikoreksi'});
             final keputusan = await db.query('konsinyasi_keputusan_setoran');
+            expect(keputusan.singleWhere((r) => r['setoran_id'] == b)['pembanding_id'],
+                pembandingTersimpan ? a : isNull);
             expect({for (final row in keputusan) row['setoran_id']: row['tindakan']},
                 {b: 'sah', d: 'ganda'});
             final koreksiD = keputusan.singleWhere((r) => r['setoran_id'] == d);
@@ -2980,29 +2985,33 @@ void main() {
                 whereArgs: ['setoran_konsinyasi:$d:setor'])).single;
             expect(jurnalKoreksi['jurnal_asal_id'], jurnalD['id']);
             final hasil = await dev.syncRepo.konsinyasi.ringkasan(supplierId, akses);
-            expect((hasil.totalSetor, hasil.nilaiTerjual - hasil.totalSetor), (nominalB, 21000 - nominalB));
-            expect(hasil.nominalDitahan, nominalA);
+            expect((hasil.totalSetor, hasil.nilaiTerjual - hasil.totalSetor), (efektifMigrasi, 21000 - efektifMigrasi));
+            expect(hasil.nominalDitahan, ditahanMigrasi);
             final arus = await LaporanRepository(dev.appDb).arusKas(
               tanggalAwal: '2026-12-06', tanggalAkhir: '2026-12-31', aktorId: apj.id,
             );
-            expect(arus.arusBersihBank, -nominalB);
-            expect(arus.setoranBankDitahan, nominalA);
-            expect(buildArusKasCsv(arus), contains('Setoran konsinyasi menunggu rekonsiliasi'));
-            expect(await BukuKasRepository(dev.appDb).saldoSampai('akunkas-bank'), -nominalB);
+            expect(arus.arusBersihBank, -efektifMigrasi);
+            expect(arus.setoranBankDitahan, ditahanMigrasi);
+            expect(buildArusKasCsv(arus), pembandingTersimpan
+                ? isNot(contains('Setoran konsinyasi menunggu rekonsiliasi'))
+                : contains('Setoran konsinyasi menunggu rekonsiliasi'));
+            expect(await BukuKasRepository(dev.appDb).saldoSampai('akunkas-bank'), -efektifMigrasi);
             expect(await db.query('sync_applied_events', where: "status = 'gagal'"), isEmpty);
           }
           if (putaran < 3) await syncBothDirections();
         }
-        final antrean = await devA.syncRepo.konsinyasi.buktiSetoranUntukApj(aksesA20);
-        expect(antrean.map((r) => r['id']), unorderedEquals([a, b]));
+        final antrean = await devA.syncRepo.konsinyasi.buktiSetoranUntukApj(aksesA21);
+        expect(antrean.map((r) => r['id']),
+            pembandingTersimpan ? isEmpty : unorderedEquals([a, b]));
+        if (pembandingTersimpan) return;
         await devA.syncRepo.konsinyasi.putuskanSetoran(
-          akses: aksesA20, setoranId: a, ganda: !duaTransferSah,
+          akses: aksesA21, setoranId: a, ganda: !duaTransferSah,
           bukti: 'MUTASI-BANK-UJI',
           alasan: duaTransferSah ? 'Transfer Rp$nominalA terpisah.' : 'Nominal salah.',
         );
         for (var putaran = 0; putaran < 3; putaran++) {
           await syncBothDirections();
-          for (final (dev, akses) in [(devA, aksesA20), (devB, aksesB20)]) {
+          for (final (dev, akses) in [(devA, aksesA21), (devB, aksesB21)]) {
             final total = duaTransferSah ? 16000 : nominalB;
             final hasil = await dev.syncRepo.konsinyasi.ringkasan(supplierId, akses);
             expect((hasil.totalSetor, hasil.nilaiTerjual - hasil.totalSetor),

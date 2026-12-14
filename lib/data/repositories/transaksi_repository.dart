@@ -1299,6 +1299,7 @@ class TransaksiRepository {
           sumberIdBalik: transaksiId, peranBalik: 'titipan', tanggal: tanggalVoid,
           keterangan: 'Void titipan ${detail.transaksi.nomorNota}',
           dibuatOleh: aktorId, now: now,
+          tautkanJurnalAsal: true,
         );
       }
 

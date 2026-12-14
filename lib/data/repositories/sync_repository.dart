@@ -26,6 +26,7 @@ import '../../services/sync_client.dart';
 import '../db/app_database.dart';
 import 'akuntansi_repository.dart';
 import 'jurnal_repository.dart';
+import 'konsinyasi_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'retur_tempo_refund.dart';
 import 'sync_db_helper.dart';
@@ -657,6 +658,20 @@ class SyncRepository {
           },
         );
       }
+      if (await hasKonsinyasiSchema(txn)) {
+        final setoran = await txn.query('konsinyasi_setoran', orderBy: 'created_at, id');
+        for (final row in setoran) {
+          final id = row['id'] as String;
+          await enqueueIfNotExists(
+            txn,
+            eventId: 'init-$did-konsinyasi-setoran-$id',
+            aggregateType: 'konsinyasi_setoran',
+            aggregateId: id,
+            eventType: 'konsinyasi_setoran_recorded',
+            payload: {'setoran': row},
+          );
+        }
+      }
 
       final akunKasRows = await txn.query(
         'akun_kas',
@@ -1173,8 +1188,12 @@ class SyncRepository {
               'info_farmasi': Map<String, Object?>.from(infoRows.first),
             'items':
                 itemRows.map((r) => Map<String, Object?>.from(r)).toList(),
-            'item_batches':
-                tibRows.map((r) => Map<String, Object?>.from(r)).toList(),
+            'item_batches': [
+              for (final row in tibRows)
+                Map<String, Object?>.of(row)
+                  ..removeWhere((key, value) =>
+                      key == 'setoran_satuan_dasar' && value == null),
+            ],
             'batches': safeTrxBatches,
             'mutasi_list':
                 mutRows.map((r) => Map<String, Object?>.from(r)).toList(),
@@ -2378,6 +2397,7 @@ class SyncRepository {
           OR
           (e.event_type IN ('obat_upserted', 'batch_snapshot_synced',
               'stok_masuk_recorded', 'stok_keluar_fefo_recorded',
+              'konsinyasi_stok_recorded', 'konsinyasi_setoran_recorded',
               'stok_mutasi_spesifik_recorded', 'batch_status_changed',
               'transaksi_created', 'retur_penjualan_created', 'transaksi_voided',
               'piutang_created', 'piutang_payment_recorded')
@@ -3035,6 +3055,7 @@ class SyncRepository {
           );
         }
       case 'stok_masuk_recorded':
+      case 'konsinyasi_stok_recorded':
         final mutMap = _asMap(p['mutasi']);
         final batchMap = _asMap(p['batch']);
         if (batchMap != null) {
@@ -3054,6 +3075,12 @@ class SyncRepository {
             );
           }
           touchedBatchIds.add(canonicalBatchId);
+        }
+      case 'konsinyasi_setoran_recorded':
+        final row = _asMap(p['setoran']);
+        if (row != null) {
+          await txn.insert('konsinyasi_setoran', row,
+              conflictAlgorithm: ConflictAlgorithm.ignore);
         }
       case 'stok_keluar_fefo_recorded':
         for (final mutMap in _asMapList(p['mutasi_list'])) {
@@ -4052,6 +4079,7 @@ class SyncRepository {
     final obatId = await _resolveCanonicalId(txn, 'obat', origObatId);
     final nomorBatch = (batchMap['nomor_batch'] as String).trim();
     final tanggalEd = batchMap['tanggal_ed'] as String;
+    final supplierTitipan = batchMap['supplier_konsinyasi_id'] as String?;
     final remoteHarga = (batchMap['harga_beli_satuan_dasar'] as int?) ?? 0;
     final rawStatus = _normalizeRemoteBatchStatus(
       requestedStatusOverride ?? (batchMap['status_batch'] as String?) ?? 'aktif',
@@ -4078,10 +4106,11 @@ class SyncRepository {
       whereArgs: <Object?>[aliasId],
       limit: 1,
     );
-    if (existingRows.isEmpty) {
+    if (existingRows.isEmpty && supplierTitipan == null) {
+      final milikApotek = await filterBatchMilikApotek(txn);
       existingRows = await txn.query(
         'batch_obat',
-        where: 'obat_id = ? AND nomor_batch = ? AND tanggal_ed = ?',
+        where: 'obat_id = ? AND nomor_batch = ? AND tanggal_ed = ?$milikApotek',
         whereArgs: <Object?>[obatId, nomorBatch, tanggalEd],
         limit: 1,
       );
@@ -4123,6 +4152,10 @@ class SyncRepository {
           'tanggal_ed': tanggalEd,
           'tanggal_masuk': batchMap['tanggal_masuk'] ?? nowIso,
           'harga_beli_satuan_dasar': remoteHarga,
+          if (supplierTitipan != null) ...{
+            'supplier_konsinyasi_id': supplierTitipan,
+            'setoran_satuan_dasar': batchMap['setoran_satuan_dasar'],
+          },
           'status_batch': targetStatus,
           'created_at': batchMap['created_at'] ?? nowIso,
         },

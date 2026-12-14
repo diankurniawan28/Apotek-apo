@@ -116,6 +116,7 @@ class ShiftRingkasan {
     required this.totalVoid,
     required this.totalPelunasanPiutang,
     required this.totalPelunasanPiutangTunai,
+    this.totalSetoranKonsinyasiTunai = 0,
     required this.adaTransaksiTerkendali,
     required this.adaApotekerAktif,
   });
@@ -132,6 +133,7 @@ class ShiftRingkasan {
   final int totalVoid;
   final int totalPelunasanPiutang;
   final int totalPelunasanPiutangTunai;
+  final int totalSetoranKonsinyasiTunai;
   final bool adaTransaksiTerkendali;
   final bool adaApotekerAktif;
 
@@ -139,7 +141,8 @@ class ShiftRingkasan {
       shift.modalAwal +
       totalTunai +
       totalPelunasanPiutangTunai -
-      totalReturTunai;
+      totalReturTunai -
+      totalSetoranKonsinyasiTunai;
 }
 
 String? _trimOrNull(String? value) {

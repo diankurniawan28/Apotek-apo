@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 13;
+  static const int schemaVersion = 15;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -207,6 +207,8 @@ class AppDatabase {
     if (version >= 13) {
       await applyV13Schema(db);
     }
+    if (version >= 14) await _applyV14Schema(db);
+    if (version >= 15) await _applyV15Schema(db);
   }
 
   static Future<void> _onUpgrade(
@@ -252,6 +254,122 @@ class AppDatabase {
     }
     if (oldVersion < 13 && newVersion >= 13) {
       await applyV13Schema(db);
+    }
+    if (oldVersion < 14 && newVersion >= 14) await _applyV14Schema(db);
+    if (oldVersion < 15 && newVersion >= 15) await _applyV15Schema(db);
+  }
+
+  static Future<void> _applyV15Schema(DatabaseExecutor db) async {
+    await db.execute('''
+      ALTER TABLE konsinyasi_setoran ADD COLUMN shift_kasir_id
+      TEXT REFERENCES shift_kasir(id)
+    ''');
+    await db.execute('''
+      CREATE INDEX idx_konsinyasi_setoran_shift
+      ON konsinyasi_setoran(shift_kasir_id) WHERE shift_kasir_id IS NOT NULL
+    ''');
+  }
+
+  static Future<void> _applyV14Schema(DatabaseExecutor db) async {
+    if (await _needsV9Compat(db)) {
+      await applyV9Schema(db, verifyForeignKeys: false);
+    }
+    await db.execute('PRAGMA legacy_alter_table = ON');
+    try {
+      await _rebuildForKonsinyasi(db, 'batch_obat', (sql) => sql.replaceFirst(
+        RegExp(r'UNIQUE\s*\(obat_id, nomor_batch, tanggal_ed\)'),
+        'supplier_konsinyasi_id TEXT REFERENCES supplier(id), '
+        'setoran_satuan_dasar INTEGER CHECK ('
+        '(supplier_konsinyasi_id IS NULL AND setoran_satuan_dasar IS NULL) OR '
+        '(supplier_konsinyasi_id IS NOT NULL AND setoran_satuan_dasar IS NOT NULL '
+        'AND setoran_satuan_dasar > 0 AND harga_beli_satuan_dasar = 0 '
+        'AND hpp_tanpa_ppn = 0 AND ppn_satuan_dasar = 0))',
+      ));
+      await db.execute('''
+        CREATE UNIQUE INDEX idx_batch_milik_apotek
+        ON batch_obat(obat_id, nomor_batch, tanggal_ed)
+        WHERE supplier_konsinyasi_id IS NULL
+      ''');
+      await db.execute('''
+        CREATE TRIGGER trg_batch_konsinyasi_kesepakatan
+        BEFORE UPDATE OF supplier_konsinyasi_id, setoran_satuan_dasar ON batch_obat
+        WHEN NEW.supplier_konsinyasi_id IS NOT OLD.supplier_konsinyasi_id
+          OR NEW.setoran_satuan_dasar IS NOT OLD.setoran_satuan_dasar
+        BEGIN SELECT RAISE(ABORT, 'Kesepakatan konsinyasi sudah tercatat.'); END
+      ''');
+      await _rebuildForKonsinyasi(db, 'mutasi_stok', (sql) => sql.replaceFirst(
+        "'pembelian_pbf'", "'pembelian_pbf', 'titipan_masuk', 'titipan_kembali'",
+      ));
+      await _rebuildForKonsinyasi(db, 'jurnal', (sql) => sql.replaceFirst(
+        "'hpp_penjualan'",
+        "'hpp_penjualan', 'konsinyasi_terjual', 'konsinyasi_balik', 'setoran_konsinyasi'",
+      ));
+      await db.execute('''
+        ALTER TABLE transaksi_item_batch ADD COLUMN setoran_satuan_dasar INTEGER
+        CHECK (setoran_satuan_dasar > 0)
+      ''');
+      await db.execute('''
+        CREATE TABLE konsinyasi_setoran (
+          id TEXT PRIMARY KEY NOT NULL,
+          supplier_id TEXT NOT NULL REFERENCES supplier(id),
+          nominal INTEGER NOT NULL CHECK (nominal > 0),
+          no_bukti TEXT NOT NULL CHECK (length(trim(no_bukti)) > 0),
+          petugas TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )
+      ''');
+      await db.execute('''
+        CREATE INDEX idx_konsinyasi_setoran_supplier
+        ON konsinyasi_setoran(supplier_id, created_at, id)
+      ''');
+      for (final operation in ['UPDATE', 'DELETE']) {
+        await db.execute('''
+          CREATE TRIGGER trg_konsinyasi_setoran_${operation.toLowerCase()}
+          BEFORE $operation ON konsinyasi_setoran
+          BEGIN SELECT RAISE(ABORT, 'Setoran sudah tercatat.'); END
+        ''');
+      }
+      final now = DateTime.now().toIso8601String();
+      await db.insert('akun', {
+        'id': kSchemaV9CoaId(1400),
+        'kode': '2-1400',
+        'nama': 'Utang Konsinyasi',
+        'tipe': 'kewajiban',
+        'saldo_normal': 'kredit',
+        'is_sistem': 1,
+        'is_aktif': 1,
+        'created_at': now,
+        'updated_at': now,
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    } finally {
+      await db.execute('PRAGMA legacy_alter_table = OFF');
+    }
+  }
+
+  static Future<void> _rebuildForKonsinyasi(
+    DatabaseExecutor db,
+    String table,
+    String Function(String) updateDefinition,
+  ) async {
+    final definitions = await db.rawQuery(
+      'SELECT type, sql FROM sqlite_master WHERE tbl_name = ? AND sql IS NOT NULL '
+      "AND type IN ('table', 'index', 'trigger') ORDER BY type, name",
+      [table],
+    );
+    final source = definitions.singleWhere((row) => row['type'] == 'table');
+    final original = source['sql'] as String;
+    final updated = updateDefinition(original);
+    if (updated == original) throw StateError('Definisi tabel $table tidak cocok.');
+    final temp = '${table}_v14';
+    final definition = updated.substring(updated.indexOf('('));
+    final fields = (await db.rawQuery('PRAGMA table_info($table)'))
+        .map((row) => row['name']).join(', ');
+    await db.execute('CREATE TABLE $temp $definition');
+    await db.execute('INSERT INTO $temp ($fields) SELECT $fields FROM $table');
+    await db.execute('DROP TABLE $table');
+    await db.execute('ALTER TABLE $temp RENAME TO $table');
+    for (final row in definitions.where((row) => row['type'] != 'table')) {
+      await db.execute(row['sql'] as String);
     }
   }
 

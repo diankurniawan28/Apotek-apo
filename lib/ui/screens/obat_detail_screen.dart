@@ -591,7 +591,8 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
                     children: <Widget>[
                       Expanded(
                         child: Text(
-                          'Batch ${batch.nomorBatch}',
+                          'Batch ${batch.nomorBatch}'
+                          '${batch.supplierKonsinyasiId == null ? '' : ' · Titipan'}',
                           style: const TextStyle(
                             fontSize: 15.5,
                             fontWeight: FontWeight.w700,

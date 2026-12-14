@@ -13,6 +13,7 @@ import '../../domain/utils/satuan_converter.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'jurnal_repository.dart';
+import 'konsinyasi_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'sync_db_helper.dart';
 
@@ -146,7 +147,8 @@ class StokRepository {
 
       final existingBatchRows = await txn.query(
         'batch_obat',
-        where: 'obat_id = ? AND nomor_batch = ? AND tanggal_ed = ?',
+        where: 'obat_id = ? AND nomor_batch = ? AND tanggal_ed = ?'
+            '${await filterBatchMilikApotek(txn)}',
         whereArgs: <Object?>[obatId, batchNumber, tanggalEdIso],
         limit: 1,
       );
@@ -342,7 +344,7 @@ class StokRepository {
 
       final batches = await _fetchBatchSummariesInExecutor(txn, obatId, now);
       final preview = previewFefoAllocation(
-        batches: batches,
+        batches: batches.where((entry) => entry.batch.supplierKonsinyasiId == null).toList(),
         qtyDasarDiminta: qtyDasar,
         hariIni: now,
       );
@@ -580,6 +582,9 @@ class StokRepository {
         throw const DomainValidationException('Batch obat tidak ditemukan.');
       }
       final batch = BatchObat.fromDbMap(batchRows.first);
+      if (batch.supplierKonsinyasiId != null && jenisMutasi == JenisMutasi.returPbf) {
+        throw const DomainValidationException('Gunakan Konsinyasi untuk mengembalikan batch titipan.');
+      }
 
       final saldoAktifBatch = await _getSaldoAktifBatch(txn, batchId);
       final saldoKarantinaBatch = await _getSaldoKarantinaBatch(txn, batchId);
@@ -901,20 +906,24 @@ class StokRepository {
 
     return rows.map((row) {
       final batch = BatchObat.fromDbMap(row);
+      final ditahan = heldIds.contains(batch.id);
+      final titipan = batch.supplierKonsinyasiId != null;
       final saldoAktif = row['saldo_aktif'] as int;
       final saldoKarantina = row['saldo_karantina'] as int;
       final sisaHari = hitungSisaHariEd(batch.tanggalEd, hariIni);
       return BatchStokSummary(
         batch: batch,
-        saldoAktif: saldoAktif,
-        saldoKarantina: saldoKarantina,
+        saldoAktif: titipan && (ditahan || saldoAktif < 0) ? 0 : saldoAktif,
+        saldoKarantina: titipan && (ditahan || saldoKarantina < 0)
+            ? 0
+            : saldoKarantina,
         sisaHari: sisaHari,
         statusEd: evaluasiStatusEdDariSisaHari(
           sisaHari: sisaHari,
           statusReturPbf: obat.statusReturPbf,
           batasReturEdHari: obat.batasReturEdHari,
         ),
-        ditahanRekonsiliasi: heldIds.contains(batch.id),
+        ditahanRekonsiliasi: ditahan,
       );
     }).toList();
   }

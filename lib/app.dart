@@ -14,6 +14,7 @@ import 'data/repositories/member_repository.dart';
 import 'data/repositories/rak_repository.dart';
 import 'data/repositories/tutup_buku_repository.dart';
 import 'data/repositories/obat_repository.dart';
+import 'data/repositories/konsinyasi_repository.dart';
 import 'data/repositories/pembelian_repository.dart';
 import 'data/repositories/pengaturan_repository.dart';
 import 'data/repositories/pengguna_repository.dart';
@@ -43,6 +44,7 @@ class ApotekApp extends StatelessWidget {
     required this.pengaturanRepository,
     required this.supplierRepository,
     required this.pembelianRepository,
+    this.konsinyasiRepository,
     required this.stokOpnameRepository,
     this.penggunaRepository,
     this.shiftRepository,
@@ -78,6 +80,7 @@ class ApotekApp extends StatelessWidget {
   final PengaturanRepository pengaturanRepository;
   final SupplierRepository supplierRepository;
   final PembelianRepository pembelianRepository;
+  final KonsinyasiRepository? konsinyasiRepository;
   final StokOpnameRepository stokOpnameRepository;
   final PenggunaRepository? penggunaRepository;
   final ShiftRepository? shiftRepository;
@@ -119,6 +122,7 @@ class ApotekApp extends StatelessWidget {
         pengaturanRepository: pengaturanRepository,
         supplierRepository: supplierRepository,
         pembelianRepository: pembelianRepository,
+        konsinyasiRepository: konsinyasiRepository,
         stokOpnameRepository: stokOpnameRepository,
         penggunaRepository: penggunaRepository,
         shiftRepository: shiftRepository,

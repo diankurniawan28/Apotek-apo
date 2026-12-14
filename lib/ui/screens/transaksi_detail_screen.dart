@@ -1002,7 +1002,9 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
                             ),
                           ),
                           Text(
-                            'Batch ${t.batch.nomorBatchSnapshot} | Maks: ${t.maxQty} unit dasar',
+                            'Batch ${t.batch.nomorBatchSnapshot}'
+                            '${t.batch.setoranSatuanDasar == null ? '' : ' · Titipan'}'
+                            ' | Maks: ${t.maxQty} unit dasar',
                             style: const TextStyle(
                               fontSize: 12,
                               color: AppTheme.textSecondary,

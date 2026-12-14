@@ -20,6 +20,7 @@ import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
 import 'jurnal_repository.dart';
+import 'konsinyasi_repository.dart';
 import 'pengaturan_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'sync_db_helper.dart';
@@ -1257,7 +1258,8 @@ class PembelianRepository {
 
         final existingBatchRows = await txn.query(
           'batch_obat',
-          where: 'obat_id = ? AND nomor_batch = ? AND tanggal_ed = ?',
+          where: 'obat_id = ? AND nomor_batch = ? AND tanggal_ed = ?'
+            '${await filterBatchMilikApotek(txn)}',
           whereArgs: <Object?>[obat.id, item.nomorBatch, item.tanggalEd],
           limit: 1,
         );

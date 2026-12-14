@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../data/repositories/analitik_pembelian_repository.dart';
 import '../../../data/repositories/defecta_repository.dart';
 import '../../../data/repositories/obat_repository.dart';
+import '../../../data/repositories/konsinyasi_repository.dart';
 import '../../../data/repositories/pembelian_repository.dart';
 import '../../../data/repositories/pengaturan_repository.dart';
 import '../../../data/repositories/pengguna_repository.dart';
@@ -25,6 +26,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/farmasi_badges.dart';
 import 'analitik_pembelian_screen.dart';
 import 'defecta_screen.dart';
+import 'konsinyasi_screen.dart';
 import 'pembelian_detail_screen.dart';
 import 'pembelian_form_screen.dart';
 import 'supplier_form_screen.dart';
@@ -36,6 +38,7 @@ class PembelianHubScreen extends StatefulWidget {
   const PembelianHubScreen({
     super.key,
     required this.pembelianRepository,
+    this.konsinyasiRepository,
     required this.supplierRepository,
     required this.obatRepository,
     required this.pengaturanRepository,
@@ -52,6 +55,7 @@ class PembelianHubScreen extends StatefulWidget {
   });
 
   final PembelianRepository pembelianRepository;
+  final KonsinyasiRepository? konsinyasiRepository;
   final SupplierRepository supplierRepository;
   final ObatRepository obatRepository;
   final PengaturanRepository pengaturanRepository;
@@ -264,6 +268,24 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
       appBar: AppBar(
         title: const Text('Pembelian PBF'),
         actions: <Widget>[
+          if (widget.konsinyasiRepository != null && widget.penggunaRepository != null)
+            IconButton(
+              tooltip: 'Konsinyasi',
+              onPressed: () async {
+                await Navigator.of(context).push<void>(MaterialPageRoute(
+                  builder: (_) => KonsinyasiScreen(
+                    repository: widget.konsinyasiRepository!,
+                    supplierRepository: widget.supplierRepository,
+                    obatRepository: widget.obatRepository,
+                    penggunaRepository: widget.penggunaRepository!,
+                  ),
+                ));
+                if (!mounted) return;
+                await _loadData();
+                widget.onDataMutated?.call();
+              },
+              icon: const Icon(Icons.inventory_2_outlined),
+            ),
           if (widget.defectaRepository != null)
             IconButton(
               tooltip: 'Defecta (daftar belanja)',

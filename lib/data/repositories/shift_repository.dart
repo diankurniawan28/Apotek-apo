@@ -29,10 +29,14 @@ class ShiftRepository {
 
   Database get _db => _appDb.db;
 
-  Future<ShiftKasir?> getShiftAktif() async {
-    final state = await getSyncStateInExecutor(_db);
+  Future<ShiftKasir?> getShiftAktif() => getShiftAktifInExecutor(_db);
+
+  static Future<ShiftKasir?> getShiftAktifInExecutor(
+    DatabaseExecutor executor,
+  ) async {
+    final state = await getSyncStateInExecutor(executor);
     final localDevice = state?.deviceId ?? 'local';
-    final rows = await _db.query(
+    final rows = await executor.query(
       'shift_kasir',
       where: "status = 'buka' AND source_device_id = ?",
       whereArgs: <Object?>[localDevice],
@@ -244,6 +248,7 @@ class ShiftRepository {
       WHERE shift_id = ?
     ''', <Object?>[shiftId]);
 
+    final setoranTunai = await _totalSetoranKonsinyasiTunai(executor, shiftId);
     final terkendaliRows = await executor.rawQuery('''
       SELECT 1
       FROM transaksi_item ti
@@ -278,9 +283,24 @@ class ShiftRepository {
           (piutangRows.first['total_pelunasan'] as int?) ?? 0,
       totalPelunasanPiutangTunai:
           (piutangRows.first['total_pelunasan_tunai'] as int?) ?? 0,
+      totalSetoranKonsinyasiTunai: setoranTunai,
       adaTransaksiTerkendali: terkendaliRows.isNotEmpty,
       adaApotekerAktif: adaApoteker,
     );
+  }
+
+  Future<int> _totalSetoranKonsinyasiTunai(
+    DatabaseExecutor executor,
+    String shiftId,
+  ) async {
+    final version = await executor.rawQuery('PRAGMA user_version');
+    if ((version.single.values.single as int) < 15) return 0;
+    final rows = await executor.rawQuery(
+      'SELECT COALESCE(SUM(nominal), 0) FROM konsinyasi_setoran '
+      'WHERE shift_kasir_id = ?',
+      [shiftId],
+    );
+    return rows.single.values.single as int;
   }
 
   Future<ShiftRingkasan> tutupShift({

@@ -4949,7 +4949,7 @@ class SyncRepository {
         'retur_penjualan',
         <String, Object?>{
           ...resolvedRetur,
-          if (shiftRefundId != null) 'shift_refund_id': shiftRefundId,
+          'shift_refund_id': ?shiftRefundId,
           'synced_at': nowIso,
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,

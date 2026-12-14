@@ -371,14 +371,22 @@ class AppDatabase {
         AND (lain.created_at < s.created_at OR
              (lain.created_at = s.created_at AND lain.id < s.id))
     ''';
+    // Keputusan lama tidak menyebut bukti pembanding. Jam HP tidak menunjukkan urutan kedatangan.
     final duplikat = version >= 19 ? '''
-      CASE WHEN sah.pembanding_id IS NOT NULL THEN s.id <> sah.pembanding_id
-      ELSE EXISTS (
-        $pendahulu
-          AND lain.tunggu_apj = 0
-          AND ((lain.bank = 1 AND lain.tindakan IS NOT 'ganda')
-               OR (lain.tindakan = 'ganda' AND sah.ada = 1))
-      ) END
+      CASE
+        WHEN EXISTS (
+          SELECT 1 FROM konsinyasi_setoran asal
+          JOIN konsinyasi_keputusan_setoran koreksi ON koreksi.setoran_id = asal.id
+          WHERE asal.supplier_id = s.supplier_id AND LOWER(TRIM(asal.no_bukti)) = s.referensi
+            AND asal.tunggu_apj = 0 AND koreksi.tindakan = 'ganda'
+            AND koreksi.created_at <= sah.pengabsahan_lama
+        ) THEN 1
+        WHEN sah.pembanding_id IS NOT NULL THEN s.id <> sah.pembanding_id
+        ELSE EXISTS (
+          $pendahulu AND lain.tunggu_apj = 0
+            AND lain.bank = 1 AND lain.tindakan IS NOT 'ganda'
+        )
+      END
     ''' : '''
       EXISTS (
         $pendahulu AND lain.bank = 1 AND lain.tindakan IS NOT 'ganda'
@@ -389,9 +397,13 @@ class AppDatabase {
       CREATE VIEW konsinyasi_status_setoran AS
       ${version >= 19 ? """
       WITH sah_manual AS (
-        SELECT supplier_id, referensi, 1 AS ada, MIN(pembanding_id) AS pembanding_id
-        FROM konsinyasi_bukti_setoran WHERE tunggu_apj = 1 AND tindakan = 'sah'
-        GROUP BY supplier_id, referensi
+        SELECT s.supplier_id, LOWER(TRIM(s.no_bukti)) AS referensi,
+               MIN(k.pembanding_id) AS pembanding_id,
+               MAX(CASE WHEN k.pembanding_id IS NULL THEN k.created_at END) AS pengabsahan_lama
+        FROM konsinyasi_keputusan_setoran k
+        JOIN konsinyasi_setoran s ON s.id = k.setoran_id
+        WHERE s.tunggu_apj = 1 AND k.tindakan = 'sah'
+        GROUP BY s.supplier_id, LOWER(TRIM(s.no_bukti))
       )
       """ : ''}
       SELECT s.*, CASE

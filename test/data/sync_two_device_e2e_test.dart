@@ -2494,7 +2494,7 @@ void main() {
     for (final (label, keputusanDulu, repost, migrasi) in [
       ('bukti A lalu B, baru keputusan', false, false, false),
       ('keputusan lalu B dan A, jurnal terlambat masuk periode tertutup', true, true, false),
-      ('keputusan lama sudah tersimpan di SQLite v18', false, false, true),
+      ('keputusan lama v18 dan jam bukti C lebih awal', false, false, true),
     ]) {
       test('Bukti C tetap ditahan setelah APJ mempertahankan B: $label', () async {
         const supplierId = 'penitip-bukti-terlambat';
@@ -2552,6 +2552,7 @@ void main() {
           akses: aksesA, supplierId: supplierId, nominal: 10000,
           bukti: ' bank-terlambat ', lewatBank: true, simpanMenungguApj: true,
         );
+        if (migrasi) clockB = clockA.subtract(const Duration(minutes: 3));
         final c = await repoB.setor(
           akses: aksesB, supplierId: supplierId, nominal: 10000,
           bukti: 'BANK-TERLAMBAT', lewatBank: true,
@@ -2632,6 +2633,7 @@ void main() {
             final hasil = await dev.syncRepo.konsinyasi.ringkasan(supplierId, akses);
             expect((hasil.totalSetor, hasil.nilaiTerjual - hasil.totalSetor), (10000, 11000));
             expect(hasil.buktiDitahan, 1);
+            expect(await dev.syncRepo.countKonflikSetoranKonsinyasi(), 1);
             final status = await db.query('konsinyasi_status_setoran');
             expect({for (final row in status) row['id']: row['status_setoran']},
                 {a: 'dikoreksi', b: 'efektif', c: 'ditahan'});
@@ -2639,6 +2641,10 @@ void main() {
             final statusB = status.singleWhere((r) => r['id'] == b);
             final statusC = status.singleWhere((r) => r['id'] == c);
             expect(statusB['pembanding_id'], migrasi ? isNull : a);
+            if (migrasi) {
+              expect(DateTime.parse(statusC['created_at'] as String)
+                  .isBefore(DateTime.parse(statusA['created_at'] as String)), isTrue);
+            }
             final koreksiA = (await db.query('jurnal', where: 'id = ?',
                 whereArgs: [statusA['jurnal_koreksi_id']])).single;
             expect(koreksiA['jurnal_asal_id'], statusA['jurnal_id']);

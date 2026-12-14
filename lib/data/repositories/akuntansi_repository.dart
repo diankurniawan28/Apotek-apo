@@ -584,8 +584,9 @@ class AkuntansiRepository {
     }
     final pembayaran = row['pembayaran'] as int;
     final tagihanAwal = row['tagihan_awal'] as int;
-    final selisih = pembayaran + (row['potongan_retur'] as int) - tagihanAwal;
-    if (pembayaran > tagihanAwal || selisih < 0) return null;
+    final potongan = row['potongan_retur'] as int;
+    final selisih = pembayaran + potongan - tagihanAwal;
+    if (selisih < 0 || (pembayaran > tagihanAwal && potongan <= 0)) return null;
     final kelebihan = bukti.nominal + perubahan - selisih;
     return kelebihan > 0
         ? (nomorNota: nomorNota, kelebihan: kelebihan, pembalikanTanpaBukti: 0)

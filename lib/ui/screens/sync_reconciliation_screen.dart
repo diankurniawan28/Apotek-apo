@@ -241,9 +241,9 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                 children: <Widget>[
                   StatusPill(
                     text: switch (konflik) {
-                      _ when konflik.isKelebihanCicilanTempo => 'Kelebihan Cicilan Tempo',
                       _ when konflik.isKelebihanRefundRetur => 'Kelebihan Pengembalian Retur Tempo',
                       _ when konflik.isBuktiRefundReturTidakKonsisten => 'Periksa Bukti Pengembalian Retur Tempo',
+                      _ when konflik.isKelebihanCicilanTempo => 'Kelebihan Cicilan Tempo',
                       _ when konflik.isReturPiutang => 'Selisih Retur Tempo',
                       _ => konflik.tipeKonflik.label,
                     },

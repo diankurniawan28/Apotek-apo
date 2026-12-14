@@ -219,6 +219,8 @@ void main() {
 
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.text('Sisa setoran Rp 11.000'), findsOneWidget);
+    expect(find.textContaining('Menunggu rekonsiliasi'), findsOneWidget);
+    expect(find.textContaining('Rp 6.000 masih ditahan'), findsOneWidget);
     final hasil = (await tester.runAsync(() => repo.ringkasan(supplierId, akses)))!;
     expect(hasil.totalSetor, 10000);
     expect(hasil.buktiDitahan, 1);

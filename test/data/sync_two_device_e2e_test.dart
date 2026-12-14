@@ -2213,6 +2213,7 @@ void main() {
         if (legacyDir != null) {
           expect((await repoA.ringkasan(supplierId, aksesA)).totalSetor, 20000);
           expect((await repoB.ringkasan(supplierId, aksesB)).totalSetor, 20000);
+          await devB.appDb.db.execute('VACUUM INTO ?', ['${legacyDir.path}/b-v15.db']);
           await devA.close();
           await devB.close();
           final dbA = await AppDatabase.openAtPath(
@@ -2284,6 +2285,34 @@ void main() {
           bukti: 'MUTASI-REKENING', alasan: ambigu
               ? 'Dua debit bank terbukti.' : 'Satu debit bank tercatat dua kali.',
         );
+        if (legacyDir != null) {
+          expect((await devA.syncRepo.syncNow()).failedCount, 0);
+          final path = '${legacyDir.path}/b-v15.db';
+          final lawas = _DeviceEnv(
+            appDb: await AppDatabase.openAtPath(
+              path, factory: databaseFactoryFfiNoIsolate, version: 15,
+            ),
+            clock: () => clockB,
+          );
+          try {
+            expect((await lawas.syncRepo.syncNow()).failedCount, 0);
+            final event = await lawas.appDb.db.query(
+              'sync_applied_events',
+              where: "event_type = 'konsinyasi_keputusan_setoran_recorded'",
+            );
+            expect(event.single['status'], 'applied');
+          } finally {
+            await lawas.close();
+          }
+          await devB.close();
+          devB = _DeviceEnv(
+            appDb: await AppDatabase.openAtPath(path, factory: databaseFactoryFfiNoIsolate),
+            clock: () => clockB,
+          );
+          aksesB = await verifikasi(devB);
+          repoB = devB.syncRepo.konsinyasi;
+          expect(await devB.appDb.db.query('konsinyasi_keputusan_setoran'), isEmpty);
+        }
         await syncBothDirections();
         for (var putaran = 0; putaran <= 3; putaran++) {
           await periksa(efektif: ambigu ? 16000 : 10000, ditahan: false);

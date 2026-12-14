@@ -262,6 +262,11 @@ class AppDatabase {
   }
 
   static Future<void> _applyV16Schema(DatabaseExecutor db) async {
+    // v0.10.0 mencatat event asing sebagai diterapkan tanpa membaca isinya.
+    await db.execute('''
+      UPDATE sync_applied_events SET status = 'gagal'
+      WHERE event_type = 'konsinyasi_keputusan_setoran_recorded' AND status = 'applied'
+    ''');
     await db.execute('''
       CREATE TABLE konsinyasi_keputusan_setoran (
         setoran_id TEXT PRIMARY KEY NOT NULL REFERENCES konsinyasi_setoran(id),
@@ -319,6 +324,11 @@ class AppDatabase {
       CREATE VIEW jurnal_efektif AS
       SELECT j.* FROM jurnal j
       WHERE j.kunci_idempoten NOT LIKE 'koreksi:%:setoran-konsinyasi-ganda'
+        AND NOT EXISTS (
+          SELECT 1 FROM konsinyasi_keputusan_setoran k
+          WHERE k.setoran_id = j.sumber_id AND k.jurnal_koreksi_id IS NOT NULL
+            AND j.kunci_idempoten = 'koreksi:' || k.jurnal_koreksi_id || ':' || SUBSTR(j.tanggal, 1, 7)
+        )
         AND (j.tipe_sumber <> 'setoran_konsinyasi' OR EXISTS (
           SELECT 1 FROM konsinyasi_status_setoran s
           WHERE s.id = j.sumber_id AND s.jurnal_id = j.id AND s.status_setoran = 'efektif'

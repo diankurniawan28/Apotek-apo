@@ -48,7 +48,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 
 Skema SQLite v16 menambah keputusan APJ yang hanya bisa ditambah dan tampilan data untuk saldo efektif. Setoran dan jurnal sumber tetap tersedia di Riwayat, termasuk nomor jurnal koreksi dan bukti pemeriksaan. Saldo historis memakai status pemeriksaan terbaru. Skema v15 sebelumnya sudah menyimpan penitip dan tarif per batch, snapshot tarif di alokasi penjualan, serta tautan shift asal untuk setoran kas laci.
 
-Cakupan uji sintetis meliputi dua SQLite dan server uji, dua urutan kirim dan tiga kali sinkronisasi ulang, basis v15 yang sudah memuat bukti ganda, nomor berbeda dan nomor sama dengan dua pembayaran sah, buku kas, jurnal, tutup shift, void, serta batch yang kembali dijual setelah berita acara dan ditahan lagi saat benturan baru. Uji layar APK, pembaruan dari APK lama yang terpasang, dua HP fisik dan riwayat besar belum dilakukan.
+Cakupan uji sintetis meliputi dua SQLite dan server uji, dua urutan kirim dan tiga kali sinkronisasi ulang, basis v15 yang sudah memuat bukti ganda dan pemulihan keputusan setelah perangkat lama diperbarui, nomor berbeda dan nomor sama dengan dua pembayaran sah, buku kas, jurnal, tutup shift, void, serta batch yang kembali dijual setelah berita acara dan ditahan lagi saat benturan baru. Uji layar APK, pembaruan dari APK lama yang terpasang, dua HP fisik dan riwayat besar belum dilakukan.
 
 ## Arsitektur & Invarian Inti
 

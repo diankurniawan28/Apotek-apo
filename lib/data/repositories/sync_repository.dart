@@ -2409,10 +2409,12 @@ class SyncRepository {
     final failures = await _db.rawQuery('''
       SELECT DISTINCT e.event_id, e.server_seq, e.event_type
       FROM sync_applied_events e
-      JOIN sync_konflik k ON k.entitas_id = e.event_id
-      WHERE e.status = 'gagal' AND k.tipe_konflik = 'jurnal_beracun'
-        AND k.status = 'terbuka' AND e.server_seq > 0
+      LEFT JOIN sync_konflik k ON k.entitas_id = e.event_id
+        AND k.tipe_konflik = 'jurnal_beracun' AND k.status = 'terbuka'
+      WHERE e.status = 'gagal' AND e.server_seq > 0
         AND (
+          e.event_type = 'konsinyasi_keputusan_setoran_recorded'
+          OR
           (e.event_type = 'obat_upserted'
             AND (k.ringkasan LIKE '%no column named lead_time_hari%'
               OR k.ringkasan LIKE '%no column named safety_stock%'))
@@ -2420,7 +2422,6 @@ class SyncRepository {
           (e.event_type IN ('obat_upserted', 'batch_snapshot_synced',
               'stok_masuk_recorded', 'stok_keluar_fefo_recorded',
               'konsinyasi_stok_recorded', 'konsinyasi_setoran_recorded',
-              'konsinyasi_keputusan_setoran_recorded',
               'stok_mutasi_spesifik_recorded', 'batch_status_changed',
               'transaksi_created', 'retur_penjualan_created', 'transaksi_voided',
               'piutang_created', 'piutang_payment_recorded')
@@ -3106,6 +3107,7 @@ class SyncRepository {
               conflictAlgorithm: ConflictAlgorithm.ignore);
         }
       case 'konsinyasi_keputusan_setoran_recorded':
+        if (!await hasSetoranReviewSchema(txn)) break;
         final row = _asMap(p['keputusan']);
         if (row != null) {
           await txn.insert('konsinyasi_keputusan_setoran', row,

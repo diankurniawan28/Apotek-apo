@@ -259,7 +259,7 @@ class _KonsinyasiScreenState extends State<KonsinyasiScreen> {
     };
     return [
       '${row['waktu']} · Bukti ${row['bukti'] ?? row['id']}',
-      if (status != null) status,
+      ?status,
       if (row['nomor_jurnal'] != null) "Jurnal ${row['nomor_jurnal']}",
       if (row['nomor_jurnal_koreksi'] != null) "Koreksi ${row['nomor_jurnal_koreksi']}",
       if (row['bukti_keputusan'] != null)

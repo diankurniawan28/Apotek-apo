@@ -1408,10 +1408,12 @@ class _KeputusanSetoranDialogState extends State<_KeputusanSetoranDialog> {
       await widget.simpan(_bukti.text, _alasan.text);
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
-      if (mounted) setState(() {
-        _sibuk = false;
-        _error = '$e';
-      });
+      if (mounted) {
+        setState(() {
+          _sibuk = false;
+          _error = '$e';
+        });
+      }
     }
   }
 

@@ -291,8 +291,7 @@ class AppDatabase {
     await db.execute('''
       ALTER TABLE retur_penjualan ADD COLUMN shift_refund_id
       TEXT REFERENCES shift_kasir(id)
-      CHECK (shift_refund_id IS NULL OR
-        (metode_refund IS 'tunai' AND total_nilai_retur > nilai_potong_piutang))
+      CHECK (shift_refund_id IS NULL OR metode_refund IS 'tunai')
     ''');
     await db.execute('''
       CREATE INDEX idx_retur_penjualan_shift_refund

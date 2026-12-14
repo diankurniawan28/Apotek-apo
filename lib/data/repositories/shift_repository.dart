@@ -247,7 +247,7 @@ class ShiftRepository {
 
     final returTunai = await AppDatabase.hasShiftRefundSchema(executor)
         ? (await executor.rawQuery('''
-            SELECT COALESCE(SUM(total_nilai_retur - nilai_potong_piutang), 0)
+            SELECT COALESCE(SUM(MAX(total_nilai_retur - nilai_potong_piutang, 0)), 0)
             FROM retur_penjualan
             WHERE shift_refund_id = ?
           ''', [shiftId])).single.values.single as int

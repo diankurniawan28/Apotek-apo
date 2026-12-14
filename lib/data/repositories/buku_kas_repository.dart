@@ -9,6 +9,7 @@ import '../../domain/utils/rbac_evaluator.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
 import 'jurnal_repository.dart';
+import 'shift_repository.dart';
 
 /// Buku kas. Saldo TIDAK disimpan di tabel sendiri: saldo berjalan adalah
 /// penjumlahan `debit - kredit` dari `jurnal_baris` pada akun yang dipetakan
@@ -254,12 +255,11 @@ class BukuKasRepository {
     required String akunId,
     required String tanggalAwal,
     required String tanggalAkhir,
-  }) async {
-    final jurnal = await tabelJurnalEfektif(_db);
-    final shiftRefund = await AppDatabase.hasShiftRefundSchema(_db)
-        ? 'r.shift_refund_id'
-        : 'NULL';
-    return _db.rawQuery('''
+  }) => _db.transaction((txn) async {
+    final jurnal = await tabelJurnalEfektif(txn);
+    final adaSkemaRetur = await AppDatabase.hasShiftRefundSchema(txn);
+    final shiftRefund = adaSkemaRetur ? 'r.shift_refund_id' : 'NULL';
+    final rows = await txn.rawQuery('''
       SELECT j.id AS jurnal_id,
              j.nomor_jurnal,
              j.tanggal AS tanggal_jurnal,
@@ -268,6 +268,7 @@ class BukuKasRepository {
              j.no_bukti,
              j.keterangan,
              j.tipe_sumber,
+             r.id AS retur_id,
              jb.debit,
              jb.kredit,
              COALESCE(t.shift_id, $shiftRefund) AS shift_id,
@@ -289,7 +290,18 @@ class BukuKasRepository {
                j.nomor_jurnal ASC,
                jb.id ASC
     ''', <Object?>[akunId, tanggalAwal, tanggalAkhir]);
-  }
+    if (!adaSkemaRetur || !rows.any((row) => row['retur_id'] != null)) {
+      return rows;
+    }
+    final alokasi = await ShiftRepository.alokasiReturTunaiTransisi(txn);
+    return [
+      for (final row in rows)
+        if (alokasi[row['retur_id']] case final efektif?)
+          {...row, 'shift_id': efektif.shiftId}
+        else
+          row,
+    ];
+  }, exclusive: false);
 
   Future<Map<String, _ShiftInfo>> _loadShiftInfo() async {
     final rows = await _db.rawQuery('''

@@ -2162,6 +2162,37 @@ void main() {
             expect((batch.saldoAktif, batch.saldoKarantina), (3, 1));
           }
         }
+
+        if (!buktiShiftSama) {
+          await devA.shiftRepo.putusSengketaReturTunai(
+            sengketa: (await devA.shiftRepo.sengketaReturTransisi()).single,
+            shiftPembayarId: shift.id,
+            aktorId: apj.id,
+            pin: '123456',
+            alasan: 'Bukti kas keluar UJI-43 menunjukkan laci shift semula',
+          );
+          for (var putaran = 0; putaran < 3; putaran++) {
+            await syncBothDirections();
+            for (final dev in [devA, devB]) {
+              final riwayat = (await dev.trxRepo.getTransaksiDetail(nota.transaksi.id))!;
+              expect(riwayat.returList.single.retur.shiftRefundId, shiftTerbukti.id);
+              final asal = await dev.shiftRepo.hitungRingkasanShift(shift.id);
+              final lain = await dev.shiftRepo.hitungRingkasanShift(shiftTerbukti.id);
+              expect((asal.totalReturTunai, lain.totalReturTunai), (10000, 0));
+              expect((asal.ekspektasiKas, asal.shift.kasFisik, asal.shift.selisihKas),
+                  (kasFisik, kasFisik, 0));
+              const tanggal = '2026-12-06';
+              final serahTerima = await BukuKasRepository(dev.appDb).bukuKasShift(
+                akunKasId: 'akunkas-kas-kecil',
+                tanggalAwal: tanggal,
+                tanggalAkhir: tanggal,
+                aktorId: apj.id,
+              );
+              final keluar = serahTerima.baris.singleWhere((baris) => baris.totalKeluar > 0);
+              expect((keluar.shiftId, serahTerima.totalKeluar), (shift.id, 10000));
+            }
+          }
+        }
       });
     }
 
@@ -2243,6 +2274,36 @@ void main() {
           expect(await dev.shiftRepo.sengketaReturTransisi(), isEmpty);
         }
 
+        final jurnalAwal = <_DeviceEnv, String>{};
+        Future<void> periksaBukuKas(_DeviceEnv dev, String? shiftPembayar) async {
+          final bukuKas = BukuKasRepository(dev.appDb);
+          const tanggal = '2026-12-06';
+          final buku = await bukuKas.bukuKas(
+            akunKasId: 'akunkas-kas-kecil',
+            tanggalAwal: tanggal,
+            tanggalAkhir: tanggal,
+            aktorId: apj.id,
+          );
+          final ref = buku.baris.singleWhere((baris) => baris.tipeSumber == 'retur_penjualan');
+          expect((ref.shiftId, ref.kredit, ref.nomorBuktiSumber),
+              (shiftPembayar, 10000, nota.transaksi.nomorNota));
+          expect((ref.tanggal, ref.tanggalJurnal), (tanggal, tanggal));
+          expect(ref.jurnalId, jurnalAwal.putIfAbsent(dev, () => ref.jurnalId));
+          expect((buku.totalDebit, buku.totalKredit, buku.saldoAkhir), (40000, 10000, 30000));
+
+          final serahTerima = await bukuKas.bukuKasShift(
+            akunKasId: 'akunkas-kas-kecil',
+            tanggalAwal: tanggal,
+            tanggalAkhir: tanggal,
+            aktorId: apj.id,
+          );
+          final keluar = serahTerima.baris.singleWhere((baris) => baris.totalKeluar > 0);
+          expect((keluar.shiftId, keluar.isLuarShift, keluar.totalKeluar),
+              (shiftPembayar, shiftPembayar == null, 10000));
+          expect((serahTerima.totalMasuk, serahTerima.totalKeluar, serahTerima.saldoAkhir),
+              (buku.totalDebit, buku.totalKredit, buku.saldoAkhir));
+        }
+
         final urutan = utamaKirimDulu ? [devA, devB] : [devB, devA];
         for (var putaran = 0; putaran < 3; putaran++) {
           for (final dev in [...urutan, urutan.first]) {
@@ -2255,6 +2316,7 @@ void main() {
             expect(sengketa.single.nominal, 10000);
             expect(sengketa.single.shiftTerkait, {shiftA.id, shiftB.id});
             expect(sengketa.single.shiftPembayar, isNull);
+            await periksaBukuKas(dev, null);
             for (final shift in [shiftA, shiftB]) {
               final closed = await dev.shiftRepo.hitungRingkasanShift(shift.id);
               expect(closed.totalReturTunai, 0);
@@ -2299,6 +2361,8 @@ void main() {
           throwsA(isA<DomainValidationException>()),
         );
         await putus(urutan.first, shiftB.id);
+        await periksaBukuKas(urutan.first, shiftB.id);
+        await periksaBukuKas(urutan.last, null);
         await expectLater(
           putus(urutan.first, shiftA.id, bukti: awal),
           throwsA(isA<DomainValidationException>()),
@@ -2312,6 +2376,7 @@ void main() {
             expect(bentrok.perluKeputusan, isTrue);
             expect(bentrok.keputusanAktif, hasLength(2));
             expect(bentrok.shiftPembayar, isNull);
+            await periksaBukuKas(dev, null);
             for (final shift in [shiftA, shiftB]) {
               expect((await dev.shiftRepo.hitungRingkasanShift(shift.id)).totalReturTunai, 0);
             }
@@ -2328,6 +2393,7 @@ void main() {
             final selesai = sengketa.single;
             expect(selesai.perluKeputusan, isFalse);
             expect(selesai.shiftPembayar, shiftB.id);
+            await periksaBukuKas(dev, shiftB.id);
             expect(selesai.shiftBuktiSinkron, isNull);
             expect(selesai.keputusanAktif, hasLength(1));
             expect(selesai.shiftTerkait, {shiftA.id, shiftB.id});

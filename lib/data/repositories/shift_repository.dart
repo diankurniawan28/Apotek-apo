@@ -88,7 +88,7 @@ class ShiftRepository {
     ];
   }
 
-  Future<List<_BuktiReturTransisi>> _bacaKonfirmasiRetur(
+  static Future<List<_BuktiReturTransisi>> _bacaKonfirmasiRetur(
     DatabaseExecutor db,
   ) async {
     final rows = await db.query(
@@ -130,7 +130,7 @@ class ShiftRepository {
     return hasil;
   }
 
-  Future<Map<String, List<_BuktiReturTransisi>>> _kelompokKonfirmasiRetur(
+  static Future<Map<String, List<_BuktiReturTransisi>>> _kelompokKonfirmasiRetur(
     DatabaseExecutor db,
   ) async {
     final kelompok = <String, List<_BuktiReturTransisi>>{};
@@ -140,7 +140,7 @@ class ShiftRepository {
     return kelompok;
   }
 
-  Future<Map<String, List<_KeputusanSengketa>>> _bacaKeputusanAktif(
+  static Future<Map<String, List<_KeputusanSengketa>>> _bacaKeputusanAktif(
     DatabaseExecutor db,
   ) async {
     final rows = await db.query(
@@ -186,7 +186,7 @@ class ShiftRepository {
     return _sengketaRetur(_db, await _kelompokKonfirmasiRetur(_db));
   }
 
-  Future<List<SengketaReturTunaiTransisi>> _sengketaRetur(
+  static Future<List<SengketaReturTunaiTransisi>> _sengketaRetur(
     DatabaseExecutor db,
     Map<String, List<_BuktiReturTransisi>> konfirmasi,
   ) async {
@@ -246,6 +246,30 @@ class ShiftRepository {
       ));
     }
     return sengketa;
+  }
+
+  // Entri dengan shift null menahan alokasi, meskipun ada tautan pada retur.
+  static Future<Map<String, ({String? shiftId, int nominal})>>
+      alokasiReturTunaiTransisi(DatabaseExecutor db) async {
+    final kelompok = await _kelompokKonfirmasiRetur(db);
+    final alokasi = <String, ({String? shiftId, int nominal})>{};
+    for (final entry in kelompok.entries) {
+      final diklaim = entry.value.where((item) => item.dibayar);
+      if (diklaim.isEmpty) continue;
+      final bukti = diklaim.first;
+      if (diklaim.every((item) => item.shiftId == bukti.shiftId)) {
+        alokasi[entry.key] = (shiftId: bukti.shiftId, nominal: bukti.nominal);
+      }
+    }
+    for (final sengketa in await _sengketaRetur(db, kelompok)) {
+      if (sengketa.keputusanAktif.isNotEmpty) {
+        alokasi[sengketa.returId] = (
+          shiftId: sengketa.shiftPembayar,
+          nominal: sengketa.nominal,
+        );
+      }
+    }
+    return alokasi;
   }
 
   Future<void> putusSengketaReturTunai({
@@ -547,32 +571,15 @@ class ShiftRepository {
 
     var returTunai = 0;
     if (await AppDatabase.hasShiftRefundSchema(executor)) {
-      final dikonfirmasi = <String, _BuktiReturTransisi>{};
-      final kelompok = await _kelompokKonfirmasiRetur(executor);
-      for (final entry in kelompok.entries) {
-        final dipilih = entry.value.where((item) => item.dibayar);
-        if (dipilih.isEmpty) continue;
-        if (dipilih.every((item) => item.shiftId == dipilih.first.shiftId)) {
-          dikonfirmasi[entry.key] = dipilih.first;
-        }
-      }
-      final ditangani = <String>{};
-      for (final sengketa in await _sengketaRetur(executor, kelompok)) {
-        if (sengketa.keputusanAktif.isEmpty) continue;
-        dikonfirmasi.remove(sengketa.returId);
-        ditangani.add(sengketa.returId);
-        if (sengketa.shiftPembayar == shiftId) returTunai += sengketa.nominal;
-      }
+      final alokasi = await alokasiReturTunaiTransisi(executor);
       final returLaci = await executor.rawQuery('''
         SELECT id, MAX(total_nilai_retur - nilai_potong_piutang, 0) AS nominal
         FROM retur_penjualan WHERE shift_refund_id = ?
       ''', [shiftId]);
       for (final row in returLaci) {
-        if (!dikonfirmasi.containsKey(row['id']) && !ditangani.contains(row['id'])) {
-          returTunai += row['nominal'] as int;
-        }
+        if (!alokasi.containsKey(row['id'])) returTunai += row['nominal'] as int;
       }
-      for (final item in dikonfirmasi.values) {
+      for (final item in alokasi.values) {
         if (item.shiftId == shiftId) returTunai += item.nominal;
       }
     }

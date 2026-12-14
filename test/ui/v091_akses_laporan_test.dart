@@ -171,7 +171,7 @@ void main() {
       await TransaksiRepository(
         db, pengaturanRepository: PengaturanRepository(db), clock: () => sekarang,
       ).simpanPenjualan(
-        items: [CartItemRequest(obat: obat, satuan: tablet, qtyInput: 3)],
+        items: const [CartItemRequest(obat: obat, satuan: tablet, qtyInput: 3)],
         infoFarmasi: const InfoFarmasiInput(),
         metodeBayar: MetodeBayar.tunai, nominalDiterima: 30000,
         shiftId: shift.id, petugasId: apjId,

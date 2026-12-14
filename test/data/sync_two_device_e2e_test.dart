@@ -2688,6 +2688,25 @@ void main() {
           }
           if (putaran < 3) await syncBothDirections();
         }
+        if (versiAwal == 19) {
+          await repoA.putuskanSetoran(
+            akses: aksesA, setoranId: c, ganda: true,
+            bukti: 'REKENING-UJI', alasan: 'Catatan C adalah salinan transfer B.',
+          );
+          await syncBothDirections();
+          for (final (dev, akses) in [(devA, aksesA), (devB, aksesB)]) {
+            final hasil = await dev.syncRepo.konsinyasi.ringkasan(supplierId, akses);
+            expect((hasil.totalSetor, hasil.nilaiTerjual - hasil.totalSetor), (10000, 11000));
+            expect(hasil.buktiDitahan, 0);
+            final statusC = hasil.riwayat.singleWhere((r) => r['id'] == c);
+            expect(statusC['status_setoran'], 'dikoreksi');
+            final koreksiC = (await dev.appDb.db.query(
+              'jurnal', where: 'id = ?', whereArgs: [statusC['jurnal_koreksi_id']],
+            )).single;
+            expect(koreksiC['jurnal_asal_id'], jurnalC['id']);
+            expect(await BukuKasRepository(dev.appDb).saldoSampai('akunkas-bank'), -10000);
+          }
+        }
       });
     }
 

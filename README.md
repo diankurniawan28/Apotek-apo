@@ -128,7 +128,7 @@ Cakupan uji sintetis meliputi formulir dengan konfirmasi bukti, pencatatan kedua
 - **Shift Kasir & Berita Acara:**
   - Satu shift `buka` per perangkat, nomor `SFT-<CODE>-...`, modal awal, apoteker jaga opsional, verifikasi PIN kasir, dan ringkasan tunai/non-tunai/retur/void/pelunasan piutang.
   - Tutup shift menghitung ekspektasi kas, mewajibkan catatan saat selisih kas tidak nol, dan mewajibkan otorisasi APJ saat shift memuat transaksi obat terkendali.
-  - Setelah menutup shift, dialog cetak Android membuka berita acara A4. Untuk mencetak lagi, pilih ikon cetak di **SDM → Shift → Riwayat Shift**. Baris **Setoran titipan dari laci** muncul jika ada nominal yang mengurangi ekspektasi kas shift. Uji printer fisik masih terbuka.
+  - Setelah menutup shift, dialog cetak Android membuka berita acara A4. Untuk mencetak lagi, pilih ikon cetak di **SDM → Shift → Riwayat Shift**. Cetak ulang memakai ekspektasi kas saat shift ditutup, termasuk untuk riwayat versi lama. Baris **Setoran titipan dari laci** muncul jika ada nominal yang mengurangi ekspektasi kas shift. Uji printer fisik masih terbuka.
 - **RBAC & Pengguna:**
   - 4 peran (`APJ`, `Apoteker Pendamping`, `TTK/TVF`, `Kasir`) dengan matriks aksi sesuai UU 17/2023 dan Permenkes 5/2026, termasuk pembatasan kasir hanya menutup shift miliknya dan akses Register NPP khusus APJ/Apoteker Pendamping.
   - PIN 6 digit disimpan sebagai PBKDF2-HMAC-SHA256 dengan salt acak dan jumlah iterasi per pengguna; PIN polos tidak pernah disimpan atau disinkronkan. Salah PIN 5 kali mengunci akun selama 5 menit.

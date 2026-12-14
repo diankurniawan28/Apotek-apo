@@ -2127,6 +2127,7 @@ void main() {
         if (voidLunas) {
           await voidTitipan(nota);
         } else {
+          clockA = clockA.add(const Duration(minutes: 2));
           await devA.trxRepo.catatReturPenjualan(
             transaksiId: nota.transaksi.id,
             alasanRetur: 'Retur pelanggan uji.',
@@ -2146,6 +2147,27 @@ void main() {
           expect(hasil.batch.single['karantina'], voidLunas ? 0 : 1);
           expect(hasil.batch.single['aktif'], voidLunas ? 8 : 5);
           expect(hasil.batch.single['terjual'], voidLunas ? 0 : 2);
+          if (!voidLunas) {
+            final kasSaatTutup = bank ? 30000 : 9000;
+            final riwayat = await dev.shiftRepo.hitungRingkasanShift(shift.id);
+            expect(riwayat.totalReturTunai, 10000);
+            expect(riwayat.ekspektasiKas, kasSaatTutup - 10000);
+
+            final lines = EtiketAndDocsPdfLayout.beritaAcaraShiftLines(
+              ringkasan: riwayat,
+              pengaturan: await dev.pengaturanRepo.getPengaturan(),
+            ).map((line) => line.text);
+            expect(lines, containsAll([
+              'Total Retur       : Rp 0',
+              'Ekspektasi Kas    : ${formatRupiah(kasSaatTutup)}',
+              'Kas Fisik         : ${formatRupiah(kasSaatTutup)}',
+              'Selisih Kas       : Rp 0',
+            ]));
+            expect(
+              lines.where((line) => line.startsWith('Setoran titipan dari laci')),
+              bank ? isEmpty : ['Setoran titipan dari laci: Rp 21.000'],
+            );
+          }
           final sumberVoid = [
             notaVoidAwal!.transaksi,
             if (notaVoidSebagian != null) notaVoidSebagian.transaksi,

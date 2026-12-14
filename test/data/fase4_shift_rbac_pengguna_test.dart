@@ -1,9 +1,13 @@
+import 'dart:io';
+
 import 'package:apotek_app/data/db/app_database.dart';
+import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
 import 'package:apotek_app/data/repositories/pengguna_repository.dart';
 import 'package:apotek_app/data/repositories/shift_repository.dart';
 import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/models/pengguna.dart';
+import 'package:apotek_app/domain/utils/etiket_and_docs_pdf_layout.dart';
 import 'package:apotek_app/domain/utils/pin_hasher.dart';
 import 'package:apotek_app/domain/utils/rbac_evaluator.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -235,6 +239,64 @@ void main() {
   });
 
   group('Siklus shift kasir', () {
+    test('Cetak ulang shift v14 setelah pembaruan dengan selisih kas',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('apotek-shift-v14-');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = '${dir.path}/shift.db';
+      final lama = await AppDatabase.openAtPath(
+        path,
+        factory: databaseFactoryFfiNoIsolate,
+        version: 14,
+      );
+      late final String shiftId;
+      try {
+        final apj = await PenggunaRepository(lama, clock: () => clockNow)
+            .buatPengguna(
+          nama: 'APJ Shift Lama',
+          peran: PeranPengguna.apj,
+          pin: pin,
+          nomorSipa: 'SIPA-LAMA',
+          sipaKadaluarsa: '2028-12-31',
+          pinIterationsOverride: PinHasher.minIterations,
+        );
+        final repoLama = ShiftRepository(lama, clock: () => clockNow);
+        shiftId = (await repoLama.bukaShift(
+          penggunaId: apj.id,
+          modalAwal: 9000,
+        )).id;
+        await repoLama.tutupShift(
+          shiftId: shiftId,
+          aktorId: apj.id,
+          kasFisik: 8000,
+          catatan: 'Selisih uji riwayat lama',
+        );
+      } finally {
+        await lama.close();
+      }
+
+      final terbaru = await AppDatabase.openAtPath(
+        path,
+        factory: databaseFactoryFfiNoIsolate,
+      );
+      addTearDown(terbaru.close);
+      final riwayat =
+          await ShiftRepository(terbaru).hitungRingkasanShift(shiftId);
+      final lines = EtiketAndDocsPdfLayout.beritaAcaraShiftLines(
+        ringkasan: riwayat,
+        pengaturan: await PengaturanRepository(terbaru).getPengaturan(),
+      ).map((line) => line.text);
+      expect(lines, containsAll([
+        'Ekspektasi Kas    : Rp 9.000',
+        'Kas Fisik         : Rp 8.000',
+        'Selisih Kas       : -Rp 1.000',
+        'Catatan: Selisih uji riwayat lama',
+      ]));
+      expect(riwayat.shift.selisihKas, -1000);
+      expect(lines.where((line) => line.startsWith('Setoran titipan dari laci')),
+          isEmpty);
+    });
+
     test('Buka, tolak shift ganda, validasi selisih, tutup, dan audit',
         () async {
       final apj = await buatPengguna(

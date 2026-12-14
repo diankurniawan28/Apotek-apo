@@ -332,7 +332,7 @@ class KonsinyasiRepository {
       throw const DomainValidationException('Isi bukti pemeriksaan bank dan alasan keputusan.');
     }
     final rows = await txn.rawQuery('''
-      SELECT s.status_setoran, s.jurnal_id FROM konsinyasi_status_setoran s
+      SELECT s.* FROM konsinyasi_status_setoran s
       WHERE s.id = ? AND s.bank = 1 AND s.tindakan IS NULL AND EXISTS (
         SELECT 1 FROM konsinyasi_status_setoran tahan
         WHERE tahan.supplier_id = s.supplier_id AND tahan.referensi = s.referensi
@@ -358,6 +358,25 @@ class KonsinyasiRepository {
         throw const DomainValidationException('Jurnal setoran asal belum tersedia.');
       }
     }
+    String? pembandingId;
+    final setoran = rows.single;
+    if (!ganda && setoran['tunggu_apj'] == 1 && setoran.containsKey('pembanding_id')) {
+      // Pertahankan bukti pembanding yang dikenal APJ saat keputusan dibuat.
+      final pembanding = await txn.rawQuery('''
+        SELECT COALESCE(
+          MIN(CASE WHEN tunggu_apj = 1 AND tindakan = 'sah' THEN pembanding_id END),
+          (SELECT id FROM konsinyasi_bukti_setoran
+            WHERE supplier_id = ? AND referensi = ? AND tunggu_apj = 0
+              AND (bank = 1 OR tindakan = 'ganda')
+            ORDER BY created_at, id LIMIT 1)
+        ) AS id
+        FROM konsinyasi_bukti_setoran WHERE supplier_id = ? AND referensi = ?
+      ''', [
+        setoran['supplier_id'], setoran['referensi'],
+        setoran['supplier_id'], setoran['referensi'],
+      ]);
+      pembandingId = pembanding.single['id'] as String? ?? setoranId;
+    }
     final row = <String, Object?>{
       'setoran_id': setoranId,
       'tindakan': ganda ? 'ganda' : 'sah',
@@ -365,6 +384,7 @@ class KonsinyasiRepository {
       'alasan': alasan.trim(),
       'petugas': apj.nama,
       'jurnal_koreksi_id': jurnalId,
+      'pembanding_id': ?pembandingId,
       'created_at': now.toIso8601String(),
     };
     await txn.insert('konsinyasi_keputusan_setoran', row);

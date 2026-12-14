@@ -136,6 +136,7 @@ class _LocalSyncTestServer {
   final List<Map<String, Object?>> _events = <Map<String, Object?>>[];
   final Map<String, int> _eventSeqById = <String, int>{};
   final unavailableForReplay = <String>{};
+  int Function(Map<String, Object?>)? urutanPushBerikutnya;
 
   int _nextCodeIndex = 1; // 1 -> B, 2 -> C, ...
   int _tokenCounter = 0;
@@ -281,9 +282,17 @@ class _LocalSyncTestServer {
         return;
       }
       final rawEvents = (body['events'] as List<Object?>?) ?? const <Object?>[];
+      final prioritas = urutanPushBerikutnya;
+      urutanPushBerikutnya = null;
+      final urutan = rawEvents.cast<Map<String, Object?>>().indexed.toList();
+      if (prioritas != null) {
+        urutan.sort((a, b) {
+          final hasil = prioritas(a.$2).compareTo(prioritas(b.$2));
+          return hasil == 0 ? a.$1.compareTo(b.$1) : hasil;
+        });
+      }
       final results = <Map<String, Object?>>[];
-      for (final item in rawEvents) {
-        final ev = (item as Map<Object?, Object?>).cast<String, Object?>();
+      for (final (_, ev) in urutan) {
         final eventId = ev['event_id'] as String;
         if (_eventSeqById.containsKey(eventId)) {
           results.add(<String, Object?>{
@@ -2476,6 +2485,193 @@ void main() {
               expect(koreksi.map((r) => r['asal_id']).toSet(),
                   {jurnalRepostId ?? asalB['id']});
             }
+          }
+          if (putaran < 3) await syncBothDirections();
+        }
+      });
+    }
+
+    for (final (label, keputusanDulu, repost, migrasi, jamApjMundur) in [
+      ('bukti A lalu B, baru keputusan', false, false, false, false),
+      ('keputusan lalu B dan A, jurnal terlambat masuk periode tertutup', true, true, false, false),
+      ('keputusan lama v18 dan jam bukti C lebih awal', false, false, true, false),
+      ('keputusan lama v18 dan jam APJ mundur saat pengesahan', false, false, true, true),
+    ]) {
+      test('Bukti C tetap ditahan setelah APJ mempertahankan B: $label', () async {
+        const supplierId = 'penitip-bukti-terlambat';
+        final dir = migrasi ? await Directory.systemTemp.createTemp('apotek-bukti-v18-') : null;
+        final path = dir == null ? null : '${dir.path}/utama.db';
+        if (dir != null) addTearDown(() => dir.delete(recursive: true));
+        if (path != null) {
+          await devA.close();
+          devA = _DeviceEnv(
+            appDb: await AppDatabase.openAtPath(
+              path, factory: databaseFactoryFfiNoIsolate, version: 18,
+            ),
+            clock: () => clockA,
+          );
+        }
+        await pairAandB();
+        final apj = await devA.penggunaRepo.buatPengguna(
+          nama: 'APJ Bukti Terlambat', peran: PeranPengguna.apj,
+          nomorSipa: 'SIPA-BUKTI-UJI', sipaKadaluarsa: '2027-12-31',
+          pin: '123456', pinIterationsOverride: PinHasher.minIterations,
+        );
+        Future<AksesLaporan> verifikasi(_DeviceEnv dev) =>
+            dev.penggunaRepo.verifikasiAksesLaporan(penggunaId: apj.id, pin: '123456');
+        var aksesA = await verifikasi(devA);
+        var repoA = devA.syncRepo.konsinyasi;
+        final repoB = devB.syncRepo.konsinyasi;
+        await devA.supplierRepo.saveSupplier(Supplier(
+          id: supplierId, kodeSupplier: 'BUKTI-UJI', namaSupplier: 'Penitip Uji',
+          jenisPemasok: JenisPemasok.nonPbfLainnya,
+          createdAt: clockA.toIso8601String(), updatedAt: clockA.toIso8601String(),
+        ));
+        final obat = obatTempo.copyWith(hargaJualDasar: 10000);
+        final satuan = tabletTempo.copyWith(hargaJual: 10000);
+        await devA.obatRepo.saveObat(obat: obat, satuanList: [satuan]);
+        await repoA.terima(
+          akses: aksesA, supplierId: supplierId, obatId: obat.id,
+          satuanId: satuan.id, qty: 10, nomorBatch: 'LOT-BUKTI', ed: '12/2027',
+          setoranSatuanDasar: 7000, bukti: 'TERIMA-UJI',
+        );
+        final shift = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 0);
+        await devA.trxRepo.simpanPenjualan(
+          items: [CartItemRequest(obat: obat, satuan: satuan, qtyInput: 3)],
+          infoFarmasi: const InfoFarmasiInput(),
+          metodeBayar: MetodeBayar.tunai, nominalDiterima: 30000,
+          shiftId: shift.id, petugasId: apj.id,
+        );
+        await syncBothDirections();
+        final aksesB = await verifikasi(devB);
+        final a = await repoA.setor(
+          akses: aksesA, supplierId: supplierId, nominal: 10000,
+          bukti: 'BANK-TERLAMBAT', lewatBank: true,
+        );
+        clockA = clockA.add(const Duration(seconds: 30));
+        final b = await repoA.setor(
+          akses: aksesA, supplierId: supplierId, nominal: 10000,
+          bukti: ' bank-terlambat ', lewatBank: true, simpanMenungguApj: true,
+        );
+        if (migrasi) clockB = clockA.subtract(const Duration(minutes: 3));
+        final c = await repoB.setor(
+          akses: aksesB, supplierId: supplierId, nominal: 10000,
+          bukti: 'BANK-TERLAMBAT', lewatBank: true,
+        );
+
+        if (jamApjMundur) clockA = DateTime(2026, 12, 6, 11, 1);
+        await repoA.putuskanSetoran(
+          akses: aksesA, setoranId: a, ganda: true,
+          bukti: 'REKENING-UJI', alasan: 'Catatan A adalah salinan.',
+        );
+        if (jamApjMundur) clockA = DateTime(2026, 12, 6, 11);
+        await repoA.putuskanSetoran(
+          akses: aksesA, setoranId: b, ganda: false,
+          bukti: 'REKENING-UJI', alasan: 'Catatan B cocok dengan satu transfer.',
+        );
+        expect((await repoA.ringkasan(supplierId, aksesA)).totalSetor, 10000);
+        if (jamApjMundur) {
+          final keputusan = await devA.appDb.db.query(
+            'konsinyasi_keputusan_setoran', orderBy: 'created_at',
+          );
+          expect(keputusan.map((r) => r['setoran_id']), [b, a]);
+        }
+        if (keputusanDulu) {
+          server.urutanPushBerikutnya = (event) {
+            if (event['event_type'] == 'konsinyasi_keputusan_setoran_recorded') return 0;
+            if (event['event_type'] == 'konsinyasi_setoran_recorded') {
+              return event['aggregate_id'] == b ? 1 : 2;
+            }
+            return 3;
+          };
+        }
+        expect((await devA.syncRepo.syncNow()).failedCount, 0);
+        final urutan = server._events.where((e) =>
+            e['event_type'] == 'konsinyasi_setoran_recorded' ||
+            e['event_type'] == 'konsinyasi_keputusan_setoran_recorded');
+        expect(urutan.map((e) => e['aggregate_id']),
+            keputusanDulu ? [a, b, b, a] : [a, b, a, b]);
+        if (repost) {
+          expect(await devA.appDb.db.update(
+            'periode_akuntansi', {'status': 'ditutup'},
+            where: 'kode = ?', whereArgs: ['2026-12'],
+          ), 1);
+          await devA.appDb.db.insert('periode_akuntansi', {
+            'id': 'periode-lanjut-2027-01', 'kode': '2027-01',
+            'tanggal_awal': '2027-01-01', 'tanggal_akhir': '2027-01-31',
+            'status': 'terbuka', 'created_at': '2027-01-06T10:00:00',
+          });
+        }
+        await devB.syncRepo.syncNow();
+        await devA.syncRepo.syncNow();
+
+        if (path != null) {
+          expect((await repoA.ringkasan(supplierId, aksesA)).totalSetor, 20000);
+          await devA.close();
+          devA = _DeviceEnv(
+            appDb: await AppDatabase.openAtPath(path, factory: databaseFactoryFfiNoIsolate),
+            clock: () => clockA,
+          );
+          aksesA = await verifikasi(devA);
+          repoA = devA.syncRepo.konsinyasi;
+        }
+        final jurnalC = (await devB.appDb.db.query(
+          'jurnal', where: "tipe_sumber = 'setoran_konsinyasi' AND sumber_id = ?",
+          whereArgs: [c],
+        )).single;
+        if (repost) {
+          final hasil = await repoA.ringkasan(supplierId, aksesA);
+          expect(hasil.totalSetor, 10000);
+          expect(hasil.riwayat.singleWhere((r) => r['id'] == c)['status_setoran'], 'menunggu_jurnal');
+          final konflik = (await devA.syncRepo.listConflicts())
+              .where((r) => r.tipeKonflik == TipeKonflikSync.periodeTertutup).single;
+          clockA = DateTime(2027, 1, 6, 10);
+          await devA.syncRepo.selesaikanKonflikPeriodeTertutup(
+            konflikId: konflik.id, periodeTujuanId: 'periode-lanjut-2027-01',
+            alasanRekonsiliasi: 'Jurnal tiba setelah periode tutup.', aktorId: apj.id,
+          );
+          await syncBothDirections();
+        }
+        final kunciRepost = "koreksi:${jurnalC['id']}:2027-01";
+        for (var putaran = 0; putaran <= 3; putaran++) {
+          final daftar = await repoA.buktiSetoranUntukApj(aksesA);
+          expect({for (final row in daftar) row['id']: row['status_setoran']},
+              {b: 'efektif', c: 'ditahan'});
+          for (final (dev, akses) in [(devA, aksesA), (devB, aksesB)]) {
+            final db = dev.appDb.db;
+            final hasil = await dev.syncRepo.konsinyasi.ringkasan(supplierId, akses);
+            expect((hasil.totalSetor, hasil.nilaiTerjual - hasil.totalSetor), (10000, 11000));
+            expect(hasil.buktiDitahan, 1);
+            expect(await dev.syncRepo.countKonflikSetoranKonsinyasi(), 1);
+            final status = await db.query('konsinyasi_status_setoran');
+            expect({for (final row in status) row['id']: row['status_setoran']},
+                {a: 'dikoreksi', b: 'efektif', c: 'ditahan'});
+            final statusA = status.singleWhere((r) => r['id'] == a);
+            final statusB = status.singleWhere((r) => r['id'] == b);
+            final statusC = status.singleWhere((r) => r['id'] == c);
+            expect(statusB['pembanding_id'], migrasi ? isNull : a);
+            if (migrasi) {
+              expect(DateTime.parse(statusC['created_at'] as String)
+                  .isBefore(DateTime.parse(statusA['created_at'] as String)), isTrue);
+            }
+            final koreksiA = (await db.query('jurnal', where: 'id = ?',
+                whereArgs: [statusA['jurnal_koreksi_id']])).single;
+            expect(koreksiA['jurnal_asal_id'], statusA['jurnal_id']);
+            if (repost) {
+              final repostC = (await db.query('jurnal', where: 'id = ?',
+                  whereArgs: [statusC['jurnal_id']])).single;
+              expect(repostC['sumber_id'], c);
+              expect(repostC['kunci_idempoten'], kunciRepost);
+              expect(repostC['no_bukti'], jurnalC['no_bukti']);
+            } else {
+              expect(statusC['jurnal_id'], jurnalC['id']);
+            }
+            final arus = await LaporanRepository(dev.appDb).arusKas(
+              tanggalAwal: '2026-12-06', tanggalAkhir: '2027-01-31', aktorId: apj.id,
+            );
+            expect(arus.arusBersihBank, -10000);
+            expect(await BukuKasRepository(dev.appDb).saldoSampai('akunkas-bank'), -10000);
+            expect(await db.query('sync_applied_events', where: "status = 'gagal'"), isEmpty);
           }
           if (putaran < 3) await syncBothDirections();
         }

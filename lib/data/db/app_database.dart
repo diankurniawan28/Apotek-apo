@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 18;
+  static const int schemaVersion = 19;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -212,7 +212,8 @@ class AppDatabase {
     if (version >= 16) {
       await _applyV16Schema(db);
       if (version >= 18) await _applyV18Schema(db);
-      await _buatViewSetoranKonsinyasi(db, tahanEksplisit: version >= 18);
+      if (version >= 19) await _applyV19Schema(db);
+      await _buatViewSetoranKonsinyasi(db, version: version);
     }
   }
 
@@ -262,22 +263,26 @@ class AppDatabase {
     }
     if (oldVersion < 14 && newVersion >= 14) await _applyV14Schema(db);
     if (oldVersion < 15 && newVersion >= 15) await _applyV15Schema(db);
-    if (oldVersion < 16 && newVersion >= 16) {
-      await _applyV16Schema(db);
-    } else if (oldVersion == 16 && newVersion >= 17 ||
-        oldVersion == 17 && newVersion >= 18) {
+    final buatReview = oldVersion < 16 && newVersion >= 16;
+    final gantiViewReview = oldVersion >= 16 && oldVersion < 19 &&
+        newVersion > oldVersion;
+    if (buatReview) await _applyV16Schema(db);
+    if (gantiViewReview) {
       await db.execute('DROP VIEW jurnal_efektif');
       await db.execute('DROP VIEW konsinyasi_status_setoran');
       await db.execute('DROP VIEW konsinyasi_bukti_setoran');
       await db.execute('DROP VIEW IF EXISTS konsinyasi_jurnal_repost');
     }
     if (oldVersion < 18 && newVersion >= 18) await _applyV18Schema(db);
-    if (oldVersion < 16 && newVersion >= 16 ||
-        oldVersion == 16 && newVersion >= 17 ||
-        oldVersion == 17 && newVersion >= 18) {
-      await _buatViewSetoranKonsinyasi(db, tahanEksplisit: newVersion >= 18);
+    if (oldVersion < 19 && newVersion >= 19) await _applyV19Schema(db);
+    if (buatReview || gantiViewReview) {
+      await _buatViewSetoranKonsinyasi(db, version: newVersion);
     }
   }
+
+  static Future<void> _applyV19Schema(DatabaseExecutor db) => db.execute('''
+    ALTER TABLE konsinyasi_keputusan_setoran ADD COLUMN pembanding_id TEXT
+  ''');
 
   static Future<void> _applyV18Schema(DatabaseExecutor db) => db.execute('''
     ALTER TABLE konsinyasi_setoran ADD COLUMN tunggu_apj
@@ -317,8 +322,9 @@ class AppDatabase {
 
   static Future<void> _buatViewSetoranKonsinyasi(
     DatabaseExecutor db, {
-    required bool tahanEksplisit,
+    required int version,
   }) async {
+    final tahanEksplisit = version >= 18;
     // Jurnal asal repost bisa hanya tersimpan di tiket periode tertutup.
     await db.execute('''
       CREATE VIEW konsinyasi_jurnal_repost AS
@@ -342,6 +348,7 @@ class AppDatabase {
              j.id AS jurnal_id, j.nomor_jurnal, j.source_device_id,
              k.tindakan, k.bukti AS bukti_keputusan, k.alasan, k.petugas AS apj,
              k.jurnal_koreksi_id, koreksi.nomor_jurnal AS nomor_jurnal_koreksi,
+             ${version >= 19 ? 'k.pembanding_id,' : ''}
              EXISTS (
                SELECT 1 FROM jurnal_baris b JOIN akun a ON a.id = b.akun_id
                WHERE b.jurnal_id = j.id AND b.kredit > 0 AND a.kode = '1-1100'
@@ -358,22 +365,57 @@ class AppDatabase {
       LEFT JOIN konsinyasi_keputusan_setoran k ON k.setoran_id = s.id
       LEFT JOIN jurnal koreksi ON koreksi.id = k.jurnal_koreksi_id
     ''');
+    const pendahulu = '''
+      SELECT 1 FROM konsinyasi_bukti_setoran lain
+      WHERE lain.supplier_id = s.supplier_id AND lain.referensi = s.referensi
+        AND (lain.created_at < s.created_at OR
+             (lain.created_at = s.created_at AND lain.id < s.id))
+    ''';
+    // Keputusan lama tidak menyebut bukti pembanding. Koreksi membuat bukti tanpa keputusan perlu diperiksa.
+    final duplikat = version >= 19 ? '''
+      CASE
+        WHEN EXISTS (
+          SELECT 1 FROM konsinyasi_setoran asal
+          JOIN konsinyasi_keputusan_setoran koreksi ON koreksi.setoran_id = asal.id
+          WHERE asal.supplier_id = s.supplier_id AND LOWER(TRIM(asal.no_bukti)) = s.referensi
+            AND asal.tunggu_apj = 0 AND koreksi.tindakan = 'ganda'
+            AND sah.ada_pengesahan_lama = 1
+        ) THEN 1
+        WHEN sah.pembanding_id IS NOT NULL THEN s.id <> sah.pembanding_id
+        ELSE EXISTS (
+          $pendahulu AND lain.tunggu_apj = 0
+            AND lain.bank = 1 AND lain.tindakan IS NOT 'ganda'
+        )
+      END
+    ''' : '''
+      EXISTS (
+        $pendahulu AND lain.bank = 1 AND lain.tindakan IS NOT 'ganda'
+          ${tahanEksplisit ? 'AND lain.tunggu_apj = 0' : ''}
+      )
+    ''';
     await db.execute('''
       CREATE VIEW konsinyasi_status_setoran AS
+      ${version >= 19 ? """
+      WITH sah_manual AS (
+        SELECT s.supplier_id, LOWER(TRIM(s.no_bukti)) AS referensi,
+               MIN(k.pembanding_id) AS pembanding_id,
+               MAX(k.pembanding_id IS NULL) AS ada_pengesahan_lama
+        FROM konsinyasi_keputusan_setoran k
+        JOIN konsinyasi_setoran s ON s.id = k.setoran_id
+        WHERE s.tunggu_apj = 1 AND k.tindakan = 'sah'
+        GROUP BY s.supplier_id, LOWER(TRIM(s.no_bukti))
+      )
+      """ : ''}
       SELECT s.*, CASE
         WHEN s.tindakan = 'ganda' THEN 'dikoreksi'
         WHEN s.jurnal_id IS NULL THEN 'menunggu_jurnal'
         ${tahanEksplisit ? "WHEN s.tunggu_apj = 1 AND s.tindakan IS NULL THEN 'ditahan'" : ''}
-        WHEN s.bank = 1 AND s.tindakan IS NULL AND EXISTS (
-          SELECT 1 FROM konsinyasi_bukti_setoran lain
-          WHERE lain.supplier_id = s.supplier_id AND lain.referensi = s.referensi
-            AND lain.bank = 1 AND lain.tindakan IS NOT 'ganda'
-            ${tahanEksplisit ? 'AND lain.tunggu_apj = 0' : ''}
-            AND (lain.created_at < s.created_at OR
-                 (lain.created_at = s.created_at AND lain.id < s.id))
-        ) THEN 'ditahan'
+        WHEN s.bank = 1 AND s.tindakan IS NULL AND ($duplikat) THEN 'ditahan'
         ELSE 'efektif' END AS status_setoran
       FROM konsinyasi_bukti_setoran s
+      ${version >= 19 ? """
+      LEFT JOIN sah_manual sah ON sah.supplier_id = s.supplier_id AND sah.referensi = s.referensi
+      """ : ''}
     ''');
     await db.execute('''
       CREATE VIEW jurnal_efektif AS

@@ -2304,10 +2304,10 @@ void main() {
             expect(summary.buktiDitahan, ditahan ? 1 : 0);
             expect(await dev.syncRepo.countKonflikSetoranKonsinyasi(), ditahan ? 1 : 0);
             expect(summary.riwayat.where((r) => r['jenis'] == 'setoran').map((r) => r['id']),
-                unorderedEquals([if (setorA != null) setorA, setorB]));
+                unorderedEquals([?setorA, setorB]));
             final jurnalAsli = await db.query('jurnal', where: "tipe_sumber = 'setoran_konsinyasi'");
             expect(jurnalAsli.map((r) => r['sumber_id']),
-                unorderedEquals([if (setorA != null) setorA, if (!repost || dev == devB) setorB]));
+                unorderedEquals([?setorA, if (!repost || dev == devB) setorB]));
             if (repost) {
               final bukti = (await db.query('konsinyasi_status_setoran',
                 where: 'id = ?', whereArgs: [setorB],

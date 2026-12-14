@@ -1,13 +1,16 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../data/repositories/pengaturan_repository.dart';
 import '../../../data/repositories/pengguna_repository.dart';
 import '../../../data/repositories/shift_repository.dart';
 import '../../../domain/enums/fase4_enums.dart';
 import '../../../domain/models/domain_exceptions.dart';
 import '../../../domain/models/pengguna.dart';
 import '../../../domain/models/shift_kasir.dart';
+import '../../../domain/utils/etiket_and_docs_pdf_layout.dart';
 import '../../../domain/utils/rupiah.dart';
+import '../../../services/document_printer_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/farmasi_badges.dart';
 
@@ -16,6 +19,8 @@ class ShiftHubScreen extends StatefulWidget {
     super.key,
     required this.shiftRepository,
     required this.penggunaRepository,
+    required this.pengaturanRepository,
+    required this.documentPrinterService,
     this.clock,
     this.refreshSignal,
     this.onDataMutated,
@@ -23,6 +28,8 @@ class ShiftHubScreen extends StatefulWidget {
 
   final ShiftRepository shiftRepository;
   final PenggunaRepository penggunaRepository;
+  final PengaturanRepository pengaturanRepository;
+  final DocumentPrinterService documentPrinterService;
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
   final VoidCallback? onDataMutated;
@@ -36,6 +43,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
   late final TabController _tabController;
 
   bool _loading = true;
+  bool _printing = false;
   String? _error;
   ShiftKasir? _activeShift;
   ShiftRingkasan? _activeRingkasan;
@@ -305,7 +313,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
     String apjPenutupId = '';
     var submitting = false;
 
-    final saved = await showDialog<bool>(
+    final closed = await showDialog<ShiftRingkasan>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => DialogLifecycleScope(
@@ -315,7 +323,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
           pinCtrl.dispose();
         },
         child: StatefulBuilder(
-        builder: (ctx, setDlgState) => PopScope<bool>(
+        builder: (ctx, setDlgState) => PopScope<ShiftRingkasan>(
           canPop: !submitting,
           child: AlertDialog(
             title: const Text('Tutup Shift & Berita Acara'),
@@ -385,7 +393,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
             ),
             actions: <Widget>[
               TextButton(
-                onPressed: submitting ? null : () => Navigator.of(ctx).pop(false),
+                onPressed: submitting ? null : () => Navigator.of(ctx).pop(),
                 child: const Text('Batal'),
               ),
               FilledButton(
@@ -402,7 +410,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                               pin: pinCtrl.text.trim(),
                             );
                           }
-                          await widget.shiftRepository.tutupShift(
+                          final hasil = await widget.shiftRepository.tutupShift(
                             shiftId: ringkasan.shift.id,
                             aktorId: ringkasan.shift.penggunaId,
                             kasFisik: kas,
@@ -413,7 +421,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                                 apjPenutupId.isEmpty ? null : apjPenutupId,
                           );
                           if (!ctx.mounted) return;
-                          Navigator.of(ctx).pop(true);
+                          Navigator.of(ctx).pop(hasil);
                         } catch (e) {
                           if (!ctx.mounted) return;
                           setDlgState(() => submitting = false);
@@ -431,10 +439,42 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
       ),
     );
 
-    if (saved == true) {
+    if (closed != null && mounted) {
       await _loadData();
+      if (!mounted) return;
       widget.onDataMutated?.call();
-      _showSnack('Shift ditutup dan berita acara tersimpan.');
+      await _cetakBeritaAcara(closed.shift.id, tertutup: closed);
+    }
+  }
+
+  Future<void> _cetakBeritaAcara(String shiftId, {ShiftRingkasan? tertutup}) async {
+    if (_printing) return;
+    setState(() => _printing = true);
+    try {
+      final ringkasan = tertutup ??
+          await widget.shiftRepository.hitungRingkasanShift(shiftId);
+      final pengaturan = await widget.pengaturanRepository.getPengaturan();
+      if (!mounted) return;
+      final apjId = ringkasan.shift.apjPenutupId;
+      await widget.documentPrinterService.printDocument(
+        jobName: 'Berita Acara Shift ${ringkasan.shift.nomorShift}',
+        pageWidthMm: 210,
+        pageHeightMm: 297,
+        lines: EtiketAndDocsPdfLayout.beritaAcaraShiftLines(
+          ringkasan: ringkasan,
+          pengaturan: pengaturan,
+          namaApjPenutup: apjId == null ? null : _namaPengguna(apjId),
+        ),
+      );
+      _showSnack(tertutup == null
+          ? 'Dialog cetak berita acara dibuka.'
+          : 'Shift ditutup. Dialog cetak berita acara dibuka.');
+    } catch (e) {
+      _showSnack(tertutup == null
+          ? 'Gagal membuka dialog cetak: $e'
+          : 'Shift ditutup. Gagal membuka dialog cetak: $e');
+    } finally {
+      if (mounted) setState(() => _printing = false);
     }
   }
 
@@ -840,9 +880,20 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                   ' · Modal ${formatRupiah(s.modalAwal)}'
                   '${s.selisihKas == null ? '' : ' · Selisih ${formatRupiah(s.selisihKas!)}'}',
                 ),
-                trailing: Chip(
-                  label: Text(s.status.label),
-                  visualDensity: VisualDensity.compact,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Chip(
+                      label: Text(s.status.label),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    if (s.status == StatusShift.ditutup)
+                      IconButton(
+                        tooltip: 'Cetak berita acara',
+                        onPressed: _printing ? null : () => _cetakBeritaAcara(s.id),
+                        icon: const Icon(Icons.print_outlined),
+                      ),
+                  ],
                 ),
                 onTap: s.status == StatusShift.buka
                     ? () async {

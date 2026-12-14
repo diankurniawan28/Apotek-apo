@@ -354,6 +354,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     return SdmHubScreen(
       shiftRepository: shiftRepo,
       penggunaRepository: penggunaRepo,
+      pengaturanRepository: widget.pengaturanRepository,
+      documentPrinterService: _documentPrinterService,
       absensiRepository: absensiRepo,
       jadwalShiftRepository: jadwalRepo,
       targetPenjualanRepository: targetRepo,

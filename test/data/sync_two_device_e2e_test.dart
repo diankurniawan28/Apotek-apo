@@ -40,10 +40,12 @@ import 'package:apotek_app/domain/models/surat_pesanan.dart';
 import 'package:apotek_app/domain/models/sync_models.dart';
 import 'package:apotek_app/domain/models/target_penjualan.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
+import 'package:apotek_app/domain/utils/etiket_and_docs_pdf_layout.dart';
 import 'package:apotek_app/domain/utils/hlc_clock.dart';
 import 'package:apotek_app/domain/utils/laporan_csv.dart';
 import 'package:apotek_app/domain/utils/obat_rules.dart';
 import 'package:apotek_app/domain/utils/pin_hasher.dart';
+import 'package:apotek_app/domain/utils/rupiah.dart';
 import 'package:apotek_app/services/sync_client.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1937,6 +1939,24 @@ void main() {
             expect(tutup.ekspektasiKas, kasFisik);
             expect(tutup.shift.kasFisik, kasFisik);
             expect(tutup.shift.selisihKas, 0);
+
+            final pengaturan = await devA.pengaturanRepo.getPengaturan();
+            final lines = EtiketAndDocsPdfLayout.beritaAcaraShiftLines(
+              ringkasan: tutup,
+              pengaturan: pengaturan,
+            ).map((line) => line.text).toList();
+            final setoran = lines.where((line) => line.startsWith('Setoran titipan dari laci'));
+            expect(setoran, bank ? isEmpty : ['Setoran titipan dari laci: Rp 21.000']);
+            expect(lines, contains('Ekspektasi Kas    : ${formatRupiah(kasFisik)}'));
+            expect(lines, contains('Selisih Kas       : Rp 0'));
+
+            final thermal = ascii.decode(EtiketAndDocsPdfLayout.encodeBeritaAcaraShiftEscPos(
+              ringkasan: tutup,
+              pengaturan: pengaturan,
+            )).replaceAll(RegExp(r'\s+'), ' ');
+            expect(thermal, bank
+                ? isNot(contains('Setoran titipan dari laci'))
+                : contains('Setoran titipan dari laci: Rp 21.000'));
           }
         }
         await expectLater(repoB.returKePenitip(
@@ -2107,6 +2127,7 @@ void main() {
         if (voidLunas) {
           await voidTitipan(nota);
         } else {
+          clockA = clockA.add(const Duration(minutes: 2));
           await devA.trxRepo.catatReturPenjualan(
             transaksiId: nota.transaksi.id,
             alasanRetur: 'Retur pelanggan uji.',
@@ -2126,6 +2147,27 @@ void main() {
           expect(hasil.batch.single['karantina'], voidLunas ? 0 : 1);
           expect(hasil.batch.single['aktif'], voidLunas ? 8 : 5);
           expect(hasil.batch.single['terjual'], voidLunas ? 0 : 2);
+          if (!voidLunas) {
+            final kasSaatTutup = bank ? 30000 : 9000;
+            final riwayat = await dev.shiftRepo.hitungRingkasanShift(shift.id);
+            expect(riwayat.totalReturTunai, 10000);
+            expect(riwayat.ekspektasiKas, kasSaatTutup - 10000);
+
+            final lines = EtiketAndDocsPdfLayout.beritaAcaraShiftLines(
+              ringkasan: riwayat,
+              pengaturan: await dev.pengaturanRepo.getPengaturan(),
+            ).map((line) => line.text);
+            expect(lines, containsAll([
+              'Total Retur       : Rp 0',
+              'Ekspektasi Kas    : ${formatRupiah(kasSaatTutup)}',
+              'Kas Fisik         : ${formatRupiah(kasSaatTutup)}',
+              'Selisih Kas       : Rp 0',
+            ]));
+            expect(
+              lines.where((line) => line.startsWith('Setoran titipan dari laci')),
+              bank ? isEmpty : ['Setoran titipan dari laci: Rp 21.000'],
+            );
+          }
           final sumberVoid = [
             notaVoidAwal!.transaksi,
             if (notaVoidSebagian != null) notaVoidSebagian.transaksi,

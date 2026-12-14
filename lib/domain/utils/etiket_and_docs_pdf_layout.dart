@@ -289,6 +289,12 @@ class EtiketAndDocsPdfLayout {
     String? namaApjPenutup,
   }) {
     final s = ringkasan.shift;
+    final kasFisik = s.kasFisik;
+    final selisihKas = s.selisihKas;
+    // Retur setelah penutupan tidak mengubah angka berita acara.
+    final ekspektasiKas = kasFisik != null && selisihKas != null
+        ? formatRupiah(kasFisik - selisihKas)
+        : '-';
     final lines = <DocumentPrintLine>[
       DocumentPrintLine(
         text: pengaturan.namaApotek.toUpperCase(),
@@ -343,9 +349,15 @@ class EtiketAndDocsPdfLayout {
         text: 'Total Void        : ${formatRupiah(s.totalVoid)}',
         sizeSp: 9,
       ),
+      if (ringkasan.totalSetoranKonsinyasiTunai > 0)
+        DocumentPrintLine(
+          text: 'Setoran titipan dari laci: '
+              '${formatRupiah(ringkasan.totalSetoranKonsinyasiTunai)}',
+          sizeSp: 9,
+        ),
       const DocumentPrintLine.divider(),
       DocumentPrintLine(
-        text: 'Ekspektasi Kas    : ${formatRupiah(ringkasan.ekspektasiKas)}',
+        text: 'Ekspektasi Kas    : $ekspektasiKas',
         bold: true,
         sizeSp: 9,
       ),

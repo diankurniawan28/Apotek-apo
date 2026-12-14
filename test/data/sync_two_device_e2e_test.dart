@@ -2162,19 +2162,21 @@ void main() {
       });
     }
 
-    for (final (label, aDulu, legacy, referensiSama, ambigu, repost, tunggal, perangkatPencatat) in [
-      ('bukti ganda A dulu', true, false, true, false, false, false, null),
-      ('bukti ganda B dulu', false, false, true, false, false, false, null),
-      ('bukti ganda sudah tersimpan di v0.10.0', true, true, true, false, false, false, null),
-      ('nomor berbeda dan dua pembayaran sah', true, false, false, false, false, false, null),
-      ('nomor sama dan dua pembayaran sah', false, false, true, true, false, false, null),
-      ('posting ulang bukti ganda A dulu', true, false, true, false, true, false, null),
-      ('posting ulang bukti ganda B dulu', false, false, true, false, true, false, null),
-      ('posting ulang nomor sama dan dua pembayaran sah', true, false, true, true, true, false, null),
-      ('posting ulang satu pembayaran sah', true, false, false, false, true, true, null),
-      ('catat bukti kedua di A setelah migrasi v17 lalu sahkan', false, false, true, true, false, false, 'A'),
-      ('catat di B setelah menerima bukti A lalu koreksi', false, false, true, false, false, false, 'B'),
-      ('catat di B setelah menerima bukti A lalu posting ulang', true, false, true, true, true, false, 'B'),
+    for (final (label, aDulu, legacy, referensiSama, ambigu, repost, tunggal, perangkatPencatat, buktiTerlambat) in [
+      ('bukti ganda A dulu', true, false, true, false, false, false, null, false),
+      ('bukti ganda B dulu', false, false, true, false, false, false, null, false),
+      ('bukti ganda sudah tersimpan di v0.10.0', true, true, true, false, false, false, null, false),
+      ('nomor berbeda dan dua pembayaran sah', true, false, false, false, false, false, null, false),
+      ('nomor sama dan dua pembayaran sah', false, false, true, true, false, false, null, false),
+      ('posting ulang bukti ganda A dulu', true, false, true, false, true, false, null, false),
+      ('posting ulang bukti ganda B dulu', false, false, true, false, true, false, null, false),
+      ('posting ulang nomor sama dan dua pembayaran sah', true, false, true, true, true, false, null, false),
+      ('posting ulang satu pembayaran sah', true, false, false, false, true, true, null, false),
+      ('catat bukti kedua di A setelah migrasi v17 lalu sahkan', false, false, true, true, false, false, 'A', false),
+      ('catat di B setelah menerima bukti A lalu koreksi', false, false, true, false, false, false, 'B', false),
+      ('catat di B setelah menerima bukti A lalu posting ulang', true, false, true, true, true, false, 'B', false),
+      ('dua transfer offline, koreksi lalu bukti terlambat', true, false, true, true, false, false, null, true),
+      ('dua transfer offline, B lebih dulu dan posting ulang', false, false, true, true, true, false, null, true),
     ]) {
       test('Rekonsiliasi setoran bank Konsinyasi: $label', () async {
         Directory? legacyDir;
@@ -2317,6 +2319,51 @@ void main() {
           repoB = devB.syncRepo.konsinyasi;
         }
 
+        String kirimSalinan(String id, int nominal, String waktu, String nomor) {
+          final source = server._events.singleWhere((e) =>
+              e['event_type'] == 'konsinyasi_setoran_recorded' &&
+              e['aggregate_id'] == setorA);
+          final sourceJurnal = server._events.singleWhere((e) =>
+              e['event_type'] == 'jurnal_posted' &&
+              ((e['payload'] as Map)['jurnal'] as Map)['sumber_id'] == setorA);
+          final setoran = ((source['payload'] as Map)['setoran'] as Map)
+              .cast<String, Object?>();
+          final payloadJurnal = sourceJurnal['payload'] as Map;
+          final jurnalId = 'jurnal-$id';
+          final jurnal = (payloadJurnal['jurnal'] as Map).cast<String, Object?>();
+          final tanggal = repost ? '2027-01-06' : waktu.substring(0, 10);
+          server.injectRawEvent(
+            eventId: 'setoran-$id', sourceDeviceId: 'hp-offline-uji',
+            aggregateType: 'konsinyasi_setoran', aggregateId: id,
+            eventType: 'konsinyasi_setoran_recorded', hlcTimestamp: source['hlc_timestamp'] as String,
+            payload: {'setoran': {...setoran, 'id': id, 'nominal': nominal, 'created_at': waktu}},
+          );
+          server.injectRawEvent(
+            eventId: 'buku-$id', sourceDeviceId: 'hp-offline-uji',
+            aggregateType: 'jurnal', aggregateId: jurnalId,
+            eventType: 'jurnal_posted', hlcTimestamp: sourceJurnal['hlc_timestamp'] as String,
+            payload: {
+              'jurnal': {
+                ...jurnal, 'id': jurnalId, 'sumber_id': id, 'nomor_jurnal': nomor,
+                'tanggal': tanggal, 'tanggal_kas': tanggal,
+                'waktu_posting': waktu, 'created_at': waktu,
+                'kunci_idempoten': 'setoran_konsinyasi:$id:setor',
+                'total_debit': nominal, 'total_kredit': nominal,
+              },
+              'peran': 'setor',
+              'baris': [
+                for (final row in (payloadJurnal['baris'] as List).cast<Map>())
+                  {
+                    ...row.cast<String, Object?>(), 'id': '$jurnalId-${row['urutan']}',
+                    'jurnal_id': jurnalId, 'debit': row['debit'] == 0 ? 0 : nominal,
+                    'kredit': row['kredit'] == 0 ? 0 : nominal,
+                  },
+              ],
+            },
+          );
+          return jurnalId;
+        }
+
         String? jurnalRepostId;
         if (repost) {
           final konflik = (await devA.syncRepo.listConflicts())
@@ -2426,6 +2473,64 @@ void main() {
           akses: aksesA, supplierId: supplierId, nominal: 1000,
           bukti: 'BANK-003', lewatBank: true,
         ), throwsA(isA<DomainValidationException>()));
+        if (buktiTerlambat) {
+          final dbA = devA.appDb.db;
+          expect((await dbA.query('konsinyasi_setoran',
+              where: 'id = ?', whereArgs: [setorB])).single['tunggu_apj'], 0);
+          final jurnalD = kirimSalinan('salinan-d', 10000,
+              '2026-12-06T10:02:00',
+              repost ? 'JU-2027-01-C-001' : 'JU-2026-12-C-001');
+          await syncBothDirections();
+          clockA = clockA.add(const Duration(minutes: 5));
+          await repoA.putuskanSetoran(
+            akses: aksesA, setoranId: 'salinan-d', ganda: true,
+            bukti: 'MUTASI-REKENING', alasan: 'Salinan pembayaran Rp10.000.',
+          );
+          clockA = clockA.subtract(const Duration(minutes: 2));
+          await repoA.putuskanSetoran(
+            akses: aksesA, setoranId: setorB, ganda: false,
+            bukti: 'MUTASI-REKENING', alasan: 'Pembayaran terpisah Rp6.000.',
+          );
+          expect((await repoA.ringkasan(supplierId, aksesA)).totalSetor, 16000);
+          await syncBothDirections();
+          final jurnalC = kirimSalinan('salinan-c', 4000,
+              '2026-12-06T09:58:00',
+              repost ? 'JU-2027-01-C-002' : 'JU-2026-12-C-002');
+          await syncBothDirections();
+          for (var putaran = 0; putaran <= 3; putaran++) {
+            for (final (dev, akses) in [(devA, aksesA), (devB, aksesB)]) {
+              final db = dev.appDb.db;
+              final status = await db.query('konsinyasi_status_setoran');
+              expect({for (final row in status) row['id']: row['status_setoran']},
+                  {setorA: 'efektif', setorB: 'efektif',
+                   'salinan-d': 'dikoreksi', 'salinan-c': 'ditahan'});
+              final hasil = await dev.syncRepo.konsinyasi.ringkasan(supplierId, akses);
+              expect((hasil.totalSetor, hasil.nilaiTerjual - hasil.totalSetor, hasil.nominalDitahan),
+                  (16000, 5000, 4000));
+              final arus = await LaporanRepository(dev.appDb).arusKas(
+                tanggalAwal: '2026-12-06', tanggalAkhir: '2027-01-31', aktorId: apj.id,
+              );
+              expect((arus.arusBersihBank, arus.setoranBankDitahan), (-16000, 4000));
+              expect(await BukuKasRepository(dev.appDb).saldoSampai('akunkas-bank'), -16000);
+              final keputusan = await db.query('konsinyasi_keputusan_setoran');
+              expect({for (final row in keputusan) row['setoran_id']: row['pembanding_id']},
+                  {setorB: setorA, 'salinan-d': setorA});
+              final d = keputusan.singleWhere((row) => row['setoran_id'] == 'salinan-d');
+              final koreksi = (await db.query('jurnal', where: 'id = ?',
+                  whereArgs: [d['jurnal_koreksi_id']])).single;
+              expect(koreksi['jurnal_asal_id'], jurnalD);
+              expect(status.singleWhere((row) => row['id'] == 'salinan-c')['jurnal_id'], jurnalC);
+              expect(status.singleWhere((row) => row['id'] == setorB)['jurnal_id'],
+                  jurnalRepostId ?? asalB['id']);
+              expect(await db.query('sync_applied_events', where: "status = 'gagal'"), isEmpty);
+            }
+            final antrean = await repoA.buktiSetoranUntukApj(aksesA);
+            expect(antrean.singleWhere((row) => row['id'] == 'salinan-c')['status_setoran'],
+                'ditahan');
+            if (putaran < 3) await syncBothDirections();
+          }
+          return;
+        }
         await repoA.putuskanSetoran(
           akses: aksesA, setoranId: setorB, ganda: !ambigu,
           bukti: 'MUTASI-REKENING', alasan: ambigu
@@ -2695,7 +2800,8 @@ void main() {
             final statusA = status.singleWhere((r) => r['id'] == a);
             final statusB = status.singleWhere((r) => r['id'] == b);
             final statusC = status.singleWhere((r) => r['id'] == c);
-            expect(statusB['pembanding_id'], migrasi ? isNull : a);
+            expect(statusB['pembanding_id'], isNull);
+            expect(statusA['pembanding_id'], migrasi ? isNull : a);
             expect(await db.query('konsinyasi_keputusan_setoran',
                 where: 'setoran_id = ?', whereArgs: [c]), isEmpty);
             if (migrasi) {
@@ -2754,11 +2860,13 @@ void main() {
       });
     }
 
-    for (final (versiAsal, duaTransferSah) in [
-      (18, false), (18, true), (19, false), (19, true),
+    for (final (versiAsal, duaTransferSah, nominalA) in [
+      (18, false, 6000), (18, true, 6000), (19, false, 6000), (19, true, 6000),
+      (18, true, 10000), (19, true, 10000),
     ]) {
-      test('Migrasi v$versiAsal ke v20 menunggu APJ: dua transfer sah $duaTransferSah',
+      test('Migrasi v$versiAsal ke v21, nominal awal $nominalA menunggu APJ: dua transfer sah $duaTransferSah',
           () async {
+        final nominalB = 16000 - nominalA;
         const supplierId = 'penitip-pulih-v20';
         final dir = await Directory.systemTemp.createTemp('apotek-pulih-v20-');
         addTearDown(() => dir.delete(recursive: true));
@@ -2809,17 +2917,17 @@ void main() {
         // Kedua kasus memiliki catatan lama yang sama sampai APJ memeriksa mutasi bank.
         final aksesB = await verifikasi(devB);
         final a = await repoA.setor(
-          akses: aksesA, supplierId: supplierId, nominal: 6000,
+          akses: aksesA, supplierId: supplierId, nominal: nominalA,
           bukti: 'BANK-PULIH', lewatBank: true,
         );
         clockA = clockA.add(const Duration(seconds: 30));
         final b = await repoA.setor(
-          akses: aksesA, supplierId: supplierId, nominal: 10000,
+          akses: aksesA, supplierId: supplierId, nominal: nominalB,
           bukti: ' bank-pulih ', lewatBank: true, simpanMenungguApj: true,
         );
         clockB = clockB.add(const Duration(minutes: 2));
         final d = await repoB.setor(
-          akses: aksesB, supplierId: supplierId, nominal: 6000,
+          akses: aksesB, supplierId: supplierId, nominal: nominalA,
           bukti: 'BANK-PULIH', lewatBank: true,
         );
         await syncBothDirections();
@@ -2867,15 +2975,15 @@ void main() {
                 whereArgs: ['setoran_konsinyasi:$d:setor'])).single;
             expect(jurnalKoreksi['jurnal_asal_id'], jurnalD['id']);
             final hasil = await dev.syncRepo.konsinyasi.ringkasan(supplierId, akses);
-            expect((hasil.totalSetor, hasil.nilaiTerjual - hasil.totalSetor), (10000, 11000));
-            expect(hasil.nominalDitahan, 6000);
+            expect((hasil.totalSetor, hasil.nilaiTerjual - hasil.totalSetor), (nominalB, 21000 - nominalB));
+            expect(hasil.nominalDitahan, nominalA);
             final arus = await LaporanRepository(dev.appDb).arusKas(
               tanggalAwal: '2026-12-06', tanggalAkhir: '2026-12-31', aktorId: apj.id,
             );
-            expect(arus.arusBersihBank, -10000);
-            expect(arus.setoranBankDitahan, 6000);
+            expect(arus.arusBersihBank, -nominalB);
+            expect(arus.setoranBankDitahan, nominalA);
             expect(buildArusKasCsv(arus), contains('Setoran konsinyasi menunggu rekonsiliasi'));
-            expect(await BukuKasRepository(dev.appDb).saldoSampai('akunkas-bank'), -10000);
+            expect(await BukuKasRepository(dev.appDb).saldoSampai('akunkas-bank'), -nominalB);
             expect(await db.query('sync_applied_events', where: "status = 'gagal'"), isEmpty);
           }
           if (putaran < 3) await syncBothDirections();
@@ -2885,12 +2993,12 @@ void main() {
         await devA.syncRepo.konsinyasi.putuskanSetoran(
           akses: aksesA20, setoranId: a, ganda: !duaTransferSah,
           bukti: 'MUTASI-BANK-UJI',
-          alasan: duaTransferSah ? 'Transfer Rp6.000 terpisah.' : 'Nominal salah.',
+          alasan: duaTransferSah ? 'Transfer Rp$nominalA terpisah.' : 'Nominal salah.',
         );
         for (var putaran = 0; putaran < 3; putaran++) {
           await syncBothDirections();
           for (final (dev, akses) in [(devA, aksesA20), (devB, aksesB20)]) {
-            final total = duaTransferSah ? 16000 : 10000;
+            final total = duaTransferSah ? 16000 : nominalB;
             final hasil = await dev.syncRepo.konsinyasi.ringkasan(supplierId, akses);
             expect((hasil.totalSetor, hasil.nilaiTerjual - hasil.totalSetor),
                 (total, 21000 - total));

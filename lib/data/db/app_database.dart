@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 20;
+  static const int schemaVersion = 21;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -264,7 +264,7 @@ class AppDatabase {
     if (oldVersion < 14 && newVersion >= 14) await _applyV14Schema(db);
     if (oldVersion < 15 && newVersion >= 15) await _applyV15Schema(db);
     final buatReview = oldVersion < 16 && newVersion >= 16;
-    final gantiViewReview = oldVersion >= 16 && oldVersion < 20 &&
+    final gantiViewReview = oldVersion >= 16 && oldVersion < 21 &&
         newVersion > oldVersion;
     if (buatReview) await _applyV16Schema(db);
     if (gantiViewReview) {
@@ -371,8 +371,21 @@ class AppDatabase {
         AND (lain.created_at < s.created_at OR
              (lain.created_at = s.created_at AND lain.id < s.id))
     ''';
-    // Pengesahan lama tanpa pembanding belum memastikan bukti lain pada nomor yang sama.
-    final duplikat = version >= 19 ? '''
+    final duplikat = version >= 21 ? '''
+      CASE
+        WHEN EXISTS (
+          SELECT 1 FROM pembanding p
+          WHERE p.supplier_id = s.supplier_id AND p.referensi = s.referensi
+        ) THEN NOT EXISTS (
+          SELECT 1 FROM pembanding p
+          WHERE p.supplier_id = s.supplier_id AND p.referensi = s.referensi
+            AND p.pembanding_id = s.id
+        )
+        ELSE EXISTS (
+          $pendahulu AND lain.tunggu_apj = 0 AND lain.bank = 1
+        )
+      END
+    ''' : version >= 19 ? '''
       CASE
         WHEN EXISTS (
           SELECT 1 FROM konsinyasi_setoran asal
@@ -395,7 +408,13 @@ class AppDatabase {
     ''';
     await db.execute('''
       CREATE VIEW konsinyasi_status_setoran AS
-      ${version >= 19 ? """
+      ${version >= 21 ? """
+      WITH pembanding AS (
+        SELECT s.supplier_id, LOWER(TRIM(s.no_bukti)) AS referensi, k.pembanding_id
+        FROM konsinyasi_keputusan_setoran k
+        JOIN konsinyasi_setoran s ON s.id IN (k.setoran_id, k.pembanding_id)
+      )
+      """ : version >= 19 ? """
       WITH sah_manual AS (
         SELECT s.supplier_id, LOWER(TRIM(s.no_bukti)) AS referensi,
                MIN(k.pembanding_id) AS pembanding_id,
@@ -413,7 +432,7 @@ class AppDatabase {
         WHEN s.bank = 1 AND s.tindakan IS NULL AND ($duplikat) THEN 'ditahan'
         ELSE 'efektif' END AS status_setoran
       FROM konsinyasi_bukti_setoran s
-      ${version >= 19 ? """
+      ${version >= 19 && version < 21 ? """
       LEFT JOIN sah_manual sah ON sah.supplier_id = s.supplier_id AND sah.referensi = s.referensi
       """ : ''}
     ''');

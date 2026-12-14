@@ -1870,6 +1870,7 @@ void main() {
           nominal: nominalB,
           tanggal: '2026-12-06',
           noBukti: 'REFUND-B-UJI',
+          keterangan: 'Bukti koreksi pengembalian dari perangkat B.',
           jurnalAsalId: jurnalRetur,
           dibuatOleh: 'apj-pembuat',
           aktorPeran: PeranPengguna.apj,

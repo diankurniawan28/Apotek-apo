@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 23;
+  static const int schemaVersion = 24;
 
   static Future<bool> hasShiftRefundSchema(DatabaseExecutor db) async {
     final rows = await db.rawQuery('PRAGMA user_version');
@@ -222,6 +222,7 @@ class AppDatabase {
     }
     if (version >= 22) await _applyV22Schema(db);
     if (version >= 23) await _applyV23Schema(db);
+    if (version >= 24) await _applyV24Schema(db);
   }
 
   static Future<void> _onUpgrade(
@@ -287,6 +288,7 @@ class AppDatabase {
     }
     if (oldVersion < 22 && newVersion >= 22) await _applyV22Schema(db);
     if (oldVersion < 23 && newVersion >= 23) await _applyV23Schema(db);
+    if (oldVersion < 24 && newVersion >= 24) await _applyV24Schema(db);
   }
 
   static Future<void> _applyV22Schema(DatabaseExecutor db) async {
@@ -314,6 +316,24 @@ class AppDatabase {
     await db.execute('''
       CREATE INDEX idx_sync_refund_link_pending ON sync_applied_events(server_seq)
       WHERE refund_link_checked = 0
+    ''');
+  }
+
+  static Future<void> _applyV24Schema(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE shift_retur_transisi (
+        shift_id TEXT NOT NULL REFERENCES shift_kasir(id),
+        retur_id TEXT NOT NULL REFERENCES retur_penjualan(id),
+        PRIMARY KEY (shift_id, retur_id)
+      )
+    ''');
+    await db.execute('''
+      INSERT INTO shift_retur_transisi (shift_id, retur_id)
+      SELECT s.id, r.id
+      FROM shift_kasir s CROSS JOIN retur_penjualan r
+      WHERE s.status = 'buka' AND s.source_device_id = COALESCE(
+        (SELECT device_id FROM sync_state WHERE id = 'default'), 'local')
+        AND r.metode_refund = 'tunai' AND r.shift_refund_id IS NULL
     ''');
   }
 

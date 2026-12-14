@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
@@ -28,6 +30,96 @@ class ShiftRepository {
   final DateTime Function() _clock;
 
   Database get _db => _appDb.db;
+
+  static const _aksiKonfirmasiRetur = 'konfirmasi_retur_tunai_transisi';
+
+  Future<List<ReturTunaiTransisi>> kandidatReturTunaiTransisi(String shiftId) =>
+      _kandidatReturTunaiTransisi(_db, shiftId);
+
+  Future<List<ReturTunaiTransisi>> _kandidatReturTunaiTransisi(
+    DatabaseExecutor db,
+    String shiftId,
+  ) async {
+    final version = await db.rawQuery('PRAGMA user_version');
+    if ((version.single.values.single as int) < 24) return [];
+    final konfirmasi = await _bacaKonfirmasiRetur(db);
+    final sudahDipilih = {
+      for (final item in konfirmasi)
+        if (item.dibayar) item.returId,
+    };
+    final rows = await db.rawQuery('''
+      SELECT r.id, r.nomor_retur, t.nomor_nota, r.waktu_retur,
+        r.total_nilai_retur - r.nilai_potong_piutang AS nominal
+      FROM shift_retur_transisi x
+      JOIN shift_kasir s ON s.id = x.shift_id
+      JOIN retur_penjualan r ON r.id = x.retur_id
+      JOIN transaksi t ON t.id = r.transaksi_id
+      WHERE x.shift_id = ? AND s.status = 'buka' AND r.shift_refund_id IS NULL
+        AND r.total_nilai_retur > r.nilai_potong_piutang
+      ORDER BY r.waktu_retur DESC, r.id
+    ''', [shiftId]);
+    return [
+      for (final row in rows)
+        if (!sudahDipilih.contains(row['id']))
+          (
+            id: row['id'] as String,
+            nomorRetur: row['nomor_retur'] as String,
+            nomorNota: row['nomor_nota'] as String,
+            waktuRetur: row['waktu_retur'] as String,
+            nominal: row['nominal'] as int,
+          ),
+    ];
+  }
+
+  Future<List<({String shiftId, String returId, int nominal, bool dibayar})>>
+      _bacaKonfirmasiRetur(DatabaseExecutor db) async {
+    final rows = await db.query(
+      'audit_apotek',
+      columns: ['entitas_id', 'detail_json'],
+      where: 'aksi = ? AND entitas = ?',
+      whereArgs: [_aksiKonfirmasiRetur, 'shift_kasir'],
+    );
+    final hasil = <({String shiftId, String returId, int nominal, bool dibayar})>[];
+    for (final row in rows) {
+      final shiftId = row['entitas_id'];
+      final raw = row['detail_json'];
+      if (shiftId is! String || raw is! String) continue;
+      try {
+        final detail = jsonDecode(raw);
+        if (detail is! Map || detail['bukti'] is! List) continue;
+        for (final bukti in detail['bukti'] as List) {
+          if (bukti case {'id': final String id, 'nominal': final int nominal,
+              'dibayar_dari_laci': final bool dibayar}) {
+            hasil.add((shiftId: shiftId, returId: id, nominal: nominal, dibayar: dibayar));
+          }
+        }
+      } on FormatException {
+        continue;
+      }
+    }
+    return hasil;
+  }
+
+  Future<Set<String>> shiftDenganKonflikReturTransisi() async {
+    if (!await AppDatabase.hasShiftRefundSchema(_db)) return {};
+    final keputusan = await _bacaKonfirmasiRetur(_db);
+    if (keputusan.isEmpty) return {};
+    final links = await _db.query(
+      'retur_penjualan',
+      columns: ['id', 'shift_refund_id'],
+      where: 'shift_refund_id IS NOT NULL',
+    );
+    final shiftPembayar = {
+      for (final row in links) row['id'] as String: row['shift_refund_id'] as String,
+    };
+    final konflik = <String>{};
+    for (final item in keputusan) {
+      final shift = shiftPembayar[item.returId];
+      if (shift == null || item.dibayar == (shift == item.shiftId)) continue;
+      konflik.addAll([item.shiftId, shift]);
+    }
+    return konflik;
+  }
 
   Future<ShiftKasir?> getShiftAktif() => getShiftAktifInExecutor(_db);
 
@@ -245,13 +337,23 @@ class ShiftRepository {
       WHERE shift_id = ?
     ''', <Object?>[shiftId]);
 
-    final returTunai = await AppDatabase.hasShiftRefundSchema(executor)
-        ? (await executor.rawQuery('''
-            SELECT COALESCE(SUM(MAX(total_nilai_retur - nilai_potong_piutang, 0)), 0)
-            FROM retur_penjualan
-            WHERE shift_refund_id = ?
-          ''', [shiftId])).single.values.single as int
-        : 0;
+    var returTunai = 0;
+    if (await AppDatabase.hasShiftRefundSchema(executor)) {
+      final dikonfirmasi = {
+        for (final item in await _bacaKonfirmasiRetur(executor))
+          if (item.dibayar) item.returId: item,
+      };
+      final returLaci = await executor.rawQuery('''
+        SELECT id, MAX(total_nilai_retur - nilai_potong_piutang, 0) AS nominal
+        FROM retur_penjualan WHERE shift_refund_id = ?
+      ''', [shiftId]);
+      for (final row in returLaci) {
+        if (!dikonfirmasi.containsKey(row['id'])) returTunai += row['nominal'] as int;
+      }
+      for (final item in dikonfirmasi.values) {
+        if (item.shiftId == shiftId) returTunai += item.nominal;
+      }
+    }
     final setoranTunai = await _totalSetoranKonsinyasiTunai(executor, shiftId);
     final terkendaliRows = await executor.rawQuery('''
       SELECT 1
@@ -313,6 +415,7 @@ class ShiftRepository {
     required int kasFisik,
     String? catatan,
     String? apjPenutupId,
+    KonfirmasiReturTunaiTransisi? konfirmasiRetur,
   }) async {
     if (kasFisik < 0) {
       throw const DomainValidationException(
@@ -342,7 +445,26 @@ class ShiftRepository {
         targetShiftOwnerId: ringkasan.shift.penggunaId,
       );
 
-      final selisihKas = kasFisik - ringkasan.ekspektasiKas;
+      final kandidat = await _kandidatReturTunaiTransisi(txn, shiftId);
+      final kandidatIds = kandidat.map((item) => item.id).toSet();
+      final dipilih = konfirmasiRetur?.dibayarDariLaci ?? const <String>{};
+      final alasan = konfirmasiRetur?.alasan.trim() ?? '';
+      if (kandidat.isNotEmpty || konfirmasiRetur != null) {
+        if (konfirmasiRetur == null || alasan.isEmpty ||
+            kandidatIds.length != konfirmasiRetur.ditinjau.length ||
+            !kandidatIds.containsAll(konfirmasiRetur.ditinjau) ||
+            !kandidatIds.containsAll(dipilih)) {
+          throw const DomainValidationException(
+            'Periksa bukti retur tunai lama dan isi alasan sebelum menutup shift. '
+            'Buka ulang dialog jika daftar bukti berubah.',
+          );
+        }
+      }
+      final returTransisi = kandidat
+          .where((item) => dipilih.contains(item.id))
+          .fold(0, (total, item) => total + item.nominal);
+      final ekspektasiKas = ringkasan.ekspektasiKas - returTransisi;
+      final selisihKas = kasFisik - ekspektasiKas;
       final cleanCatatan = (catatan ?? '').trim();
       if (selisihKas != 0 && cleanCatatan.isEmpty) {
         throw const DomainValidationException(
@@ -405,6 +527,31 @@ class ShiftRepository {
         whereArgs: <Object?>[shiftId],
       );
 
+      if (kandidat.isNotEmpty) {
+        await insertAuditApotekInTxn(
+          txn,
+          now: now,
+          aksi: _aksiKonfirmasiRetur,
+          entitas: 'shift_kasir',
+          entitasId: shiftId,
+          aktor: aktor,
+          detail: {
+            'alasan': alasan,
+            'nominal_dari_laci': returTransisi,
+            'bukti': [
+              for (final item in kandidat)
+                {
+                  'id': item.id,
+                  'nomor_retur': item.nomorRetur,
+                  'nomor_nota': item.nomorNota,
+                  'nominal': item.nominal,
+                  'dibayar_dari_laci': dipilih.contains(item.id),
+                },
+            ],
+          },
+          uuid: _uuid,
+        );
+      }
       await insertAuditApotekInTxn(
         txn,
         now: now,
@@ -414,7 +561,7 @@ class ShiftRepository {
         aktor: apjPenutup ?? aktor,
         detail: <String, Object?>{
           'nomor_shift': closedShift.nomorShift,
-          'ekspektasi_kas': ringkasan.ekspektasiKas,
+          'ekspektasi_kas': ekspektasiKas,
           'kas_fisik': kasFisik,
           'selisih_kas': selisihKas,
           'ada_transaksi_terkendali': ringkasan.adaTransaksiTerkendali,

@@ -1931,7 +1931,7 @@ void main() {
           expect(before.returList.single.retur.shiftRefundId, isNull);
           if (shiftB != null) {
             final beforeShift = await devB.shiftRepo.hitungRingkasanShift(shiftB.id);
-            expect(beforeShift.ekspektasiKas, 20000);
+            expect(beforeShift.totalReturTunai, 0);
           }
         }
         if (pathLama != null) {
@@ -1975,6 +1975,7 @@ void main() {
             if (shiftB != null) {
               final kasB = await dev.shiftRepo.hitungRingkasanShift(shiftB.id);
               expect(kasB.ekspektasiKas, kasSaatTutup);
+              expect(kasB.totalReturTunai, shiftRefundId == null ? 0 : 10000);
               expect(kasB.shift.kasFisik, kasSaatTutup);
               expect(kasB.shift.selisihKas, 0);
             }
@@ -2005,6 +2006,155 @@ void main() {
               where: "event_type = 'retur_penjualan_created' AND status = 'applied'",
             );
             expect(checked, [{'refund_link_checked': 1}]);
+          }
+        }
+      });
+    }
+
+    for (final (label, dipilih, buktiShiftSama) in [
+      ('konfirmasi lalu bukti shift yang sama', true, true),
+      ('konfirmasi lalu bukti shift berbeda', true, false),
+      ('konfirmasi nihil lalu bukti shift yang sama', false, true),
+    ]) {
+      test('Tutup shift setelah migrasi dengan retur lama: $label', () async {
+        final dir = await Directory.systemTemp.createTemp('apotek-transisi-shift-');
+        addTearDown(() => dir.delete(recursive: true));
+        final path = '${dir.path}/utama.db';
+        await devA.close();
+        devA = _DeviceEnv(
+          appDb: await AppDatabase.openAtPath(
+            path, factory: databaseFactoryFfiNoIsolate, version: 21,
+          ),
+          clock: () => clockA,
+        );
+        await pairAandB();
+        final apj = await devA.penggunaRepo.buatPengguna(
+          nama: 'APJ Transisi Shift Uji',
+          peran: PeranPengguna.apj,
+          nomorSipa: 'SIPA-TRANSISI-LACI',
+          sipaKadaluarsa: '2027-12-31',
+          pin: '123456',
+          pinIterationsOverride: PinHasher.minIterations,
+        );
+        final lama = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
+        await devA.shiftRepo.tutupShift(shiftId: lama.id, aktorId: apj.id, kasFisik: 5000);
+        final shift = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 20000);
+        final obat = obatTempo.copyWith(hargaJualDasar: 10000);
+        final satuan = tabletTempo.copyWith(hargaJual: 10000);
+        await devA.obatRepo.saveObat(obat: obat, satuanList: [satuan]);
+        final stok = await devA.stokRepo.catatStokMasuk(
+          obatId: obat.id,
+          jenisMutasi: JenisMutasi.saldoAwal,
+          nomorBatch: 'LOT-TRANSISI-LACI',
+          tanggalEdInput: '12/2027',
+          satuan: satuan,
+          qtyInput: 5,
+          hargaBeliSatuanInput: 4000,
+        );
+        final nota = await devA.trxRepo.simpanPenjualan(
+          items: [CartItemRequest(obat: obat, satuan: satuan, qtyInput: 2)],
+          infoFarmasi: const InfoFarmasiInput(),
+          metodeBayar: MetodeBayar.tunai,
+          nominalDiterima: 20000,
+          shiftId: shift.id,
+          petugasId: apj.id,
+        );
+        final detail = await devA.trxRepo.catatReturPenjualan(
+          transaksiId: nota.transaksi.id,
+          alasanRetur: 'Retur satu unit',
+          metodeRefund: MetodeBayar.tunai,
+          items: [
+            ReturItemRequest(
+              transaksiItemId: nota.items.single.item.id,
+              batchId: stok.batch.id,
+              qtyDasar: 1,
+            ),
+          ],
+        );
+        final retur = detail.returList.single.retur;
+        expect(retur.shiftRefundId, isNull);
+        await syncBothDirections();
+        await devA.close();
+        devA = _DeviceEnv(
+          appDb: await AppDatabase.openAtPath(path, factory: databaseFactoryFfiNoIsolate),
+          clock: () => clockA,
+        );
+        final kandidat = await devA.shiftRepo.kandidatReturTunaiTransisi(shift.id);
+        expect(await devA.shiftRepo.kandidatReturTunaiTransisi(lama.id), isEmpty);
+        expect(kandidat.single.id, retur.id);
+        expect(kandidat.single.nominal, 10000);
+        expect(kandidat.single.nomorNota, nota.transaksi.nomorNota);
+        final kasFisik = dipilih ? 30000 : 40000;
+        await expectLater(
+          devA.shiftRepo.tutupShift(shiftId: shift.id, aktorId: apj.id, kasFisik: kasFisik),
+          throwsA(isA<DomainValidationException>()),
+        );
+        expect((await devA.shiftRepo.getShiftById(shift.id))!.waktuTutup, isNull);
+        await devA.shiftRepo.tutupShift(
+          shiftId: shift.id,
+          aktorId: apj.id,
+          kasFisik: kasFisik,
+          konfirmasiRetur: (
+            ditinjau: {retur.id},
+            dibayarDariLaci: dipilih ? {retur.id} : <String>{},
+            alasan: 'Cocokkan nota retur uji dengan bukti pembayaran',
+          ),
+        );
+        final shiftTerbukti = buktiShiftSama
+            ? shift
+            : await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 20000);
+        await syncBothDirections();
+        final awal = server._events.singleWhere(
+          (e) => e['event_type'] == 'retur_penjualan_created',
+        );
+        server.injectRawEvent(
+          eventId: 'bukti-laci-transisi-lanjutan',
+          sourceDeviceId: 'perangkat-uji-tambahan',
+          aggregateType: awal['aggregate_type'] as String,
+          aggregateId: awal['aggregate_id'] as String,
+          eventType: 'retur_penjualan_created',
+          hlcTimestamp: awal['hlc_timestamp'] as String,
+          payload: {
+            ...awal['payload'] as Map<String, Object?>,
+            'shift_refund_id': shiftTerbukti.id,
+          },
+        );
+        for (var putaran = 0; putaran < 3; putaran++) {
+          await syncBothDirections();
+          for (final dev in [devA, devB]) {
+            final tertutup = await dev.shiftRepo.hitungRingkasanShift(shift.id);
+            expect(tertutup.ekspektasiKas, kasFisik);
+            expect(tertutup.shift.kasFisik, kasFisik);
+            expect(tertutup.shift.selisihKas, 0);
+            if (dipilih) expect(tertutup.totalReturTunai, 10000);
+            if (!buktiShiftSama) {
+              final shiftLain = await dev.shiftRepo.hitungRingkasanShift(shiftTerbukti.id);
+              expect(shiftLain.totalReturTunai, 0);
+              expect(shiftLain.ekspektasiKas, 20000);
+            }
+            final pengaturan = await dev.pengaturanRepo.getPengaturan();
+            final sejarah = await dev.shiftRepo.hitungRingkasanShift(lama.id);
+            final cetak = EtiketAndDocsPdfLayout.beritaAcaraShiftLines(
+              ringkasan: sejarah, pengaturan: pengaturan,
+            ).map((line) => line.text);
+            expect(cetak, contains('Ekspektasi Kas    : Rp 5.000'));
+            final konflik = await dev.shiftRepo.shiftDenganKonflikReturTransisi();
+            expect(konflik.contains(shift.id), !dipilih || !buktiShiftSama);
+            final audit = (await dev.penggunaRepo.listAuditLogs()).singleWhere(
+              (entry) => entry.aksi == 'konfirmasi_retur_tunai_transisi',
+            );
+            expect(audit.aktorId, apj.id);
+            expect(audit.entitasId, shift.id);
+            final keputusan = jsonDecode(audit.detailJson!) as Map<String, dynamic>;
+            expect(keputusan['nominal_dari_laci'], dipilih ? 10000 : 0);
+            expect(keputusan['alasan'], contains('bukti pembayaran'));
+            final bukti = (keputusan['bukti'] as List).single as Map<String, dynamic>;
+            expect(bukti['nomor_retur'], retur.nomorRetur);
+            expect(bukti['dibayar_dari_laci'], dipilih);
+            final riwayat = (await dev.trxRepo.getTransaksiDetail(nota.transaksi.id))!;
+            expect(riwayat.returList.single.retur.shiftRefundId, shiftTerbukti.id);
+            final batch = (await dev.stokRepo.listBatchSummaries(obat.id)).single;
+            expect((batch.saldoAktif, batch.saldoKarantina), (3, 1));
           }
         }
       });

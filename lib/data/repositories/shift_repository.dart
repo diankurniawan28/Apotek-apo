@@ -14,6 +14,15 @@ import 'fase4_db_helper.dart';
 import 'pengguna_repository.dart';
 import 'sync_db_helper.dart';
 
+typedef _BuktiReturTransisi = ({
+  String shiftId,
+  String returId,
+  String nomorRetur,
+  String nomorNota,
+  int nominal,
+  bool dibayar,
+});
+
 class ShiftRepository {
   ShiftRepository(
     this._appDb, {
@@ -71,15 +80,16 @@ class ShiftRepository {
     ];
   }
 
-  Future<List<({String shiftId, String returId, int nominal, bool dibayar})>>
-      _bacaKonfirmasiRetur(DatabaseExecutor db) async {
+  Future<List<_BuktiReturTransisi>> _bacaKonfirmasiRetur(
+    DatabaseExecutor db,
+  ) async {
     final rows = await db.query(
       'audit_apotek',
       columns: ['entitas_id', 'detail_json'],
       where: 'aksi = ? AND entitas = ?',
       whereArgs: [_aksiKonfirmasiRetur, 'shift_kasir'],
     );
-    final hasil = <({String shiftId, String returId, int nominal, bool dibayar})>[];
+    final hasil = <_BuktiReturTransisi>[];
     for (final row in rows) {
       final shiftId = row['entitas_id'];
       final raw = row['detail_json'];
@@ -88,9 +98,21 @@ class ShiftRepository {
         final detail = jsonDecode(raw);
         if (detail is! Map || detail['bukti'] is! List) continue;
         for (final bukti in detail['bukti'] as List) {
-          if (bukti case {'id': final String id, 'nominal': final int nominal,
-              'dibayar_dari_laci': final bool dibayar}) {
-            hasil.add((shiftId: shiftId, returId: id, nominal: nominal, dibayar: dibayar));
+          if (bukti case {
+            'id': final String id,
+            'nomor_retur': final String nomorRetur,
+            'nomor_nota': final String nomorNota,
+            'nominal': final int nominal,
+            'dibayar_dari_laci': final bool dibayar,
+          }) {
+            hasil.add((
+              shiftId: shiftId,
+              returId: id,
+              nomorRetur: nomorRetur,
+              nomorNota: nomorNota,
+              nominal: nominal,
+              dibayar: dibayar,
+            ));
           }
         }
       } on FormatException {
@@ -100,10 +122,20 @@ class ShiftRepository {
     return hasil;
   }
 
-  Future<Set<String>> shiftDenganKonflikReturTransisi() async {
-    if (!await AppDatabase.hasShiftRefundSchema(_db)) return {};
-    final keputusan = await _bacaKonfirmasiRetur(_db);
-    if (keputusan.isEmpty) return {};
+  Future<Map<String, List<_BuktiReturTransisi>>> _kelompokKonfirmasiRetur(
+    DatabaseExecutor db,
+  ) async {
+    final kelompok = <String, List<_BuktiReturTransisi>>{};
+    for (final item in await _bacaKonfirmasiRetur(db)) {
+      (kelompok[item.returId] ??= []).add(item);
+    }
+    return kelompok;
+  }
+
+  Future<List<SengketaReturTunaiTransisi>> sengketaReturTransisi() async {
+    if (!await AppDatabase.hasShiftRefundSchema(_db)) return [];
+    final keputusan = await _kelompokKonfirmasiRetur(_db);
+    if (keputusan.isEmpty) return [];
     final links = await _db.query(
       'retur_penjualan',
       columns: ['id', 'shift_refund_id'],
@@ -112,13 +144,30 @@ class ShiftRepository {
     final shiftPembayar = {
       for (final row in links) row['id'] as String: row['shift_refund_id'] as String,
     };
-    final konflik = <String>{};
-    for (final item in keputusan) {
-      final shift = shiftPembayar[item.returId];
-      if (shift == null || item.dibayar == (shift == item.shiftId)) continue;
-      konflik.addAll([item.shiftId, shift]);
+    final sengketa = <SengketaReturTunaiTransisi>[];
+    for (final entry in keputusan.entries) {
+      final shiftDiklaim = {
+        for (final bukti in entry.value)
+          if (bukti.dibayar) bukti.shiftId,
+      };
+      final shift = shiftPembayar[entry.key];
+      final terkait = <String>{
+        if (shiftDiklaim.length > 1) ...shiftDiklaim,
+        if (shift != null)
+          for (final bukti in entry.value)
+            if (bukti.dibayar != (bukti.shiftId == shift)) ...[bukti.shiftId, shift],
+      };
+      if (terkait.isEmpty) continue;
+      final retur = entry.value.first;
+      sengketa.add((
+        nomorRetur: retur.nomorRetur,
+        nomorNota: retur.nomorNota,
+        nominal: retur.nominal,
+        shiftTerkait: terkait,
+        shiftPembayar: shift,
+      ));
     }
-    return konflik;
+    return sengketa;
   }
 
   Future<ShiftKasir?> getShiftAktif() => getShiftAktifInExecutor(_db);
@@ -339,10 +388,15 @@ class ShiftRepository {
 
     var returTunai = 0;
     if (await AppDatabase.hasShiftRefundSchema(executor)) {
-      final dikonfirmasi = {
-        for (final item in await _bacaKonfirmasiRetur(executor))
-          if (item.dibayar) item.returId: item,
-      };
+      final dikonfirmasi = <String, _BuktiReturTransisi>{};
+      final kelompok = await _kelompokKonfirmasiRetur(executor);
+      for (final entry in kelompok.entries) {
+        final dipilih = entry.value.where((item) => item.dibayar);
+        if (dipilih.isEmpty) continue;
+        if (dipilih.every((item) => item.shiftId == dipilih.first.shiftId)) {
+          dikonfirmasi[entry.key] = dipilih.first;
+        }
+      }
       final returLaci = await executor.rawQuery('''
         SELECT id, MAX(total_nilai_retur - nilai_potong_piutang, 0) AS nominal
         FROM retur_penjualan WHERE shift_refund_id = ?

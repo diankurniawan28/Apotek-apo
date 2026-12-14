@@ -49,6 +49,8 @@ Setelah memperbarui perangkat, jalankan **Sinkronisasi** untuk memulihkan tautan
 
 Jika shift masih terbuka saat aplikasi diperbarui, **Tutup Shift & Cetak Berita Acara** menampilkan bukti retur tunai lama yang mungkin perlu diperiksa. Petugas yang menutup shift mencocokkan nomor retur, nota, dan nominal, lalu memilih bukti yang dibayar dari laci tersebut. Biarkan pilihan kosong untuk mengonfirmasi tidak ada pembayaran dari laci. Isi alasan konfirmasi dan masukkan kas fisik yang benar-benar dihitung. Jika bukti belum jelas, batalkan penutupan dan periksa kembali. Tab **Audit** menyimpan pilihan, alasan, petugas dan waktu. Tab **Shift** menandai bukti yang bertentangan dengan catatan penutupan saat sinkronisasi.
 
+Jika dua shift memilih retur yang sama saat offline, sinkronisasi menandai keduanya. Buka **Shift → Periksa sengketa retur tunai** untuk melihat nomor retur, nota, nominal, shift terkait, dan tautan ke **Jejak Otorisasi**. Cocokkan dengan bukti kas keluar. Selama belum ada catatan pengiriman yang menautkan shift pembayar, hitungan retur berjalan menahan kedua klaim tersebut. Jika tautan sah tiba, nominal hanya dihitung pada shift pembayar. Cetak ulang menampilkan penanda sengketa dan mempertahankan angka penutupan asli.
+
 Uji otomatis mencakup retur shift asal dan shift berikutnya, transfer, pengembalian di luar shift, cetak ulang shift asal, serta tiga kali sinkronisasi pada dua SQLite. Uji pembaruan mencakup retur bertautan dari SQLite v22 yang diterima v21, retur asli v21 tanpa tautan, dan konfirmasi retur ketika shift masih terbuka. Uji layar dan dialog cetak pada APK terpasang, printer fisik, pembaruan dari APK terpasang, dua HP fisik, serta riwayat besar masih terbuka.
 
 ## Konsinyasi

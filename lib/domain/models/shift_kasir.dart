@@ -116,6 +116,14 @@ typedef KonfirmasiReturTunaiTransisi = ({
   String alasan,
 });
 
+typedef SengketaReturTunaiTransisi = ({
+  String nomorRetur,
+  String nomorNota,
+  int nominal,
+  Set<String> shiftTerkait,
+  String? shiftPembayar,
+});
+
 class ShiftRingkasan {
   const ShiftRingkasan({
     required this.shift,

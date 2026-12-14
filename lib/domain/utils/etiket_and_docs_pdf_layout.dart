@@ -287,6 +287,7 @@ class EtiketAndDocsPdfLayout {
     required ShiftRingkasan ringkasan,
     required PengaturanApotek pengaturan,
     String? namaApjPenutup,
+    Iterable<SengketaReturTunaiTransisi> sengketaRetur = const [],
   }) {
     final s = ringkasan.shift;
     final kasFisik = s.kasFisik;
@@ -383,6 +384,12 @@ class EtiketAndDocsPdfLayout {
           sizeSp: 9,
         ),
       const DocumentPrintLine.divider(),
+      for (final sengketa in sengketaRetur)
+        DocumentPrintLine(
+          text: 'Sengketa retur setelah sinkronisasi: ${sengketa.nomorRetur} '
+              '(${formatRupiah(sengketa.nominal)}). Periksa di menu Shift.',
+          sizeSp: 9,
+        ),
     ];
     return lines;
   }

@@ -52,7 +52,10 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
   List<ShiftKasir> _shifts = const <ShiftKasir>[];
   List<Pengguna> _users = const <Pengguna>[];
   List<AuditApotekEntry> _audits = const <AuditApotekEntry>[];
-  Set<String> _shiftKonflikRetur = const <String>{};
+  List<SengketaReturTunaiTransisi> _sengketaRetur = const [];
+
+  Iterable<SengketaReturTunaiTransisi> _sengketaUntukShift(String shiftId) =>
+      _sengketaRetur.where((item) => item.shiftTerkait.contains(shiftId));
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
@@ -96,7 +99,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
       final shifts = await shiftRepo.listShifts(limit: 60);
       final users = await penggunaRepo.listPengguna();
       final audits = await penggunaRepo.listAuditLogs(limit: 120);
-      final shiftKonflikRetur = await shiftRepo.shiftDenganKonflikReturTransisi();
+      final sengketaRetur = await shiftRepo.sengketaReturTransisi();
       ShiftRingkasan? ringkasan;
       if (active != null) {
         ringkasan = await shiftRepo.hitungRingkasanShift(active.id);
@@ -108,7 +111,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
         _shifts = shifts;
         _users = users;
         _audits = audits;
-        _shiftKonflikRetur = shiftKonflikRetur;
+        _sengketaRetur = sengketaRetur;
         _loading = false;
       });
     } catch (e) {
@@ -345,8 +348,8 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   _RingkasanShiftView(ringkasan: ringkasan),
-                  if (_shiftKonflikRetur.contains(ringkasan.shift.id))
-                    const Text('Bukti retur dan konfirmasi laci bertentangan. Lihat tab Audit.'),
+                  if (_sengketaUntukShift(ringkasan.shift.id).isNotEmpty)
+                    const Text('Ada sengketa retur. Periksa rinciannya di menu Shift.'),
                   if (kandidat.isNotEmpty) ...<Widget>[
                     const Divider(),
                     const Text('Periksa retur tunai sebelum pembaruan'),
@@ -516,6 +519,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
       final ringkasan = tertutup ??
           await widget.shiftRepository.hitungRingkasanShift(shiftId);
       final pengaturan = await widget.pengaturanRepository.getPengaturan();
+      final sengketa = await widget.shiftRepository.sengketaReturTransisi();
       if (!mounted) return;
       final apjId = ringkasan.shift.apjPenutupId;
       await widget.documentPrinterService.printDocument(
@@ -526,6 +530,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
           ringkasan: ringkasan,
           pengaturan: pengaturan,
           namaApjPenutup: apjId == null ? null : _namaPengguna(apjId),
+          sengketaRetur: sengketa.where((item) => item.shiftTerkait.contains(shiftId)),
         ),
       );
       _showSnack(tertutup == null
@@ -843,10 +848,59 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
     );
   }
 
+  Future<void> _lihatSengketaRetur() async {
+    final nomorShift = {
+      for (final shift in _shifts) shift.id: shift.nomorShift,
+    };
+    final bukaAudit = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sengketa retur tunai'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Cocokkan nota retur, bukti kas keluar, dan konfirmasi petugas '
+                'pada shift yang tercantum.',
+              ),
+              for (final item in _sengketaRetur)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('${item.nomorRetur} · ${formatRupiah(item.nominal)}'),
+                  subtitle: Text(
+                    'Nota ${item.nomorNota}\n'
+                    'Shift terkait: ${item.shiftTerkait.map((id) => nomorShift[id] ?? id).join(', ')}\n'
+                    '${item.shiftPembayar == null
+                        ? 'Menunggu bukti shift pembayar'
+                        : 'Bukti sinkronisasi menunjuk shift ${nomorShift[item.shiftPembayar] ?? item.shiftPembayar}'}',
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Tutup')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Buka Jejak Otorisasi'),
+          ),
+        ],
+      ),
+    );
+    if (bukaAudit == true && mounted) _tabController.animateTo(2);
+  }
+
   Widget _buildShiftTab() {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: <Widget>[
+        if (_sengketaRetur.isNotEmpty)
+          OutlinedButton(
+            onPressed: _lihatSengketaRetur,
+            child: const Text('Periksa sengketa retur tunai'),
+          ),
         if (_activeShift != null && _activeRingkasan != null) ...<Widget>[
           Card(
             color: AppTheme.infoBg,
@@ -872,8 +926,8 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                   ),
                   const SizedBox(height: 10),
                   _RingkasanShiftView(ringkasan: _activeRingkasan!),
-                  if (_shiftKonflikRetur.contains(_activeShift!.id))
-                    const Text('Bukti retur dan konfirmasi laci bertentangan. Lihat tab Audit.'),
+                  if (_sengketaUntukShift(_activeShift!.id).isNotEmpty)
+                    const Text('Ada sengketa retur pada shift ini.'),
                 ],
               ),
             ),
@@ -943,7 +997,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                   '${s.waktuTutup == null ? '' : ' · Tutup ${_formatWaktu(s.waktuTutup)}'}'
                   ' · Modal ${formatRupiah(s.modalAwal)}'
                   '${s.selisihKas == null ? '' : ' · Selisih ${formatRupiah(s.selisihKas!)}'}'
-                  '${_shiftKonflikRetur.contains(s.id) ? '\nBukti retur dan konfirmasi laci bertentangan. Lihat tab Audit.' : ''}',
+                  '${_sengketaUntukShift(s.id).isNotEmpty ? '\nSengketa retur tunai' : ''}',
                 ),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,

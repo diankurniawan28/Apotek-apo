@@ -229,11 +229,12 @@ class LaporanRepository {
     required String tanggalAkhir,
     String? aktorId,
   }) async {
+    final jurnal = await tabelJurnalEfektif(_db);
     await _wajibBolehBacaLaporan(aktorId);
     // Saldo awal kas/bank: jurnal saldo_awal dengan tanggal_kas < awal.
     final saldoAwalRows = await _db.rawQuery(
       'SELECT a.kode AS kode, b.debit AS debit, b.kredit AS kredit '
-      'FROM jurnal j '
+      'FROM $jurnal j '
       'JOIN jurnal_baris b ON b.jurnal_id = j.id '
       'JOIN akun a ON a.id = b.akun_id '
       "WHERE j.tipe_sumber = 'saldo_awal' AND j.tanggal_kas IS NOT NULL "
@@ -256,7 +257,7 @@ class LaporanRepository {
     final rows = await _db.rawQuery(
       'SELECT a.kode AS kode, j.tipe_sumber AS tipe, '
       'b.debit AS debit, b.kredit AS kredit '
-      'FROM jurnal j '
+      'FROM $jurnal j '
       'JOIN jurnal_baris b ON b.jurnal_id = j.id '
       'JOIN akun a ON a.id = b.akun_id '
       'WHERE j.tanggal_kas IS NOT NULL AND j.tanggal_kas >= ? '
@@ -696,6 +697,7 @@ class LaporanRepository {
     required String tanggalAkhir,
     String? aktorId,
   }) async {
+    final jurnal = await tabelJurnalEfektif(_db);
     await _wajibBolehBacaLaporan(aktorId);
     if (akunKode.isEmpty) return const <BarisDrilldownJurnal>[];
     final placeholders = List.filled(akunKode.length, '?').join(', ');
@@ -704,7 +706,7 @@ class LaporanRepository {
       'j.tanggal AS tanggal, j.tipe_sumber AS tipe_sumber, '
       'a.kode AS kode_akun, a.nama AS nama_akun, b.debit AS debit, '
       'b.kredit AS kredit, b.memo AS memo, j.no_bukti AS no_bukti '
-      'FROM jurnal j '
+      'FROM $jurnal j '
       'JOIN jurnal_baris b ON b.jurnal_id = j.id '
       'JOIN akun a ON a.id = b.akun_id '
       'WHERE a.kode IN ($placeholders) AND j.tanggal >= ? AND j.tanggal <= ? '
@@ -737,6 +739,7 @@ class LaporanRepository {
     String? tanggalMulai,
     required String tanggalSampai,
   }) async {
+    final jurnal = await tabelJurnalEfektif(_db);
     final rows = await _db.rawQuery(
       'SELECT a.kode AS kode, a.nama AS nama, a.tipe AS tipe, '
       'a.saldo_normal AS saldo_normal, '
@@ -744,7 +747,7 @@ class LaporanRepository {
       'FROM akun a '
       'LEFT JOIN ('
       '  SELECT b.akun_id AS akun_id, b.debit AS debit, b.kredit AS kredit '
-      '  FROM jurnal_baris b JOIN jurnal j ON j.id = b.jurnal_id '
+      '  FROM jurnal_baris b JOIN $jurnal j ON j.id = b.jurnal_id '
       '  WHERE j.tanggal >= ? AND j.tanggal <= ?'
       ') b ON b.akun_id = a.id '
       'GROUP BY a.id ORDER BY a.kode',

@@ -50,6 +50,11 @@ Future<bool> hasV9AkuntansiSchema(DatabaseExecutor executor) async {
   return rows.isNotEmpty;
 }
 
+Future<String> tabelJurnalEfektif(DatabaseExecutor executor) async =>
+    ((await executor.rawQuery('PRAGMA user_version')).single.values.single as int) >= 16
+        ? 'jurnal_efektif'
+        : 'jurnal';
+
 /// Satu baris jurnal yang akan diposting; tepat satu sisi harus > 0.
 class JurnalBarisInput {
   const JurnalBarisInput({
@@ -263,6 +268,7 @@ class JurnalRepository {
     String? tanggalKas,
     String? keterangan,
     String? dibuatOleh,
+    String? noBukti,
     DateTime? now,
     bool tautkanJurnalAsal = false,
   }) async {
@@ -304,6 +310,7 @@ class JurnalRepository {
       tanggalKas: tanggalKas ?? (tanggalKasSumber != null ? tanggal : null),
       baris: barisBalik,
       keterangan: keterangan,
+      noBukti: noBukti,
       dibuatOleh: dibuatOleh,
       now: now,
     );

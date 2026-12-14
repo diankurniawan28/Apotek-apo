@@ -4,8 +4,11 @@ import '../../data/repositories/sync_repository.dart';
 import '../../domain/enums/sync_enums.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/sync_models.dart';
+import '../../domain/utils/rupiah.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
+import '../widgets/akses_laporan_prompt.dart';
+import '../../data/repositories/pengguna_repository.dart';
 
 class SyncReconciliationScreen extends StatefulWidget {
   const SyncReconciliationScreen({
@@ -25,6 +28,7 @@ class SyncReconciliationScreen extends StatefulWidget {
 class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
   bool _isLoading = true;
   bool _showCompleted = false;
+  int _konflikSetoran = 0;
   String? _errorMessage;
   List<SyncKonflik> _conflicts = const <SyncKonflik>[];
 
@@ -41,9 +45,11 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
     });
     try {
       final list = await widget.syncRepository.listConflicts();
+      final konflikSetoran = await widget.syncRepository.countKonflikSetoranKonsinyasi();
       if (!mounted) return;
       setState(() {
         _conflicts = list;
+        _konflikSetoran = konflikSetoran;
         _isLoading = false;
       });
     } catch (e) {
@@ -52,6 +58,16 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
         _errorMessage = 'Gagal memuat daftar konflik: $e';
         _isLoading = false;
       });
+    }
+  }
+
+  Future<void> _bukaSetoran() async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => _RekonsiliasiSetoranScreen(syncRepository: widget.syncRepository),
+    ));
+    if (mounted) {
+      await _load();
+      widget.onReconciled?.call();
     }
   }
 
@@ -173,7 +189,7 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                       spacing: 8,
                       children: <Widget>[
                         ChoiceChip(
-                          label: Text('Konflik Terbuka (${openList.length})'),
+                          label: Text('Konflik Terbuka (${openList.length + _konflikSetoran})'),
                           selected: !_showCompleted,
                           onSelected: (_) =>
                               setState(() => _showCompleted = false),
@@ -189,7 +205,15 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    if (visible.isEmpty)
+                    if (!_showCompleted && _konflikSetoran > 0)
+                      Card(
+                        child: ListTile(
+                          title: const Text('Periksa Bukti Bank Konsinyasi'),
+                          subtitle: Text('$_konflikSetoran nomor bukti perlu diperiksa APJ.'),
+                          onTap: _bukaSetoran,
+                        ),
+                      ),
+                    if (visible.isEmpty && (_showCompleted || _konflikSetoran == 0))
                       Card(
                         child: Padding(
                           padding: const EdgeInsets.all(24),
@@ -1236,4 +1260,189 @@ class _ReconcilePeriodeTertutupDialogState
       ),
     );
   }
+}
+
+class _RekonsiliasiSetoranScreen extends StatefulWidget {
+  const _RekonsiliasiSetoranScreen({required this.syncRepository});
+
+  final SyncRepository syncRepository;
+
+  @override
+  State<_RekonsiliasiSetoranScreen> createState() =>
+      _RekonsiliasiSetoranScreenState();
+}
+
+class _RekonsiliasiSetoranScreenState extends State<_RekonsiliasiSetoranScreen> {
+  AksesLaporan? _akses;
+  Future<List<Map<String, Object?>>>? _bukti;
+
+  void _muat(AksesLaporan akses) {
+    setState(() {
+      _akses = akses;
+      _bukti = widget.syncRepository.konsinyasi.buktiSetoranUntukApj(akses);
+    });
+  }
+
+  Future<void> _putusan(Map<String, Object?> row, {required bool ganda}) async {
+    final akses = _akses!;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => _KeputusanSetoranDialog(
+        judul: ganda ? 'Koreksi Setoran Ganda' : 'Sahkan Pembayaran Terpisah',
+        ringkasan: "${row['no_bukti']} · ${formatRupiah(row['nominal'] as int)} · "
+            "Jurnal ${row['nomor_jurnal']}",
+        simpan: (bukti, alasan) => widget.syncRepository.konsinyasi.putuskanSetoran(
+          akses: akses, setoranId: row['id'] as String,
+          ganda: ganda, bukti: bukti, alasan: alasan,
+        ),
+      ),
+    );
+    if (mounted && saved == true) _muat(akses);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Bukti Bank Konsinyasi')),
+    body: _akses == null
+        ? AksesLaporanPrompt(
+            namaLaporan: 'Bukti Bank Konsinyasi',
+            repository: widget.syncRepository.pengguna,
+            onVerified: _muat,
+          )
+        : FutureBuilder<List<Map<String, Object?>>>(
+            future: _bukti,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (snapshot.hasError) {
+                return Center(child: TextButton(
+                  onPressed: () => setState(() {
+                    _akses = null;
+                    _bukti = null;
+                  }),
+                  child: Text('${snapshot.error} Verifikasi ulang.'),
+                ));
+              }
+              final rows = snapshot.data!;
+              if (rows.isEmpty) {
+                return const Center(child: Text('Semua bukti bank sudah diperiksa.'));
+              }
+              return ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  const Text(
+                    'Cocokkan setiap catatan dengan mutasi bank. Gunakan Perangkat Utama '
+                    'untuk mencatat keputusan lalu jalankan sinkronisasi.',
+                  ),
+                  for (final row in rows)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text("${row['nama_supplier']} · Bukti ${row['no_bukti']}"),
+                            Text("${formatRupiah(row['nominal'] as int)} · ${row['petugas']}"),
+                            Text("${row['created_at']} · Jurnal ${row['nomor_jurnal']}"),
+                            Text(row['status_setoran'] == 'ditahan'
+                                ? 'Ditahan sementara'
+                                : 'Dihitung dalam saldo'),
+                            if (row['tindakan'] == null)
+                              Wrap(children: [
+                                TextButton(
+                                  onPressed: () => _putusan(row, ganda: true),
+                                  child: const Text('Koreksi Ganda'),
+                                ),
+                                if (row['status_setoran'] == 'ditahan')
+                                  TextButton(
+                                    onPressed: () => _putusan(row, ganda: false),
+                                    child: const Text('Sahkan Terpisah'),
+                                  ),
+                              ]),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+  );
+}
+
+class _KeputusanSetoranDialog extends StatefulWidget {
+  const _KeputusanSetoranDialog({
+    required this.judul,
+    required this.ringkasan,
+    required this.simpan,
+  });
+
+  final String judul;
+  final String ringkasan;
+  final Future<void> Function(String, String) simpan;
+
+  @override
+  State<_KeputusanSetoranDialog> createState() => _KeputusanSetoranDialogState();
+}
+
+class _KeputusanSetoranDialogState extends State<_KeputusanSetoranDialog> {
+  final _bukti = TextEditingController();
+  final _alasan = TextEditingController();
+  String? _error;
+  bool _sibuk = false;
+
+  @override
+  void dispose() {
+    _bukti.dispose();
+    _alasan.dispose();
+    super.dispose();
+  }
+
+  Future<void> _simpan() async {
+    setState(() {
+      _sibuk = true;
+      _error = null;
+    });
+    try {
+      await widget.simpan(_bukti.text, _alasan.text);
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (mounted) setState(() {
+        _sibuk = false;
+        _error = '$e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.judul),
+    scrollable: true,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(widget.ringkasan),
+        TextField(
+          controller: _bukti, enabled: !_sibuk,
+          decoration: const InputDecoration(labelText: 'Bukti pemeriksaan bank'),
+        ),
+        TextField(
+          controller: _alasan, enabled: !_sibuk,
+          decoration: const InputDecoration(labelText: 'Alasan keputusan'),
+        ),
+        if (_error != null) Text(_error!),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: _sibuk ? null : () => Navigator.of(context).pop(),
+        child: const Text('Batal'),
+      ),
+      FilledButton(
+        onPressed: _sibuk ? null : _simpan,
+        child: const Text('Simpan Keputusan'),
+      ),
+    ],
+  );
 }

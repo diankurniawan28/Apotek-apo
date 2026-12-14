@@ -8,6 +8,7 @@ import '../../domain/models/pengguna.dart';
 import '../../domain/utils/rbac_evaluator.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
+import 'jurnal_repository.dart';
 
 /// Buku kas. Saldo TIDAK disimpan di tabel sendiri: saldo berjalan adalah
 /// penjumlahan `debit - kredit` dari `jurnal_baris` pada akun yang dipetakan
@@ -56,6 +57,7 @@ class BukuKasRepository {
     String akunKasId, {
     String? sampaiTanggal,
   }) async {
+    final jurnal = await tabelJurnalEfektif(_db);
     final akun = await _loadAkunKas(akunKasId);
     if (akun == null) {
       throw const DomainValidationException('Akun kas tidak ditemukan.');
@@ -67,7 +69,7 @@ class BukuKasRepository {
     final rows = await _db.rawQuery('''
       SELECT COALESCE(SUM(jb.debit - jb.kredit), 0) AS saldo
       FROM jurnal_baris jb
-      JOIN jurnal j ON j.id = jb.jurnal_id
+      JOIN $jurnal j ON j.id = jb.jurnal_id
       WHERE jb.akun_id = ?
       $whereTanggal
     ''', args);
@@ -252,7 +254,8 @@ class BukuKasRepository {
     required String akunId,
     required String tanggalAwal,
     required String tanggalAkhir,
-  }) {
+  }) async {
+    final jurnal = await tabelJurnalEfektif(_db);
     return _db.rawQuery('''
       SELECT j.id AS jurnal_id,
              j.nomor_jurnal,
@@ -268,7 +271,7 @@ class BukuKasRepository {
              t.nomor_nota AS nomor_bukti_sumber,
              COALESCE(pg.nama, t.nama_kasir) AS nama_petugas
       FROM jurnal_baris jb
-      JOIN jurnal j ON j.id = jb.jurnal_id
+      JOIN $jurnal j ON j.id = jb.jurnal_id
       LEFT JOIN transaksi t
         ON t.id = j.sumber_id AND j.tipe_sumber = 'penjualan'
       LEFT JOIN pengguna pg ON pg.id = t.petugas_id
@@ -310,10 +313,11 @@ class BukuKasRepository {
   }
 
   Future<int> _saldoSebelum(String akunId, String tanggalAwal) async {
+    final jurnal = await tabelJurnalEfektif(_db);
     final rows = await _db.rawQuery('''
       SELECT COALESCE(SUM(jb.debit - jb.kredit), 0) AS saldo
       FROM jurnal_baris jb
-      JOIN jurnal j ON j.id = jb.jurnal_id
+      JOIN $jurnal j ON j.id = jb.jurnal_id
       WHERE jb.akun_id = ? AND $_tanggalKasSql < ?
     ''', <Object?>[akunId, tanggalAwal]);
     return (rows.first['saldo'] as int?) ?? 0;

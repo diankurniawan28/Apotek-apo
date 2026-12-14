@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 15;
+  static const int schemaVersion = 16;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -209,6 +209,7 @@ class AppDatabase {
     }
     if (version >= 14) await _applyV14Schema(db);
     if (version >= 15) await _applyV15Schema(db);
+    if (version >= 16) await _applyV16Schema(db);
   }
 
   static Future<void> _onUpgrade(
@@ -257,6 +258,72 @@ class AppDatabase {
     }
     if (oldVersion < 14 && newVersion >= 14) await _applyV14Schema(db);
     if (oldVersion < 15 && newVersion >= 15) await _applyV15Schema(db);
+    if (oldVersion < 16 && newVersion >= 16) await _applyV16Schema(db);
+  }
+
+  static Future<void> _applyV16Schema(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE konsinyasi_keputusan_setoran (
+        setoran_id TEXT PRIMARY KEY NOT NULL REFERENCES konsinyasi_setoran(id),
+        tindakan TEXT NOT NULL CHECK (tindakan IN ('sah', 'ganda')),
+        bukti TEXT NOT NULL CHECK (length(trim(bukti)) > 0),
+        alasan TEXT NOT NULL CHECK (length(trim(alasan)) > 0),
+        petugas TEXT NOT NULL,
+        jurnal_koreksi_id TEXT,
+        created_at TEXT NOT NULL,
+        CHECK ((tindakan = 'ganda') = (jurnal_koreksi_id IS NOT NULL))
+      )
+    ''');
+    for (final operation in ['UPDATE', 'DELETE']) {
+      await db.execute('''
+        CREATE TRIGGER trg_konsinyasi_keputusan_${operation.toLowerCase()}
+        BEFORE $operation ON konsinyasi_keputusan_setoran
+        BEGIN SELECT RAISE(ABORT, 'Keputusan setoran sudah tercatat.'); END
+      ''');
+    }
+    await db.execute('''
+      CREATE INDEX idx_konsinyasi_nomor_bukti
+      ON konsinyasi_setoran(supplier_id, LOWER(TRIM(no_bukti)), created_at, id)
+    ''');
+    await db.execute('''
+      CREATE VIEW konsinyasi_bukti_setoran AS
+      SELECT s.*, LOWER(TRIM(s.no_bukti)) AS referensi,
+             j.id AS jurnal_id, j.nomor_jurnal, j.source_device_id,
+             k.tindakan, k.bukti AS bukti_keputusan, k.alasan, k.petugas AS apj,
+             k.jurnal_koreksi_id, koreksi.nomor_jurnal AS nomor_jurnal_koreksi,
+             EXISTS (
+               SELECT 1 FROM jurnal_baris b JOIN akun a ON a.id = b.akun_id
+               WHERE b.jurnal_id = j.id AND b.kredit > 0 AND a.kode = '1-1100'
+             ) AS bank
+      FROM konsinyasi_setoran s
+      LEFT JOIN jurnal j ON j.kunci_idempoten = 'setoran_konsinyasi:' || s.id || ':setor'
+      LEFT JOIN konsinyasi_keputusan_setoran k ON k.setoran_id = s.id
+      LEFT JOIN jurnal koreksi ON koreksi.id = k.jurnal_koreksi_id
+    ''');
+    await db.execute('''
+      CREATE VIEW konsinyasi_status_setoran AS
+      SELECT s.*, CASE
+        WHEN s.tindakan = 'ganda' THEN 'dikoreksi'
+        WHEN s.jurnal_id IS NULL THEN 'menunggu_jurnal'
+        WHEN s.bank = 1 AND s.tindakan IS NULL AND EXISTS (
+          SELECT 1 FROM konsinyasi_bukti_setoran lain
+          WHERE lain.supplier_id = s.supplier_id AND lain.referensi = s.referensi
+            AND lain.bank = 1 AND lain.tindakan IS NOT 'ganda'
+            AND (lain.created_at < s.created_at OR
+                 (lain.created_at = s.created_at AND lain.id < s.id))
+        ) THEN 'ditahan'
+        ELSE 'efektif' END AS status_setoran
+      FROM konsinyasi_bukti_setoran s
+    ''');
+    await db.execute('''
+      CREATE VIEW jurnal_efektif AS
+      SELECT j.* FROM jurnal j
+      WHERE j.kunci_idempoten NOT LIKE 'koreksi:%:setoran-konsinyasi-ganda'
+        AND (j.tipe_sumber <> 'setoran_konsinyasi' OR EXISTS (
+          SELECT 1 FROM konsinyasi_status_setoran s
+          WHERE s.id = j.sumber_id AND s.jurnal_id = j.id AND s.status_setoran = 'efektif'
+        ))
+    ''');
   }
 
   static Future<void> _applyV15Schema(DatabaseExecutor db) async {

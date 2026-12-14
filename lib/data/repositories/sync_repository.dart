@@ -28,6 +28,7 @@ import 'akuntansi_repository.dart';
 import 'jurnal_repository.dart';
 import 'konsinyasi_repository.dart';
 import 'mutasi_stok_writer.dart';
+import 'pengguna_repository.dart';
 import 'retur_tempo_refund.dart';
 import 'sync_db_helper.dart';
 
@@ -66,6 +67,13 @@ class SyncRepository {
   final JurnalRepository? _jurnalRepository;
 
   Database get _db => _appDb.db;
+
+  KonsinyasiRepository get konsinyasi =>
+      KonsinyasiRepository(_appDb, clock: _clock, uuid: _uuid);
+
+  PenggunaRepository get pengguna => PenggunaRepository(_appDb, clock: _clock);
+
+  Future<int> countKonflikSetoranKonsinyasi() => countKonflikSetoran(_db);
 
   Future<SyncState> getSyncState() async {
     final existing = await getSyncStateInExecutor(_db);
@@ -388,7 +396,7 @@ class SyncRepository {
     return (await listConflicts(
       statusFilter: StatusKonflikSync.terbuka,
       onlyCritical: criticalOnly,
-    )).length;
+    )).length + (criticalOnly ? 0 : await countKonflikSetoranKonsinyasi());
   }
 
   Future<List<SyncKonflik>> listConflicts({
@@ -669,6 +677,20 @@ class SyncRepository {
             aggregateId: id,
             eventType: 'konsinyasi_setoran_recorded',
             payload: {'setoran': row},
+          );
+        }
+      }
+
+      if (await hasSetoranReviewSchema(txn)) {
+        for (final row in await txn.query('konsinyasi_keputusan_setoran')) {
+          final id = row['setoran_id'] as String;
+          await enqueueIfNotExists(
+            txn,
+            eventId: 'init-$did-konsinyasi-keputusan-setoran-$id',
+            aggregateType: 'konsinyasi_keputusan_setoran',
+            aggregateId: id,
+            eventType: 'konsinyasi_keputusan_setoran_recorded',
+            payload: {'keputusan': row},
           );
         }
       }
@@ -2398,6 +2420,7 @@ class SyncRepository {
           (e.event_type IN ('obat_upserted', 'batch_snapshot_synced',
               'stok_masuk_recorded', 'stok_keluar_fefo_recorded',
               'konsinyasi_stok_recorded', 'konsinyasi_setoran_recorded',
+              'konsinyasi_keputusan_setoran_recorded',
               'stok_mutasi_spesifik_recorded', 'batch_status_changed',
               'transaksi_created', 'retur_penjualan_created', 'transaksi_voided',
               'piutang_created', 'piutang_payment_recorded')
@@ -3080,6 +3103,12 @@ class SyncRepository {
         final row = _asMap(p['setoran']);
         if (row != null) {
           await txn.insert('konsinyasi_setoran', row,
+              conflictAlgorithm: ConflictAlgorithm.ignore);
+        }
+      case 'konsinyasi_keputusan_setoran_recorded':
+        final row = _asMap(p['keputusan']);
+        if (row != null) {
+          await txn.insert('konsinyasi_keputusan_setoran', row,
               conflictAlgorithm: ConflictAlgorithm.ignore);
         }
       case 'stok_keluar_fefo_recorded':

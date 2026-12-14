@@ -213,7 +213,6 @@ class AppDatabase {
       await _applyV16Schema(db);
       if (version >= 18) await _applyV18Schema(db);
       if (version >= 19) await _applyV19Schema(db);
-      if (version >= 20) await _applyV20Schema(db);
       await _buatViewSetoranKonsinyasi(db, version: version);
     }
   }
@@ -276,75 +275,9 @@ class AppDatabase {
     }
     if (oldVersion < 18 && newVersion >= 18) await _applyV18Schema(db);
     if (oldVersion < 19 && newVersion >= 19) await _applyV19Schema(db);
-    if (oldVersion < 20 && newVersion >= 20) await _applyV20Schema(db);
     if (buatReview || gantiViewReview) {
       await _buatViewSetoranKonsinyasi(db, version: newVersion);
     }
-  }
-
-  // v0.10.2→v0.10.3 menahan kembali bukti bank yang di bawah aturan v18 sudah
-  // efektif dan terhitung. Pulihkan keputusan 'sah' append-only untuk bukti
-  // itu; keputusan APJ asli dan jejak jurnal tidak disentuh.
-  static Future<void> _applyV20Schema(DatabaseExecutor db) async {
-    final adaPulih = await db.rawQuery('''
-      SELECT s.id FROM konsinyasi_setoran s
-      LEFT JOIN konsinyasi_keputusan_setoran k ON k.setoran_id = s.id
-      WHERE k.setoran_id IS NULL AND (
-        SELECT COUNT(*) FROM konsinyasi_setoran lain
-        JOIN konsinyasi_keputusan_setoran koreksi ON koreksi.setoran_id = lain.id
-        WHERE lain.supplier_id = s.supplier_id
-          AND LOWER(TRIM(lain.no_bukti)) = LOWER(TRIM(s.no_bukti))
-          AND lain.id <> s.id AND lain.tunggu_apj = 0
-          AND koreksi.tindakan = 'ganda'
-      ) > 0
-    ''');
-    if (adaPulih.isEmpty) return;
-    final now = DateTime.now().toUtc().toIso8601String();
-    await db.execute('''
-      INSERT INTO konsinyasi_keputusan_setoran
-        (setoran_id, tindakan, bukti, alasan, petugas, jurnal_koreksi_id,
-         pembanding_id, created_at)
-      SELECT p.id, 'sah', 'PULIH-MIGRASI-V20',
-        'Migrasi v20: bukti sudah efektif di skema v18, dipertahankan.',
-        'Migrasi Aplikasi', NULL, NULL, ?
-      FROM (
-        SELECT s.id FROM konsinyasi_setoran s
-        LEFT JOIN konsinyasi_keputusan_setoran k ON k.setoran_id = s.id
-        WHERE k.setoran_id IS NULL AND (
-          SELECT COUNT(*) FROM konsinyasi_setoran lain
-          JOIN konsinyasi_keputusan_setoran koreksi ON koreksi.setoran_id = lain.id
-          WHERE lain.supplier_id = s.supplier_id
-            AND LOWER(TRIM(lain.no_bukti)) = LOWER(TRIM(s.no_bukti))
-            AND lain.id <> s.id AND lain.tunggu_apj = 0
-            AND koreksi.tindakan = 'ganda'
-        ) > 0
-      ) p
-      WHERE EXISTS (
-        SELECT 1 FROM konsinyasi_bukti_setoran ini
-        WHERE ini.id = p.id AND ini.bank = 1
-      ) AND EXISTS (
-        SELECT 1 FROM konsinyasi_setoran lain
-        JOIN konsinyasi_bukti_setoran bukti_lain ON bukti_lain.id = lain.id
-        WHERE lain.supplier_id = (
-            SELECT supplier_id FROM konsinyasi_setoran WHERE id = p.id)
-          AND LOWER(TRIM(lain.no_bukti)) = (
-            SELECT LOWER(TRIM(no_bukti)) FROM konsinyasi_setoran WHERE id = p.id)
-          AND lain.id <> p.id AND (bukti_lain.tunggu_apj = 1 OR bukti_lain.bank = 1)
-          AND lain.id IN (SELECT setoran_id FROM konsinyasi_keputusan_setoran)
-      ) AND NOT EXISTS (
-        SELECT 1 FROM konsinyasi_setoran lebih_dulu
-        JOIN konsinyasi_keputusan_setoran koreksi_dulu
-          ON koreksi_dulu.setoran_id = lebih_dulu.id
-        WHERE lebih_dulu.supplier_id = (
-            SELECT supplier_id FROM konsinyasi_setoran WHERE id = p.id)
-          AND LOWER(TRIM(lebih_dulu.no_bukti)) = (
-            SELECT LOWER(TRIM(no_bukti)) FROM konsinyasi_setoran WHERE id = p.id)
-          AND lebih_dulu.id <> p.id AND lebih_dulu.tunggu_apj = 0
-          AND koreksi_dulu.tindakan = 'ganda'
-          AND lebih_dulu.created_at < (
-            SELECT created_at FROM konsinyasi_setoran WHERE id = p.id)
-      )
-    ''', [now]);
   }
 
   static Future<void> _applyV19Schema(DatabaseExecutor db) => db.execute('''
@@ -438,7 +371,39 @@ class AppDatabase {
         AND (lain.created_at < s.created_at OR
              (lain.created_at = s.created_at AND lain.id < s.id))
     ''';
-    // Keputusan lama tidak menyebut bukti pembanding. Koreksi membuat bukti tanpa keputusan perlu diperiksa.
+    // Keputusan v18 tidak menyimpan pembanding. Urutan jurnal asal menunjukkan
+    // bukti bank yang sudah ada saat perangkat yang sama mencatat bukti tertahan.
+    final pulihPembanding = version >= 20 ? '''
+      , pembanding_lama AS (
+        SELECT sah.supplier_id, sah.referensi, MIN(cal.id) AS id
+        FROM konsinyasi_bukti_setoran sah
+        JOIN jurnal jurnal_sah
+          ON jurnal_sah.kunci_idempoten = 'setoran_konsinyasi:' || sah.id || ':setor'
+        JOIN konsinyasi_bukti_setoran cal
+          ON cal.supplier_id = sah.supplier_id AND cal.referensi = sah.referensi
+        JOIN jurnal jurnal_cal
+          ON jurnal_cal.kunci_idempoten = 'setoran_konsinyasi:' || cal.id || ':setor'
+        WHERE sah.bank = 1 AND sah.tunggu_apj = 1 AND sah.tindakan = 'sah'
+          AND sah.pembanding_id IS NULL
+          AND cal.bank = 1 AND cal.tunggu_apj = 0 AND cal.tindakan IS NOT 'ganda'
+          AND RTRIM(jurnal_sah.nomor_jurnal, '0123456789') =
+              RTRIM(jurnal_cal.nomor_jurnal, '0123456789')
+          AND CAST(SUBSTR(jurnal_cal.nomor_jurnal,
+              LENGTH(RTRIM(jurnal_cal.nomor_jurnal, '0123456789')) + 1) AS INTEGER) <
+              CAST(SUBSTR(jurnal_sah.nomor_jurnal,
+              LENGTH(RTRIM(jurnal_sah.nomor_jurnal, '0123456789')) + 1) AS INTEGER)
+          AND EXISTS (
+            SELECT 1 FROM konsinyasi_bukti_setoran ganda
+            JOIN jurnal koreksi ON koreksi.id = ganda.jurnal_koreksi_id
+            JOIN jurnal asal ON asal.id = koreksi.jurnal_asal_id
+            WHERE ganda.supplier_id = cal.supplier_id AND ganda.referensi = cal.referensi
+              AND ganda.tunggu_apj = 0 AND ganda.tindakan = 'ganda' AND ganda.bank = 1
+              AND ganda.nominal = cal.nominal AND asal.sumber_id = ganda.id
+          )
+        GROUP BY sah.supplier_id, sah.referensi
+        HAVING COUNT(DISTINCT cal.id) = 1
+      )
+    ''' : '';
     final duplikat = version >= 19 ? '''
       CASE
         WHEN EXISTS (
@@ -447,7 +412,7 @@ class AppDatabase {
           WHERE asal.supplier_id = s.supplier_id AND LOWER(TRIM(asal.no_bukti)) = s.referensi
             AND asal.tunggu_apj = 0 AND koreksi.tindakan = 'ganda'
             AND sah.ada_pengesahan_lama = 1
-        ) THEN 1
+        ) THEN ${version >= 20 ? 'pulih.id IS NULL OR s.id <> pulih.id' : '1'}
         WHEN sah.pembanding_id IS NOT NULL THEN s.id <> sah.pembanding_id
         ELSE EXISTS (
           $pendahulu AND lain.tunggu_apj = 0
@@ -472,6 +437,7 @@ class AppDatabase {
         WHERE s.tunggu_apj = 1 AND k.tindakan = 'sah'
         GROUP BY s.supplier_id, LOWER(TRIM(s.no_bukti))
       )
+      $pulihPembanding
       """ : ''}
       SELECT s.*, CASE
         WHEN s.tindakan = 'ganda' THEN 'dikoreksi'
@@ -483,6 +449,10 @@ class AppDatabase {
       ${version >= 19 ? """
       LEFT JOIN sah_manual sah ON sah.supplier_id = s.supplier_id AND sah.referensi = s.referensi
       """ : ''}
+      ${version >= 20 ? '''
+      LEFT JOIN pembanding_lama pulih
+        ON pulih.supplier_id = s.supplier_id AND pulih.referensi = s.referensi
+      ''' : ''}
     ''');
     await db.execute('''
       CREATE VIEW jurnal_efektif AS

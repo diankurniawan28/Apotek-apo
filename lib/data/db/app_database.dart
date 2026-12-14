@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 19;
+  static const int schemaVersion = 20;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -264,7 +264,7 @@ class AppDatabase {
     if (oldVersion < 14 && newVersion >= 14) await _applyV14Schema(db);
     if (oldVersion < 15 && newVersion >= 15) await _applyV15Schema(db);
     final buatReview = oldVersion < 16 && newVersion >= 16;
-    final gantiViewReview = oldVersion >= 16 && oldVersion < 19 &&
+    final gantiViewReview = oldVersion >= 16 && oldVersion < 20 &&
         newVersion > oldVersion;
     if (buatReview) await _applyV16Schema(db);
     if (gantiViewReview) {
@@ -371,7 +371,7 @@ class AppDatabase {
         AND (lain.created_at < s.created_at OR
              (lain.created_at = s.created_at AND lain.id < s.id))
     ''';
-    // Keputusan lama tidak menyebut bukti pembanding. Koreksi membuat bukti tanpa keputusan perlu diperiksa.
+    // Pengesahan lama tanpa pembanding belum memastikan bukti lain pada nomor yang sama.
     final duplikat = version >= 19 ? '''
       CASE
         WHEN EXISTS (

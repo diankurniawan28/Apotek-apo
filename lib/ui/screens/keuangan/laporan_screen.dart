@@ -7,6 +7,7 @@ import '../../../domain/models/pengguna.dart';
 import '../../../domain/utils/laporan_csv.dart';
 import '../../../domain/utils/rupiah.dart';
 import '../../../services/register_npp_export_service.dart';
+import '../../widgets/farmasi_badges.dart';
 
 /// Layar Laporan Fase 5: Laba Rugi (akrual), Arus Kas (basis kas), dan
 /// Neraca (posisi), dengan drilldown ke jurnal sumber, ekspor CSV, label
@@ -447,6 +448,16 @@ class _LaporanScreenState extends State<LaporanScreen>
             ],
           ),
         ),
+        if (tampilkanBank && laporan.setoranBankDitahan > 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: InfoBannerBox(
+              isWarning: true,
+              text: 'Menunggu rekonsiliasi. Setoran konsinyasi '
+                  '${formatRupiah(laporan.setoranBankDitahan)} masih ditahan '
+                  'di luar pengeluaran dan saldo bank periode ini.',
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.all(16),
           child: Row(

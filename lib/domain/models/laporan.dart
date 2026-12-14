@@ -70,6 +70,7 @@ class LaporanArusKas {
     required this.saldoAwalBank,
     required this.saldoAkhirKas,
     required this.saldoAkhirBank,
+    this.setoranBankDitahan = 0,
   });
 
   final String tanggalAwal;
@@ -79,6 +80,7 @@ class LaporanArusKas {
   final int saldoAwalBank;
   final int saldoAkhirKas;
   final int saldoAkhirBank;
+  final int setoranBankDitahan;
 
   int get saldoAwalTotal => saldoAwalKas + saldoAwalBank;
   int get saldoAkhirTotal => saldoAkhirKas + saldoAkhirBank;

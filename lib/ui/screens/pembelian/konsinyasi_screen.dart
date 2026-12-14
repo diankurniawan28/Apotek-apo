@@ -188,9 +188,10 @@ class _KonsinyasiScreenState extends State<KonsinyasiScreen> {
                       ? 'Sisa setoran ${formatRupiah(saldo)}'
                       : 'Kelebihan setoran ${formatRupiah(-saldo)}. Periksa bukti dengan APJ.'),
                   if (data.buktiDitahan > 0)
-                    const Text(
-                      'Ada bukti bank dengan nomor sama. Sebagian setoran ditahan. '
-                      'Periksa di Sinkronisasi → Rekonsiliasi Sync sebelum menyetor lagi.',
+                    Text(
+                      'Menunggu rekonsiliasi. Bukti bank bernomor sama senilai '
+                      '${formatRupiah(data.nominalDitahan)} masih ditahan di luar saldo setoran '
+                      'dan pengeluaran bank. Periksa di Sinkronisasi → Rekonsiliasi Sync.',
                     ),
                   if (saldo > 0)
                     TextButton(

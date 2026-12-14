@@ -44,6 +44,9 @@ String buildArusKasCsv(LaporanArusKas laporan, {bool withBom = true}) {
       ],
     <Object?>['Saldo akhir', '', laporan.saldoAkhirKas, laporan.saldoAkhirBank,
       laporan.saldoAkhirTotal],
+    if (laporan.setoranBankDitahan > 0)
+      <Object?>['Setoran konsinyasi menunggu rekonsiliasi (di luar saldo)',
+        '', 0, laporan.setoranBankDitahan, laporan.setoranBankDitahan],
   ], withBom: withBom);
 }
 

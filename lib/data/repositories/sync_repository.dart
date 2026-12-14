@@ -7650,7 +7650,8 @@ class SyncRepository {
         }
         int? selisih = kelebihan;
         ({String jurnalId, int nominal})? refundVoid;
-        ({int nominal, List<Map<String, Object?>> jurnal})? refundKoreksiRetur;
+        BuktiPengembalianRetur? refundKoreksiRetur;
+        var pembalikanTanpaBukti = 0;
         String? buktiReturLama;
         if (row['status_transaksi'] == StatusTransaksi.dibatalkan.dbValue) {
           refundVoid = await _recordedPiutangVoidRefund(txn, trxId);
@@ -7667,15 +7668,17 @@ class SyncRepository {
           if (potongan > 0) {
             final gabungan = kelebihan + potongan;
             final bukti = await bacaBuktiPengembalianRetur(txn, trxId);
-            final koreksi = (nominal: bukti.nominal, jurnal: bukti.jurnal);
-            if (koreksi.nominal > 0) {
+            if (bukti.jurnal.isNotEmpty) {
               await _archiveTempoConflictHistory(txn, 'retur-piutang:$trxId');
-              if (koreksi.nominal >= gabungan) {
+              pembalikanTanpaBukti = bukti.saldoPerRetur.values.fold<int>(
+                0, (total, saldo) => saldo < 0 ? total - saldo : total,
+              );
+              if (pembalikanTanpaBukti == 0 && bukti.nominal == gabungan) {
                 await _archiveTempoConflictHistory(txn, entitasId);
                 continue;
               }
-              selisih = gabungan - koreksi.nominal;
-              refundKoreksiRetur = koreksi;
+              selisih = gabungan - bukti.nominal;
+              refundKoreksiRetur = bukti;
             } else {
               final refund = bukti.refundAwal;
               final legacy = await _legacyCombinedRefundTickets(
@@ -7693,16 +7696,16 @@ class SyncRepository {
                     _decodeDetailJsonMap(ticket['detail_json'] as String?)
                         ['bukti_gabungan'] == bukti);
                 final openTicket = open.firstOrNull;
-                final keep = !reviewed && koreksi.nominal == 0 && openTicket != null
+                final keep = !reviewed && openTicket != null
                     ? openTicket['id'] as String
                     : null;
                 await _archiveTempoConflictHistory(txn, 'retur-piutang:$trxId',
                     currentId: keep);
-                if (keep != null || (reviewed && koreksi.nominal == 0)) {
+                if (keep != null || reviewed) {
                   await _archiveTempoConflictHistory(txn, entitasId);
                   continue;
                 }
-                selisih = gabungan - koreksi.nominal;
+                selisih = gabungan;
                 buktiReturLama = bukti;
               }
             }
@@ -7715,7 +7718,10 @@ class SyncRepository {
           whereArgs: [row['id']],
           orderBy: 'id',
         );
-        if (refundKoreksiRetur != null &&
+        final jenisSelisih = pembalikanTanpaBukti > 0
+            ? 'bukti_tidak_konsisten'
+            : selisih != null && selisih < 0 ? 'kelebihan_refund' : null;
+        if (refundKoreksiRetur != null && jenisSelisih == null &&
             await _hasResolvedV093ReturConflict(
               txn,
               trxId: trxId,
@@ -7726,25 +7732,52 @@ class SyncRepository {
           await _archiveTempoConflictHistory(txn, entitasId);
           continue;
         }
+        final buktiPemeriksaan = jenisSelisih == null
+            ? null
+            : _returResolutionFingerprint(
+                trxId, payments, await _returResolutionRows(txn, trxId),
+                jurnalKoreksi: refundKoreksiRetur!.jurnal,
+              );
         final evidence = jsonEncode([
           entitasId,
           selisih,
           for (final payment in payments) [payment['id'], payment['nominal']],
           ?buktiReturLama,
+          if (jenisSelisih != null)
+            [jenisSelisih, pembalikanTanpaBukti, buktiPemeriksaan],
           if (refundKoreksiRetur != null)
             for (final jurnal in refundKoreksiRetur.jurnal)
               [jurnal['id'], jurnal['nominal']],
         ]);
         final id = sha256.convert(utf8.encode(evidence)).toString();
-        final ringkasan = StringBuffer(
-          selisih == null
-              ? 'Pengembalian pembatalan nota $nomorNota belum dapat diverifikasi. '
-              : buktiReturLama != null || refundKoreksiRetur != null
-                  ? 'Perlu verifikasi selisih cicilan dan retur '
-                      '${formatRupiah(selisih)} pada nota $nomorNota. '
-                  : 'Kelebihan cicilan Tempo ${formatRupiah(selisih)} '
-                      'pada nota $nomorNota. ',
-        )..write('Total cicilan ${formatRupiah(dibayar)}. ');
+        final ringkasan = StringBuffer();
+        if (pembalikanTanpaBukti > 0) {
+          ringkasan.write(
+            'Periksa bukti pengembalian nota $nomorNota. Nilai pembalikan '
+            'melebihi pengembalian tercatat sebesar '
+            '${formatRupiah(pembalikanTanpaBukti)}. ',
+          );
+        } else if (selisih == null) {
+          ringkasan.write(
+            'Pengembalian pembatalan nota $nomorNota belum dapat diverifikasi. ',
+          );
+        } else if (selisih < 0) {
+          ringkasan.write(
+            'Pengembalian pada nota $nomorNota melebihi sisa sebesar '
+            '${formatRupiah(-selisih)}. ',
+          );
+        } else if (buktiReturLama != null || refundKoreksiRetur != null) {
+          ringkasan.write(
+            'Perlu verifikasi selisih cicilan dan retur '
+            '${formatRupiah(selisih)} pada nota $nomorNota. ',
+          );
+        } else {
+          ringkasan.write(
+            'Kelebihan cicilan Tempo ${formatRupiah(selisih)} '
+            'pada nota $nomorNota. ',
+          );
+        }
+        ringkasan.write('Total cicilan ${formatRupiah(dibayar)}. ');
         if (refundVoid != null) {
           ringkasan.write(
             'Pengembalian pembatalan tercatat ${formatRupiah(refundVoid.nominal)}. ',
@@ -7755,12 +7788,19 @@ class SyncRepository {
               .map((jurnal) => '${jurnal['no_bukti'] ?? jurnal['id']} '
               '(${formatRupiah(jurnal['nominal'] as int)})')
               .join(', ');
-          ringkasan.write(
-            'Koreksi pengembalian tercatat '
-            '${formatRupiah(refundKoreksiRetur.nominal)} · Bukti $bukti. ',
-          );
+          if (pembalikanTanpaBukti == 0) {
+            ringkasan.write(
+              'Koreksi pengembalian tercatat '
+              '${formatRupiah(refundKoreksiRetur.nominal)}. ',
+            );
+          }
+          ringkasan.write('Bukti jurnal: $bukti. ');
         }
-        ringkasan.write('Cocokkan bukti di Keuangan → Piutang Pelanggan.');
+        ringkasan.write(
+          jenisSelisih == null
+              ? 'Cocokkan bukti di Keuangan → Piutang Pelanggan.'
+              : 'Cocokkan bukti pembayaran, retur, dan jurnal dengan APJ.',
+        );
         for (final payment in payments) {
           final nominal = formatRupiah(payment['nominal'] as int);
           final metode = MetodeBayar.fromDb(payment['metode'] as String).label;
@@ -7783,11 +7823,16 @@ class SyncRepository {
             'nomor_nota': nomorNota,
             'tagihan_awal': tagihanAwal,
             'total_dibayar': dibayar,
-            'selisih_refund': selisih,
+            if (jenisSelisih == null) 'selisih_refund': selisih,
+            'jenis_selisih': ?jenisSelisih,
+            if (jenisSelisih == 'kelebihan_refund') 'kelebihan_refund': -selisih!,
+            if (pembalikanTanpaBukti > 0)
+              'pembalikan_tanpa_bukti': pembalikanTanpaBukti,
             'pembayaran': payments,
             'bukti_retur_lama': ?buktiReturLama,
             if (refundKoreksiRetur != null) ...{
-              'refund_koreksi_retur': refundKoreksiRetur.nominal,
+              if (pembalikanTanpaBukti == 0)
+                'refund_koreksi_retur': refundKoreksiRetur.nominal,
               'jurnal_koreksi_retur': refundKoreksiRetur.jurnal,
             },
             if (selisih == null) 'menunggu_bukti_refund': true,

@@ -2409,6 +2409,7 @@ class SyncRepository {
     required String authToken,
     required void Function(SyncPullEvent, Map<String, String>) onApplied,
   }) async {
+    final schemaVersion = await _db.getVersion();
     final failures = await _db.rawQuery('''
       SELECT DISTINCT e.event_id, e.server_seq, e.event_type
       FROM sync_applied_events e
@@ -2419,7 +2420,7 @@ class SyncRepository {
           e.event_type = 'konsinyasi_keputusan_setoran_recorded'
           OR
           (e.event_type = 'konsinyasi_setoran_recorded'
-            AND (SELECT user_version FROM pragma_user_version) >= 18
+            AND ? >= 18
             AND k.ringkasan LIKE '%no column named tunggu_apj%')
           OR
           (e.event_type = 'obat_upserted'
@@ -2447,8 +2448,8 @@ class SyncRepository {
       ORDER BY CASE WHEN e.event_type = 'obat_upserted' THEN 0 ELSE 1 END,
         e.server_seq
     ''', <Object?>[
-      _voidWithoutSale, _voidWithoutPayments, _piutangWithoutMatch,
-      _jurnalWithoutReference,
+      schemaVersion, _voidWithoutSale, _voidWithoutPayments,
+      _piutangWithoutMatch, _jurnalWithoutReference,
     ]);
     final legacyCreations = <String, SyncPullEvent?>{};
     for (final row in failures) {

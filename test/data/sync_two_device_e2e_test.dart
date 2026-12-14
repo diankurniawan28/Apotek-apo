@@ -2162,7 +2162,7 @@ void main() {
       ('posting ulang bukti ganda B dulu', false, false, true, false, true, false, null),
       ('posting ulang nomor sama dan dua pembayaran sah', true, false, true, true, true, false, null),
       ('posting ulang satu pembayaran sah', true, false, false, false, true, true, null),
-      ('catat dua bukti di A lalu sahkan', false, false, true, true, false, false, 'A'),
+      ('catat bukti kedua di A setelah migrasi v17 lalu sahkan', false, false, true, true, false, false, 'A'),
       ('catat di B setelah menerima bukti A lalu koreksi', false, false, true, false, false, false, 'B'),
       ('catat di B setelah menerima bukti A lalu posting ulang', true, false, true, true, true, false, 'B'),
     ]) {
@@ -2184,6 +2184,19 @@ void main() {
           );
           devA = _DeviceEnv(appDb: dbA, clock: () => clockA);
           devB = _DeviceEnv(appDb: dbB, clock: () => clockB);
+        }
+        String? pathV17;
+        if (perangkatPencatat == 'A') {
+          final dir = await Directory.systemTemp.createTemp('apotek-setoran-v17-');
+          addTearDown(() => dir.delete(recursive: true));
+          pathV17 = '${dir.path}/a.db';
+          await devA.close();
+          devA = _DeviceEnv(
+            appDb: await AppDatabase.openAtPath(
+              pathV17, factory: databaseFactoryFfiNoIsolate, version: 17,
+            ),
+            clock: () => clockA,
+          );
         }
         await pairAandB();
         final apj = await devA.penggunaRepo.buatPengguna(
@@ -2223,6 +2236,16 @@ void main() {
           akses: aksesA, supplierId: supplierId, nominal: 10000,
           bukti: 'BANK-001', lewatBank: true,
         );
+        if (pathV17 != null) {
+          await devA.close();
+          devA = _DeviceEnv(
+            appDb: await AppDatabase.openAtPath(pathV17, factory: databaseFactoryFfiNoIsolate),
+            clock: () => clockA,
+          );
+          aksesA = await verifikasi(devA);
+          repoA = devA.syncRepo.konsinyasi;
+          expect((await repoA.ringkasan(supplierId, aksesA)).totalSetor, 10000);
+        }
         final sudahTahuBukti = perangkatPencatat != null;
         final pencatatB = perangkatPencatat == 'A' ? devA : devB;
         final repoPencatat = pencatatB.syncRepo.konsinyasi;

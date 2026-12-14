@@ -36,7 +36,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.1 · Pemeriksaan Bukti Bank Konsinyasi** | `v0.10.1+27` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.1) | Menahan pencatatan bank yang memakai nomor bukti sama, termasuk setelah jurnal diposting ulang ke periode terbuka. |
 | **Patch v0.10.2 · Catat Bukti Bank untuk APJ** | `v0.10.2+28` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.2) | Menyimpan bukti bank bernomor sama untuk pemeriksaan APJ tanpa mengurangi saldo dan buku bank sebelum disahkan. |
 | **Patch v0.10.3 · Bukti Bank Terlambat** | `v0.10.3+29` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.3) | Menahan salinan yang datang setelah APJ mengoreksi bukti awal dan mengesahkan bukti pengganti. |
-| **Patch v0.10.4 · Pulihkan Bukti Bank Sah** | `v0.10.4+30` | Kandidat QA | Bukti bank lama yang masih ambigu tetap menunggu APJ. Ringkasan Konsinyasi dan Arus Kas menampilkan nominal tertahan. |
+| **Patch v0.10.4 · Periksa Bukti Bank Lama** | `v0.10.4+30` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.4) | Bukti bank lama yang masih ambigu tetap menunggu APJ. Ringkasan Konsinyasi dan Arus Kas menampilkan nominal tertahan. |
 
 ## Konsinyasi
 

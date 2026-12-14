@@ -33,7 +33,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.9.7 · Kelebihan Pengembalian Retur Tempo** | `v0.9.7+24` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.9.7) | Menandai pengembalian yang melebihi sisa dan membuka kembali sisa saat bukti pembalikan yang sah tiba. |
 | **Patch v0.9.8 · Pengembalian Gabungan Retur Tempo** | `v0.9.8+25` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.9.8) | Menampilkan kelebihan pengembalian saat cicilan gabungan melampaui tagihan awal dan ada retur yang memotong Piutang. |
 | **Fase 8 · Konsinyasi** | `v0.10.0+26` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.0) | Penerimaan titipan, penjualan FEFO, setoran sebagian atau lunas, retur, dan bukti antarperangkat. |
-| **Patch v0.10.1 · Pemeriksaan Bukti Bank Konsinyasi** | `v0.10.1+27` | Kandidat QA | Menahan pencatatan bank yang memakai nomor bukti sama hingga APJ memeriksa mutasi bank. |
+| **Patch v0.10.1 · Pemeriksaan Bukti Bank Konsinyasi** | `v0.10.1+27` | Kandidat QA | Menahan pencatatan bank yang memakai nomor bukti sama, termasuk setelah jurnal diposting ulang ke periode terbuka. |
 
 ## Konsinyasi
 
@@ -45,10 +45,11 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 
 6. Setelah memperbarui semua perangkat ke v0.10.1, jalankan **Sinkronisasi**. Jika nomor bukti bank sama untuk penitip yang sama, satu catatan dihitung sementara dan catatan lain ditahan dari saldo setoran, buku kas dan laporan keuangan. Perbedaan huruf besar dan spasi tepi diabaikan. Ketentuan ini juga berlaku untuk bukti yang sudah tersimpan sebelum pembaruan. Nomor bukti untuk setoran tunai tetap mengikuti bukti kas laci.
 7. Buka **Sinkronisasi → Rekonsiliasi Sync → Periksa Bukti Bank Konsinyasi** dan cocokkan semua catatan dengan mutasi bank. APJ di Perangkat Utama dapat memilih **Koreksi Ganda** pada catatan yang salah atau **Sahkan Terpisah** jika kedua pembayaran nyata. Isi bukti pemeriksaan dan alasan. Koreksi membuat jurnal pembalikan tertaut dan menyimpan keduanya di Riwayat. Koreksi administrasi ini tidak menambah arus uang. Jalankan Sinkronisasi pada kedua perangkat setelah menyimpan keputusan.
+8. Bila jurnal setoran tertahan karena periode tutup, pilih periode terbuka di **Rekonsiliasi Sync** dan sinkronkan hasil posting ulang. Nomor bukti bank tetap diperiksa. Jika APJ mengesahkan pembayaran, laporan menghitung jurnal itu satu kali di periode tujuan.
 
-Skema SQLite v16 menambah keputusan APJ yang hanya bisa ditambah dan tampilan data untuk saldo efektif. Setoran dan jurnal sumber tetap tersedia di Riwayat, termasuk nomor jurnal koreksi dan bukti pemeriksaan. Saldo historis memakai status pemeriksaan terbaru. Skema v15 sebelumnya sudah menyimpan penitip dan tarif per batch, snapshot tarif di alokasi penjualan, serta tautan shift asal untuk setoran kas laci.
+Skema SQLite v17 menyatukan jurnal setoran asal dan posting ulang dalam perhitungan saldo. Skema v16 menambah keputusan APJ yang hanya bisa ditambah dan tampilan data untuk saldo efektif. Setoran dan jurnal sumber tetap tersedia di Riwayat, termasuk nomor jurnal koreksi dan bukti pemeriksaan. Saldo historis memakai status pemeriksaan terbaru. Skema v15 sebelumnya sudah menyimpan penitip dan tarif per batch, snapshot tarif di alokasi penjualan, serta tautan shift asal untuk setoran kas laci.
 
-Cakupan uji sintetis meliputi dua SQLite dan server uji, dua urutan kirim dan tiga kali sinkronisasi ulang, basis v15 yang sudah memuat bukti ganda dan pemulihan keputusan setelah perangkat lama diperbarui, nomor berbeda dan nomor sama dengan dua pembayaran sah, buku kas, jurnal, tutup shift, void, serta batch yang kembali dijual setelah berita acara dan ditahan lagi saat benturan baru. Uji layar APK, pembaruan dari APK lama yang terpasang, dua HP fisik dan riwayat besar belum dilakukan.
+Cakupan uji sintetis meliputi dua SQLite dan server uji, dua urutan kirim dan tiga kali sinkronisasi ulang, basis v15 yang sudah memuat bukti ganda dan pemulihan keputusan setelah perangkat lama diperbarui, nomor berbeda dan nomor sama dengan dua pembayaran sah, posting ulang dari periode tutup dan keputusan APJ pada jurnal itu, buku kas, jurnal, tutup shift, void, serta batch yang kembali dijual setelah berita acara dan ditahan lagi saat benturan baru. Uji layar APK, pembaruan dari APK lama yang terpasang, dua HP fisik dan riwayat besar belum dilakukan.
 
 ## Arsitektur & Invarian Inti
 

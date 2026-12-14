@@ -271,11 +271,19 @@ class JurnalRepository {
     String? noBukti,
     DateTime? now,
     bool tautkanJurnalAsal = false,
+    String? jurnalSumberPenggantiId,
   }) async {
     final kunciSumber = '$tipeSumberSumber:$sumberId:$peranSumber';
-    final sumberRows = await txn.rawQuery(
-      'SELECT id, tanggal_kas FROM jurnal WHERE kunci_idempoten = ? LIMIT 1',
-      <Object?>[kunciSumber],
+    final sumberRows = await txn.query(
+      'jurnal',
+      columns: ['id', 'tanggal_kas'],
+      where: jurnalSumberPenggantiId == null
+          ? 'kunci_idempoten = ?'
+          : 'id = ? AND sumber_id = ?',
+      whereArgs: jurnalSumberPenggantiId == null
+          ? [kunciSumber]
+          : [jurnalSumberPenggantiId, sumberId],
+      limit: 1,
     );
     if (sumberRows.isEmpty) return null;
     final jurnalSumberId = sumberRows.first['id'] as String;

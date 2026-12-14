@@ -81,6 +81,7 @@ class _DeviceEnv {
           appDb,
           client: syncClient ?? HttpSyncClient(),
           clock: clock,
+          jurnalRepository: JurnalRepository(appDb, clock: clock),
         ) {
     trxRepo = TransaksiRepository(
       appDb,
@@ -2151,12 +2152,16 @@ void main() {
       });
     }
 
-    for (final (label, aDulu, legacy, referensiSama, ambigu) in [
-      ('bukti ganda A dulu', true, false, true, false),
-      ('bukti ganda B dulu', false, false, true, false),
-      ('bukti ganda sudah tersimpan di v0.10.0', true, true, true, false),
-      ('nomor berbeda dan dua pembayaran sah', true, false, false, false),
-      ('nomor sama dan dua pembayaran sah', false, false, true, true),
+    for (final (label, aDulu, legacy, referensiSama, ambigu, repost, tunggal) in [
+      ('bukti ganda A dulu', true, false, true, false, false, false),
+      ('bukti ganda B dulu', false, false, true, false, false, false),
+      ('bukti ganda sudah tersimpan di v0.10.0', true, true, true, false, false, false),
+      ('nomor berbeda dan dua pembayaran sah', true, false, false, false, false, false),
+      ('nomor sama dan dua pembayaran sah', false, false, true, true, false, false),
+      ('posting ulang bukti ganda A dulu', true, false, true, false, true, false),
+      ('posting ulang bukti ganda B dulu', false, false, true, false, true, false),
+      ('posting ulang nomor sama dan dua pembayaran sah', true, false, true, true, true, false),
+      ('posting ulang satu pembayaran sah', true, false, false, false, true, true),
     ]) {
       test('Rekonsiliasi setoran bank Konsinyasi: $label', () async {
         Directory? legacyDir;
@@ -2211,7 +2216,7 @@ void main() {
         );
         await syncBothDirections();
         var aksesB = await verifikasi(devB);
-        final setorA = await repoA.setor(
+        final setorA = tunggal ? null : await repoA.setor(
           akses: aksesA, supplierId: supplierId, nominal: 10000,
           bukti: 'BANK-001', lewatBank: true,
         );
@@ -2221,8 +2226,23 @@ void main() {
           bukti: referensiSama ? ' bank-001 ' : 'BANK-002', lewatBank: true,
         );
         expect(setorA, isNot(setorB));
-        expect((await repoA.ringkasan(supplierId, aksesA)).totalSetor, 10000);
+        expect((await repoA.ringkasan(supplierId, aksesA)).totalSetor, tunggal ? 0 : 10000);
         expect((await repoB.ringkasan(supplierId, aksesB)).totalSetor, nominalB);
+        final asalB = (await devB.appDb.db.query(
+          'jurnal', where: "tipe_sumber = 'setoran_konsinyasi' AND sumber_id = ?",
+          whereArgs: [setorB],
+        )).single;
+        if (repost) {
+          expect(await devA.appDb.db.update(
+            'periode_akuntansi', {'status': 'ditutup'},
+            where: 'kode = ?', whereArgs: ['2026-12'],
+          ), 1);
+          await devA.appDb.db.insert('periode_akuntansi', {
+            'id': 'periode-setoran-2027-01', 'kode': '2027-01',
+            'tanggal_awal': '2027-01-01', 'tanggal_akhir': '2027-01-31',
+            'status': 'terbuka', 'created_at': '2027-01-06T10:00:00',
+          });
+        }
         for (final dev in aDulu ? [devA, devB, devA] : [devB, devA, devB]) {
           expect((await dev.syncRepo.syncNow()).failedCount, 0);
         }
@@ -2247,6 +2267,35 @@ void main() {
           repoB = devB.syncRepo.konsinyasi;
         }
 
+        String? jurnalRepostId;
+        if (repost) {
+          final konflik = (await devA.syncRepo.listConflicts())
+              .where((c) => c.tipeKonflik == TipeKonflikSync.periodeTertutup).single;
+          final sebelumRepost = await repoA.ringkasan(supplierId, aksesA);
+          expect(sebelumRepost.totalSetor, tunggal ? 0 : 10000);
+          expect(sebelumRepost.riwayat.singleWhere((r) => r['id'] == setorB)['status_setoran'],
+              'menunggu_jurnal');
+          clockA = DateTime(2027, 1, 6, 10);
+          clockB = DateTime(2027, 1, 6, 10, 1);
+          aksesA = await verifikasi(devA);
+          aksesB = await verifikasi(devB);
+          await devA.syncRepo.selesaikanKonflikPeriodeTertutup(
+            konflikId: konflik.id, periodeTujuanId: 'periode-setoran-2027-01',
+            alasanRekonsiliasi: 'Jurnal tiba setelah Desember ditutup.', aktorId: apj.id,
+          );
+          final jurnalRepost = (await devA.appDb.db.query(
+            'jurnal', where: 'kunci_idempoten = ?',
+            whereArgs: ["koreksi:${asalB['id']}:2027-01"],
+          )).single;
+          jurnalRepostId = jurnalRepost['id'] as String;
+          expect(jurnalRepost['sumber_id'], setorB);
+          expect(jurnalRepost['no_bukti'], asalB['no_bukti']);
+          expect(jurnalRepost['tanggal_kas'], '2027-01-06');
+          for (final dev in [devA, devB, devA]) {
+            expect((await dev.syncRepo.syncNow()).failedCount, 0);
+          }
+        }
+
         Future<void> periksa({required int efektif, required bool ditahan}) async {
           for (final (dev, repo, akses) in [(devA, repoA, aksesA), (devB, repoB, aksesB)]) {
             final db = dev.appDb.db;
@@ -2255,18 +2304,42 @@ void main() {
             expect(summary.buktiDitahan, ditahan ? 1 : 0);
             expect(await dev.syncRepo.countKonflikSetoranKonsinyasi(), ditahan ? 1 : 0);
             expect(summary.riwayat.where((r) => r['jenis'] == 'setoran').map((r) => r['id']),
-                unorderedEquals([setorA, setorB]));
-            expect(await db.query('jurnal', where: "tipe_sumber = 'setoran_konsinyasi'"), hasLength(2));
+                unorderedEquals([if (setorA != null) setorA, setorB]));
+            final jurnalAsli = await db.query('jurnal', where: "tipe_sumber = 'setoran_konsinyasi'");
+            expect(jurnalAsli.map((r) => r['sumber_id']),
+                unorderedEquals([if (setorA != null) setorA, if (!repost || dev == devB) setorB]));
+            if (repost) {
+              final bukti = (await db.query('konsinyasi_status_setoran',
+                where: 'id = ?', whereArgs: [setorB],
+              )).single;
+              expect(bukti['jurnal_id'], jurnalRepostId);
+              final jurnalAktif = await db.query('jurnal_efektif',
+                where: 'sumber_id = ?', whereArgs: [setorB],
+              );
+              expect(jurnalAktif.map((r) => r['id']),
+                  tunggal || (ambigu && !ditahan) ? [jurnalRepostId] : isEmpty);
+              final tiketPeriode = (await dev.syncRepo.listConflicts()).where(
+                (c) => c.tipeKonflik == TipeKonflikSync.periodeTertutup,
+              );
+              if (dev == devA) {
+                expect(tiketPeriode.single.status, StatusKonflikSync.selesai);
+              } else {
+                expect(tiketPeriode, isEmpty);
+                expect(jurnalAsli.singleWhere((r) => r['sumber_id'] == setorB), asalB);
+              }
+            }
             const tanggal = '2026-12-06';
+            final tanggalAkhir = repost ? '2027-01-31' : tanggal;
             final laporan = LaporanRepository(dev.appDb);
             final jurnalEfektif = await laporan.drilldownJurnal(
               akunKode: [AkunKode.utangKonsinyasi], tanggalAwal: tanggal,
-              tanggalAkhir: tanggal, aktorId: apj.id,
+              tanggalAkhir: tanggalAkhir, aktorId: apj.id,
             );
             expect(jurnalEfektif.fold<int>(0, (total, baris) => total + baris.kredit - baris.debit),
                 21000 - efektif);
-            final arus = await laporan.arusKas(tanggalAwal: tanggal, tanggalAkhir: tanggal, aktorId: apj.id);
+            final arus = await laporan.arusKas(tanggalAwal: tanggal, tanggalAkhir: tanggalAkhir, aktorId: apj.id);
             expect(arus.arusBersihBank, -efektif);
+            expect(arus.baris.where((b) => !b.masuk).fold<int>(0, (total, b) => total + b.bank), efektif);
             expect(arus.arusBersihKas, 30000);
             final bukuKas = BukuKasRepository(dev.appDb);
             expect(await bukuKas.saldoSampai('akunkas-bank'), -efektif);
@@ -2277,7 +2350,7 @@ void main() {
         }
 
         for (var putaran = 0; putaran <= 3; putaran++) {
-          await periksa(efektif: referensiSama ? 10000 : 20000, ditahan: referensiSama);
+          await periksa(efektif: referensiSama || tunggal ? 10000 : 20000, ditahan: referensiSama);
           if (putaran < 3) await syncBothDirections();
         }
         final tutup = await devA.shiftRepo.tutupShift(
@@ -2340,7 +2413,8 @@ void main() {
             expect(keputusan['bukti'], 'MUTASI-REKENING');
             expect(keputusan['tindakan'], ambigu ? 'sah' : 'ganda');
             final koreksi = await db.rawQuery('''
-              SELECT k.id, k.no_bukti, asal.sumber_id, kb.debit, kb.kredit, a.kode
+              SELECT k.id, k.no_bukti, asal.sumber_id, asal.id AS asal_id,
+                     kb.debit, kb.kredit, a.kode
               FROM jurnal k JOIN jurnal asal ON asal.id = k.jurnal_asal_id
               JOIN jurnal_baris kb ON kb.jurnal_id = k.id
               JOIN akun a ON a.id = kb.akun_id
@@ -2353,6 +2427,8 @@ void main() {
                   unorderedEquals([(AkunKode.bank, 10000, 0), (AkunKode.utangKonsinyasi, 0, 10000)]));
               expect(koreksi.map((r) => (r['id'], r['sumber_id'], r['no_bukti'])).toSet(),
                   {(keputusan['jurnal_koreksi_id'], setorB, 'MUTASI-REKENING')});
+              expect(koreksi.map((r) => r['asal_id']).toSet(),
+                  {jurnalRepostId ?? asalB['id']});
             }
           }
           if (putaran < 3) await syncBothDirections();

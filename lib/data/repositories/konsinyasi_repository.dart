@@ -319,7 +319,7 @@ class KonsinyasiRepository {
       throw const DomainValidationException('Isi bukti pemeriksaan bank dan alasan keputusan.');
     }
     final rows = await txn.rawQuery('''
-      SELECT s.status_setoran FROM konsinyasi_status_setoran s
+      SELECT s.status_setoran, s.jurnal_id FROM konsinyasi_status_setoran s
       WHERE s.id = ? AND s.bank = 1 AND s.tindakan IS NULL AND EXISTS (
         SELECT 1 FROM konsinyasi_status_setoran tahan
         WHERE tahan.supplier_id = s.supplier_id AND tahan.referensi = s.referensi
@@ -339,6 +339,7 @@ class KonsinyasiRepository {
         tanggal: formatWaktuMutasi(now).substring(0, 10),
         keterangan: alasan.trim(), noBukti: bukti.trim(), dibuatOleh: apj.id,
         now: now, tautkanJurnalAsal: true,
+        jurnalSumberPenggantiId: rows.single['jurnal_id'] as String,
       );
       if (jurnalId == null) {
         throw const DomainValidationException('Jurnal setoran asal belum tersedia.');

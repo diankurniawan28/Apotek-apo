@@ -242,7 +242,7 @@ void main() {
 
       final db = await openLatest(dbPath);
 
-      expect(AppDatabase.schemaVersion, 16);
+      expect(AppDatabase.schemaVersion, 17);
       final cols = await snapshotColumns(db);
       expect(cols.containsAll(kSchemaV8NppSnapshotColumns.keys), isTrue);
       await expectBackfilled(db);

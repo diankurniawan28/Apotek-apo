@@ -9035,6 +9035,7 @@ class SyncRepository {
         jurnalAsalId: jurnalAsalAda ? jurnalAsalId : null,
         keterangan:
             'Koreksi periode tertutup ${detail['periode_kode']}: $cleanAlasan',
+        noBukti: j['no_bukti'] as String?,
         dibuatOleh: aktorId,
         now: now,
         kunciIdempoten: 'koreksi:${j['id']}:$kodeTujuan',

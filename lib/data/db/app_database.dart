@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 16;
+  static const int schemaVersion = 17;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -209,7 +209,10 @@ class AppDatabase {
     }
     if (version >= 14) await _applyV14Schema(db);
     if (version >= 15) await _applyV15Schema(db);
-    if (version >= 16) await _applyV16Schema(db);
+    if (version >= 16) {
+      await _applyV16Schema(db);
+      await _buatViewSetoranKonsinyasi(db);
+    }
   }
 
   static Future<void> _onUpgrade(
@@ -258,7 +261,16 @@ class AppDatabase {
     }
     if (oldVersion < 14 && newVersion >= 14) await _applyV14Schema(db);
     if (oldVersion < 15 && newVersion >= 15) await _applyV15Schema(db);
-    if (oldVersion < 16 && newVersion >= 16) await _applyV16Schema(db);
+    if (oldVersion < 16 && newVersion >= 16) {
+      await _applyV16Schema(db);
+      await _buatViewSetoranKonsinyasi(db);
+    } else if (oldVersion == 16 && newVersion >= 17) {
+      await db.execute('DROP VIEW jurnal_efektif');
+      await db.execute('DROP VIEW konsinyasi_status_setoran');
+      await db.execute('DROP VIEW konsinyasi_bukti_setoran');
+      await db.execute('DROP VIEW IF EXISTS konsinyasi_jurnal_repost');
+      await _buatViewSetoranKonsinyasi(db);
+    }
   }
 
   static Future<void> _applyV16Schema(DatabaseExecutor db) async {
@@ -290,6 +302,26 @@ class AppDatabase {
       CREATE INDEX idx_konsinyasi_nomor_bukti
       ON konsinyasi_setoran(supplier_id, LOWER(TRIM(no_bukti)), created_at, id)
     ''');
+  }
+
+  static Future<void> _buatViewSetoranKonsinyasi(DatabaseExecutor db) async {
+    // Jurnal asal repost bisa hanya tersimpan di tiket periode tertutup.
+    await db.execute('''
+      CREATE VIEW konsinyasi_jurnal_repost AS
+      SELECT j.id, j.sumber_id, j.tanggal, j.kunci_idempoten,
+             utang.debit AS nominal_setor
+      FROM jurnal j
+      JOIN jurnal_baris utang ON utang.jurnal_id = j.id
+      JOIN akun au ON au.id = utang.akun_id AND au.kode = '2-1400'
+      JOIN jurnal_baris kas ON kas.jurnal_id = j.id
+      JOIN akun ak ON ak.id = kas.akun_id AND ak.kode IN ('1-1000', '1-1100')
+      WHERE j.tipe_sumber = 'koreksi' AND j.sumber_id IS NOT NULL
+        AND j.jumlah_baris = 2 AND j.tanggal_kas IS NOT NULL
+        AND j.kunci_idempoten GLOB 'koreksi:*:????-??'
+        AND SUBSTR(j.kunci_idempoten, -7) = SUBSTR(j.tanggal, 1, 7)
+        AND ((utang.debit > 0 AND utang.debit = kas.kredit)
+          OR (utang.kredit > 0 AND utang.kredit = kas.debit))
+    ''');
     await db.execute('''
       CREATE VIEW konsinyasi_bukti_setoran AS
       SELECT s.*, LOWER(TRIM(s.no_bukti)) AS referensi,
@@ -301,7 +333,14 @@ class AppDatabase {
                WHERE b.jurnal_id = j.id AND b.kredit > 0 AND a.kode = '1-1100'
              ) AS bank
       FROM konsinyasi_setoran s
-      LEFT JOIN jurnal j ON j.kunci_idempoten = 'setoran_konsinyasi:' || s.id || ':setor'
+      LEFT JOIN jurnal j ON j.id = COALESCE((
+        SELECT r.id FROM konsinyasi_jurnal_repost r
+        WHERE r.sumber_id = s.id AND r.nominal_setor = s.nominal
+        ORDER BY r.tanggal DESC, r.kunci_idempoten, r.id LIMIT 1
+      ), (
+        SELECT asal.id FROM jurnal asal
+        WHERE asal.kunci_idempoten = 'setoran_konsinyasi:' || s.id || ':setor'
+      ))
       LEFT JOIN konsinyasi_keputusan_setoran k ON k.setoran_id = s.id
       LEFT JOIN jurnal koreksi ON koreksi.id = k.jurnal_koreksi_id
     ''');
@@ -329,10 +368,14 @@ class AppDatabase {
           WHERE k.setoran_id = j.sumber_id AND k.jurnal_koreksi_id IS NOT NULL
             AND j.kunci_idempoten = 'koreksi:' || k.jurnal_koreksi_id || ':' || SUBSTR(j.tanggal, 1, 7)
         )
-        AND (j.tipe_sumber <> 'setoran_konsinyasi' OR EXISTS (
-          SELECT 1 FROM konsinyasi_status_setoran s
-          WHERE s.id = j.sumber_id AND s.jurnal_id = j.id AND s.status_setoran = 'efektif'
-        ))
+        AND (
+          (j.tipe_sumber <> 'setoran_konsinyasi' AND NOT EXISTS (
+            SELECT 1 FROM konsinyasi_jurnal_repost r WHERE r.id = j.id
+          )) OR EXISTS (
+            SELECT 1 FROM konsinyasi_status_setoran s
+            WHERE s.id = j.sumber_id AND s.jurnal_id = j.id AND s.status_setoran = 'efektif'
+          )
+        )
     ''');
   }
 

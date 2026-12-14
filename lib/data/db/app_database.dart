@@ -371,7 +371,7 @@ class AppDatabase {
         AND (lain.created_at < s.created_at OR
              (lain.created_at = s.created_at AND lain.id < s.id))
     ''';
-    // Keputusan lama tidak menyebut bukti pembanding. Jam HP tidak menunjukkan urutan kedatangan.
+    // Keputusan lama tidak menyebut bukti pembanding. Koreksi membuat bukti tanpa keputusan perlu diperiksa.
     final duplikat = version >= 19 ? '''
       CASE
         WHEN EXISTS (
@@ -379,7 +379,7 @@ class AppDatabase {
           JOIN konsinyasi_keputusan_setoran koreksi ON koreksi.setoran_id = asal.id
           WHERE asal.supplier_id = s.supplier_id AND LOWER(TRIM(asal.no_bukti)) = s.referensi
             AND asal.tunggu_apj = 0 AND koreksi.tindakan = 'ganda'
-            AND koreksi.created_at <= sah.pengabsahan_lama
+            AND sah.ada_pengesahan_lama = 1
         ) THEN 1
         WHEN sah.pembanding_id IS NOT NULL THEN s.id <> sah.pembanding_id
         ELSE EXISTS (
@@ -399,7 +399,7 @@ class AppDatabase {
       WITH sah_manual AS (
         SELECT s.supplier_id, LOWER(TRIM(s.no_bukti)) AS referensi,
                MIN(k.pembanding_id) AS pembanding_id,
-               MAX(CASE WHEN k.pembanding_id IS NULL THEN k.created_at END) AS pengabsahan_lama
+               MAX(k.pembanding_id IS NULL) AS ada_pengesahan_lama
         FROM konsinyasi_keputusan_setoran k
         JOIN konsinyasi_setoran s ON s.id = k.setoran_id
         WHERE s.tunggu_apj = 1 AND k.tindakan = 'sah'

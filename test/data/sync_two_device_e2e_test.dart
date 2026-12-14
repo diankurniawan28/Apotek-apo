@@ -2491,10 +2491,11 @@ void main() {
       });
     }
 
-    for (final (label, keputusanDulu, repost, migrasi) in [
-      ('bukti A lalu B, baru keputusan', false, false, false),
-      ('keputusan lalu B dan A, jurnal terlambat masuk periode tertutup', true, true, false),
-      ('keputusan lama v18 dan jam bukti C lebih awal', false, false, true),
+    for (final (label, keputusanDulu, repost, migrasi, jamApjMundur) in [
+      ('bukti A lalu B, baru keputusan', false, false, false, false),
+      ('keputusan lalu B dan A, jurnal terlambat masuk periode tertutup', true, true, false, false),
+      ('keputusan lama v18 dan jam bukti C lebih awal', false, false, true, false),
+      ('keputusan lama v18 dan jam APJ mundur saat pengesahan', false, false, true, true),
     ]) {
       test('Bukti C tetap ditahan setelah APJ mempertahankan B: $label', () async {
         const supplierId = 'penitip-bukti-terlambat';
@@ -2558,15 +2559,23 @@ void main() {
           bukti: 'BANK-TERLAMBAT', lewatBank: true,
         );
 
+        if (jamApjMundur) clockA = DateTime(2026, 12, 6, 11, 1);
         await repoA.putuskanSetoran(
           akses: aksesA, setoranId: a, ganda: true,
           bukti: 'REKENING-UJI', alasan: 'Catatan A adalah salinan.',
         );
+        if (jamApjMundur) clockA = DateTime(2026, 12, 6, 11);
         await repoA.putuskanSetoran(
           akses: aksesA, setoranId: b, ganda: false,
           bukti: 'REKENING-UJI', alasan: 'Catatan B cocok dengan satu transfer.',
         );
         expect((await repoA.ringkasan(supplierId, aksesA)).totalSetor, 10000);
+        if (jamApjMundur) {
+          final keputusan = await devA.appDb.db.query(
+            'konsinyasi_keputusan_setoran', orderBy: 'created_at',
+          );
+          expect(keputusan.map((r) => r['setoran_id']), [b, a]);
+        }
         if (keputusanDulu) {
           server.urutanPushBerikutnya = (event) {
             if (event['event_type'] == 'konsinyasi_keputusan_setoran_recorded') return 0;

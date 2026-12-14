@@ -34,7 +34,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.9.8 · Pengembalian Gabungan Retur Tempo** | `v0.9.8+25` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.9.8) | Menampilkan kelebihan pengembalian saat cicilan gabungan melampaui tagihan awal dan ada retur yang memotong Piutang. |
 | **Fase 8 · Konsinyasi** | `v0.10.0+26` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.0) | Penerimaan titipan, penjualan FEFO, setoran sebagian atau lunas, retur, dan bukti antarperangkat. |
 | **Patch v0.10.1 · Pemeriksaan Bukti Bank Konsinyasi** | `v0.10.1+27` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.1) | Menahan pencatatan bank yang memakai nomor bukti sama, termasuk setelah jurnal diposting ulang ke periode terbuka. |
-| **Patch v0.10.2 · Catat Bukti Bank untuk APJ** | `v0.10.2+28` | Kandidat QA | Menyimpan bukti bank bernomor sama untuk pemeriksaan APJ tanpa mengurangi saldo dan buku bank sebelum disahkan. |
+| **Patch v0.10.2 · Catat Bukti Bank untuk APJ** | `v0.10.2+28` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.2) | Menyimpan bukti bank bernomor sama untuk pemeriksaan APJ tanpa mengurangi saldo dan buku bank sebelum disahkan. |
 
 ## Konsinyasi
 

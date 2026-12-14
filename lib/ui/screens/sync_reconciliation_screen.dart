@@ -1283,21 +1283,35 @@ class _RekonsiliasiSetoranScreenState extends State<_RekonsiliasiSetoranScreen> 
     });
   }
 
-  Future<void> _putusan(Map<String, Object?> row, {required bool ganda}) async {
+  Future<void> _putusan(
+    Map<String, Object?> row,
+    List<Map<String, Object?>> rows, {
+    required bool ganda,
+  }) async {
     final akses = _akses!;
-    final saved = await showDialog<bool>(
+    final pembanding = rows.where((calon) =>
+        calon['supplier_id'] == row['supplier_id'] &&
+        calon['referensi'] == row['referensi'] &&
+        calon['status_setoran'] == 'efektif' &&
+        calon['tindakan'] == null).singleOrNull;
+    final ringkasanPembanding = pembanding == null || pembanding['id'] == row['id']
+        ? ''
+        : "\nPembanding yang sudah dihitung ${formatRupiah(pembanding['nominal'] as int)}"
+          " · Jurnal ${pembanding['nomor_jurnal']}";
+    await showDialog<bool>(
       context: context,
       builder: (_) => _KeputusanSetoranDialog(
         judul: ganda ? 'Koreksi Setoran Ganda' : 'Sahkan Pembayaran Terpisah',
         ringkasan: "${row['no_bukti']} · ${formatRupiah(row['nominal'] as int)} · "
-            "Jurnal ${row['nomor_jurnal']}",
+            "Jurnal ${row['nomor_jurnal']}$ringkasanPembanding",
         simpan: (bukti, alasan) => widget.syncRepository.konsinyasi.putuskanSetoran(
           akses: akses, setoranId: row['id'] as String,
           ganda: ganda, bukti: bukti, alasan: alasan,
+          pembandingDiperiksa: (id: pembanding?['id'] as String?),
         ),
       ),
     );
-    if (mounted && saved == true) _muat(akses);
+    if (mounted) _muat(akses);
   }
 
   @override
@@ -1353,12 +1367,12 @@ class _RekonsiliasiSetoranScreenState extends State<_RekonsiliasiSetoranScreen> 
                             if (row['tindakan'] == null)
                               Wrap(children: [
                                 TextButton(
-                                  onPressed: () => _putusan(row, ganda: true),
+                                  onPressed: () => _putusan(row, rows, ganda: true),
                                   child: const Text('Koreksi Ganda'),
                                 ),
                                 if (row['status_setoran'] == 'ditahan')
                                   TextButton(
-                                    onPressed: () => _putusan(row, ganda: false),
+                                    onPressed: () => _putusan(row, rows, ganda: false),
                                     child: const Text('Sahkan Terpisah'),
                                   ),
                               ]),

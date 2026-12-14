@@ -326,6 +326,7 @@ class KonsinyasiRepository {
     required bool ganda,
     required String bukti,
     required String alasan,
+    ({String? id})? pembandingDiperiksa,
   }) => _db.transaction((txn) async {
     final apj = await _wajibApj(txn, akses);
     if ((await getSyncStateInExecutor(txn))?.deviceRole != DeviceRole.utama) {
@@ -345,6 +346,38 @@ class KonsinyasiRepository {
     if (rows.isEmpty || (!ganda && rows.single['status_setoran'] != 'ditahan')) {
       throw const DomainValidationException('Status bukti sudah berubah. Muat ulang daftar.');
     }
+    final setoran = rows.single;
+    final versi = (await txn.rawQuery('PRAGMA user_version')).single.values.single as int;
+    String? pembandingId;
+    if (versi >= 21) {
+      final aktif = await txn.rawQuery('''
+        SELECT id FROM konsinyasi_status_setoran
+        WHERE supplier_id = ? AND referensi = ? AND bank = 1
+          AND status_setoran = 'efektif' AND tindakan IS NULL
+      ''', [setoran['supplier_id'], setoran['referensi']]);
+      if (aktif.length == 1) pembandingId = aktif.single['id'] as String;
+      if (pembandingDiperiksa != null &&
+          pembandingDiperiksa.id != pembandingId) {
+        throw const DomainValidationException(
+          'Bukti pembanding berubah. Tutup dialog dan periksa daftar kembali.',
+        );
+      }
+    } else if (versi >= 19 && !ganda && setoran['tunggu_apj'] == 1) {
+      final pembanding = await txn.rawQuery('''
+        SELECT COALESCE(
+          MIN(CASE WHEN tunggu_apj = 1 AND tindakan = 'sah' THEN pembanding_id END),
+          (SELECT id FROM konsinyasi_bukti_setoran
+            WHERE supplier_id = ? AND referensi = ? AND tunggu_apj = 0
+              AND (bank = 1 OR tindakan = 'ganda')
+            ORDER BY created_at, id LIMIT 1)
+        ) AS id
+        FROM konsinyasi_bukti_setoran WHERE supplier_id = ? AND referensi = ?
+      ''', [
+        setoran['supplier_id'], setoran['referensi'],
+        setoran['supplier_id'], setoran['referensi'],
+      ]);
+      pembandingId = pembanding.single['id'] as String? ?? setoranId;
+    }
     final now = _clock();
     String? jurnalId;
     if (ganda) {
@@ -360,25 +393,6 @@ class KonsinyasiRepository {
       if (jurnalId == null) {
         throw const DomainValidationException('Jurnal setoran asal belum tersedia.');
       }
-    }
-    String? pembandingId;
-    final setoran = rows.single;
-    if (!ganda && setoran['tunggu_apj'] == 1 && setoran.containsKey('pembanding_id')) {
-      // Pertahankan bukti pembanding yang dikenal APJ saat keputusan dibuat.
-      final pembanding = await txn.rawQuery('''
-        SELECT COALESCE(
-          MIN(CASE WHEN tunggu_apj = 1 AND tindakan = 'sah' THEN pembanding_id END),
-          (SELECT id FROM konsinyasi_bukti_setoran
-            WHERE supplier_id = ? AND referensi = ? AND tunggu_apj = 0
-              AND (bank = 1 OR tindakan = 'ganda')
-            ORDER BY created_at, id LIMIT 1)
-        ) AS id
-        FROM konsinyasi_bukti_setoran WHERE supplier_id = ? AND referensi = ?
-      ''', [
-        setoran['supplier_id'], setoran['referensi'],
-        setoran['supplier_id'], setoran['referensi'],
-      ]);
-      pembandingId = pembanding.single['id'] as String? ?? setoranId;
     }
     final row = <String, Object?>{
       'setoran_id': setoranId,

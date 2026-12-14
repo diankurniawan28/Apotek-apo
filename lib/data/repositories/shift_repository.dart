@@ -192,13 +192,16 @@ class ShiftRepository {
   ) async {
     if (konfirmasi.isEmpty) return [];
     final keputusan = await _bacaKeputusanAktif(db);
-    final links = await db.query(
-      'retur_penjualan',
-      columns: ['id', 'shift_refund_id'],
-      where: 'shift_refund_id IS NOT NULL',
-    );
-    final shiftPembayar = {
-      for (final row in links) row['id'] as String: row['shift_refund_id'] as String,
+    final returTunai = await db.rawQuery('''
+      SELECT id, shift_refund_id, total_nilai_retur - nilai_potong_piutang AS nominal
+      FROM retur_penjualan
+      WHERE metode_refund = 'tunai' AND total_nilai_retur > nilai_potong_piutang
+        AND (shift_refund_id IS NOT NULL OR id IN (
+          SELECT entitas_id FROM audit_apotek WHERE aksi = ? AND entitas = ?
+        ))
+    ''', [_aksiPutusSengketa, 'retur_penjualan']);
+    final pembayaran = {
+      for (final row in returTunai) row['id'] as String: row,
     };
     final sengketa = <SengketaReturTunaiTransisi>[];
     for (final entry in konfirmasi.entries) {
@@ -206,7 +209,8 @@ class ShiftRepository {
         for (final bukti in entry.value)
           if (bukti.dibayar) bukti.shiftId,
       };
-      final shiftSinkron = shiftPembayar[entry.key];
+      final dataPembayaran = pembayaran[entry.key];
+      final shiftSinkron = dataPembayaran?['shift_refund_id'] as String?;
       final terkait = <String>{
         if (shiftDiklaim.length > 1) ...shiftDiklaim,
         if (shiftSinkron != null)
@@ -216,7 +220,9 @@ class ShiftRepository {
       };
       if (terkait.isEmpty) continue;
 
-      final aktif = keputusan[entry.key] ?? const <_KeputusanSengketa>[];
+      final aktif = dataPembayaran == null
+          ? const <_KeputusanSengketa>[]
+          : keputusan[entry.key] ?? const <_KeputusanSengketa>[];
       final hasil = aktif.map((item) => item.shiftId).toSet();
       final butuhTinjauBuktiBaru = shiftSinkron != null &&
           aktif.any((item) => item.shiftId != shiftSinkron &&
@@ -229,11 +235,11 @@ class ShiftRepository {
         returId: entry.key,
         nomorRetur: retur.nomorRetur,
         nomorNota: retur.nomorNota,
-        nominal: retur.nominal,
+        nominal: (dataPembayaran?['nominal'] as int?) ?? retur.nominal,
         shiftTerkait: terkait,
         shiftPembayar: perluKeputusan
             ? null
-            : aktif.isEmpty ? shiftSinkron : hasil.single,
+            : (aktif.isEmpty ? shiftSinkron : hasil.single),
         shiftBuktiSinkron: shiftSinkron,
         keputusanAktif: aktif.map((item) => item.id).toSet(),
         perluKeputusan: perluKeputusan,
@@ -253,7 +259,7 @@ class ShiftRepository {
     if (alasanBukti.isEmpty) {
       throw const DomainValidationException('Isi referensi dan alasan dari bukti kas keluar.');
     }
-    final penggunaRepo = _penggunaRepository ?? PenggunaRepository(_appDb);
+    final penggunaRepo = _penggunaRepository ?? PenggunaRepository(_appDb, clock: _clock);
     await penggunaRepo.verifikasiPin(penggunaId: aktorId, pin: pin);
     final now = _clock();
     await _db.transaction((txn) async {

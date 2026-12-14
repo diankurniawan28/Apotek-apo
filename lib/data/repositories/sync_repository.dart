@@ -693,7 +693,10 @@ class SyncRepository {
             aggregateType: 'konsinyasi_keputusan_setoran',
             aggregateId: id,
             eventType: 'konsinyasi_keputusan_setoran_recorded',
-            payload: {'keputusan': row},
+            payload: {
+              'keputusan': Map<String, Object?>.of(row)
+                ..removeWhere((key, value) => key == 'pembanding_id' && value == null),
+            },
           );
         }
       }

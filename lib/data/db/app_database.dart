@@ -371,8 +371,8 @@ class AppDatabase {
         AND (lain.created_at < s.created_at OR
              (lain.created_at = s.created_at AND lain.id < s.id))
     ''';
-    // Keputusan v18 tidak menyimpan pembanding. Urutan jurnal asal menunjukkan
-    // bukti bank yang sudah ada saat perangkat yang sama mencatat bukti tertahan.
+    // Keputusan v18 tidak menyimpan pembanding. Jurnal pada perangkat lain
+    // yang mendahului bukti sah belum tentu diketahui APJ saat mengoreksi.
     final pulihPembanding = version >= 20 ? '''
       , pembanding_lama AS (
         SELECT sah.supplier_id, sah.referensi, MIN(cal.id) AS id
@@ -386,6 +386,8 @@ class AppDatabase {
         WHERE sah.bank = 1 AND sah.tunggu_apj = 1 AND sah.tindakan = 'sah'
           AND sah.pembanding_id IS NULL
           AND cal.bank = 1 AND cal.tunggu_apj = 0 AND cal.tindakan IS NOT 'ganda'
+          AND cal.nominal <> sah.nominal
+          AND jurnal_cal.source_device_id IS jurnal_sah.source_device_id
           AND RTRIM(jurnal_sah.nomor_jurnal, '0123456789') =
               RTRIM(jurnal_cal.nomor_jurnal, '0123456789')
           AND CAST(SUBSTR(jurnal_cal.nomor_jurnal,
@@ -399,6 +401,9 @@ class AppDatabase {
             WHERE ganda.supplier_id = cal.supplier_id AND ganda.referensi = cal.referensi
               AND ganda.tunggu_apj = 0 AND ganda.tindakan = 'ganda' AND ganda.bank = 1
               AND ganda.nominal = cal.nominal AND asal.sumber_id = ganda.id
+              AND koreksi.source_device_id IS jurnal_cal.source_device_id
+              AND SUBSTR(RTRIM(koreksi.nomor_jurnal, '0123456789'), 12) =
+                  SUBSTR(RTRIM(jurnal_cal.nomor_jurnal, '0123456789'), 12)
           )
         GROUP BY sah.supplier_id, sah.referensi
         HAVING COUNT(DISTINCT cal.id) = 1

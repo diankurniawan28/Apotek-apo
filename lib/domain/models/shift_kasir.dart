@@ -102,6 +102,32 @@ class ShiftKasir {
   }
 }
 
+typedef ReturTunaiTransisi = ({
+  String id,
+  String nomorRetur,
+  String nomorNota,
+  String waktuRetur,
+  int nominal,
+});
+
+typedef KonfirmasiReturTunaiTransisi = ({
+  Set<String> ditinjau,
+  Set<String> dibayarDariLaci,
+  String alasan,
+});
+
+typedef SengketaReturTunaiTransisi = ({
+  String returId,
+  String nomorRetur,
+  String nomorNota,
+  int nominal,
+  Set<String> shiftTerkait,
+  String? shiftPembayar,
+  String? shiftBuktiSinkron,
+  Set<String> keputusanAktif,
+  bool perluKeputusan,
+});
+
 class ShiftRingkasan {
   const ShiftRingkasan({
     required this.shift,
@@ -138,7 +164,9 @@ class ShiftRingkasan {
   final bool adaApotekerAktif;
 
   int get ekspektasiKas =>
-      shift.modalAwal +
+      shift.kasFisik != null && shift.selisihKas != null
+      ? shift.kasFisik! - shift.selisihKas!
+      : shift.modalAwal +
       totalTunai +
       totalPelunasanPiutangTunai -
       totalReturTunai -

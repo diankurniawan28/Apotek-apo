@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -50,6 +52,10 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
   List<ShiftKasir> _shifts = const <ShiftKasir>[];
   List<Pengguna> _users = const <Pengguna>[];
   List<AuditApotekEntry> _audits = const <AuditApotekEntry>[];
+  List<SengketaReturTunaiTransisi> _sengketaRetur = const [];
+
+  Iterable<SengketaReturTunaiTransisi> _sengketaUntukShift(String shiftId) =>
+      _sengketaRetur.where((item) => item.shiftTerkait.contains(shiftId));
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
@@ -93,6 +99,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
       final shifts = await shiftRepo.listShifts(limit: 60);
       final users = await penggunaRepo.listPengguna();
       final audits = await penggunaRepo.listAuditLogs(limit: 120);
+      final sengketaRetur = await shiftRepo.sengketaReturTransisi();
       ShiftRingkasan? ringkasan;
       if (active != null) {
         ringkasan = await shiftRepo.hitungRingkasanShift(active.id);
@@ -104,6 +111,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
         _shifts = shifts;
         _users = users;
         _audits = audits;
+        _sengketaRetur = sengketaRetur;
         _loading = false;
       });
     } catch (e) {
@@ -307,9 +315,15 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
   }
 
   Future<void> _openTutupShift(ShiftRingkasan ringkasan) async {
+    final kandidat = await widget.shiftRepository
+        .kandidatReturTunaiTransisi(ringkasan.shift.id);
+    if (!mounted) return;
     final kasCtrl = TextEditingController(text: '${ringkasan.ekspektasiKas}');
     final catatanCtrl = TextEditingController();
     final pinCtrl = TextEditingController();
+    final alasanReturCtrl = TextEditingController();
+    final dibayarDariLaci = <String>{};
+    var buktiDiperiksa = false;
     String apjPenutupId = '';
     var submitting = false;
 
@@ -321,6 +335,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
           kasCtrl.dispose();
           catatanCtrl.dispose();
           pinCtrl.dispose();
+          alasanReturCtrl.dispose();
         },
         child: StatefulBuilder(
         builder: (ctx, setDlgState) => PopScope<ShiftRingkasan>(
@@ -333,6 +348,51 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   _RingkasanShiftView(ringkasan: ringkasan),
+                  if (_sengketaUntukShift(ringkasan.shift.id).any((item) => item.perluKeputusan))
+                    const Text('Ada sengketa retur. Periksa rinciannya di menu Shift.'),
+                  if (kandidat.isNotEmpty) ...<Widget>[
+                    const Divider(),
+                    const Text('Periksa retur tunai sebelum pembaruan'),
+                    const Text(
+                      'Pilih bukti yang dibayar dari laci shift ini. '
+                      'Kosongkan pilihan jika tidak ada. Jika belum yakin, '
+                      'batalkan penutupan dan periksa buktinya.',
+                    ),
+                    for (final item in kandidat)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text('${item.nomorRetur} · ${formatRupiah(item.nominal)}'),
+                        subtitle: Text('Nota ${item.nomorNota} · ${_formatWaktu(item.waktuRetur)}'),
+                        value: dibayarDariLaci.contains(item.id),
+                        onChanged: submitting ? null : (value) => setDlgState(() {
+                          if (value == true) {
+                            dibayarDariLaci.add(item.id);
+                          } else {
+                            dibayarDariLaci.remove(item.id);
+                          }
+                          buktiDiperiksa = false;
+                        }),
+                      ),
+                    Text(
+                      'Ekspektasi kas setelah pilihan: '
+                      '${formatRupiah(ringkasan.ekspektasiKas - kandidat.where(
+                        (item) => dibayarDariLaci.contains(item.id),
+                      ).fold(0, (total, item) => total + item.nominal))}',
+                    ),
+                    TextField(
+                      controller: alasanReturCtrl,
+                      enabled: !submitting,
+                      decoration: const InputDecoration(labelText: 'Alasan konfirmasi retur'),
+                    ),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Bukti retur sudah diperiksa'),
+                      value: buktiDiperiksa,
+                      onChanged: submitting ? null : (value) => setDlgState(
+                        () => buktiDiperiksa = value == true,
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   TextField(
                     controller: kasCtrl,
@@ -397,7 +457,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                 child: const Text('Batal'),
               ),
               FilledButton(
-                onPressed: submitting
+                onPressed: submitting || (kandidat.isNotEmpty && !buktiDiperiksa)
                     ? null
                     : () async {
                         setDlgState(() => submitting = true);
@@ -419,6 +479,11 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                                 : catatanCtrl.text.trim(),
                             apjPenutupId:
                                 apjPenutupId.isEmpty ? null : apjPenutupId,
+                            konfirmasiRetur: kandidat.isEmpty ? null : (
+                              ditinjau: kandidat.map((item) => item.id).toSet(),
+                              dibayarDariLaci: dibayarDariLaci,
+                              alasan: alasanReturCtrl.text,
+                            ),
                           );
                           if (!ctx.mounted) return;
                           Navigator.of(ctx).pop(hasil);
@@ -454,6 +519,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
       final ringkasan = tertutup ??
           await widget.shiftRepository.hitungRingkasanShift(shiftId);
       final pengaturan = await widget.pengaturanRepository.getPengaturan();
+      final sengketa = await widget.shiftRepository.sengketaReturTransisi();
       if (!mounted) return;
       final apjId = ringkasan.shift.apjPenutupId;
       await widget.documentPrinterService.printDocument(
@@ -464,6 +530,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
           ringkasan: ringkasan,
           pengaturan: pengaturan,
           namaApjPenutup: apjId == null ? null : _namaPengguna(apjId),
+          sengketaRetur: sengketa.where((item) => item.shiftTerkait.contains(shiftId)),
         ),
       );
       _showSnack(tertutup == null
@@ -781,10 +848,201 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
     );
   }
 
+  Future<void> _lihatSengketaRetur() async {
+    final nomorShift = {
+      for (final shift in _shifts) shift.id: shift.nomorShift,
+    };
+    for (final id in _sengketaRetur.expand((item) => item.shiftTerkait).toSet()) {
+      if (!nomorShift.containsKey(id)) {
+        final shift = await widget.shiftRepository.getShiftById(id);
+        if (shift != null) nomorShift[id] = shift.nomorShift;
+      }
+    }
+    if (!mounted) return;
+    final pilihan = await showDialog<SengketaReturTunaiTransisi?>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sengketa retur tunai'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final item in _sengketaRetur)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('${item.nomorRetur} · ${formatRupiah(item.nominal)}'),
+                  subtitle: Text(
+                    'Nota ${item.nomorNota}\n'
+                    'Shift terkait: ${item.shiftTerkait.map((id) => nomorShift[id] ?? id).join(', ')}\n'
+                    '${_statusSengketa(item, nomorShift)}',
+                  ),
+                  trailing: TextButton(
+                    onPressed: () => Navigator.pop(ctx, item),
+                    child: Text(item.perluKeputusan ? 'Putuskan' : 'Tinjau'),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Tutup')),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _tabController.animateTo(2);
+            },
+            child: const Text('Buka Jejak Otorisasi'),
+          ),
+        ],
+      ),
+    );
+    if (pilihan != null && mounted) await _putusSengketaRetur(pilihan, nomorShift);
+  }
+
+  String _statusSengketa(
+    SengketaReturTunaiTransisi item,
+    Map<String, String> nomorShift,
+  ) {
+    final pembayar = item.shiftPembayar;
+    final bukti = item.shiftBuktiSinkron;
+    if (pembayar == null) {
+      return bukti == null
+          ? 'Menunggu keputusan petugas'
+          : 'Perlu ditinjau ulang. Bukti sinkronisasi menunjuk ${nomorShift[bukti] ?? bukti}.';
+    }
+    if (item.keputusanAktif.isEmpty) {
+      return 'Bukti sinkronisasi menunjuk ${nomorShift[pembayar] ?? pembayar}.';
+    }
+    return 'Keputusan petugas: ${nomorShift[pembayar] ?? pembayar}.';
+  }
+
+  Future<void> _putusSengketaRetur(
+    SengketaReturTunaiTransisi item,
+    Map<String, String> nomorShift,
+  ) async {
+    String? shiftId;
+    String? aktorId;
+    var pin = '';
+    var alasan = '';
+    var menyimpan = false;
+    String? error;
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Keputusan retur tunai'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${item.nomorRetur} · Nota ${item.nomorNota}'),
+                Text(
+                  '${formatRupiah(item.nominal)} akan dihitung pada shift pembayar. '
+                  'Berita acara tetap memakai angka saat penutupan.',
+                ),
+                Text(_statusSengketa(item, nomorShift)),
+                if (item.shiftBuktiSinkron case final String bukti)
+                  Text('Shift pada bukti sinkronisasi: ${nomorShift[bukti] ?? bukti}'),
+                DropdownButtonFormField<String>(
+                  decoration: const InputDecoration(labelText: 'Shift pembayar'),
+                  isExpanded: true,
+                  items: [
+                    for (final id in item.shiftTerkait)
+                      DropdownMenuItem(value: id, child: Text(nomorShift[id] ?? id)),
+                  ],
+                  onChanged: menyimpan ? null : (id) => setDialogState(() => shiftId = id),
+                ),
+                TextField(
+                  enabled: !menyimpan,
+                  decoration: const InputDecoration(labelText: 'Referensi bukti kas keluar dan alasan'),
+                  maxLines: 2,
+                  onChanged: (value) => alasan = value,
+                ),
+                DropdownButtonFormField<String>(
+                  decoration: const InputDecoration(labelText: 'Petugas pemeriksa'),
+                  isExpanded: true,
+                  items: [
+                    for (final user in _users.where((user) => user.isAktif))
+                      DropdownMenuItem(value: user.id, child: Text(user.nama)),
+                  ],
+                  onChanged: menyimpan ? null : (id) => setDialogState(() => aktorId = id),
+                ),
+                TextField(
+                  enabled: !menyimpan,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  decoration: const InputDecoration(labelText: 'PIN petugas'),
+                  onChanged: (value) => pin = value,
+                ),
+                if (error != null) Text(error!),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: menyimpan ? null : () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: menyimpan || shiftId == null || aktorId == null
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        menyimpan = true;
+                        error = null;
+                      });
+                      try {
+                        await widget.shiftRepository.putusSengketaReturTunai(
+                          sengketa: item,
+                          shiftPembayarId: shiftId!,
+                          aktorId: aktorId!,
+                          pin: pin.trim(),
+                          alasan: alasan,
+                        );
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } on DomainValidationException catch (e) {
+                        if (ctx.mounted) {
+                          setDialogState(() {
+                            menyimpan = false;
+                            error = e.toString();
+                          });
+                        }
+                      } catch (_) {
+                        if (ctx.mounted) {
+                          setDialogState(() {
+                            menyimpan = false;
+                            error = 'Keputusan belum tersimpan. Coba lagi.';
+                          });
+                        }
+                      }
+                    },
+              child: const Text('Simpan keputusan'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    await _loadData();
+    if (saved == true && mounted) {
+      widget.onDataMutated?.call();
+      _showSnack('Keputusan retur tersimpan.');
+    }
+  }
+
   Widget _buildShiftTab() {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: <Widget>[
+        if (_sengketaRetur.isNotEmpty)
+          OutlinedButton(
+            onPressed: _lihatSengketaRetur,
+            child: const Text('Periksa sengketa retur tunai'),
+          ),
         if (_activeShift != null && _activeRingkasan != null) ...<Widget>[
           Card(
             color: AppTheme.infoBg,
@@ -810,6 +1068,8 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                   ),
                   const SizedBox(height: 10),
                   _RingkasanShiftView(ringkasan: _activeRingkasan!),
+                  if (_sengketaUntukShift(_activeShift!.id).any((item) => item.perluKeputusan))
+                    const Text('Ada sengketa retur pada shift ini.'),
                 ],
               ),
             ),
@@ -878,7 +1138,8 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                   'Buka ${_formatWaktu(s.waktuBuka)}'
                   '${s.waktuTutup == null ? '' : ' · Tutup ${_formatWaktu(s.waktuTutup)}'}'
                   ' · Modal ${formatRupiah(s.modalAwal)}'
-                  '${s.selisihKas == null ? '' : ' · Selisih ${formatRupiah(s.selisihKas!)}'}',
+                  '${s.selisihKas == null ? '' : ' · Selisih ${formatRupiah(s.selisihKas!)}'}'
+                  '${_sengketaUntukShift(s.id).isNotEmpty ? '\nSengketa retur tunai' : ''}',
                 ),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -990,6 +1251,12 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
       separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (context, index) {
         final a = _audits[index];
+        if (a.aksi == 'putus_sengketa_retur_tunai') {
+          return _auditKeputusanRetur(a);
+        }
+        if (a.aksi == 'konfirmasi_retur_tunai_transisi') {
+          return _auditKonfirmasiRetur(a);
+        }
         return ListTile(
           leading: const Icon(Icons.history),
           title: Text(a.aksi.replaceAll('_', ' ')),
@@ -1001,6 +1268,68 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
           isThreeLine: true,
         );
       },
+    );
+  }
+
+  Widget _auditKeputusanRetur(AuditApotekEntry audit) {
+    final isi = <Widget>[];
+    try {
+      final detail = jsonDecode(audit.detailJson ?? '{}');
+      if (detail case {
+        'nomor_retur': final String nomor,
+        'nomor_nota': final String nota,
+        'nominal': final int nominal,
+        'shift_pembayar_id': final String pembayar,
+        'shift_bukti_sinkron_id': final String? bukti,
+        'shift_terkait': final Map shift,
+        'alasan': final String alasan,
+      }) {
+        isi.add(ListTile(
+          title: Text('$nomor · ${formatRupiah(nominal)}'),
+          subtitle: Text(
+            'Nota $nota\n'
+            'Shift pembayar: ${shift[pembayar] ?? pembayar}\n'
+            'Bukti sinkronisasi: ${bukti == null ? 'Belum ada' : shift[bukti] ?? bukti}\n'
+            'Referensi dan alasan: $alasan',
+          ),
+        ));
+      }
+    } on FormatException {
+      isi.add(const ListTile(title: Text('Rincian keputusan tidak terbaca.')));
+    }
+    return ExpansionTile(
+      leading: const Icon(Icons.history),
+      title: const Text('Keputusan sengketa retur tunai'),
+      subtitle: Text('${audit.aktorNama ?? audit.aktorId ?? 'sistem'} · ${_formatWaktu(audit.waktu)}'),
+      children: isi,
+    );
+  }
+
+  Widget _auditKonfirmasiRetur(AuditApotekEntry audit) {
+    final children = <Widget>[];
+    try {
+      final detail = jsonDecode(audit.detailJson ?? '{}');
+      if (detail is Map && detail['bukti'] is List) {
+        children.add(ListTile(title: Text('Alasan: ${detail['alasan'] ?? '-'}')));
+        for (final item in detail['bukti'] as List) {
+          if (item case {'nomor_retur': final String nomor,
+              'nomor_nota': final String nota, 'nominal': final int nominal,
+              'dibayar_dari_laci': final bool dibayar}) {
+            children.add(ListTile(
+              title: Text('$nomor · ${formatRupiah(nominal)}'),
+              subtitle: Text('Nota $nota · ${dibayar ? 'Dibayar dari laci' : 'Tidak dikonfirmasi dari laci'}'),
+            ));
+          }
+        }
+      }
+    } on FormatException {
+      children.add(const ListTile(title: Text('Rincian konfirmasi tidak terbaca.')));
+    }
+    return ExpansionTile(
+      leading: const Icon(Icons.history),
+      title: const Text('Konfirmasi retur tunai sebelum pembaruan'),
+      subtitle: Text('${audit.aktorNama ?? audit.aktorId ?? 'sistem'} · ${_formatWaktu(audit.waktu)}'),
+      children: children,
     );
   }
 }
@@ -1055,6 +1384,11 @@ class _RingkasanShiftView extends StatelessWidget {
         row('Pelunasan piutang', formatRupiah(ringkasan.totalPelunasanPiutang)),
         const Divider(height: 16),
         row('Modal awal', formatRupiah(shift.modalAwal)),
+        if (ringkasan.totalReturTunai > 0)
+          row(
+            'Pengembalian tunai dari laci',
+            formatRupiah(ringkasan.totalReturTunai),
+          ),
         if (ringkasan.totalSetoranKonsinyasiTunai > 0)
           row(
             'Setoran titipan dari laci',

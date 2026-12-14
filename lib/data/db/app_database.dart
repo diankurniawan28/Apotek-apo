@@ -12,7 +12,12 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 21;
+  static const int schemaVersion = 24;
+
+  static Future<bool> hasShiftRefundSchema(DatabaseExecutor db) async {
+    final rows = await db.rawQuery('PRAGMA user_version');
+    return (rows.single.values.single as int) >= 22;
+  }
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -215,6 +220,9 @@ class AppDatabase {
       if (version >= 19) await _applyV19Schema(db);
       await _buatViewSetoranKonsinyasi(db, version: version);
     }
+    if (version >= 22) await _applyV22Schema(db);
+    if (version >= 23) await _applyV23Schema(db);
+    if (version >= 24) await _applyV24Schema(db);
   }
 
   static Future<void> _onUpgrade(
@@ -278,6 +286,55 @@ class AppDatabase {
     if (buatReview || gantiViewReview) {
       await _buatViewSetoranKonsinyasi(db, version: newVersion);
     }
+    if (oldVersion < 22 && newVersion >= 22) await _applyV22Schema(db);
+    if (oldVersion < 23 && newVersion >= 23) await _applyV23Schema(db);
+    if (oldVersion < 24 && newVersion >= 24) await _applyV24Schema(db);
+  }
+
+  static Future<void> _applyV22Schema(DatabaseExecutor db) async {
+    await db.execute('''
+      ALTER TABLE retur_penjualan ADD COLUMN shift_refund_id
+      TEXT REFERENCES shift_kasir(id)
+      CHECK (shift_refund_id IS NULL OR metode_refund IS 'tunai')
+    ''');
+    await db.execute('''
+      CREATE INDEX idx_retur_penjualan_shift_refund
+      ON retur_penjualan(shift_refund_id) WHERE shift_refund_id IS NOT NULL
+    ''');
+  }
+
+  static Future<void> _applyV23Schema(DatabaseExecutor db) async {
+    await db.execute('''
+      ALTER TABLE sync_applied_events
+      ADD COLUMN refund_link_checked INTEGER NOT NULL DEFAULT 1
+    ''');
+    await db.execute('''
+      UPDATE sync_applied_events SET refund_link_checked = 0
+      WHERE event_type = 'retur_penjualan_created' AND status = 'applied'
+        AND server_seq > 0
+    ''');
+    await db.execute('''
+      CREATE INDEX idx_sync_refund_link_pending ON sync_applied_events(server_seq)
+      WHERE refund_link_checked = 0
+    ''');
+  }
+
+  static Future<void> _applyV24Schema(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE shift_retur_transisi (
+        shift_id TEXT NOT NULL REFERENCES shift_kasir(id),
+        retur_id TEXT NOT NULL REFERENCES retur_penjualan(id),
+        PRIMARY KEY (shift_id, retur_id)
+      )
+    ''');
+    await db.execute('''
+      INSERT INTO shift_retur_transisi (shift_id, retur_id)
+      SELECT s.id, r.id
+      FROM shift_kasir s CROSS JOIN retur_penjualan r
+      WHERE s.status = 'buka' AND s.source_device_id = COALESCE(
+        (SELECT device_id FROM sync_state WHERE id = 'default'), 'local')
+        AND r.metode_refund = 'tunai' AND r.shift_refund_id IS NULL
+    ''');
   }
 
   static Future<void> _applyV19Schema(DatabaseExecutor db) => db.execute('''

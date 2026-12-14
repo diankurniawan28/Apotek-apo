@@ -27,6 +27,7 @@ import 'fase4_db_helper.dart';
 import 'jurnal_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'pengaturan_repository.dart';
+import 'shift_repository.dart';
 import 'sync_db_helper.dart';
 
 class TransaksiRepository {
@@ -1544,6 +1545,10 @@ class TransaksiRepository {
       final tuslahRetur = komponenRetur.tuslah;
       final pembulatanRetur = komponenRetur.pembulatan;
 
+      final shiftRefund = effectiveMetodeRefund == MetodeBayar.tunai &&
+              await AppDatabase.hasShiftRefundSchema(txn)
+          ? await ShiftRepository.getShiftAktifInExecutor(txn)
+          : null;
       final returHeader = ReturPenjualan(
         id: returId,
         nomorRetur: nomorRetur,
@@ -1553,6 +1558,7 @@ class TransaksiRepository {
         totalNilaiRetur: totalNilaiRetur,
         nilaiPotongPiutang: nilaiPotongPiutang,
         metodeRefund: effectiveMetodeRefund,
+        shiftRefundId: shiftRefund?.id,
         dppRetur: dppReturFinal,
         ppnRetur: ppnRetur,
         tuslahRetur: tuslahRetur,
@@ -1840,7 +1846,9 @@ class TransaksiRepository {
           eventType: 'retur_penjualan_created',
           hlcOverride: lastHlc,
           payload: <String, Object?>{
-            'retur': returHeader.toDbMap(includeV5: true, includeV9: hasV9),
+            'retur': returHeader.toDbMap(includeV5: true, includeV9: hasV9)
+              ..remove('shift_refund_id'),
+            if (shiftRefund != null) 'shift_refund_id': shiftRefund.id,
             'items': returItemMaps,
             'mutasi_list': returMutasiMaps,
             'transaksi_status': nextStatus.dbValue,

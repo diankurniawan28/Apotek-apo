@@ -9,6 +9,7 @@ import '../../domain/utils/rbac_evaluator.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
 import 'jurnal_repository.dart';
+import 'shift_repository.dart';
 
 /// Buku kas. Saldo TIDAK disimpan di tabel sendiri: saldo berjalan adalah
 /// penjumlahan `debit - kredit` dari `jurnal_baris` pada akun yang dipetakan
@@ -145,8 +146,8 @@ class BukuKasRepository {
   }
 
   /// Laporan serah terima kas per shift untuk rentang tanggal kas. Angka per
-  /// shift diturunkan dari jurnal kas yang menempel pada transaksi ber-shift;
-  /// tidak ada tabel saldo baru. RBAC: APJ dan Apoteker Pendamping melihat
+  /// shift membaca jurnal kas dari penjualan dan pengembalian yang tertaut
+  /// ke laci. RBAC: APJ dan Apoteker Pendamping melihat
   /// semua shift, Kasir hanya shift miliknya sendiri, TTK ditolak.
   Future<BukuKasShiftRekap> bukuKasShift({
     required String akunKasId,
@@ -254,9 +255,11 @@ class BukuKasRepository {
     required String akunId,
     required String tanggalAwal,
     required String tanggalAkhir,
-  }) async {
-    final jurnal = await tabelJurnalEfektif(_db);
-    return _db.rawQuery('''
+  }) => _db.transaction((txn) async {
+    final jurnal = await tabelJurnalEfektif(txn);
+    final adaSkemaRetur = await AppDatabase.hasShiftRefundSchema(txn);
+    final shiftRefund = adaSkemaRetur ? 'r.shift_refund_id' : 'NULL';
+    final rows = await txn.rawQuery('''
       SELECT j.id AS jurnal_id,
              j.nomor_jurnal,
              j.tanggal AS tanggal_jurnal,
@@ -265,15 +268,19 @@ class BukuKasRepository {
              j.no_bukti,
              j.keterangan,
              j.tipe_sumber,
+             r.id AS retur_id,
              jb.debit,
              jb.kredit,
-             t.shift_id,
-             t.nomor_nota AS nomor_bukti_sumber,
+             COALESCE(t.shift_id, $shiftRefund) AS shift_id,
+             COALESCE(t.nomor_nota, nota_retur.nomor_nota) AS nomor_bukti_sumber,
              COALESCE(pg.nama, t.nama_kasir) AS nama_petugas
       FROM jurnal_baris jb
       JOIN $jurnal j ON j.id = jb.jurnal_id
       LEFT JOIN transaksi t
         ON t.id = j.sumber_id AND j.tipe_sumber = 'penjualan'
+      LEFT JOIN retur_penjualan r
+        ON r.id = j.sumber_id AND j.tipe_sumber = 'retur_penjualan'
+      LEFT JOIN transaksi nota_retur ON nota_retur.id = r.transaksi_id
       LEFT JOIN pengguna pg ON pg.id = t.petugas_id
       WHERE jb.akun_id = ?
         AND $_tanggalKasSql >= ?
@@ -283,7 +290,18 @@ class BukuKasRepository {
                j.nomor_jurnal ASC,
                jb.id ASC
     ''', <Object?>[akunId, tanggalAwal, tanggalAkhir]);
-  }
+    if (!adaSkemaRetur || !rows.any((row) => row['retur_id'] != null)) {
+      return rows;
+    }
+    final alokasi = await ShiftRepository.alokasiReturTunaiTransisi(txn);
+    return [
+      for (final row in rows)
+        if (alokasi[row['retur_id']] case final efektif?)
+          {...row, 'shift_id': efektif.shiftId}
+        else
+          row,
+    ];
+  }, exclusive: false);
 
   Future<Map<String, _ShiftInfo>> _loadShiftInfo() async {
     final rows = await _db.rawQuery('''

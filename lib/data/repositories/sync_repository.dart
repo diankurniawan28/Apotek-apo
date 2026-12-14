@@ -676,7 +676,10 @@ class SyncRepository {
             aggregateType: 'konsinyasi_setoran',
             aggregateId: id,
             eventType: 'konsinyasi_setoran_recorded',
-            payload: {'setoran': row},
+            payload: {
+              'setoran': Map<String, Object?>.of(row)
+                ..removeWhere((key, value) => key == 'tunggu_apj' && value == 0),
+            },
           );
         }
       }
@@ -2414,6 +2417,10 @@ class SyncRepository {
       WHERE e.status = 'gagal' AND e.server_seq > 0
         AND (
           e.event_type = 'konsinyasi_keputusan_setoran_recorded'
+          OR
+          (e.event_type = 'konsinyasi_setoran_recorded'
+            AND (SELECT user_version FROM pragma_user_version) >= 18
+            AND k.ringkasan LIKE '%no column named tunggu_apj%')
           OR
           (e.event_type = 'obat_upserted'
             AND (k.ringkasan LIKE '%no column named lead_time_hari%'

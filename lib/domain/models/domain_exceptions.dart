@@ -37,3 +37,12 @@ class BatchStatusException implements Exception {
 class AuthorizationException extends DomainValidationException {
   const AuthorizationException(super.message);
 }
+
+
+class BuktiBankKonsinyasiSamaException extends DomainValidationException {
+  const BuktiBankKonsinyasiSamaException() : super(
+    'Nomor bukti bank sudah tercatat untuk penitip ini. Cocokkan mutasi bank. '
+    'Simpan untuk APJ jika pembayaran ini masih perlu diperiksa. '
+    'Saldo dan buku bank baru berubah setelah APJ mengesahkan pembayaran.',
+  );
+}

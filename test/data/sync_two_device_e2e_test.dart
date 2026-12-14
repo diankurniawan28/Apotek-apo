@@ -2152,16 +2152,19 @@ void main() {
       });
     }
 
-    for (final (label, aDulu, legacy, referensiSama, ambigu, repost, tunggal) in [
-      ('bukti ganda A dulu', true, false, true, false, false, false),
-      ('bukti ganda B dulu', false, false, true, false, false, false),
-      ('bukti ganda sudah tersimpan di v0.10.0', true, true, true, false, false, false),
-      ('nomor berbeda dan dua pembayaran sah', true, false, false, false, false, false),
-      ('nomor sama dan dua pembayaran sah', false, false, true, true, false, false),
-      ('posting ulang bukti ganda A dulu', true, false, true, false, true, false),
-      ('posting ulang bukti ganda B dulu', false, false, true, false, true, false),
-      ('posting ulang nomor sama dan dua pembayaran sah', true, false, true, true, true, false),
-      ('posting ulang satu pembayaran sah', true, false, false, false, true, true),
+    for (final (label, aDulu, legacy, referensiSama, ambigu, repost, tunggal, perangkatPencatat) in [
+      ('bukti ganda A dulu', true, false, true, false, false, false, null),
+      ('bukti ganda B dulu', false, false, true, false, false, false, null),
+      ('bukti ganda sudah tersimpan di v0.10.0', true, true, true, false, false, false, null),
+      ('nomor berbeda dan dua pembayaran sah', true, false, false, false, false, false, null),
+      ('nomor sama dan dua pembayaran sah', false, false, true, true, false, false, null),
+      ('posting ulang bukti ganda A dulu', true, false, true, false, true, false, null),
+      ('posting ulang bukti ganda B dulu', false, false, true, false, true, false, null),
+      ('posting ulang nomor sama dan dua pembayaran sah', true, false, true, true, true, false, null),
+      ('posting ulang satu pembayaran sah', true, false, false, false, true, true, null),
+      ('catat dua bukti di A lalu sahkan', false, false, true, true, false, false, 'A'),
+      ('catat di B setelah menerima bukti A lalu koreksi', false, false, true, false, false, false, 'B'),
+      ('catat di B setelah menerima bukti A lalu posting ulang', true, false, true, true, true, false, 'B'),
     ]) {
       test('Rekonsiliasi setoran bank Konsinyasi: $label', () async {
         Directory? legacyDir;
@@ -2220,15 +2223,28 @@ void main() {
           akses: aksesA, supplierId: supplierId, nominal: 10000,
           bukti: 'BANK-001', lewatBank: true,
         );
+        final sudahTahuBukti = perangkatPencatat != null;
+        final pencatatB = perangkatPencatat == 'A' ? devA : devB;
+        final repoPencatat = pencatatB.syncRepo.konsinyasi;
+        final aksesPencatat = perangkatPencatat == 'A' ? aksesA : aksesB;
+        if (perangkatPencatat == 'B') await syncBothDirections();
         final nominalB = ambigu ? 6000 : 10000;
-        final setorB = await repoB.setor(
-          akses: aksesB, supplierId: supplierId, nominal: nominalB,
+        Future<String> simpanB({bool menungguApj = false}) => repoPencatat.setor(
+          akses: aksesPencatat, supplierId: supplierId, nominal: nominalB,
           bukti: referensiSama ? ' bank-001 ' : 'BANK-002', lewatBank: true,
+          simpanMenungguApj: menungguApj,
         );
+        if (sudahTahuBukti) {
+          final sebelum = await pencatatB.appDb.db.query('konsinyasi_setoran');
+          await expectLater(simpanB(), throwsA(isA<BuktiBankKonsinyasiSamaException>()));
+          expect(await pencatatB.appDb.db.query('konsinyasi_setoran'), sebelum);
+        }
+        final setorB = await simpanB(menungguApj: sudahTahuBukti);
         expect(setorA, isNot(setorB));
         expect((await repoA.ringkasan(supplierId, aksesA)).totalSetor, tunggal ? 0 : 10000);
-        expect((await repoB.ringkasan(supplierId, aksesB)).totalSetor, nominalB);
-        final asalB = (await devB.appDb.db.query(
+        expect((await repoB.ringkasan(supplierId, aksesB)).totalSetor,
+            perangkatPencatat == 'A' ? 0 : (sudahTahuBukti ? 10000 : nominalB));
+        final asalB = (await pencatatB.appDb.db.query(
           'jurnal', where: "tipe_sumber = 'setoran_konsinyasi' AND sumber_id = ?",
           whereArgs: [setorB],
         )).single;
@@ -2306,6 +2322,12 @@ void main() {
             expect(summary.riwayat.where((r) => r['jenis'] == 'setoran').map((r) => r['id']),
                 unorderedEquals([?setorA, setorB]));
             final jurnalAsli = await db.query('jurnal', where: "tipe_sumber = 'setoran_konsinyasi'");
+            if (sudahTahuBukti) {
+              final bukti = (await db.query('konsinyasi_setoran',
+                where: 'id = ?', whereArgs: [setorB],
+              )).single;
+              expect(bukti['tunggu_apj'], 1);
+            }
             expect(jurnalAsli.map((r) => r['sumber_id']),
                 unorderedEquals([?setorA, if (!repost || dev == devB) setorB]));
             if (repost) {

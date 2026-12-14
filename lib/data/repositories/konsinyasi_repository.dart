@@ -239,27 +239,39 @@ class KonsinyasiRepository {
     required int nominal,
     required String bukti,
     required bool lewatBank,
+    bool simpanMenungguApj = false,
   }) => _db.transaction((txn) async {
     final petugas = await akses.aktorBerwenang(
       _db, AksiRbac.bacaLaporanKeuangan, executor: txn,
     );
-    if (await hasSetoranReviewSchema(txn)) {
+    final nomorBukti = bukti.trim();
+    final saldo = await _saldoSetoran(txn, supplierId);
+    final tersisa = saldo.nilaiTerjual - saldo.totalSetor;
+    if (nominal <= 0 || nominal > tersisa || nomorBukti.isEmpty) {
+      throw const DomainValidationException('Isi nomor bukti dan nominal dalam sisa setoran.');
+    }
+    final versi = (await txn.rawQuery('PRAGMA user_version')).single.values.single as int;
+    var buktiSama = false;
+    if (versi >= 16) {
       final perluPeriksa = await txn.rawQuery("""
-        SELECT 1 FROM konsinyasi_status_setoran WHERE supplier_id = ?
+        SELECT status_setoran, CASE WHEN ? = 1 AND bank = 1
+          AND referensi = LOWER(TRIM(?)) AND tindakan IS NOT 'ganda'
+          THEN 1 ELSE 0 END AS nomor_sama
+        FROM konsinyasi_status_setoran WHERE supplier_id = ?
           AND (status_setoran = 'ditahan' OR
                (? = 1 AND bank = 1 AND referensi = LOWER(TRIM(?)) AND tindakan IS NOT 'ganda'))
-        LIMIT 1
-      """, [supplierId, lewatBank ? 1 : 0, bukti.trim()]);
-      if (perluPeriksa.isNotEmpty) {
+      """, [lewatBank ? 1 : 0, nomorBukti, supplierId, lewatBank ? 1 : 0, nomorBukti]);
+      buktiSama = perluPeriksa.any((row) => row['nomor_sama'] == 1);
+      if (buktiSama && versi >= 18) {
+        if (!simpanMenungguApj) throw const BuktiBankKonsinyasiSamaException();
+      } else if (buktiSama || perluPeriksa.any((row) => row['status_setoran'] == 'ditahan')) {
         throw const DomainValidationException(
           'Periksa bukti bank di Riwayat dan Rekonsiliasi Sync sebelum mencatat setoran.',
         );
       }
     }
-    final saldo = await _saldoSetoran(txn, supplierId);
-    final tersisa = saldo.nilaiTerjual - saldo.totalSetor;
-    if (nominal <= 0 || nominal > tersisa || bukti.trim().isEmpty) {
-      throw const DomainValidationException('Isi nomor bukti dan nominal dalam sisa setoran.');
+    if (simpanMenungguApj && !buktiSama) {
+      throw const DomainValidationException('Status nomor bukti berubah. Periksa dan simpan kembali.');
     }
     final now = _clock();
     final tanggal = formatWaktuMutasi(now).substring(0, 10);
@@ -267,14 +279,15 @@ class KonsinyasiRepository {
     final id = _uuid.v4();
     final row = <String, Object?>{
       'id': id, 'supplier_id': supplierId, 'nominal': nominal,
-      'no_bukti': bukti.trim(), 'petugas': petugas.nama,
+      'no_bukti': nomorBukti, 'petugas': petugas.nama,
       'created_at': now.toIso8601String(),
       'shift_kasir_id': shift?.id,
+      if (simpanMenungguApj) 'tunggu_apj': 1,
     };
     await txn.insert('konsinyasi_setoran', row);
     await _jurnal.postInTxn(
       txn, tipeSumber: 'setoran_konsinyasi', sumberId: id, peran: 'setor',
-      tanggal: tanggal, tanggalKas: tanggal, noBukti: bukti.trim(),
+      tanggal: tanggal, tanggalKas: tanggal, noBukti: nomorBukti,
       dibuatOleh: petugas.id, now: now,
       baris: [
         JurnalBarisInput(kodeAkun: AkunKode.utangKonsinyasi, debit: nominal),

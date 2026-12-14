@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 17;
+  static const int schemaVersion = 18;
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -211,7 +211,8 @@ class AppDatabase {
     if (version >= 15) await _applyV15Schema(db);
     if (version >= 16) {
       await _applyV16Schema(db);
-      await _buatViewSetoranKonsinyasi(db);
+      if (version >= 18) await _applyV18Schema(db);
+      await _buatViewSetoranKonsinyasi(db, tahanEksplisit: version >= 18);
     }
   }
 
@@ -263,15 +264,25 @@ class AppDatabase {
     if (oldVersion < 15 && newVersion >= 15) await _applyV15Schema(db);
     if (oldVersion < 16 && newVersion >= 16) {
       await _applyV16Schema(db);
-      await _buatViewSetoranKonsinyasi(db);
-    } else if (oldVersion == 16 && newVersion >= 17) {
+    } else if (oldVersion == 16 && newVersion >= 17 ||
+        oldVersion == 17 && newVersion >= 18) {
       await db.execute('DROP VIEW jurnal_efektif');
       await db.execute('DROP VIEW konsinyasi_status_setoran');
       await db.execute('DROP VIEW konsinyasi_bukti_setoran');
       await db.execute('DROP VIEW IF EXISTS konsinyasi_jurnal_repost');
-      await _buatViewSetoranKonsinyasi(db);
+    }
+    if (oldVersion < 18 && newVersion >= 18) await _applyV18Schema(db);
+    if (oldVersion < 16 && newVersion >= 16 ||
+        oldVersion == 16 && newVersion >= 17 ||
+        oldVersion == 17 && newVersion >= 18) {
+      await _buatViewSetoranKonsinyasi(db, tahanEksplisit: newVersion >= 18);
     }
   }
+
+  static Future<void> _applyV18Schema(DatabaseExecutor db) => db.execute('''
+    ALTER TABLE konsinyasi_setoran ADD COLUMN tunggu_apj
+      INTEGER NOT NULL DEFAULT 0 CHECK (tunggu_apj IN (0, 1))
+  ''');
 
   static Future<void> _applyV16Schema(DatabaseExecutor db) async {
     // v0.10.0 mencatat event asing sebagai diterapkan tanpa membaca isinya.
@@ -304,7 +315,10 @@ class AppDatabase {
     ''');
   }
 
-  static Future<void> _buatViewSetoranKonsinyasi(DatabaseExecutor db) async {
+  static Future<void> _buatViewSetoranKonsinyasi(
+    DatabaseExecutor db, {
+    required bool tahanEksplisit,
+  }) async {
     // Jurnal asal repost bisa hanya tersimpan di tiket periode tertutup.
     await db.execute('''
       CREATE VIEW konsinyasi_jurnal_repost AS
@@ -349,10 +363,12 @@ class AppDatabase {
       SELECT s.*, CASE
         WHEN s.tindakan = 'ganda' THEN 'dikoreksi'
         WHEN s.jurnal_id IS NULL THEN 'menunggu_jurnal'
+        ${tahanEksplisit ? "WHEN s.tunggu_apj = 1 AND s.tindakan IS NULL THEN 'ditahan'" : ''}
         WHEN s.bank = 1 AND s.tindakan IS NULL AND EXISTS (
           SELECT 1 FROM konsinyasi_bukti_setoran lain
           WHERE lain.supplier_id = s.supplier_id AND lain.referensi = s.referensi
             AND lain.bank = 1 AND lain.tindakan IS NOT 'ganda'
+            ${tahanEksplisit ? 'AND lain.tunggu_apj = 0' : ''}
             AND (lain.created_at < s.created_at OR
                  (lain.created_at = s.created_at AND lain.id < s.id))
         ) THEN 'ditahan'

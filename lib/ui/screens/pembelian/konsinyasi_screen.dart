@@ -85,7 +85,7 @@ class _KonsinyasiScreenState extends State<KonsinyasiScreen> {
     required String judul,
     required String labelJumlah,
     required String labelPilihan,
-    required Future<void> Function(int, String, bool) simpan,
+    required Future<void> Function(int, String, bool, bool) simpan,
   }) async {
     final saved = await showDialog<bool>(
       context: context,
@@ -192,15 +192,16 @@ class _KonsinyasiScreenState extends State<KonsinyasiScreen> {
                       'Ada bukti bank dengan nomor sama. Sebagian setoran ditahan. '
                       'Periksa di Sinkronisasi → Rekonsiliasi Sync sebelum menyetor lagi.',
                     ),
-                  if (saldo > 0 && data.buktiDitahan == 0)
+                  if (saldo > 0)
                     TextButton(
                       onPressed: () => _aksiBukti(
                         judul: 'Catat Setoran', labelJumlah: 'Nominal Rupiah',
                         labelPilihan: 'Bayar dari bank (kas mengikuti shift perangkat ini)',
-                        simpan: (nominal, bukti, bank) async {
+                        simpan: (nominal, bukti, bank, menungguApj) async {
                           await widget.repository.setor(
                             akses: akses, supplierId: supplier.id,
                             nominal: nominal, bukti: bukti, lewatBank: bank,
+                            simpanMenungguApj: menungguApj,
                           );
                         },
                       ),
@@ -228,7 +229,7 @@ class _KonsinyasiScreenState extends State<KonsinyasiScreen> {
                       judul: 'Kembalikan ke Penitip',
                       labelJumlah: 'Jumlah (${batch['satuan_dasar']})',
                       labelPilihan: 'Ambil dari karantina',
-                      simpan: (qty, bukti, karantina) => widget.repository.returKePenitip(
+                      simpan: (qty, bukti, karantina, _) => widget.repository.returKePenitip(
                         akses: akses, batchId: batch['id'] as String,
                         qtyDasar: qty, bukti: bukti, dariKarantina: karantina,
                       ),
@@ -400,7 +401,7 @@ class _BuktiTitipanDialog extends StatefulWidget {
   final String judul;
   final String labelJumlah;
   final String labelPilihan;
-  final Future<void> Function(int, String, bool) simpan;
+  final Future<void> Function(int, String, bool, bool) simpan;
 
   @override
   State<_BuktiTitipanDialog> createState() => _BuktiTitipanDialogState();
@@ -411,6 +412,7 @@ class _BuktiTitipanDialogState extends State<_BuktiTitipanDialog> {
   final _bukti = TextEditingController();
   bool _pilihan = false;
   bool _sibuk = false;
+  bool _menungguApj = false;
   String? _error;
 
   @override
@@ -427,13 +429,23 @@ class _BuktiTitipanDialogState extends State<_BuktiTitipanDialog> {
     });
     try {
       final jumlah = parseRupiahInput(_jumlah.text, fieldName: widget.labelJumlah);
-      await widget.simpan(jumlah, _bukti.text, _pilihan);
+      await widget.simpan(jumlah, _bukti.text, _pilihan, _menungguApj);
       if (mounted) Navigator.of(context).pop(true);
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _sibuk = false;
+        _menungguApj = error is BuktiBankKonsinyasiSamaException;
         _error = error is DomainValidationException ? error.message : '$error';
+      });
+    }
+  }
+
+  void _ubahBukti() {
+    if (_menungguApj) {
+      setState(() {
+        _menungguApj = false;
+        _error = null;
       });
     }
   }
@@ -447,12 +459,17 @@ class _BuktiTitipanDialogState extends State<_BuktiTitipanDialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(controller: _jumlah, keyboardType: TextInputType.number,
+                enabled: !_sibuk, onChanged: (_) => _ubahBukti(),
                 decoration: InputDecoration(labelText: widget.labelJumlah)),
             TextField(controller: _bukti,
+                enabled: !_sibuk, onChanged: (_) => _ubahBukti(),
                 decoration: const InputDecoration(labelText: 'Nomor bukti')),
             CheckboxListTile(
               title: Text(widget.labelPilihan), value: _pilihan,
-              onChanged: _sibuk ? null : (value) => setState(() => _pilihan = value ?? false),
+              onChanged: _sibuk ? null : (value) {
+                _ubahBukti();
+                setState(() => _pilihan = value ?? false);
+              },
             ),
             if (_error != null) Text(_error!),
           ],
@@ -461,7 +478,10 @@ class _BuktiTitipanDialogState extends State<_BuktiTitipanDialog> {
       actions: [
         TextButton(onPressed: _sibuk ? null : () => Navigator.pop(context),
             child: const Text('Batal')),
-        FilledButton(onPressed: _sibuk ? null : _simpan, child: const Text('Simpan')),
+        FilledButton(
+          onPressed: _sibuk ? null : _simpan,
+          child: Text(_menungguApj ? 'Simpan untuk APJ' : 'Simpan'),
+        ),
       ],
     );
   }

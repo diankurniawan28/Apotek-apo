@@ -365,7 +365,7 @@ class AppDatabase {
       LEFT JOIN konsinyasi_keputusan_setoran k ON k.setoran_id = s.id
       LEFT JOIN jurnal koreksi ON koreksi.id = k.jurnal_koreksi_id
     ''');
-    final pendahulu = '''
+    const pendahulu = '''
       SELECT 1 FROM konsinyasi_bukti_setoran lain
       WHERE lain.supplier_id = s.supplier_id AND lain.referensi = s.referensi
         AND (lain.created_at < s.created_at OR

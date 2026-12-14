@@ -384,7 +384,7 @@ class KonsinyasiRepository {
       'alasan': alasan.trim(),
       'petugas': apj.nama,
       'jurnal_koreksi_id': jurnalId,
-      if (pembandingId != null) 'pembanding_id': pembandingId,
+      'pembanding_id': ?pembandingId,
       'created_at': now.toIso8601String(),
     };
     await txn.insert('konsinyasi_keputusan_setoran', row);

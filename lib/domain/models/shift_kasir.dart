@@ -117,11 +117,15 @@ typedef KonfirmasiReturTunaiTransisi = ({
 });
 
 typedef SengketaReturTunaiTransisi = ({
+  String returId,
   String nomorRetur,
   String nomorNota,
   int nominal,
   Set<String> shiftTerkait,
   String? shiftPembayar,
+  String? shiftBuktiSinkron,
+  Set<String> keputusanAktif,
+  bool perluKeputusan,
 });
 
 class ShiftRingkasan {

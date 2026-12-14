@@ -2276,28 +2276,90 @@ void main() {
             expect(terima.returList.single.retur.shiftRefundId, isNull);
           }
         }
-        final eventLama = server._events.singleWhere(
-          (event) => event['event_type'] == 'retur_penjualan_created',
+        Future<void> putus(
+          _DeviceEnv dev,
+          String shiftId, {
+          Pengguna? pemeriksa,
+          String pin = '123456',
+          SengketaReturTunaiTransisi? bukti,
+        }) async {
+          await dev.shiftRepo.putusSengketaReturTunai(
+            sengketa: bukti ?? (await dev.shiftRepo.sengketaReturTransisi()).single,
+            shiftPembayarId: shiftId,
+            aktorId: (pemeriksa ?? apj).id,
+            pin: pin,
+            alasan: 'Bukti kas keluar UJI-42 dicocokkan dengan nota retur',
+          );
+        }
+
+        final awal = (await devA.shiftRepo.sengketaReturTransisi()).single;
+        expect(awal.perluKeputusan, isTrue);
+        await expectLater(
+          putus(devB, shiftB.id, pemeriksa: kasir, pin: '654321'),
+          throwsA(isA<DomainValidationException>()),
         );
-        server.injectRawEvent(
-          eventId: 'bukti-pembayar-retur-sengketa',
-          sourceDeviceId: 'perangkat-uji-tambahan',
-          aggregateType: eventLama['aggregate_type'] as String,
-          aggregateId: eventLama['aggregate_id'] as String,
-          eventType: 'retur_penjualan_created',
-          hlcTimestamp: eventLama['hlc_timestamp'] as String,
-          payload: {
-            ...eventLama['payload'] as Map<String, Object?>,
-            'shift_refund_id': shiftB.id,
-          },
+        await putus(urutan.first, shiftB.id);
+        await expectLater(
+          putus(urutan.first, shiftA.id, bukti: awal),
+          throwsA(isA<DomainValidationException>()),
         );
-        await syncBothDirections();
-        for (final dev in [devA, devB]) {
-          final sengketa = await dev.shiftRepo.sengketaReturTransisi();
-          expect(sengketa.single.shiftPembayar, shiftB.id);
-          expect(sengketa.single.shiftTerkait, {shiftA.id, shiftB.id});
-          expect((await dev.shiftRepo.hitungRingkasanShift(shiftA.id)).totalReturTunai, 0);
-          expect((await dev.shiftRepo.hitungRingkasanShift(shiftB.id)).totalReturTunai, 10000);
+
+        if (utamaKirimDulu) {
+          await putus(urutan.last, shiftA.id);
+          await syncBothDirections();
+          for (final dev in urutan) {
+            final bentrok = (await dev.shiftRepo.sengketaReturTransisi()).single;
+            expect(bentrok.perluKeputusan, isTrue);
+            expect(bentrok.keputusanAktif, hasLength(2));
+            expect(bentrok.shiftPembayar, isNull);
+            for (final shift in [shiftA, shiftB]) {
+              expect((await dev.shiftRepo.hitungRingkasanShift(shift.id)).totalReturTunai, 0);
+            }
+          }
+          await putus(urutan.last, shiftB.id);
+        }
+
+        for (var putaran = 0; putaran < 3; putaran++) {
+          for (final dev in [...urutan, urutan.first]) {
+            await dev.syncRepo.syncNow();
+          }
+          for (final dev in urutan) {
+            final sengketa = await dev.shiftRepo.sengketaReturTransisi();
+            final selesai = sengketa.single;
+            expect(selesai.perluKeputusan, isFalse);
+            expect(selesai.shiftPembayar, shiftB.id);
+            expect(selesai.shiftBuktiSinkron, isNull);
+            expect(selesai.keputusanAktif, hasLength(1));
+            expect(selesai.shiftTerkait, {shiftA.id, shiftB.id});
+            for (final (shift, nominal) in [(shiftA, 0), (shiftB, 10000)]) {
+              final closed = await dev.shiftRepo.hitungRingkasanShift(shift.id);
+              expect(closed.totalReturTunai, nominal);
+              expect((closed.ekspektasiKas, closed.shift.kasFisik, closed.shift.selisihKas),
+                  (30000, 30000, 0));
+              final cetak = EtiketAndDocsPdfLayout.beritaAcaraShiftLines(
+                ringkasan: closed,
+                pengaturan: await dev.pengaturanRepo.getPengaturan(),
+                sengketaRetur: sengketa,
+              ).map((line) => line.text);
+              expect(cetak, contains('Ekspektasi Kas    : Rp 30.000'));
+              expect(cetak.any((line) => line.contains('Sengketa retur telah ditinjau')), isTrue);
+            }
+            final logs = await dev.penggunaRepo.listAuditLogs();
+            expect(logs.where((entry) => entry.aksi == 'konfirmasi_retur_tunai_transisi'),
+                hasLength(2));
+            final keputusan = logs.where((entry) => entry.aksi == 'putus_sengketa_retur_tunai');
+            expect(keputusan, hasLength(utamaKirimDulu ? 3 : 1));
+            final aktif = keputusan.singleWhere((entry) => selesai.keputusanAktif.contains(entry.id));
+            expect(aktif.aktorId, apj.id);
+            expect(aktif.entitasId, retur.id);
+            final detail = jsonDecode(aktif.detailJson!) as Map<String, dynamic>;
+            expect(detail['shift_pembayar_id'], shiftB.id);
+            expect(detail['alasan'], contains('UJI-42'));
+            expect(detail['nominal'], 10000);
+            expect(detail['menggantikan'], hasLength(utamaKirimDulu ? 2 : 0));
+            final terima = (await dev.trxRepo.getTransaksiDetail(nota.transaksi.id))!;
+            expect(terima.returList.single.retur.shiftRefundId, isNull);
+          }
         }
       });
     }

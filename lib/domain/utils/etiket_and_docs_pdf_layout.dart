@@ -386,8 +386,9 @@ class EtiketAndDocsPdfLayout {
       const DocumentPrintLine.divider(),
       for (final sengketa in sengketaRetur)
         DocumentPrintLine(
-          text: 'Sengketa retur setelah sinkronisasi: ${sengketa.nomorRetur} '
-              '(${formatRupiah(sengketa.nominal)}). Periksa di menu Shift.',
+          text: '${sengketa.perluKeputusan ? 'Sengketa retur setelah sinkronisasi' : 'Sengketa retur telah ditinjau'}: '
+              '${sengketa.nomorRetur} (${formatRupiah(sengketa.nominal)}). '
+              'Lihat bukti di menu Shift.',
           sizeSp: 9,
         ),
     ];

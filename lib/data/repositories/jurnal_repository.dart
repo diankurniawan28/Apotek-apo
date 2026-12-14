@@ -264,6 +264,7 @@ class JurnalRepository {
     String? keterangan,
     String? dibuatOleh,
     DateTime? now,
+    bool tautkanJurnalAsal = false,
   }) async {
     final kunciSumber = '$tipeSumberSumber:$sumberId:$peranSumber';
     final sumberRows = await txn.rawQuery(
@@ -295,6 +296,7 @@ class JurnalRepository {
       txn,
       tipeSumber: tipeSumberBalik,
       sumberId: sumberIdBalik,
+      jurnalAsalId: tautkanJurnalAsal ? jurnalSumberId : null,
       peran: peranBalik,
       tanggal: tanggal,
       // Jurnal asal yang menyentuh kas/bank dibalik pada tanggal pembalikan,

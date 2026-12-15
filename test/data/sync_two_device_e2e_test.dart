@@ -31,6 +31,7 @@ import 'package:apotek_app/domain/enums/kasir_enums.dart';
 import 'package:apotek_app/domain/enums/pembelian_enums.dart';
 import 'package:apotek_app/domain/enums/opname_enums.dart';
 import 'package:apotek_app/domain/enums/sync_enums.dart';
+import 'package:apotek_app/domain/models/buku_kas.dart';
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/models/obat.dart';
 import 'package:apotek_app/domain/models/pembelian.dart';
@@ -1892,6 +1893,7 @@ void main() {
           clockB = clockB.add(const Duration(days: 1));
         }
 
+        if (konfirmasiSebelumBukti) clockB = clockA;
         final laciPenerima = konfirmasiSebelumBukti
             ? await devB.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 20000)
             : null;
@@ -2191,6 +2193,147 @@ void main() {
       });
     }
 
+    for (final lintasTengahMalam in [false, true]) {
+      test('Kandidat retur lama mengikuti jam buka laci: lintas tengah malam $lintasTengahMalam', () async {
+        final dir = await Directory.systemTemp.createTemp('apotek-jam-laci-');
+        addTearDown(() => dir.delete(recursive: true));
+        final path = '${dir.path}/utama.db';
+        await devA.close();
+        devA = _DeviceEnv(
+          appDb: await AppDatabase.openAtPath(
+            path, factory: databaseFactoryFfiNoIsolate, version: 21,
+          ),
+          clock: () => clockA,
+        );
+        clockA = DateTime(2026, 12, 6, 23, 55);
+        clockB = clockA;
+        await pairAandB();
+        final apj = await devA.penggunaRepo.buatPengguna(
+          nama: 'APJ Jam Laci Uji',
+          peran: PeranPengguna.apj,
+          nomorSipa: 'SIPA-JAM-LACI',
+          sipaKadaluarsa: '2027-12-31',
+          pin: '123456',
+          pinIterationsOverride: PinHasher.minIterations,
+        );
+        final obat = obatTempo.copyWith(hargaJualDasar: 10000);
+        final satuan = tabletTempo.copyWith(hargaJual: 10000);
+        await devA.obatRepo.saveObat(obat: obat, satuanList: [satuan]);
+        final stok = await devA.stokRepo.catatStokMasuk(
+          obatId: obat.id,
+          jenisMutasi: JenisMutasi.saldoAwal,
+          nomorBatch: 'LOT-JAM-LACI',
+          tanggalEdInput: '12/2027',
+          satuan: satuan,
+          qtyInput: 5,
+          hargaBeliSatuanInput: 4000,
+        );
+        final lama = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
+        final nota = await devA.trxRepo.simpanPenjualan(
+          items: [CartItemRequest(obat: obat, satuan: satuan, qtyInput: 2)],
+          infoFarmasi: const InfoFarmasiInput(),
+          metodeBayar: MetodeBayar.tunai,
+          nominalDiterima: 20000,
+          shiftId: lama.id,
+          petugasId: apj.id,
+        );
+        Future<String> catatRetur() async {
+          final detail = await devA.trxRepo.catatReturPenjualan(
+            transaksiId: nota.transaksi.id,
+            alasanRetur: 'Retur satu unit',
+            metodeRefund: MetodeBayar.tunai,
+            items: [
+              ReturItemRequest(
+                transaksiItemId: nota.items.single.item.id,
+                batchId: stok.batch.id,
+                qtyDasar: 1,
+              ),
+            ],
+          );
+          final waktu = clockA.toUtc().toIso8601String();
+          return detail.returList.singleWhere(
+            (bukti) => bukti.retur.createdAt == waktu,
+          ).retur.id;
+        }
+        clockA = DateTime(2026, 12, 6, 23, 58);
+        final returLama = await catatRetur();
+        clockA = DateTime(2026, 12, 6, 23, 59);
+        await devA.shiftRepo.tutupShift(
+          shiftId: lama.id, aktorId: apj.id, kasFisik: 15000,
+          catatan: 'Kas fisik saat shift lama ditutup',
+        );
+        Future<List<String>> cetakLama(_DeviceEnv dev) async =>
+            EtiketAndDocsPdfLayout.beritaAcaraShiftLines(
+              ringkasan: await dev.shiftRepo.hitungRingkasanShift(lama.id),
+              pengaturan: await dev.pengaturanRepo.getPengaturan(),
+            ).map((line) => line.text).toList();
+        final beritaAcaraLama = await cetakLama(devA);
+        clockA = lintasTengahMalam
+            ? DateTime(2026, 12, 6, 23, 59, 59)
+            : DateTime(2026, 12, 7, 0, 0, 30);
+        final shift = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 20000);
+        clockA = DateTime(2026, 12, 7, 0, 1);
+        final returSah = lintasTengahMalam ? await catatRetur() : null;
+        const awal = '2026-12-06';
+        const akhir = '2026-12-07';
+        Future<List<BukuKasBaris>> barisRetur(_DeviceEnv dev) async {
+          final buku = await BukuKasRepository(dev.appDb).bukuKas(
+            akunKasId: 'akunkas-kas-kecil',
+            tanggalAwal: awal, tanggalAkhir: akhir, aktorId: apj.id,
+          );
+          return buku.baris.where((r) => r.tipeSumber == 'retur_penjualan').toList();
+        }
+        (String, String, String, String?, int) buktiJurnal(BukuKasBaris baris) => (
+          baris.jurnalId, baris.tanggal, baris.tanggalJurnal,
+          baris.nomorBuktiSumber, baris.kredit,
+        );
+        final jurnalAwal = await barisRetur(devA);
+        expect(jurnalAwal, hasLength(lintasTengahMalam ? 2 : 1));
+        await syncBothDirections();
+        await devA.close();
+        devA = _DeviceEnv(
+          appDb: await AppDatabase.openAtPath(path, factory: databaseFactoryFfiNoIsolate),
+          clock: () => clockA,
+        );
+        final kandidat = await devA.shiftRepo.kandidatReturTunaiTransisi(shift.id);
+        final kandidatSah = {if (returSah != null) returSah};
+        expect(kandidat.map((bukti) => bukti.id), unorderedEquals(kandidatSah));
+        final kasFisik = lintasTengahMalam ? 10000 : 20000;
+        await expectLater(
+          devA.shiftRepo.tutupShift(
+            shiftId: shift.id, aktorId: apj.id, kasFisik: kasFisik,
+            konfirmasiRetur: (
+              ditinjau: {returLama, ...kandidatSah}, dibayarDariLaci: {returLama},
+              alasan: 'Pilihan lama dari dialog sebelum pembaruan',
+            ),
+          ),
+          throwsA(isA<DomainValidationException>()),
+        );
+        final tutup = await devA.shiftRepo.tutupShift(
+          shiftId: shift.id, aktorId: apj.id, kasFisik: kasFisik,
+          konfirmasiRetur: lintasTengahMalam
+              ? (ditinjau: kandidatSah, dibayarDariLaci: kandidatSah, alasan: 'Bukti kas selepas tengah malam')
+              : null,
+        );
+        expect((tutup.ekspektasiKas, tutup.shift.kasFisik, tutup.shift.selisihKas),
+            (kasFisik, kasFisik, 0));
+        for (var putaran = 0; putaran < 3; putaran++) {
+          await syncBothDirections();
+          for (final dev in [devA, devB]) {
+            final baris = await barisRetur(dev);
+            expect(baris.map(buktiJurnal), unorderedEquals(jurnalAwal.map(buktiJurnal)));
+            expect(baris.map((r) => (r.tanggal, r.kredit, r.shiftId)), unorderedEquals([
+              (awal, 10000, null),
+              if (lintasTengahMalam) (akhir, 10000, shift.id),
+            ]));
+            final batch = (await dev.stokRepo.listBatchSummaries(obat.id)).single;
+            expect((batch.saldoAktif, batch.saldoKarantina), (3, lintasTengahMalam ? 2 : 1));
+            expect(await cetakLama(dev), beritaAcaraLama);
+          }
+        }
+      });
+    }
+
     for (final (label, dipilih, buktiShiftSama) in [
       ('konfirmasi lalu bukti shift yang sama', true, true),
       ('konfirmasi lalu bukti shift berbeda', true, false),
@@ -2415,6 +2558,7 @@ void main() {
         await syncBothDirections();
         final shiftA = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 20000);
         final shiftB = await devB.shiftRepo.bukaShift(penggunaId: kasir.id, modalAwal: 20000);
+        clockA = clockB;
         Future<TransaksiDetail> jual(_DeviceEnv dev, ShiftKasir shift, Pengguna user) =>
             dev.trxRepo.simpanPenjualan(
               items: [CartItemRequest(obat: obat, satuan: satuan, qtyInput: 2)],
@@ -7071,13 +7215,13 @@ void main() {
         await syncBothDirections();
 
         // Edit sekuensial 1: Arsipkan di A -> sync -> B ikut non-aktif.
-        clockA = DateTime(2026, 12, 6, 10, 5);
+        clockA = DateTime.utc(2026, 12, 6, 10, 5);
         await devA.obatRepo.arsipkanObat(obatSeq.id);
         await syncBothDirections();
         expect((await devB.obatRepo.getObatWithSatuan(obatSeq.id))!.obat.isAktif, isFalse);
 
         // Edit sekuensial 2: Aktifkan kembali di A -> sync -> B harus ikut aktif kembali tanpa konflik.
-        clockA = DateTime(2026, 12, 6, 10, 10);
+        clockA = DateTime.utc(2026, 12, 6, 10, 10);
         await devA.obatRepo.aktifkanKembaliObat(obatSeq.id);
         await syncBothDirections();
         final reactivatedOnB = (await devB.obatRepo.getObatWithSatuan(obatSeq.id))!.obat;
@@ -7089,7 +7233,7 @@ void main() {
         );
 
         // Konflik konkuren OWA (A) vs SP Prekursor (B) -> OWA wajib nonaktif & lulus validateObatDanSatuan.
-        clockA = DateTime(2026, 12, 6, 10, 15);
+        clockA = DateTime.utc(2026, 12, 6, 10, 15);
         await devA.obatRepo.saveObat(
           obat: reactivatedOnB.copyWith(
             isOwa: true,
@@ -7100,7 +7244,7 @@ void main() {
           ),
           satuanList: const <SatuanObat>[satSeq],
         );
-        clockB = DateTime(2026, 12, 6, 10, 16);
+        clockB = DateTime.utc(2026, 12, 6, 10, 16);
         await devB.obatRepo.saveObat(
           obat: reactivatedOnB.copyWith(
             jenisSp: JenisSp.prekursor,
@@ -7410,7 +7554,7 @@ void main() {
         await syncBothDirections();
 
         // Buktikan cursorSeq tidak macet: event baru setelah konflik tetap tersinkron penuh.
-        clockA = DateTime(2026, 12, 6, 10, 20);
+        clockA = DateTime.utc(2026, 12, 6, 10, 20);
         await devA.obatRepo.saveObat(
           obat: obat.copyWith(
             catatan: 'Sinkron lanjut pasca konflik void vs retur',

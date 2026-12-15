@@ -1071,7 +1071,7 @@ void main() {
 
     test('B6.2 & B6.3: Kunci Pendamping pada 6 endpoint terkendali, audit unlock sync, karantina reconcile, supplier reactivate, hapus barcode, guard dimusnahkan_lot, stale obat_upserted, HLC lokal', () async {
       final hub = _InMemorySyncHub();
-      var now = DateTime(2026, 12, 7, 11, 0);
+      var now = DateTime.utc(2026, 12, 7, 11, 0);
       final utama = _Env(
         appDb: await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate),
         clock: () => now,

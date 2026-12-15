@@ -957,6 +957,10 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                   'Berita acara tetap memakai angka saat penutupan.',
                 ),
                 Text(_statusSengketa(item, nomorShift)),
+                if (!item.perluKeputusan && item.buktiLuarShift)
+                  const Text('Bukti sinkronisasi mencatat Luar Shift.'),
+                if (item.shiftBuktiSinkron case final String bukti when !item.perluKeputusan)
+                  Text('Shift pada bukti sinkronisasi: ${nomorShift[bukti] ?? bukti}'),
                 DropdownButtonFormField<({String? shiftId})>(
                   decoration: const InputDecoration(labelText: 'Alokasi pembayaran'),
                   isExpanded: true,

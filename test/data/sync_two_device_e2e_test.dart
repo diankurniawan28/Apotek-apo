@@ -2735,7 +2735,7 @@ void main() {
           EtiketAndDocsPdfLayout.beritaAcaraShiftLines(
             ringkasan: await dev.shiftRepo.hitungRingkasanShift(shiftB.id),
             pengaturan: await dev.pengaturanRepo.getPengaturan(),
-            sengketaRetur: [if (sengketa != null) sengketa],
+            sengketaRetur: [?sengketa],
           ).map((baris) => baris.text).toList();
       final cetakAsli = await cetak(devB);
       final jurnalAsli = (await barisRetur(devB)).jurnalId;

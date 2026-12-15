@@ -43,7 +43,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.8 · Bukti Retur Bertentangan** | `v0.10.8+34` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.8) | Menahan alokasi retur dan penutupan shift terkait sampai sengketa bukti diselesaikan. |
 | **Patch v0.10.9 · Waktu Bayar Retur Lama** | `v0.10.9+35` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.9) | Pilihan retur lama mengikuti jam buka laci, termasuk untuk shift lintas tengah malam. Tes Flutter berjalan dalam UTC dan WIB. |
 | **Patch v0.10.10 · Retur Lama dari Sinkronisasi** | `v0.10.10+36` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.10) | Petugas dapat meninjau retur lama yang diterima setelah pembaruan, untuk shift lokal yang masih terbuka saat pembaruan. |
-| **Patch v0.10.11 · Batas Waktu dan Retur Luar Shift** | `v0.10.11+37` | Kandidat Android | Tinjauan retur lama mengikuti jam buka dan tutup. Retur yang sejak dibuat dicatat di Luar Shift membawa penandanya saat sinkronisasi. |
+| **Patch v0.10.11 · Batas Waktu dan Retur Luar Shift** | `v0.10.11+37` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.11) | Tinjauan retur lama mengikuti jam buka dan tutup. Retur yang sejak dibuat dicatat di Luar Shift membawa penandanya saat sinkronisasi. |
 
 ## Retur tunai dan shift kasir
 

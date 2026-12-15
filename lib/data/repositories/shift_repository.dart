@@ -66,6 +66,8 @@ class ShiftRepository {
     };
     final rows = await db.rawQuery('''
       SELECT r.id, r.nomor_retur, t.nomor_nota, r.waktu_retur,
+        r.created_at AS waktu_catat_retur, s.created_at AS waktu_catat_buka,
+        s.waktu_buka,
         r.total_nilai_retur - r.nilai_potong_piutang AS nominal
       FROM shift_retur_transisi x
       JOIN shift_kasir s ON s.id = x.shift_id
@@ -75,17 +77,31 @@ class ShiftRepository {
         AND r.total_nilai_retur > r.nilai_potong_piutang
       ORDER BY r.waktu_retur DESC, r.id
     ''', [shiftId]);
-    return [
-      for (final row in rows)
-        if (!sudahDipilih.contains(row['id']))
-          (
-            id: row['id'] as String,
-            nomorRetur: row['nomor_retur'] as String,
-            nomorNota: row['nomor_nota'] as String,
-            waktuRetur: row['waktu_retur'] as String,
-            nominal: row['nominal'] as int,
-          ),
-    ];
+    final kandidat = <ReturTunaiTransisi>[];
+    for (final row in rows) {
+      final id = row['id'] as String;
+      if (sudahDipilih.contains(id)) continue;
+      final buka = DateTime.tryParse(row['waktu_catat_buka'] as String);
+      final retur = DateTime.tryParse(row['waktu_catat_retur'] as String);
+      if (buka == null || retur == null) continue;
+      final waktuRetur = row['waktu_retur'] as String;
+      final urutanDetik = waktuRetur.compareTo(row['waktu_buka'] as String);
+      // Jam lokal ditampilkan sampai detik dan pecahannya tersimpan di created_at.
+      final sebelumBuka = retur.isUtc && buka.isUtc
+          ? retur.isBefore(buka)
+          : urutanDetik < 0 || (urutanDetik == 0 &&
+              retur.microsecondsSinceEpoch % Duration.microsecondsPerSecond <
+                  buka.microsecondsSinceEpoch % Duration.microsecondsPerSecond);
+      if (sebelumBuka) continue;
+      kandidat.add((
+        id: id,
+        nomorRetur: row['nomor_retur'] as String,
+        nomorNota: row['nomor_nota'] as String,
+        waktuRetur: waktuRetur,
+        nominal: row['nominal'] as int,
+      ));
+    }
+    return kandidat;
   }
 
   static Future<List<_BuktiReturTransisi>> _bacaKonfirmasiRetur(

@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 16041)
+Total output lines: 285
+
 # Apotek Pribadi
 
 Aplikasi operasional apotek pribadi **offline-first** berbasis **Flutter** dan **SQLite** yang dirancang khusus untuk alur kerja apotek di Indonesia (Kemenkes / BPOM / CDOB / FI VI).
@@ -41,6 +44,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.6 · Berita Acara Tutup Shift** | `v0.10.6+32` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.6) | Menampilkan setoran titipan dari laci pada berita acara. Cetak ulang mempertahankan kas ekspektasi saat penutupan. |
 | **Patch v0.10.7 · Laci Pembayar Retur** | `v0.10.7+33` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.7) | Pengembalian tunai mengurangi laci shift yang membayar. Petugas bisa menyelesaikan sengketa retur lama. Cetak ulang memakai angka penutupan. |
 | **Patch v0.10.8 · Bukti Retur Bertentangan** | `v0.10.8+34` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.8) | Menahan alokasi retur dan penutupan shift terkait sampai sengketa bukti diselesaikan. |
+| **Patch v0.10.9 · Waktu Bayar Retur Lama** | `v0.10.9+35` | [Lihat rilis](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.9) | Pilihan retur lama mengikuti jam buka laci, termasuk untuk shift lintas tengah malam. Tes Flutter berjalan dalam UTC dan WIB. |
 
 ## Retur tunai dan shift kasir
 
@@ -50,11 +54,15 @@ Setelah memperbarui perangkat, jalankan **Sinkronisasi** untuk memulihkan tautan
 
 Jika shift masih terbuka saat aplikasi diperbarui, **Tutup Shift & Cetak Berita Acara** menampilkan bukti retur tunai lama yang mungkin perlu diperiksa. Petugas yang menutup shift mencocokkan nomor retur, nota, dan nominal, lalu memilih bukti yang dibayar dari laci tersebut. Biarkan pilihan kosong untuk mengonfirmasi tidak ada pembayaran dari laci. Isi alasan konfirmasi dan masukkan kas fisik yang benar-benar dihitung. Jika bukti belum jelas, batalkan penutupan dan periksa kembali. Tab **Audit** menyimpan pilihan, alasan, petugas dan waktu. Tab **Shift** menandai bukti yang bertentangan dengan catatan penutupan saat sinkronisasi.
 
+Sejak v0.10.9, retur sebelum laci dibuka tidak ditawarkan. Daftar memakai waktu UTC jika kedua catatan memiliki zona waktu, dan memakai jam lokal dari kedua catatan jika salah satunya tanpa zona. Jika jamnya sama sampai detik, daftar membandingkan pecahan detik dari waktu pencatatan. Laci yang dibuka sebelum tengah malam tetap dapat menerima bukti pembayaran setelah tengah malam. Jika daftar kosong, petugas dapat langsung menutup shift. Alur pemulihan tautan dari server dan sengketa tetap tersedia untuk bukti yang sudah tercatat.
+
 Jika dua shift mengklaim retur yang sama atau bukti sinkronisasi bertentangan dengan konfirmasi sebelumnya, statusnya **Menunggu keputusan petugas**. Buka **Shift → Periksa sengketa retur tunai → Putuskan**. Petugas yang berwenang menutup semua shift terkait mencocokkan nota dan bukti kas keluar, memilih shift pembayar, mengisi referensi dan alasan, lalu memverifikasi PIN. Jika bukti belum cukup, biarkan sengketa terbuka. Penutupan shift terkait menunggu putusan. Setelah sinkronisasi, keputusan dan konfirmasi awal terlihat di **Jejak Otorisasi**. Ringkasan Shift dan **Buku Kas → Serah Terima Kas** menempatkan pembayaran satu kali pada shift yang dipilih. Selama sengketa, Buku Kas mencatat uang keluar sekali di **Luar Shift**, mengikuti tanggal dan nota pembayaran. Jika keputusan offline berbeda atau bukti sinkronisasi baru bertentangan dengan keputusan, retur kembali ditahan sampai diperiksa. Cetak ulang menampilkan status sengketa di bawah angka penutupan asli.
 
 Uji otomatis mencakup retur shift asal dan shift berikutnya, transfer, pengembalian di luar shift, cetak ulang shift asal, serta tiga kali sinkronisasi pada dua SQLite. Uji pembaruan mencakup retur bertautan dari SQLite v22 yang diterima v21, retur asli v21 tanpa tautan, konfirmasi retur ketika shift masih terbuka, dan keputusan petugas pada klaim lintas shift. Uji jalur normal v22 → v21 → v24 mencakup bukti pembayar yang tiba setelah konfirmasi laci pada perangkat penerima, percobaan menutup shift sebelum dan sesudah keputusan, serta tiga kali sinkronisasi. Uji layar dan dialog cetak pada APK terpasang, printer fisik, pembaruan dari APK terpasang, dua HP fisik, serta riwayat besar masih terbuka.
 
-Catatan audit berikutnya mencakup pilihan retur hari sebelumnya saat migrasi dan tiga tes lama yang peka zona waktu. Dampak zona waktu pada APK masih perlu diperiksa.
+Regresi v0.10.9 menguji retur malam sebelumnya, laci lintas tengah malam, penutupan tanpa kandidat, serta retur sebelum dan sesudah buka laci dalam detik yang sama melalui pembaruan SQLite v21 ke v24. Setelah tiga sinkronisasi, dua basis memeriksa tanggal, nota, jurnal, nominal, stok, dan cetak ulang shift lama. Tiga tes sinkronisasi lama kini memakai waktu yang konsisten untuk catatan awal dan edit.
+
+Pengujian zona waktu pada APK yang terpasang di perangkat Android masih terbuka.
 
 ## Konsinyasi
 
@@ -109,42 +117,7 @@ Cakupan uji sintetis meliputi formulir dengan konfirmasi bukti, pencatatan kedua
   - Deteksi otomatis saldo gabungan negatif (oversell offline serentak) → tahan batch dari FEFO/keluar baru + buka tiket `sync_konflik` (`kritis_terkendali` untuk NPP/OOT/Prekursor) + Berita Acara Rekonsiliasi Sync (`selisih_administratif_sync` vs `kehilangan_fisik_terkonfirmasi`, banner PerBPOM 12/2025 Pasal 10 & Permenkes 5/2023 Pasal 86–88).
   - Kontrol perangkat `pendamping` (`batasi_terkendali_utama = 1` default) untuk penjualan offline NPP/OOT/Prekursor, SP Terkendali, dan finalisasi SO, dengan buka-kunci APJ tercatat di `sync_audit_log`.
   - Resolusi konflik Master Obat & Status Batch **monotonik konservatif** (status lebih ketat menang; `dimusnahkan` hanya sah jika ada mutasi `pemusnahan` + No. BAP resmi).
-- **Server Sync Privat (`sync_server/`):** Python 3.12 stdlib murni + SQLite WAL (`server.py`, `storage.py`, `backup.py` dengan `sqlite3.Connection.backup()` & `--verify-restore`, template `sync_server/deploy/` non-aktif untuk `systemd` & `tailscale serve`). Klien Flutter (`lib/services/sync_client.dart`) memakai `dart:io` `HttpClient` dan mewajibkan `https://` selain loopback pengujian.
-
-### Hotfix & Audit (`v0.4.1+7`) - Stabilisasi Sync, Keamanan, Barcode, & Cetak Dokumen
-- **Perbaikan Sync & Mutasi Stok (F1-F4):**
-  - **F1:** `enqueueInitialSnapshot()` mengirim master `batch_obat` dan mutasi standalone (`saldo_awal`, karantina, retur PBF, pemusnahan) sebelum transaksi/pembelian/SO sehingga upgrade DB `v5 -> v6` tanpa outbox lama tersinkron tanpa gagal FK.
-  - **F2:** Penulisan `mutasi_stok` tidak lagi gagal oleh `CHECK (saldo_akhir_obat >= 0)` saat satu batch sedang negatif/ditahan; batch negatif/ditahan dikecualikan dari draft Stok Opname dengan banner peringatan agar batch lain yang sehat tetap bisa beroperasi normal.
-  - **F3:** Urutan snapshot kausal (inflow sebelum transaksi/outflow, status akhir `dimusnahkan_lot` di tahap akhir, evaluasi saldo negatif ditunda sampai akhir siklus pull) mencegah tiket konflik palsu; `event_id` diberi scope `device_id`; tombol Inisialisasi dinonaktifkan saat belum paired atau pada perangkat Pendamping.
-  - **F4:** Penanganan aman bentrok kode dokumen `UNIQUE` (`nomor_nota`, `nomor_retur`, `nomor_sp`, `nomor_penerimaan`, `nomor_ba` final/batal, `nomor_rekonsiliasi`) termasuk siklus reversal auto-SP dan pakai ulang `nomor_sp`, tanpa memutus FK `mutasi_stok` atau tabel anak.
-- **Anti Double-Tap, Keamanan Server & Kontrol APJ, Barcode (B5-B7):**
-  - **B5:** Guard re-entrancy dan blokir tombol Back (`PopScope`) saat simpan aktif pada Kasir, Checkout, Stok Masuk, Form Obat, Pembelian, Surat Pesanan, Stok Opname, dialog Retur/Mutasi Batch, dan Sinkronisasi.
-  - **B6:** Hardening `sync_server/` (bootstrap secret via header `X-Bootstrap-Secret` tanpa merotasi token aktif, autentikasi sebelum baca body + `Connection: close` untuk HTTP 413, `daemon_threads` & `socket_timeout`, rate-limit pairing per IP & kode, enkripsi backup OpenSSL lewat variabel lingkungan `APOTEK_OPENSSL_PASS` dengan temp file `0600`/`0700` dan atomic rename). Penguncian Pendamping diperluas ke semua 6 endpoint obat terkendali; rekonsiliasi stok dibatasi di Perangkat Utama dengan koreksi karantina (`qtyKarantinaAktual`); pemblokiran event `obat_upserted` usang (stale) dan sinkronisasi reaktivasi supplier serta penghapusan barcode.
-  - **B7:** Pencocokan barcode dua arah GTIN-14 berawalan `0` <-> EAN-13 (baik saat scan maupun pencarian katalog) dan pengisian otomatis `nie_bpom` saat scan QR BPOM di Form Obat tanpa menimpa barcode satuan.
-- **Dua Jalur Cetak Dokumen & Struk (B8):**
-  - **Cetak Struk Bluetooth (ESC/POS):** untuk printer thermal Bluetooth yang sudah paired (memerlukan alamat MAC dan izin Android 12+ `BLUETOOTH_CONNECT` saja, tanpa `BLUETOOTH_SCAN`).
-  - **Cetak Dokumen Android System Print / PDF:** mendukung **Nota 80 mm** (tinggi halaman dinamis & lebar kolom 80 mm tetap proporsional di kertas A4) dan **A4** pada `TransaksiSuksesScreen`, `TransaksiDetailScreen`, `RiwayatScreen`, `SuratPesananDetailScreen` (A4), dan `StokOpnameDetailScreen` (A4). Dirancang agar kompatibel langsung dengan printer Wi-Fi/inkjet seperti **HP DeskJet 2775** tanpa pairing Bluetooth atau alamat MAC. Status cetak menampilkan `"Dialog cetak dibuka..."` secara akurat, dan kegagalan cetak tidak membatalkan transaksi yang sudah tersimpan.
-- **Carryover Stabilisasi (#1-#4):**
-  - **#1:** `PRAGMA busy_timeout = 5000` + retry hingga 3x khusus bentrok `UNIQUE transaksi.nomor_nota` saat koneksi SQLite paralel.
-  - **#2:** Pembersihan izin `BLUETOOTH_SCAN` dari manifest/native Android + dialog panduan izin **Perangkat Terdekat (Bluetooth)** dengan tombol **Buka Setelan Aplikasi** (`ACTION_APPLICATION_DETAILS_SETTINGS`).
-  - **#3:** Penanda eksplisit **"Konflik Void vs Retur, menunggu rekonsiliasi APJ"** di Riwayat & Detail Transaksi, serta pencegahan pengurangan ganda omzet harian pada nota batal yang bentrok dengan retur offline.
-  - **#4:** Penggabungan panggilan paralel `SyncRepository.syncNow()` dan reset state bersih bila sinkronisasi gagal.
-
-### Fase 4 (`v0.5.0+8`) - Resep & Racikan, Shift Kasir & RBAC, Utang PBF, Piutang, & Register NPP
-- **Skema SQLite `v8` (Register NPP):** migrasi `v7 -> v8` menambahkan 7 kolom snapshot immutable pada `mutasi_stok` (`nama_obat_snapshot`, `bentuk_sediaan_snapshot`, `kekuatan_snapshot`, `golongan_obat_snapshot`, `jenis_sp_snapshot`, `nomor_resep_snapshot`, `pasien_snapshot`), mengisi backfill dari master dan dokumen lama, membuat indeks `idx_mutasi_stok_npp_golongan`, serta menjalankan ulang langkah kompatibilitas `status_bayar = 'retur_sebagian'` (4e/4f) untuk basis data kandidat v7. Jaring `onOpen` idempoten memperbaiki basis data yang `user_version` sudah 8 tanpa kolom/CHECK tersebut.
-- **Register NPP (Pasal 86 ayat (2) Permenkes 5/2023):** layar baca-saja menurunkan tiap baris dari buku mutasi, bukan tabel register terpisah. Filter golongan (narkotika, psikotropika, prekursor, atau semua) dan periode; saldo awal/akhir menampilkan aktif (layak guna), karantina, dan total penguasaan secara terpisah. Ekspor CSV RFC 4180 (BOM UTF-8) memuat jenis mutasi, jumlah aktif/karantina per mutasi, saldo aktif/karantina/total, nama obat, bentuk sediaan, kekuatan, golongan, nomor batch, ED, arah mutasi, tanggal, nomor dokumen/resep, tujuan penyerahan, identitas pasien, dan petugas. Pemindahan ke karantina tidak hilang sebagai efek net 0: kuantitas dan dokumennya tetap tercatat, sedangkan total penguasaan tidak berubah.
-- **Akses Register NPP:** hanya `APJ` dan `Apoteker Pendamping` (aksi RBAC `registerNpp` + verifikasi PIN 6 digit). Kasir/TTK ditolak. Snapshot identitas obat bersifat permanen: perubahan master atau perubahan nama obat setelah transaksi tidak mengubah baris register lama, dan baris tersinkron lintas perangkat secara idempoten tanpa duplikasi.
-- **Master obat terkendali:** narkotika, psikotropika, dan prekursor wajib mengisi `bentuk_sediaan` dan `kekuatan` agar snapshot register lengkap; batch tetap menyimpan `tanggal_ed`.
-- **Skema SQLite `v7` (12 tabel baru):** `pengguna`, `shift_kasir`, `resep`, `resep_item`, `racikan`, `racikan_bahan`, `resep_komunikasi`, `salinan_resep`, `pembelian_pembayaran`, `piutang`, `piutang_pembayaran`, dan `audit_apotek`. Tabel `transaksi` mendapat kolom `shift_id`, `petugas_id`, dan `resep_id`; `mutasi_stok` serta `sync_konflik` dibangun ulang dengan trigger append-only/immutable yang setara; `pengaturan_apotek` mendapat `auto_cut_thermal`.
-- **Resep & Racikan:**
-  - Nomor resep `RSP-<CODE>-...` lintas perangkat, pencatatan identitas pasien/dokter, item resep, tuslah/embalase, salinan resep dan iter (wajib APJ), serta komunikasi dokter.
-  - Skrining 3 aspek (administratif, farmasetik, klinis) dengan kewajiban catatan saat status Tidak Sesuai, lalu status `terskrin`, `ditangguhkan`, atau `dibatalkan`.
-  - Peracikan non-steril (puyer, kapsul, salep, krim, sirup, tetes, sediaan lain) memakai alokasi FEFO per bahan dan menulis `mutasi_stok` `pemakaian_racikan`. Sediaan steril ditolak karena apotek tidak memiliki fasilitas aseptik.
-  - BUD otomatis mengambil batas terpendek antara tabel praktik USP 795 (bukan pasal regulasi), batas produksi awal PerBPOM 5/2026 butir 2.59-2.60, dan ED terpendek bahan. Etiket mencetak warna putih/biru, flag kocok dahulu, cara simpan, dan tanggal BUD.
-- **Shift Kasir & Berita Acara:**
-  - Satu shift `buka` per perangkat, nomor `SFT-<CODE>-...`, modal awal, apoteker jaga opsional, verifikasi PIN kasir, dan ringkasan tunai/non-tunai/retur/void/pelunasan piutang.
-  - Tutup shift menghitung ekspektasi kas, mewajibkan catatan saat selisih kas tidak nol, dan mewajibkan otorisasi APJ saat shift memuat transaksi obat terkendali.
-  - Setelah menutup shift, dialog cetak Android membuka berita acara A4. Untuk mencetak lagi, pilih ikon cetak di **SDM → Shift → Riwayat Shift**. Cetak ulang memakai ekspektasi kas saat shift ditutup, termasuk untuk riwayat versi lama. Baris **Setoran titipan dari laci** muncul jika ada nominal yang mengurangi ekspektasi kas shift. Uji printer fisik masih terbuka.
+- **Server Sync Privat (`sync_server/`):** Python 3.12 s…2041 tokens truncated…laci** muncul jika ada nominal yang mengurangi ekspektasi kas shift. Uji printer fisik masih terbuka.
 - **RBAC & Pengguna:**
   - 4 peran (`APJ`, `Apoteker Pendamping`, `TTK/TVF`, `Kasir`) dengan matriks aksi sesuai UU 17/2023 dan Permenkes 5/2026, termasuk pembatasan kasir hanya menutup shift miliknya dan akses Register NPP khusus APJ/Apoteker Pendamping.
   - PIN 6 digit disimpan sebagai PBKDF2-HMAC-SHA256 dengan salt acak dan jumlah iterasi per pengguna; PIN polos tidak pernah disimpan atau disinkronkan. Salah PIN 5 kali mengunci akun selama 5 menit.
@@ -243,7 +216,7 @@ Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanj
 ## Struktur Direktori
 - `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync/fase4, model data (termasuk `pengguna`, `shift_kasir`, `resep`, `keuangan`, `mutasi_stok`), aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), pembelian (`BigInt`), RBAC, BUD racikan, aging utang/piutang, builder CSV Register NPP, dan hasher PIN, serta pemformat struk ESC/POS dan layout PDF etiket/dokumen.
 - `lib/data/db/`: skema SQLite `v1–v24`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
-- `lib/data/repositories/shift_repository.dart` dan `buku_kas_repository.dart`: alokasi retur tunai dari bukti sinkronisasi dan keputusan petugas untuk Ringkasan Shift serta Buku Kas.
+- `lib/data/repositories/shift_repository.dart` dan `buku_kas_repository.dart`: pemeriksaan waktu kandidat retur lama serta alokasi retur tunai dari bukti sinkronisasi dan keputusan petugas untuk Ringkasan Shift dan Buku Kas.
 - `lib/data/repositories/konsinyasi_repository.dart`: mutasi titipan, saldo per penitip, bukti setoran bank, keputusan APJ, dan tautan bukti pembanding.
 - `lib/data/db/app_database.dart`: migrasi v16–v21 untuk keputusan setoran, jurnal efektif, posting ulang, dan penahanan berdasarkan bukti pembanding. Migrasi v22 menambah tautan retur tunai ke shift pembayar. Migrasi v23 menandai catatan retur yang perlu diperiksa ulang saat sinkronisasi. Migrasi v24 mencatat kandidat bukti retur untuk shift yang masih terbuka saat pembaruan.
 - `lib/ui/screens/sync_reconciliation_screen.dart`: pemeriksaan bukti bank serta konflik sinkronisasi.
@@ -259,9 +232,9 @@ Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanj
 Workflow `.github/workflows/ci.yml` berjalan otomatis pada `push`, `pull_request` ke `main`, dan tag `v*`:
 1. **Job `analyze_and_test`:**
    - `flutter pub get`
-   - `flutter analyze --fatal-infos --fatal-warnings`
-   - `flutter test` (seluruh unit, integrasi SQLite, migrasi sampai v17, sync 2 perangkat, RBAC/shift/resep/keuangan/Register NPP Fase 4, defecta/rak/buku kas v0.7.0–v0.7.1, SDM v0.8.0, analitik/usul belanja/KPI v0.9.0–v0.9.1, dan widget test)
-   - `python3 -m unittest discover -s sync_server/tests -v` (pengujian server sync, pairing, push/pull idempoten, revoke, dan backup + verify-restore)
+   - `flutter analyze --fatal-infos --fatal-warnings` di UTC
+   - `flutter test` di `UTC` dan `Asia/Jakarta` (seluruh tes unit, integrasi SQLite, migrasi sampai v24, sinkronisasi dua basis data, dan tes antarmuka)
+   - `python3 -m unittest discover -s sync_server/tests -v` di UTC (server sync, pairing, push/pull idempoten, revoke, backup, dan uji pemulihan)
 2. **Job `build_android_apk`:**
    - Membangun APK rilis Android (`flutter build apk --release`) dan memverifikasi tanda tangan APK.
    - **Release signing** memerlukan 4 GitHub Secrets berikut di *Settings → Secrets and variables → Actions*:

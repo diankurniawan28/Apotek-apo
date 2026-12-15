@@ -314,13 +314,12 @@ class ShiftRepository {
       final retur = entry.value.first;
       final adaBuktiPembayaran =
           shiftSinkron != null || adaPenanda || keputusan.containsKey(entry.key);
-      final nominalPembayaran =
-          adaBuktiPembayaran ? dataPembayaran?['nominal'] as int? : null;
+      final nominalPembayaran = dataPembayaran?['nominal'] as int?;
       sengketa.add((
         returId: entry.key,
         nomorRetur: retur.nomorRetur,
         nomorNota: retur.nomorNota,
-        nominal: nominalPembayaran ?? retur.nominal,
+        nominal: adaBuktiPembayaran ? nominalPembayaran ?? retur.nominal : retur.nominal,
         shiftTerkait: terkait,
         shiftPembayar: perluKeputusan ? null : hasil.single,
         shiftBuktiSinkron: shiftSinkron,

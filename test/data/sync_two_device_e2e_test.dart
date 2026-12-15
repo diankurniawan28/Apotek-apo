@@ -2432,6 +2432,8 @@ void main() {
         }
         final cetakAwalB = shiftDitutup ? await cetak(devB, shiftB.id) : null;
         await syncBothDirections();
+        await devB.close();
+        devB = await buka('pendamping', AppDatabase.schemaVersion, () => clockB);
 
         const tanggal = '2026-12-07';
         Future<BukuKasBaris> barisRetur(_DeviceEnv dev, String? shiftId) async {
@@ -2445,7 +2447,8 @@ void main() {
               (10000, nota.transaksi.nomorNota, shiftId));
           return baris;
         }
-        final jurnalAwal = {for (final dev in [devA, devB]) dev: (await barisRetur(dev, null)).jurnalId};
+        final jurnalAwalA = (await barisRetur(devA, null)).jurnalId;
+        final jurnalAwalB = (await barisRetur(devB, null)).jurnalId;
         final kandidat = await devB.shiftRepo.kandidatReturTunaiTransisi(shiftB.id);
         final layak = setelahBuka && !shiftDitutup;
         final ditinjau = <String>{if (layak) retur.id};
@@ -2479,7 +2482,7 @@ void main() {
         devA = await buka('utama', AppDatabase.schemaVersion, () => clockA);
         for (var putaran = 0; putaran < 3; putaran++) {
           await syncBothDirections();
-          for (final (dev, jurnal) in [(devA, jurnalAwal.values.first), (devB, jurnalAwal.values.last)]) {
+          for (final (dev, jurnal) in [(devA, jurnalAwalA), (devB, jurnalAwalB)]) {
             expect((await barisRetur(dev, pilihBukti ? shiftB.id : null)).jurnalId, jurnal);
             expect(await dev.shiftRepo.kandidatReturTunaiTransisi(shiftB.id), isEmpty);
             expect(await dev.shiftRepo.sengketaReturTransisi(), isEmpty);

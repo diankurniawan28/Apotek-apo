@@ -15,6 +15,7 @@ import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/enums/kasir_enums.dart';
 import 'package:apotek_app/domain/models/obat.dart';
 import 'package:apotek_app/domain/models/sync_models.dart';
+import 'package:apotek_app/domain/models/transaksi.dart';
 import 'package:apotek_app/domain/utils/pin_hasher.dart';
 import 'package:apotek_app/domain/utils/tanggal_ed_parser.dart';
 import 'package:apotek_app/services/sync_client.dart';
@@ -280,8 +281,8 @@ Future<Map<String, Object?>> _metrik(AppDatabase app, String tanggalAkhir) async
     'receipt_batch_sha256': sha256.convert(utf8.encode(jsonEncode(alokasi))).toString(),
     'early_batch_units': stok.singleWhere((b) => b.batch.nomorBatch == _batchAwal).saldoAktif,
     'late_batch_units': stok.singleWhere((b) => b.batch.nomorBatch == _batchAkhir).saldoAktif,
-    'quarantine_units': stok.fold(0, (n, b) => n + b.saldoKarantina),
-    'stock_value': stok.fold(0, (n, b) => n + b.saldoAktif * b.batch.hargaBeliSatuanDasar),
+    'quarantine_units': stok.fold<int>(0, (n, b) => n + b.saldoKarantina),
+    'stock_value': stok.fold<int>(0, (n, b) => n + b.saldoAktif * b.batch.hargaBeliSatuanDasar),
   };
 }
 

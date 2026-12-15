@@ -1586,7 +1586,8 @@ void main() {
             .toList();
 
     Future<({_LocalSyncTestServer server, _DeviceEnv penerima})>
-        inisialisasiTempo() async {
+        inisialisasiTempo({_DeviceEnv? sumber}) async {
+      final pengirim = sumber ?? devA;
       final serverBaru = _LocalSyncTestServer();
       await serverBaru.start();
       addTearDown(serverBaru.stop);
@@ -1597,19 +1598,19 @@ void main() {
         clock: () => clockB,
       );
       addTearDown(penerima.close);
-      await devA.syncRepo.bootstrapAsPrimary(
+      await pengirim.syncRepo.bootstrapAsPrimary(
         serverUrl: serverBaru.baseUrl,
         bootstrapSecret: serverBaru.bootstrapSecret,
         deviceName: 'Utama dengan Rekonsiliasi',
       );
-      final pairing = await devA.syncRepo.createPairingCode();
+      final pairing = await pengirim.syncRepo.createPairingCode();
       await penerima.syncRepo.claimAsCompanion(
         serverUrl: serverBaru.baseUrl,
         pairingCode: pairing.pairingCode,
         deviceName: 'Penerima kosong',
       );
-      await devA.syncRepo.enqueueInitialSnapshot();
-      expect((await devA.syncRepo.syncNow()).failedCount, 0);
+      await pengirim.syncRepo.enqueueInitialSnapshot();
+      expect((await pengirim.syncRepo.syncNow()).failedCount, 0);
       return (server: serverBaru, penerima: penerima);
     }
 
@@ -2359,6 +2360,7 @@ void main() {
       ('retur v24 ambigu tetap memerlukan bukti', false, true, false, true, 24, 24, true, null),
       ('retur v25 ambigu tetap memerlukan bukti', false, true, false, true, 25, 24, true, null),
       ('retur v26 eksplisit di luar laci', false, false, false, false, 26, 24, true, null),
+      ('retur v27 dengan bukti audit', false, false, false, false, 27, 24, true, null),
       ('jam pengirim lebih cepat satu jam', false, false, false, false, 21, 21, true, (
         retur: DateTime(2026, 12, 7, 1, 1, 0, 950),
         tutup: DateTime(2026, 12, 7, 0, 2),
@@ -2388,6 +2390,8 @@ void main() {
               ),
               clock: clock,
             );
+        final eksplisit = versiPengirim >= 26;
+        final versiTujuan = versiPengirim == 26 ? 26 : AppDatabase.schemaVersion;
         await devA.close();
         await devB.close();
         devA = await buka('utama', versiPengirim, () => clockA);
@@ -2424,7 +2428,7 @@ void main() {
             : DateTime(2026, 12, 7, 0, 1, 0, 900);
         Future<void> migrasiPenerima() async {
           await devB.close();
-          devB = await buka('pendamping', AppDatabase.schemaVersion, () => clockB);
+          devB = await buka('pendamping', versiTujuan, () => clockB);
         }
         if (!bukaSebelumMigrasi) await migrasiPenerima();
         final shiftB = await devB.shiftRepo.bukaShift(
@@ -2444,7 +2448,7 @@ void main() {
             ).map((line) => line.text).toList();
         final cetakAwalA = await cetak(devB, shiftA.id);
         clockA = overrideWaktu?.retur ??
-            DateTime(2026, 12, 7, 0, 1, 0, setelahBuka || versiPengirim == 26 ? 950 : 100);
+            DateTime(2026, 12, 7, 0, 1, 0, setelahBuka || eksplisit ? 950 : 100);
         final detail = await devA.trxRepo.catatReturPenjualan(
           transaksiId: nota.transaksi.id, alasanRetur: 'Retur tunai satu unit',
           metodeRefund: MetodeBayar.tunai,
@@ -2466,18 +2470,18 @@ void main() {
         final cetakAwalB = shiftDitutup ? await cetak(devB, shiftB.id) : null;
         await syncBothDirections();
         await devB.close();
-        devB = await buka('pendamping', AppDatabase.schemaVersion, () => clockB);
+        devB = await buka('pendamping', versiTujuan, () => clockB);
 
         final tanggal = retur.waktuRetur.substring(0, 10);
         final eventRetur = server._events.singleWhere(
           (e) => e['event_type'] == 'retur_penjualan_created',
         );
         final payload = eventRetur['payload'] as Map<String, Object?>;
-        expect(payload.containsKey('shift_refund_id'), versiPengirim == 26);
+        expect(payload.containsKey('shift_refund_id'), eksplisit);
         expect(payload['shift_refund_id'], isNull);
         final penanda = await devB.appDb.db.query('retur_tunai_luar_shift');
         expect(penanda.map((row) => row['retur_id']),
-            versiPengirim == 26 ? [retur.id] : isEmpty);
+            eksplisit ? [retur.id] : isEmpty);
         Future<BukuKasBaris> barisRetur(_DeviceEnv dev, String? shiftId) async {
           final buku = await BukuKasRepository(dev.appDb).bukuKas(
             akunKasId: 'akunkas-kas-kecil', tanggalAwal: tanggal,
@@ -2523,7 +2527,7 @@ void main() {
               (kasFisik, kasFisik, 0));
         }
         final cetakSimpanB = cetakAwalB ?? await cetak(devB, shiftB.id);
-        if (versiPengirim != AppDatabase.schemaVersion) {
+        if (versiPengirim < 26) {
           await devA.close();
           devA = await buka('utama', AppDatabase.schemaVersion, () => clockA);
         }
@@ -2540,41 +2544,103 @@ void main() {
           }
         }
 
-        if (versiPengirim == 26) {
+        if (eksplisit) {
+          Future<void> terimaPadaPerangkatLama(_DeviceEnv legacy, int versi) async {
+            final pairing = await devA.syncRepo.createPairingCode();
+            await legacy.syncRepo.claimAsCompanion(
+              serverUrl: server.baseUrl, pairingCode: pairing.pairingCode,
+              deviceName: 'Penerima lama v$versi',
+            );
+            expect((await legacy.syncRepo.syncNow()).failedCount, 0);
+            expect((await barisRetur(legacy, null)).jurnalId, jurnalAwalA);
+          }
+
+          final jalurLama = <(int, String)>[];
+          DateTime waktuBukaLama() => DateTime(2026, 12, 7, 0, 1, 0, 900);
           for (final versiLama in [21, 24, 25]) {
-            final legacy = await buka('penerima-v$versiLama', versiLama, () => clockB);
+            final nama = 'penerima-v$versiLama';
+            var legacy = await buka(nama, versiLama == 25 ? 24 : versiLama, waktuBukaLama);
             try {
-              final pairing = await devA.syncRepo.createPairingCode();
-              await legacy.syncRepo.claimAsCompanion(
-                serverUrl: server.baseUrl, pairingCode: pairing.pairingCode,
-                deviceName: 'Penerima lama v$versiLama',
+              await terimaPadaPerangkatLama(legacy, versiLama);
+              final shiftLama = await legacy.shiftRepo.bukaShift(
+                penggunaId: apj.id, modalAwal: 20000,
               );
-              expect((await legacy.syncRepo.syncNow()).failedCount, 0);
-              expect((await legacy.syncRepo.syncNow()).appliedCount, 0);
-              expect((await barisRetur(legacy, null)).jurnalId, jurnalAwalA);
-              final notaLama = await legacy.trxRepo.getTransaksiDetail(nota.transaksi.id);
-              expect(notaLama?.returList.single.retur.id, retur.id);
-              expect(await cetak(legacy, shiftA.id), cetakAwalA);
+              jalurLama.add((versiLama, shiftLama.id));
+              if (versiLama == 25) {
+                await legacy.close();
+                legacy = await buka(nama, 25, waktuBukaLama);
+              }
+              final auditSebelum = await legacy.appDb.db.query(
+                'audit_apotek',
+                where: 'entitas_id = ? AND aksi = ?',
+                whereArgs: [retur.id, 'retur_tunai_dicatat_luar_shift'],
+              );
+              expect(auditSebelum, versiPengirim >= 27 ? hasLength(1) : isEmpty);
+              if (versiLama == 24 && versiPengirim == 26) {
+                await legacy.close();
+                legacy = await buka(nama, 26, waktuBukaLama);
+                await legacy.syncRepo.syncNow();
+                expect(await legacy.appDb.db.query('retur_tunai_luar_shift'), isEmpty);
+              }
             } finally {
               await legacy.close();
             }
+
+            final relay = await buka('relay-v$versiLama', versiLama, () => clockB);
+            try {
+              await terimaPadaPerangkatLama(relay, versiLama);
+            } finally {
+              await relay.close();
+            }
           }
-          final snapshot = await inisialisasiTempo();
-          final eventSnapshot = snapshot.server._events.singleWhere(
-            (e) => e['event_type'] == 'retur_penjualan_created',
-          );
-          final payloadSnapshot = eventSnapshot['payload'] as Map<String, Object?>;
-          expect(payloadSnapshot.containsKey('shift_refund_id'), isTrue);
-          expect(payloadSnapshot['shift_refund_id'], isNull);
-          expect((await snapshot.penerima.syncRepo.syncNow()).failedCount, 0);
-          expect(await snapshot.penerima.appDb.db.query('retur_tunai_luar_shift'),
-              [{'retur_id': retur.id}]);
-          final snapshotNota = await snapshot.penerima.trxRepo.getTransaksiDetail(
-            nota.transaksi.id,
-          );
-          final snapshotRetur = snapshotNota!.returList.single.retur;
-          expect((snapshotRetur.id, snapshotRetur.totalNilaiRetur, snapshotRetur.shiftRefundId),
-              (retur.id, 10000, null));
+          for (final (versiLama, shiftLamaId) in jalurLama) {
+            final legacy = await buka('penerima-v$versiLama', AppDatabase.schemaVersion, () => clockB);
+            try {
+              if (versiPengirim >= 27) {
+                expect(await legacy.shiftRepo.kandidatReturTunaiTransisi(shiftLamaId), isEmpty);
+              }
+              for (var putaran = 0; putaran < 3; putaran++) {
+                expect((await legacy.syncRepo.syncNow()).failedCount, 0);
+                expect(await legacy.appDb.db.query('retur_tunai_luar_shift'),
+                    [{'retur_id': retur.id}]);
+                expect(await legacy.shiftRepo.kandidatReturTunaiTransisi(shiftLamaId), isEmpty);
+                expect((await barisRetur(legacy, null)).jurnalId, jurnalAwalA);
+                expect(await cetak(legacy, shiftA.id), cetakAwalA);
+                final batch = (await legacy.stokRepo.listBatchSummaries(obat.id)).single;
+                expect((batch.saldoAktif, batch.saldoKarantina), (3, 1));
+              }
+              final tutup = await legacy.shiftRepo.tutupShift(
+                shiftId: shiftLamaId, aktorId: apj.id, kasFisik: 20000,
+              );
+              expect((tutup.ekspektasiKas, tutup.shift.kasFisik, tutup.shift.selisihKas),
+                  (20000, 20000, 0));
+              expect((await legacy.trxRepo.getTransaksiDetail(nota.transaksi.id))
+                  ?.returList.single.retur.id, retur.id);
+            } finally {
+              await legacy.close();
+            }
+
+            final relay = await buka('relay-v$versiLama', versiLama, () => clockB);
+            try {
+              final snapshot = await inisialisasiTempo(sumber: relay);
+              final eventSnapshot = snapshot.server._events.singleWhere(
+                (e) => e['event_type'] == 'retur_penjualan_created',
+              );
+              final payloadSnapshot = eventSnapshot['payload'] as Map<String, Object?>;
+              expect(payloadSnapshot.containsKey('shift_refund_id'), isFalse);
+              for (var putaran = 0; putaran < 3; putaran++) {
+                expect((await snapshot.penerima.syncRepo.syncNow()).failedCount, 0);
+                expect(await snapshot.penerima.appDb.db.query('retur_tunai_luar_shift'),
+                    versiPengirim >= 27 ? [{'retur_id': retur.id}] : isEmpty);
+                final notaHasil = await snapshot.penerima.trxRepo.getTransaksiDetail(nota.transaksi.id);
+                final returHasil = notaHasil!.returList.single.retur;
+                expect((returHasil.id, returHasil.totalNilaiRetur, returHasil.shiftRefundId),
+                    (retur.id, 10000, null));
+              }
+            } finally {
+              await relay.close();
+            }
+          }
         }
       });
     }

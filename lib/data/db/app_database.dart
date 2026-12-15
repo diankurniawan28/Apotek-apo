@@ -5,6 +5,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/utils/hlc_clock.dart';
+import '../repositories/retur_luar_shift.dart';
 import 'schema.dart';
 
 class AppDatabase {
@@ -12,7 +13,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 26;
+  static const int schemaVersion = 27;
 
   static Future<bool> hasShiftRefundSchema(DatabaseExecutor db) async {
     return await readSchemaVersion(db) >= 22;
@@ -298,6 +299,7 @@ class AppDatabase {
     if (oldVersion < 24 && newVersion >= 24) await _applyV24Schema(db);
     if (oldVersion < 25 && newVersion >= 25) await _applyV25Schema(db);
     if (oldVersion < 26 && newVersion >= 26) await _applyV26Schema(db);
+    if (oldVersion < 27 && newVersion >= 27) await _applyV27Schema(db);
   }
 
   static Future<void> _applyV22Schema(DatabaseExecutor db) async {
@@ -371,6 +373,20 @@ class AppDatabase {
       ON retur_penjualan(waktu_retur)
       WHERE synced_at IS NOT NULL AND metode_refund = 'tunai'
         AND shift_refund_id IS NULL
+    ''');
+  }
+
+  static Future<void> _applyV27Schema(DatabaseExecutor db) async {
+    await pulihkanPenandaDariAuditLuarShift(db);
+    final penanda = await db.query('retur_tunai_luar_shift', columns: ['retur_id']);
+    final now = DateTime.now();
+    for (final row in penanda) {
+      await simpanAuditReturLuarShift(db, row['retur_id'] as String, now);
+    }
+    await db.execute('''
+      UPDATE sync_applied_events SET refund_link_checked = 0
+      WHERE event_type = 'retur_penjualan_created' AND status = 'applied'
+        AND server_seq > 0
     ''');
   }
 

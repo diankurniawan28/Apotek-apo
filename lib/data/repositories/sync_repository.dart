@@ -30,6 +30,7 @@ import 'jurnal_repository.dart';
 import 'konsinyasi_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'pengguna_repository.dart';
+import 'retur_luar_shift.dart';
 import 'retur_tempo_refund.dart';
 import 'sync_db_helper.dart';
 
@@ -2635,23 +2636,37 @@ class SyncRepository {
       where: 'refund_link_checked = 0',
       orderBy: 'server_seq',
     );
+    if (pending.isEmpty) return 0;
+    final versi = await _db.getVersion();
     var repaired = 0;
+    var batasHalaman = 0;
+    var halaman = <int, SyncPullEvent>{};
     for (final row in pending) {
-      final event = await _fetchStoredEvent(
-        serverUrl: serverUrl,
-        authToken: authToken,
-        seq: row['server_seq'] as int,
-        eventId: row['event_id'] as String,
-      );
-      if (event == null || event.eventType != 'retur_penjualan_created') {
+      final seq = row['server_seq'] as int;
+      if (seq > batasHalaman) {
+        final response = await _client.pullEvents(
+          serverUrl: serverUrl, authToken: authToken,
+          sinceSeq: seq - 1, limit: 100,
+        );
+        if (response.events.isEmpty) break;
+        halaman = {for (final event in response.events) event.serverSeq: event};
+        batasHalaman = response.events.last.serverSeq;
+      }
+      final event = halaman[seq];
+      if (event == null || event.eventId != row['event_id'] ||
+          event.eventType != 'retur_penjualan_created') {
         continue;
       }
       final linked = await _db.transaction((txn) async {
         final shiftId = event.payload['shift_refund_id'];
         final retur = _asMap(event.payload['retur']);
-        final restored = shiftId is String && retur != null
-            ? await _restoreRefundLink(txn, retur, shiftId)
-            : false;
+        bool? restored = false;
+        if (retur != null && shiftId is String) {
+          restored = await _restoreRefundLink(txn, retur, shiftId);
+        } else if (retur != null && versi >= 27 && shiftId == null &&
+            event.payload.containsKey('shift_refund_id')) {
+          await _simpanPenandaLuarShift(txn, retur, versi);
+        }
         if (restored != null) {
           await txn.update(
             'sync_applied_events',
@@ -2665,6 +2680,22 @@ class SyncRepository {
       if (linked == true) repaired++;
     }
     return repaired;
+  }
+
+  Future<void> _simpanPenandaLuarShift(
+    Transaction txn,
+    Map<String, Object?> retur,
+    int versi,
+  ) async {
+    final returId = retur['id'];
+    if (returId is! String || retur['metode_refund'] != 'tunai') return;
+    await txn.rawInsert('''
+      INSERT OR IGNORE INTO retur_tunai_luar_shift(retur_id)
+      SELECT id FROM retur_penjualan
+      WHERE id = ? AND transaksi_id = ? AND total_nilai_retur = ?
+        AND metode_refund = 'tunai' AND shift_refund_id IS NULL
+    ''', [returId, retur['transaksi_id'], retur['total_nilai_retur']]);
+    if (versi >= 27) await simpanAuditReturLuarShift(txn, returId, _clock());
   }
 
   Future<bool?> _restoreRefundLink(
@@ -4960,12 +4991,9 @@ class SyncRepository {
       );
       if (versiRetur >= 26 && explicitShift == null &&
           payload.containsKey('shift_refund_id')) {
-        await txn.rawInsert('''
-          INSERT OR IGNORE INTO retur_tunai_luar_shift(retur_id)
-          SELECT id FROM retur_penjualan
-          WHERE id = ? AND transaksi_id = ? AND total_nilai_retur = ?
-            AND metode_refund = 'tunai' AND shift_refund_id IS NULL
-        ''', [returMap['id'], returMap['transaksi_id'], returMap['total_nilai_retur']]);
+        await _simpanPenandaLuarShift(txn, returMap, versiRetur);
+      } else if (versiRetur >= 27 && shiftRefundId == null) {
+        await pulihkanPenandaDariAuditLuarShift(txn, returId: returMap['id'] as String);
       }
       for (final riMap in _asMapList(payload['items'])) {
         final canonicalBatchId = await _resolveCanonicalId(
@@ -7118,6 +7146,10 @@ class SyncRepository {
       auditMap,
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
+    final returId = returIdDariAuditLuarShift(auditMap);
+    if (returId != null && await AppDatabase.readSchemaVersion(txn) >= 27) {
+      await pulihkanPenandaDariAuditLuarShift(txn, returId: returId);
+    }
   }
 
   Future<void> _applyRemoteShiftEvent(

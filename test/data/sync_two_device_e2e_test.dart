@@ -2569,7 +2569,12 @@ void main() {
           expect((await snapshot.penerima.syncRepo.syncNow()).failedCount, 0);
           expect(await snapshot.penerima.appDb.db.query('retur_tunai_luar_shift'),
               [{'retur_id': retur.id}]);
-          expect((await barisRetur(snapshot.penerima, null)).jurnalId, jurnalAwalA);
+          final snapshotNota = await snapshot.penerima.trxRepo.getTransaksiDetail(
+            nota.transaksi.id,
+          );
+          final snapshotRetur = snapshotNota!.returList.single.retur;
+          expect((snapshotRetur.id, snapshotRetur.totalNilaiRetur, snapshotRetur.shiftRefundId),
+              (retur.id, 10000, null));
         }
       });
     }

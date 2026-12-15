@@ -370,7 +370,7 @@ class AppDatabase {
       CREATE INDEX idx_retur_tunai_sinkron_tanpa_laci
       ON retur_penjualan(waktu_retur)
       WHERE synced_at IS NOT NULL AND metode_refund = 'tunai'
-        AND shift_refund_id IS NULL AND total_nilai_retur > nilai_potong_piutang
+        AND shift_refund_id IS NULL
     ''');
   }
 

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show min;
 
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
@@ -213,7 +214,9 @@ class ShiftRepository {
     for (final row in rows) {
       final returId = row['entitas_id'];
       final raw = row['detail_json'];
-      if (returId is! String || raw is! String) continue;
+      if (returId is! String) continue;
+      final riwayat = keputusan.putIfAbsent(returId, () => []);
+      if (raw is! String) continue;
       try {
         final detail = jsonDecode(raw);
         if (detail case {
@@ -221,7 +224,7 @@ class ShiftRepository {
           'shift_bukti_sinkron_id': final String? shiftBuktiSinkron,
           'menggantikan': final List sebelumnya,
         } when shiftId != null || detail['bukti_luar_shift'] == true) {
-          (keputusan[returId] ??= []).add((
+          riwayat.add((
             id: row['id'] as String,
             shiftId: shiftId,
             shiftBuktiSinkron: shiftBuktiSinkron,
@@ -260,20 +263,26 @@ class ShiftRepository {
     final keputusan = await _bacaKeputusanAktif(db);
     final adaPenandaLuarShift = await AppDatabase.readSchemaVersion(db) >= 26;
     final buktiLuarShiftSql = adaPenandaLuarShift
-        ? 'id IN (SELECT retur_id FROM retur_tunai_luar_shift)'
+        ? 'EXISTS (SELECT 1 FROM retur_tunai_luar_shift WHERE retur_id = r.id)'
         : '0';
-    final returTunai = await db.rawQuery('''
-      SELECT id, shift_refund_id, total_nilai_retur - nilai_potong_piutang AS nominal,
-        ($buktiLuarShiftSql) AS bukti_luar_shift
-      FROM retur_penjualan
-      WHERE metode_refund = 'tunai' AND total_nilai_retur > nilai_potong_piutang
-        AND (shift_refund_id IS NOT NULL OR ($buktiLuarShiftSql) OR id IN (
-          SELECT entitas_id FROM audit_apotek WHERE aksi = ? AND entitas = ?
-        ))
-    ''', [_aksiPutusSengketa, 'retur_penjualan']);
-    final pembayaran = {
-      for (final row in returTunai) row['id'] as String: row,
-    };
+    final pembayaran = <String, Map<String, Object?>>{};
+    final returIds = konfirmasi.keys.toList();
+    // SQLite versi lama membatasi kueri hingga 999 parameter.
+    const ukuranKelompok = 500;
+    for (var mulai = 0; mulai < returIds.length; mulai += ukuranKelompok) {
+      final ids = returIds.sublist(mulai, min(mulai + ukuranKelompok, returIds.length));
+      final placeholders = List.filled(ids.length, '?').join(', ');
+      final returTunai = await db.rawQuery('''
+        SELECT r.id, r.shift_refund_id, r.total_nilai_retur - r.nilai_potong_piutang AS nominal,
+          ($buktiLuarShiftSql) AS bukti_luar_shift
+        FROM retur_penjualan r
+        WHERE r.id IN ($placeholders)
+          AND r.metode_refund = 'tunai' AND r.total_nilai_retur > r.nilai_potong_piutang
+      ''', ids);
+      for (final row in returTunai) {
+        pembayaran[row['id'] as String] = row;
+      }
+    }
     final sengketa = <SengketaReturTunaiTransisi>[];
     for (final entry in konfirmasi.entries) {
       final shiftDiklaim = {
@@ -282,8 +291,8 @@ class ShiftRepository {
       };
       final dataPembayaran = pembayaran[entry.key];
       final shiftSinkron = dataPembayaran?['shift_refund_id'] as String?;
-      final buktiLuarShift =
-          shiftSinkron == null && dataPembayaran?['bukti_luar_shift'] == 1;
+      final adaPenanda = dataPembayaran?['bukti_luar_shift'] == 1;
+      final buktiLuarShift = shiftSinkron == null && adaPenanda;
       final terkait = <String>{
         if (shiftDiklaim.length > 1 || buktiLuarShift) ...shiftDiklaim,
         if (shiftSinkron != null)
@@ -303,11 +312,15 @@ class ShiftRepository {
               item.shiftBuktiSinkron != shiftSinkron));
       final perluKeputusan = hasil.length != 1 || butuhTinjauBuktiBaru;
       final retur = entry.value.first;
+      final adaBuktiPembayaran =
+          shiftSinkron != null || adaPenanda || keputusan.containsKey(entry.key);
+      final nominalPembayaran =
+          adaBuktiPembayaran ? dataPembayaran?['nominal'] as int? : null;
       sengketa.add((
         returId: entry.key,
         nomorRetur: retur.nomorRetur,
         nomorNota: retur.nomorNota,
-        nominal: (dataPembayaran?['nominal'] as int?) ?? retur.nominal,
+        nominal: nominalPembayaran ?? retur.nominal,
         shiftTerkait: terkait,
         shiftPembayar: perluKeputusan ? null : hasil.single,
         shiftBuktiSinkron: shiftSinkron,

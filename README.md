@@ -40,7 +40,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.5 · Bukti Pembanding Setoran Bank** | `v0.10.5+31` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.5) | Menautkan bukti pembanding saat APJ memeriksa catatan bank, termasuk setoran yang dicatat offline tanpa peringatan formulir. Bukti lama tanpa tautan tetap menunggu pemeriksaan APJ. |
 | **Patch v0.10.6 · Berita Acara Tutup Shift** | `v0.10.6+32` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.6) | Menampilkan setoran titipan dari laci pada berita acara. Cetak ulang mempertahankan kas ekspektasi saat penutupan. |
 | **Patch v0.10.7 · Laci Pembayar Retur** | `v0.10.7+33` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.7) | Pengembalian tunai mengurangi laci shift yang membayar. Petugas bisa menyelesaikan sengketa retur lama. Cetak ulang memakai angka penutupan. |
-| **Patch v0.10.8 · Bukti Retur Bertentangan** | `v0.10.8+34` | Kandidat QA | Menahan alokasi retur dan penutupan shift terkait sampai sengketa bukti diselesaikan. |
+| **Patch v0.10.8 · Bukti Retur Bertentangan** | `v0.10.8+34` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.8) | Menahan alokasi retur dan penutupan shift terkait sampai sengketa bukti diselesaikan. |
 
 ## Retur tunai dan shift kasir
 

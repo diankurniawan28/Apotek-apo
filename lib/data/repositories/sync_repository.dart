@@ -506,6 +506,8 @@ class SyncRepository {
     }
 
     await _db.transaction((txn) async {
+      final adaPenandaLuarShift = await AppDatabase.readSchemaVersion(txn) >= 26;
+
       final voidMutasiByTrx = await _matchSnapshotVoidMutations(txn);
       // 1. Pengaturan apotek (tanpa printer lokal).
       final cfgRows = await txn.query(
@@ -1272,12 +1274,14 @@ class SyncRepository {
           }
         }
 
-        final returRows = await txn.query(
-          'retur_penjualan',
-          where: 'transaksi_id = ?',
-          whereArgs: <Object?>[trxId],
-          orderBy: 'waktu_retur ASC, created_at ASC, id ASC',
-        );
+        final penandaLuarShift = adaPenandaLuarShift ? '''
+          EXISTS (SELECT 1 FROM retur_tunai_luar_shift l WHERE l.retur_id = r.id)
+        ''' : '0';
+        final returRows = await txn.rawQuery('''
+          SELECT r.*, $penandaLuarShift AS luar_shift_eksplisit
+          FROM retur_penjualan r WHERE r.transaksi_id = ?
+          ORDER BY r.waktu_retur ASC, r.created_at ASC, r.id ASC
+        ''', [trxId]);
         for (var rIdx = 0; rIdx < returRows.length; rIdx++) {
           final rRow = returRows[rIdx];
           final rId = rRow['id'] as String;
@@ -1308,8 +1312,10 @@ class SyncRepository {
             aggregateId: rId,
             eventType: 'retur_penjualan_created',
             payload: <String, Object?>{
-              'retur': Map<String, Object?>.of(rRow)..remove('shift_refund_id'),
-              if (rRow['shift_refund_id'] != null)
+              'retur': Map<String, Object?>.of(rRow)
+                ..remove('shift_refund_id')
+                ..remove('luar_shift_eksplisit'),
+              if (rRow['shift_refund_id'] != null || rRow['luar_shift_eksplisit'] == 1)
                 'shift_refund_id': rRow['shift_refund_id'],
               'items':
                   riRows.map((r) => Map<String, Object?>.from(r)).toList(),
@@ -4935,10 +4941,8 @@ class SyncRepository {
     }
     if (returMap != null && resolvedRetur != null) {
       final explicitShift = payload['shift_refund_id'] as String?;
-      final shiftRefundId = explicitShift != null &&
-              await AppDatabase.hasShiftRefundSchema(txn)
-          ? explicitShift
-          : null;
+      final versiRetur = await AppDatabase.readSchemaVersion(txn);
+      final shiftRefundId = versiRetur >= 22 ? explicitShift : null;
       if (returSudahAda && shiftRefundId != null) {
         final restored = await _restoreRefundLink(txn, returMap, shiftRefundId);
         if (restored == null) {
@@ -4954,6 +4958,15 @@ class SyncRepository {
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,
       );
+      if (versiRetur >= 26 && explicitShift == null &&
+          payload.containsKey('shift_refund_id')) {
+        await txn.rawInsert('''
+          INSERT OR IGNORE INTO retur_tunai_luar_shift(retur_id)
+          SELECT id FROM retur_penjualan
+          WHERE id = ? AND transaksi_id = ? AND total_nilai_retur = ?
+            AND metode_refund = 'tunai' AND shift_refund_id IS NULL
+        ''', [returMap['id'], returMap['transaksi_id'], returMap['total_nilai_retur']]);
+      }
       for (final riMap in _asMapList(payload['items'])) {
         final canonicalBatchId = await _resolveCanonicalId(
           txn,

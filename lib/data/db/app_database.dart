@@ -12,12 +12,17 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 25;
+  static const int schemaVersion = 26;
 
   static Future<bool> hasShiftRefundSchema(DatabaseExecutor db) async {
-    final rows = await db.rawQuery('PRAGMA user_version');
-    return (rows.single.values.single as int) >= 22;
+    return await readSchemaVersion(db) >= 22;
   }
+
+  static Future<int> readSchemaVersion(DatabaseExecutor db) async {
+    final rows = await db.rawQuery('PRAGMA user_version');
+    return rows.single.values.single as int;
+  }
+
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -224,6 +229,7 @@ class AppDatabase {
     if (version >= 23) await _applyV23Schema(db);
     if (version >= 24) await _applyV24Schema(db);
     if (version >= 25) await _applyV25Schema(db);
+    if (version >= 26) await _applyV26Schema(db);
   }
 
   static Future<void> _onUpgrade(
@@ -291,6 +297,7 @@ class AppDatabase {
     if (oldVersion < 23 && newVersion >= 23) await _applyV23Schema(db);
     if (oldVersion < 24 && newVersion >= 24) await _applyV24Schema(db);
     if (oldVersion < 25 && newVersion >= 25) await _applyV25Schema(db);
+    if (oldVersion < 26 && newVersion >= 26) await _applyV26Schema(db);
   }
 
   static Future<void> _applyV22Schema(DatabaseExecutor db) async {
@@ -352,6 +359,12 @@ class AppDatabase {
         (SELECT device_id FROM sync_state WHERE id = 'default'), 'local')
     ''');
   }
+
+  static Future<void> _applyV26Schema(DatabaseExecutor db) => db.execute('''
+    CREATE TABLE retur_tunai_luar_shift (
+      retur_id TEXT NOT NULL PRIMARY KEY REFERENCES retur_penjualan(id)
+    )
+  ''');
 
   static Future<void> _applyV19Schema(DatabaseExecutor db) => db.execute('''
     ALTER TABLE konsinyasi_keputusan_setoran ADD COLUMN pembanding_id TEXT

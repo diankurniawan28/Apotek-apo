@@ -2345,15 +2345,37 @@ void main() {
       });
     }
 
+    final jamTutupPecahan = DateTime(2026, 12, 7, 0, 2, 0, 950, 10);
+    final jamTutupMundur = DateTime(2026, 12, 7, 0, 2, 0, 950, 9);
     for (final (label, lintasMalam, setelahBuka, shiftDitutup, pilihBukti,
-        versiPengirim, versiPenerima, bukaSebelumMigrasi) in [
-      ('laci lintas tengah malam', true, true, false, true, 21, 21, true),
-      ('retur 50 ms setelah buka', false, true, false, true, 21, 21, true),
-      ('retur 800 ms sebelum buka', false, false, false, false, 21, 21, true),
-      ('petugas tidak menemukan bukti', false, true, false, false, 21, 21, true),
-      ('laci sudah ditutup saat menerima retur', false, true, true, false, 21, 21, true),
-      ('laci v24 masih terbuka saat diperbarui', false, true, false, true, 21, 24, true),
-      ('retur tanpa laci dari v24 tiba di shift baru', false, true, false, false, 24, 24, false),
+        versiPengirim, versiPenerima, bukaSebelumMigrasi, overrideWaktu) in [
+      ('laci lintas tengah malam', true, true, false, true, 21, 21, true, null),
+      ('retur 50 ms setelah buka', false, true, false, true, 21, 21, true, null),
+      ('retur 800 ms sebelum buka', false, false, false, false, 21, 21, true, null),
+      ('petugas tidak menemukan bukti', false, true, false, false, 21, 21, true, null),
+      ('laci sudah ditutup saat menerima retur', false, true, true, false, 21, 21, true, null),
+      ('laci v24 masih terbuka saat diperbarui', false, true, false, true, 21, 24, true, null),
+      ('retur tanpa laci dari v24 tiba di shift baru', false, true, false, false, 24, 24, false, null),
+      ('retur v24 ambigu tetap memerlukan bukti', false, true, false, true, 24, 24, true, null),
+      ('retur v25 ambigu tetap memerlukan bukti', false, true, false, true, 25, 24, true, null),
+      ('retur v26 eksplisit di luar laci', false, false, false, false, 26, 24, true, null),
+      ('jam pengirim lebih cepat satu jam', false, false, false, false, 21, 21, true, (
+        retur: DateTime(2026, 12, 7, 1, 1, 0, 950),
+        tutup: DateTime(2026, 12, 7, 0, 2),
+        pratinjau: null,
+      )),
+      ('retur tepat pada pecahan detik tutup', false, true, false, true, 21, 21, true, (
+        retur: jamTutupPecahan, tutup: jamTutupPecahan, pratinjau: null,
+      )),
+      ('retur satu mikrodetik setelah tutup saat jam mundur', false, false, false, false, 21, 24, true, (
+        retur: jamTutupPecahan, tutup: jamTutupMundur, pratinjau: jamTutupPecahan,
+      )),
+      ('retur dengan zona, tepat saat tutup', false, true, false, true, 21, 24, true, (
+        retur: jamTutupPecahan.toUtc(), tutup: jamTutupPecahan, pratinjau: null,
+      )),
+      ('retur dengan zona, satu mikrodetik setelah tutup', false, false, false, false, 21, 24, true, (
+        retur: jamTutupPecahan.toUtc(), tutup: jamTutupMundur, pratinjau: null,
+      )),
     ]) {
       test('Retur sinkron tanpa tautan laci: $label', () async {
         final dir = await Directory.systemTemp.createTemp('apotek-retur-terlambat-');
@@ -2421,7 +2443,8 @@ void main() {
               pengaturan: await dev.pengaturanRepo.getPengaturan(),
             ).map((line) => line.text).toList();
         final cetakAwalA = await cetak(devB, shiftA.id);
-        clockA = DateTime(2026, 12, 7, 0, 1, 0, setelahBuka ? 950 : 100);
+        clockA = overrideWaktu?.retur ??
+            DateTime(2026, 12, 7, 0, 1, 0, setelahBuka || versiPengirim == 26 ? 950 : 100);
         final detail = await devA.trxRepo.catatReturPenjualan(
           transaksiId: nota.transaksi.id, alasanRetur: 'Retur tunai satu unit',
           metodeRefund: MetodeBayar.tunai,
@@ -2434,7 +2457,7 @@ void main() {
         );
         final retur = detail.returList.single.retur;
         expect(retur.shiftRefundId, isNull);
-        clockB = DateTime(2026, 12, 7, 0, 2);
+        clockB = overrideWaktu?.pratinjau ?? overrideWaktu?.tutup ?? DateTime(2026, 12, 7, 0, 2);
         if (shiftDitutup) {
           await devB.shiftRepo.tutupShift(
             shiftId: shiftB.id, aktorId: apj.id, kasFisik: 20000,
@@ -2445,7 +2468,16 @@ void main() {
         await devB.close();
         devB = await buka('pendamping', AppDatabase.schemaVersion, () => clockB);
 
-        const tanggal = '2026-12-07';
+        final tanggal = retur.waktuRetur.substring(0, 10);
+        final eventRetur = server._events.singleWhere(
+          (e) => e['event_type'] == 'retur_penjualan_created',
+        );
+        final payload = eventRetur['payload'] as Map<String, Object?>;
+        expect(payload.containsKey('shift_refund_id'), versiPengirim == 26);
+        expect(payload['shift_refund_id'], isNull);
+        final penanda = await devB.appDb.db.query('retur_tunai_luar_shift');
+        expect(penanda.map((row) => row['retur_id']),
+            versiPengirim == 26 ? [retur.id] : isEmpty);
         Future<BukuKasBaris> barisRetur(_DeviceEnv dev, String? shiftId) async {
           final buku = await BukuKasRepository(dev.appDb).bukuKas(
             akunKasId: 'akunkas-kas-kecil', tanggalAwal: tanggal,
@@ -2462,7 +2494,10 @@ void main() {
         final kandidat = await devB.shiftRepo.kandidatReturTunaiTransisi(shiftB.id);
         final layak = bukaSebelumMigrasi && setelahBuka && !shiftDitutup;
         final ditinjau = <String>{if (layak) retur.id};
-        expect(kandidat.map((bukti) => bukti.id), unorderedEquals(ditinjau));
+        final pratinjauLayak = layak || overrideWaktu?.pratinjau != null;
+        expect(kandidat.map((bukti) => bukti.id),
+            unorderedEquals({if (pratinjauLayak) retur.id}));
+        clockB = overrideWaktu?.tutup ?? clockB;
         expect(await devB.shiftRepo.kandidatReturTunaiTransisi(shiftA.id), isEmpty);
         expect(await devA.shiftRepo.kandidatReturTunaiTransisi(shiftB.id), isEmpty);
         if (!shiftDitutup) {
@@ -2488,8 +2523,10 @@ void main() {
               (kasFisik, kasFisik, 0));
         }
         final cetakSimpanB = cetakAwalB ?? await cetak(devB, shiftB.id);
-        await devA.close();
-        devA = await buka('utama', AppDatabase.schemaVersion, () => clockA);
+        if (versiPengirim != AppDatabase.schemaVersion) {
+          await devA.close();
+          devA = await buka('utama', AppDatabase.schemaVersion, () => clockA);
+        }
         for (var putaran = 0; putaran < 3; putaran++) {
           await syncBothDirections();
           for (final (dev, jurnal) in [(devA, jurnalAwalA), (devB, jurnalAwalB)]) {

@@ -2345,14 +2345,17 @@ void main() {
       });
     }
 
-    for (final (label, lintasMalam, setelahBuka, shiftDitutup, pilihBukti) in [
-      ('laci lintas tengah malam', true, true, false, true),
-      ('retur 50 ms setelah buka', false, true, false, true),
-      ('retur 800 ms sebelum buka', false, false, false, false),
-      ('petugas tidak menemukan bukti', false, true, false, false),
-      ('laci sudah ditutup saat menerima retur', false, true, true, false),
+    for (final (label, lintasMalam, setelahBuka, shiftDitutup, pilihBukti,
+        versiPengirim, versiPenerima, bukaSebelumMigrasi) in [
+      ('laci lintas tengah malam', true, true, false, true, 21, 21, true),
+      ('retur 50 ms setelah buka', false, true, false, true, 21, 21, true),
+      ('retur 800 ms sebelum buka', false, false, false, false, 21, 21, true),
+      ('petugas tidak menemukan bukti', false, true, false, false, 21, 21, true),
+      ('laci sudah ditutup saat menerima retur', false, true, true, false, 21, 21, true),
+      ('laci v24 masih terbuka saat diperbarui', false, true, false, true, 21, 24, true),
+      ('retur tanpa laci dari v24 tiba di shift baru', false, true, false, false, 24, 24, false),
     ]) {
-      test('Retur v21 tiba setelah penerima v24: $label', () async {
+      test('Retur sinkron tanpa tautan laci: $label', () async {
         final dir = await Directory.systemTemp.createTemp('apotek-retur-terlambat-');
         addTearDown(() => dir.delete(recursive: true));
         Future<_DeviceEnv> buka(String nama, int versi, DateTime Function() clock) async =>
@@ -2365,8 +2368,8 @@ void main() {
             );
         await devA.close();
         await devB.close();
-        devA = await buka('utama', 21, () => clockA);
-        devB = await buka('pendamping', 21, () => clockB);
+        devA = await buka('utama', versiPengirim, () => clockA);
+        devB = await buka('pendamping', versiPenerima, () => clockB);
         clockA = clockB = DateTime(2026, 12, 6, 23, 55);
         await pairAandB();
         final apj = await devA.penggunaRepo.buatPengguna(
@@ -2397,11 +2400,15 @@ void main() {
         clockB = lintasMalam
             ? DateTime(2026, 12, 6, 23, 59, 59)
             : DateTime(2026, 12, 7, 0, 1, 0, 900);
+        Future<void> migrasiPenerima() async {
+          await devB.close();
+          devB = await buka('pendamping', AppDatabase.schemaVersion, () => clockB);
+        }
+        if (!bukaSebelumMigrasi) await migrasiPenerima();
         final shiftB = await devB.shiftRepo.bukaShift(
           penggunaId: apj.id, modalAwal: 20000,
         );
-        await devB.close();
-        devB = await buka('pendamping', AppDatabase.schemaVersion, () => clockB);
+        if (bukaSebelumMigrasi) await migrasiPenerima();
         expect(await devB.appDb.db.query('shift_retur_transisi'), isEmpty);
         expect(await devB.shiftRepo.kandidatReturTunaiTransisi(shiftB.id), isEmpty);
 
@@ -2450,7 +2457,7 @@ void main() {
         final jurnalAwalA = (await barisRetur(devA, null)).jurnalId;
         final jurnalAwalB = (await barisRetur(devB, null)).jurnalId;
         final kandidat = await devB.shiftRepo.kandidatReturTunaiTransisi(shiftB.id);
-        final layak = setelahBuka && !shiftDitutup;
+        final layak = bukaSebelumMigrasi && setelahBuka && !shiftDitutup;
         final ditinjau = <String>{if (layak) retur.id};
         expect(kandidat.map((bukti) => bukti.id), unorderedEquals(ditinjau));
         expect(await devB.shiftRepo.kandidatReturTunaiTransisi(shiftA.id), isEmpty);
@@ -2462,7 +2469,7 @@ void main() {
               shiftId: shiftB.id, aktorId: apj.id, kasFisik: 20000,
               konfirmasiRetur: layak
                   ? null
-                  : (ditinjau: {retur.id}, dibayarDariLaci: {retur.id}, alasan: 'Bukti di luar waktu'),
+                  : (ditinjau: {retur.id}, dibayarDariLaci: {retur.id}, alasan: 'Bukti tidak memenuhi syarat'),
             ),
             throwsA(isA<DomainValidationException>()),
           );

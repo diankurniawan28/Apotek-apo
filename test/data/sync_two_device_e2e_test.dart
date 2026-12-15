@@ -2296,7 +2296,7 @@ void main() {
           clock: () => clockA,
         );
         final kandidat = await devA.shiftRepo.kandidatReturTunaiTransisi(shift.id);
-        final kandidatSah = {if (returSah != null) returSah};
+        final kandidatSah = <String>{?returSah};
         expect(kandidat.map((bukti) => bukti.id), unorderedEquals(kandidatSah));
         final kasFisik = lintasTengahMalam ? 10000 : 20000;
         await expectLater(

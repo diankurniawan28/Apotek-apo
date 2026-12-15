@@ -1,0 +1,121 @@
+name: Fixture Android P1
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/p1-fixture.yml'
+      - 'tool/p1_fixture/**'
+  workflow_dispatch:
+
+jobs:
+  generate:
+    name: Generate P1 from v0.10.7
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+
+      - name: Install SQLite3
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+
+      - name: Prepare release source
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/p1-app" refs/tags/v0.10.7
+          mkdir -p "$RUNNER_TEMP/p1-app/tool"
+          cp -r tool/p1_fixture "$RUNNER_TEMP/p1-app/tool/"
+
+      - name: Install Flutter dependencies
+        working-directory: ${{ runner.temp }}/p1-app
+        run: flutter pub get
+
+      - name: Check fixture helper
+        working-directory: ${{ runner.temp }}/p1-app
+        run: flutter analyze --fatal-infos --fatal-warnings tool/p1_fixture
+
+      - name: Generate and verify small and P1 fixtures
+        working-directory: ${{ runner.temp }}/p1-app
+        run: |
+          python3 -m tool.p1_fixture.run small "$RUNNER_TEMP/fixture-small" --version v0.10.7
+          python3 -m tool.p1_fixture.run full "$RUNNER_TEMP/fixture-p1" --version v0.10.7
+
+      - name: Upload small fixture
+        uses: actions/upload-artifact@v4
+        with:
+          name: apotek-p1-small
+          path: |
+            ${{ runner.temp }}/fixture-small/events.jsonl
+            ${{ runner.temp }}/fixture-small/manifest.json
+          if-no-files-found: error
+
+      - name: Upload P1 fixture
+        uses: actions/upload-artifact@v4
+        with:
+          name: apotek-p1-baseline
+          path: |
+            ${{ runner.temp }}/fixture-p1/events.jsonl
+            ${{ runner.temp }}/fixture-p1/manifest.json
+          if-no-files-found: error
+
+  replay:
+    name: Replay P1 with ${{ matrix.release }}
+    needs: generate
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [v0.10.7, v0.10.8]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+
+      - name: Install SQLite3
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+
+      - name: Prepare release receiver
+        env:
+          FIXTURE_RELEASE: ${{ matrix.release }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/p1-app" "refs/tags/$FIXTURE_RELEASE"
+          mkdir -p "$RUNNER_TEMP/p1-app/tool"
+          cp -r tool/p1_fixture "$RUNNER_TEMP/p1-app/tool/"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: apotek-p1-baseline
+          path: ${{ runner.temp }}/fixture-p1
+
+      - name: Install Flutter dependencies
+        working-directory: ${{ runner.temp }}/p1-app
+        run: flutter pub get
+
+      - name: Replay baseline via temporary sync server
+        working-directory: ${{ runner.temp }}/p1-app
+        env:
+          FIXTURE_RELEASE: ${{ matrix.release }}
+        run: python3 -m tool.p1_fixture.run replay "$RUNNER_TEMP/fixture-p1" --version "$FIXTURE_RELEASE"
+
+      - name: Upload replay receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: apotek-p1-replay-${{ matrix.release }}
+          path: ${{ runner.temp }}/fixture-p1/replay-${{ matrix.release }}.json
+          if-no-files-found: error

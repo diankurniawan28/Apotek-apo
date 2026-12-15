@@ -272,6 +272,16 @@ Workflow `.github/workflows/ci.yml` berjalan otomatis pada `push`, `pull_request
    - Pada branch/PR tanpa 4 secrets, CI memakai fallback debug signing (`SIGNING_STATUS=DEBUG_FALLBACK_NO_RELEASE_KEYSTORE`); saat 4 secrets terpasang penuh, CI menandatangani dengan keystore permanen (`SIGNING_STATUS=RELEASE_SIGNED`).
    - Pada **tag `v*`**, ke-4 secrets wajib terisi penuh (*fail fast* jika kosong).
 
+## Fixture riwayat Android P1
+
+Workflow **Fixture Android P1** membuat riwayat sintetis di SQLite sementara melalui repository aplikasi dari tag v0.10.7. Mode kecil membuat 6 nota. Mode P1 membuat 10.000 nota tunai satu unit dalam 100 shift sejak 1 Juli sampai 8 Oktober 2026 WIB. Patokannya adalah kas Rp100.000.000, selisih kas Rp0 di setiap shift, serta sisa 2.000 unit senilai Rp12.000.000. Satu nota tambahan diuji setelah baseline diekspor, termasuk tiga putaran sinkronisasi.
+
+Unduh **apotek-p1-baseline** dari hasil workflow. `events.jsonl` berisi satu rekaman sinkronisasi JSON per baris. `manifest.json` berisi checksum, jumlah rekaman, tanggal, kas, stok, jurnal, dan hasil penjualan tambahan. Job replay memakai paket baseline yang sama pada kode tag v0.10.7 dan v0.10.8. Artefak **apotek-p1-replay-v0.10.7** dan **apotek-p1-replay-v0.10.8** mencatat hasil penerimaan masing-masing.
+
+Helper `tool/p1_fixture/run.py` membuka server uji lokal yang baru untuk tiap pengisian. Penulis melakukan bootstrap ke server kosong dan mengirim lewat API sinkronisasi biasa, maksimum 200 rekaman per permintaan. Paket mengecualikan token, kode pairing, dan data PIN. Pengisian membuat PIN sintetis baru untuk akun uji tanpa menyimpannya di artefak. Database server dan aplikasi bersifat sementara.
+
+Workflow memeriksa jalur sinkronisasi dari kode kedua rilis. APK terpasang, waktu muat di HP, dan server HTTPS uji lapangan masih menunggu verifikasi. APK menerima riwayat melalui pairing dan sinkronisasi.
+
 ## Aturan Operasional & Batas Verifikasi
 - **Build & Tes Flutter:** selalu dijalankan melalui GitHub Actions (tidak membangun Flutter/Android SDK secara lokal di VPS).
 - **Kerahasiaan Data & Keystore:** gunakan hanya data dummy untuk pengujian; keystore rilis hanya disimpan di GitHub Secrets dan cadangan aman pemilik.

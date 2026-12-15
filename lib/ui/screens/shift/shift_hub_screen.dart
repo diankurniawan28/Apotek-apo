@@ -917,19 +917,24 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
   ) {
     final pembayar = item.shiftPembayar;
     final bukti = item.shiftBuktiSinkron;
-    if (pembayar == null) {
-      return bukti == null
-          ? 'Menunggu keputusan petugas'
-          : 'Menunggu keputusan petugas. Bukti sinkronisasi menunjuk ${nomorShift[bukti] ?? bukti}.';
+    if (item.perluKeputusan) {
+      if (item.buktiLuarShift) {
+        return 'Menunggu keputusan petugas. Bukti sinkronisasi mencatat Luar Shift.';
+      }
+      if (bukti != null) {
+        return 'Menunggu keputusan petugas. Bukti sinkronisasi menunjuk ${nomorShift[bukti] ?? bukti}.';
+      }
+      return 'Menunggu keputusan petugas';
     }
-    return 'Keputusan petugas: ${nomorShift[pembayar] ?? pembayar}.';
+    final alokasi = pembayar == null ? 'Luar Shift' : nomorShift[pembayar] ?? pembayar;
+    return 'Keputusan petugas: $alokasi.';
   }
 
   Future<void> _putusSengketaRetur(
     SengketaReturTunaiTransisi item,
     Map<String, String> nomorShift,
   ) async {
-    String? shiftId;
+    ({String? shiftId})? alokasi;
     String? aktorId;
     var pin = '';
     var alasan = '';
@@ -948,20 +953,28 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
               children: [
                 Text('${item.nomorRetur} · Nota ${item.nomorNota}'),
                 Text(
-                  '${formatRupiah(item.nominal)} akan dihitung pada shift pembayar. '
+                  '${formatRupiah(item.nominal)} akan dicatat sesuai keputusan. '
                   'Berita acara tetap memakai angka saat penutupan.',
                 ),
                 Text(_statusSengketa(item, nomorShift)),
-                if (item.shiftBuktiSinkron case final String bukti)
-                  Text('Shift pada bukti sinkronisasi: ${nomorShift[bukti] ?? bukti}'),
-                DropdownButtonFormField<String>(
-                  decoration: const InputDecoration(labelText: 'Shift pembayar'),
+                DropdownButtonFormField<({String? shiftId})>(
+                  decoration: const InputDecoration(labelText: 'Alokasi pembayaran'),
                   isExpanded: true,
                   items: [
                     for (final id in item.shiftTerkait)
-                      DropdownMenuItem(value: id, child: Text(nomorShift[id] ?? id)),
+                      DropdownMenuItem(
+                        value: (shiftId: id),
+                        child: Text(nomorShift[id] ?? id),
+                      ),
+                    if (item.buktiLuarShift)
+                      const DropdownMenuItem(
+                        value: (shiftId: null),
+                        child: Text('Luar Shift'),
+                      ),
                   ],
-                  onChanged: menyimpan ? null : (id) => setDialogState(() => shiftId = id),
+                  onChanged: menyimpan
+                      ? null
+                      : (pilihan) => setDialogState(() => alokasi = pilihan),
                 ),
                 TextField(
                   enabled: !menyimpan,
@@ -996,7 +1009,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
               child: const Text('Batal'),
             ),
             FilledButton(
-              onPressed: menyimpan || shiftId == null || aktorId == null
+              onPressed: menyimpan || alokasi == null || aktorId == null
                   ? null
                   : () async {
                       setDialogState(() {
@@ -1006,7 +1019,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                       try {
                         await widget.shiftRepository.putusSengketaReturTunai(
                           sengketa: item,
-                          shiftPembayarId: shiftId!,
+                          shiftPembayarId: alokasi!.shiftId,
                           aktorId: aktorId!,
                           pin: pin.trim(),
                           alasan: alasan,
@@ -1287,17 +1300,21 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
         'nomor_retur': final String nomor,
         'nomor_nota': final String nota,
         'nominal': final int nominal,
-        'shift_pembayar_id': final String pembayar,
+        'shift_pembayar_id': final String? pembayar,
         'shift_bukti_sinkron_id': final String? bukti,
         'shift_terkait': final Map shift,
         'alasan': final String alasan,
-      }) {
+      } when pembayar != null || detail['bukti_luar_shift'] == true) {
+        final alokasi = pembayar == null ? 'Luar Shift' : shift[pembayar] ?? pembayar;
+        final buktiSinkron = detail['bukti_luar_shift'] == true
+            ? 'Luar Shift'
+            : bukti == null ? 'Belum ada' : shift[bukti] ?? bukti;
         isi.add(ListTile(
           title: Text('$nomor · ${formatRupiah(nominal)}'),
           subtitle: Text(
             'Nota $nota\n'
-            'Shift pembayar: ${shift[pembayar] ?? pembayar}\n'
-            'Bukti sinkronisasi: ${bukti == null ? 'Belum ada' : shift[bukti] ?? bukti}\n'
+            'Alokasi pembayaran: $alokasi\n'
+            'Bukti sinkronisasi: $buktiSinkron\n'
             'Referensi dan alasan: $alasan',
           ),
         ));

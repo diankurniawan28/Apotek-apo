@@ -42,7 +42,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.7 · Laci Pembayar Retur** | `v0.10.7+33` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.7) | Pengembalian tunai mengurangi laci shift yang membayar. Petugas bisa menyelesaikan sengketa retur lama. Cetak ulang memakai angka penutupan. |
 | **Patch v0.10.8 · Bukti Retur Bertentangan** | `v0.10.8+34` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.8) | Menahan alokasi retur dan penutupan shift terkait sampai sengketa bukti diselesaikan. |
 | **Patch v0.10.9 · Waktu Bayar Retur Lama** | `v0.10.9+35` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.9) | Pilihan retur lama mengikuti jam buka laci, termasuk untuk shift lintas tengah malam. Tes Flutter berjalan dalam UTC dan WIB. |
-| **Patch v0.10.10 · Retur Lama dari Sinkronisasi** | `v0.10.10+36` | Kandidat | Petugas dapat meninjau retur lama yang diterima setelah pembaruan, untuk shift lokal yang masih terbuka saat pembaruan. |
+| **Patch v0.10.10 · Retur Lama dari Sinkronisasi** | `v0.10.10+36` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.10) | Petugas dapat meninjau retur lama yang diterima setelah pembaruan, untuk shift lokal yang masih terbuka saat pembaruan. |
 
 ## Retur tunai dan shift kasir
 
@@ -60,7 +60,7 @@ Uji otomatis mencakup retur shift asal dan shift berikutnya, transfer, pengembal
 
 Regresi v0.10.9 menguji retur malam sebelumnya, laci lintas tengah malam, penutupan tanpa kandidat, serta retur sebelum dan sesudah buka laci dalam detik yang sama melalui pembaruan SQLite v21 ke v24. Setelah tiga sinkronisasi, dua basis memeriksa tanggal, nota, jurnal, nominal, stok, dan cetak ulang shift lama. Tiga tes sinkronisasi lama kini memakai waktu yang konsisten untuk catatan awal dan edit.
 
-Regresi kandidat v0.10.10 mencakup retur tunai v21 yang tiba setelah penerima naik dari v21 atau v24 ke v25, laci lintas tengah malam, selisih waktu dalam satu detik, konfirmasi tanpa bukti pembayaran, dan shift yang sudah ditutup ketika retur datang. Kontrol dengan dua basis v24 memeriksa retur luar laci pada shift yang baru dibuka setelah pembaruan. Uji dua basis data memeriksa alokasi dan sengketa setelah tiga putaran sinkronisasi, serta tanggal, nota, jurnal, stok, dan angka cetak ulang. Pengujian zona waktu pada APK yang terpasang di perangkat Android masih terbuka.
+Regresi v0.10.10 mencakup retur tunai v21 yang tiba setelah penerima naik dari v21 atau v24 ke v25, laci lintas tengah malam, selisih waktu dalam satu detik, konfirmasi tanpa bukti pembayaran, dan shift yang sudah ditutup ketika retur datang. Kontrol dengan dua basis v24 memeriksa retur luar laci pada shift yang baru dibuka setelah pembaruan. Uji dua basis data memeriksa alokasi dan sengketa setelah tiga putaran sinkronisasi, serta tanggal, nota, jurnal, stok, dan angka cetak ulang. Pengujian zona waktu pada APK yang terpasang di perangkat Android masih terbuka.
 
 ## Konsinyasi
 

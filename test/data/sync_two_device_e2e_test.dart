@@ -2409,6 +2409,9 @@ void main() {
           penggunaId: apj.id, modalAwal: 20000,
         );
         if (bukaSebelumMigrasi) await migrasiPenerima();
+        final laciMigrasi = await devB.appDb.db.query('shift_retur_transisi_laci');
+        expect(laciMigrasi.map((row) => row['shift_id']),
+            bukaSebelumMigrasi ? [shiftB.id] : isEmpty);
         expect(await devB.appDb.db.query('shift_retur_transisi'), isEmpty);
         expect(await devB.shiftRepo.kandidatReturTunaiTransisi(shiftB.id), isEmpty);
 

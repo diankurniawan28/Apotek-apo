@@ -42,7 +42,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.7 · Laci Pembayar Retur** | `v0.10.7+33` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.7) | Pengembalian tunai mengurangi laci shift yang membayar. Petugas bisa menyelesaikan sengketa retur lama. Cetak ulang memakai angka penutupan. |
 | **Patch v0.10.8 · Bukti Retur Bertentangan** | `v0.10.8+34` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.8) | Menahan alokasi retur dan penutupan shift terkait sampai sengketa bukti diselesaikan. |
 | **Patch v0.10.9 · Waktu Bayar Retur Lama** | `v0.10.9+35` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.9) | Pilihan retur lama mengikuti jam buka laci, termasuk untuk shift lintas tengah malam. Tes Flutter berjalan dalam UTC dan WIB. |
-| **Patch v0.10.10 · Retur Lama dari Sinkronisasi** | `v0.10.10+36` | Kandidat | Petugas dapat meninjau retur lama yang diterima setelah pembaruan, selama shift pembayar masih terbuka. |
+| **Patch v0.10.10 · Retur Lama dari Sinkronisasi** | `v0.10.10+36` | Kandidat | Petugas dapat meninjau retur lama yang diterima setelah pembaruan, untuk shift lokal yang masih terbuka saat pembaruan. |
 
 ## Retur tunai dan shift kasir
 
@@ -50,7 +50,7 @@ Buka shift di perangkat yang membayar, lalu pilih **Riwayat → Detail transaksi
 
 Setelah memperbarui perangkat, jalankan **Sinkronisasi** untuk memulihkan tautan laci yang sempat terlewat. Tautan dipulihkan jika catatan pengiriman asli masih tersedia di server dan mencantumkan shift pembayar. Retur lama tanpa bukti tersebut tetap muncul di Buku Kas dan Arus Kas tanpa laci. Cetak ulang shift tertutup tetap memakai angka yang disimpan saat penutupan.
 
-**Tutup Shift & Cetak Berita Acara** menampilkan bukti retur tunai lama untuk shift yang masih terbuka saat pembaruan. Kandidat v0.10.10 juga menampilkan retur dari sinkronisasi yang belum memiliki tautan laci, jika waktu retur memungkinkan dan shift lokal masih terbuka. Petugas yang menutup shift mencocokkan nomor retur, nota, dan nominal, lalu memilih bukti yang dibayar dari laci tersebut. Biarkan pilihan kosong untuk mengonfirmasi tidak ada pembayaran dari laci. Isi alasan konfirmasi dan masukkan kas fisik yang benar-benar dihitung. Jika bukti belum jelas, batalkan penutupan dan periksa kembali. Tab **Audit** menyimpan pilihan, alasan, petugas dan waktu. Tab **Shift** menandai bukti yang bertentangan dengan catatan penutupan saat sinkronisasi.
+**Tutup Shift & Cetak Berita Acara** menampilkan bukti retur tunai lama untuk shift yang masih terbuka saat pembaruan. Saat naik ke skema v25, aplikasi mencatat shift lokal yang masih terbuka, sekalipun daftar awal belum berisi bukti. Selama shift itu tetap terbuka, retur dari sinkronisasi yang belum memiliki tautan laci ikut ditawarkan jika waktu retur memungkinkan. Retur tanpa tautan tetap tercatat di Luar Shift untuk laci yang baru dibuka setelah pembaruan. Petugas yang menutup shift mencocokkan nomor retur, nota, dan nominal, lalu memilih bukti yang dibayar dari laci tersebut. Biarkan pilihan kosong untuk mengonfirmasi tidak ada pembayaran dari laci. Isi alasan konfirmasi dan masukkan kas fisik yang benar-benar dihitung. Jika bukti belum jelas, batalkan penutupan dan periksa kembali. Tab **Audit** menyimpan pilihan, alasan, petugas dan waktu. Tab **Shift** menandai bukti yang bertentangan dengan catatan penutupan saat sinkronisasi.
 
 Sejak v0.10.9, retur sebelum laci dibuka tidak ditawarkan. Daftar memakai waktu UTC jika kedua catatan memiliki zona waktu, dan memakai jam lokal dari kedua catatan jika salah satunya tanpa zona. Jika jamnya sama sampai detik, daftar membandingkan pecahan detik dari waktu pencatatan. Laci yang dibuka sebelum tengah malam tetap dapat menerima bukti pembayaran setelah tengah malam. Jika daftar kosong, petugas dapat langsung menutup shift. Sampai petugas memastikan laci yang membayar atau tautan pembayaran dipulihkan, Buku Kas mencatat uang keluar sekali di **Luar Shift**. Penutupan yang sudah tersimpan tetap memakai angka saat shift ditutup.
 
@@ -60,7 +60,7 @@ Uji otomatis mencakup retur shift asal dan shift berikutnya, transfer, pengembal
 
 Regresi v0.10.9 menguji retur malam sebelumnya, laci lintas tengah malam, penutupan tanpa kandidat, serta retur sebelum dan sesudah buka laci dalam detik yang sama melalui pembaruan SQLite v21 ke v24. Setelah tiga sinkronisasi, dua basis memeriksa tanggal, nota, jurnal, nominal, stok, dan cetak ulang shift lama. Tiga tes sinkronisasi lama kini memakai waktu yang konsisten untuk catatan awal dan edit.
 
-Regresi kandidat v0.10.10 mencakup retur tunai v21 yang tiba setelah penerima naik ke v24, laci lintas tengah malam, selisih waktu dalam satu detik, konfirmasi tanpa bukti pembayaran, dan shift yang sudah ditutup ketika retur datang. Uji dua basis data memeriksa alokasi dan sengketa setelah tiga putaran sinkronisasi, serta tanggal, nota, jurnal, stok, dan angka cetak ulang. Pengujian zona waktu pada APK yang terpasang di perangkat Android masih terbuka.
+Regresi kandidat v0.10.10 mencakup retur tunai v21 yang tiba setelah penerima naik dari v21 atau v24 ke v25, laci lintas tengah malam, selisih waktu dalam satu detik, konfirmasi tanpa bukti pembayaran, dan shift yang sudah ditutup ketika retur datang. Kontrol dengan dua basis v24 memeriksa retur luar laci pada shift yang baru dibuka setelah pembaruan. Uji dua basis data memeriksa alokasi dan sengketa setelah tiga putaran sinkronisasi, serta tanggal, nota, jurnal, stok, dan angka cetak ulang. Pengujian zona waktu pada APK yang terpasang di perangkat Android masih terbuka.
 
 ## Konsinyasi
 
@@ -248,10 +248,10 @@ Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanj
 
 ## Struktur Direktori
 - `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync/fase4, model data (termasuk `pengguna`, `shift_kasir`, `resep`, `keuangan`, `mutasi_stok`), aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), pembelian (`BigInt`), RBAC, BUD racikan, aging utang/piutang, builder CSV Register NPP, dan hasher PIN, serta pemformat struk ESC/POS dan layout PDF etiket/dokumen.
-- `lib/data/db/`: skema SQLite `v1–v24`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
+- `lib/data/db/`: skema SQLite `v1–v25`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
 - `lib/data/repositories/shift_repository.dart` dan `buku_kas_repository.dart`: pemeriksaan waktu pada potret kandidat migrasi dan retur yang diterima lewat sinkronisasi, serta alokasi retur tunai dari bukti dan keputusan petugas untuk Ringkasan Shift dan Buku Kas.
 - `lib/data/repositories/konsinyasi_repository.dart`: mutasi titipan, saldo per penitip, bukti setoran bank, keputusan APJ, dan tautan bukti pembanding.
-- `lib/data/db/app_database.dart`: migrasi v16–v21 untuk keputusan setoran, jurnal efektif, posting ulang, dan penahanan berdasarkan bukti pembanding. Migrasi v22 menambah tautan retur tunai ke shift pembayar. Migrasi v23 menandai catatan retur yang perlu diperiksa ulang saat sinkronisasi. Migrasi v24 mencatat kandidat bukti retur untuk shift yang masih terbuka saat pembaruan.
+- `lib/data/db/app_database.dart`: migrasi v16–v21 untuk keputusan setoran, jurnal efektif, posting ulang, dan penahanan berdasarkan bukti pembanding. Migrasi v22 menambah tautan retur tunai ke shift pembayar. Migrasi v23 menandai catatan retur yang perlu diperiksa ulang saat sinkronisasi. Migrasi v24 mencatat kandidat bukti retur yang sudah ada. Migrasi v25 mencatat shift lokal yang masih terbuka saat pembaruan, termasuk saat belum ada retur yang dapat ditinjau.
 - `lib/ui/screens/sync_reconciliation_screen.dart`: pemeriksaan bukti bank serta konflik sinkronisasi.
 - `lib/ui/screens/pembelian/konsinyasi_screen.dart`: ringkasan penitip, formulir dan Riwayat.
 - `lib/data/repositories/`: akses data obat, stok, pembelian, kasir, resep, SDM, dan keuangan. `sync_repository.dart` menangani kiriman antarperangkat dan Rekonsiliasi, termasuk hitungan sisa atau kelebihan pengembalian untuk retur Tempo biasa dan gabungan, serta pencocokan bukti pembayaran, retur, dan jurnal koreksi. `retur_tempo_refund.dart` membaca bukti jurnal tertaut untuk Rekonsiliasi dan peringatan persetujuan jurnal manual. `keuangan_repository.dart` menyediakan buku Piutang dan Utang PBF. `analitik_db_helper.dart` memuat perhitungan pemakaian bersih dan dasar biaya persediaan yang dipakai oleh laporan terkait.
@@ -266,7 +266,7 @@ Workflow `.github/workflows/ci.yml` berjalan otomatis pada `push`, `pull_request
 1. **Job `analyze_and_test`:**
    - `flutter pub get`
    - `flutter analyze --fatal-infos --fatal-warnings` di UTC
-   - `flutter test` di `UTC` dan `Asia/Jakarta` (seluruh tes unit, integrasi SQLite, migrasi sampai v24, sinkronisasi dua basis data, dan tes antarmuka)
+   - `flutter test` di `UTC` dan `Asia/Jakarta` (seluruh tes unit, integrasi SQLite, migrasi sampai v25, sinkronisasi dua basis data, dan tes antarmuka)
    - `python3 -m unittest discover -s sync_server/tests -v` di UTC (server sync, pairing, push/pull idempoten, revoke, backup, dan uji pemulihan)
 2. **Job `build_android_apk`:**
    - Membangun APK rilis Android (`flutter build apk --release`) dan memverifikasi tanda tangan APK.

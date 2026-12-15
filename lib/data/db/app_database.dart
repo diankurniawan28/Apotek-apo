@@ -12,7 +12,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 24;
+  static const int schemaVersion = 25;
 
   static Future<bool> hasShiftRefundSchema(DatabaseExecutor db) async {
     final rows = await db.rawQuery('PRAGMA user_version');
@@ -223,6 +223,7 @@ class AppDatabase {
     if (version >= 22) await _applyV22Schema(db);
     if (version >= 23) await _applyV23Schema(db);
     if (version >= 24) await _applyV24Schema(db);
+    if (version >= 25) await _applyV25Schema(db);
   }
 
   static Future<void> _onUpgrade(
@@ -289,6 +290,7 @@ class AppDatabase {
     if (oldVersion < 22 && newVersion >= 22) await _applyV22Schema(db);
     if (oldVersion < 23 && newVersion >= 23) await _applyV23Schema(db);
     if (oldVersion < 24 && newVersion >= 24) await _applyV24Schema(db);
+    if (oldVersion < 25 && newVersion >= 25) await _applyV25Schema(db);
   }
 
   static Future<void> _applyV22Schema(DatabaseExecutor db) async {
@@ -334,6 +336,20 @@ class AppDatabase {
       WHERE s.status = 'buka' AND s.source_device_id = COALESCE(
         (SELECT device_id FROM sync_state WHERE id = 'default'), 'local')
         AND r.metode_refund = 'tunai' AND r.shift_refund_id IS NULL
+    ''');
+  }
+
+  static Future<void> _applyV25Schema(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE shift_retur_transisi_laci (
+        shift_id TEXT NOT NULL PRIMARY KEY REFERENCES shift_kasir(id)
+      )
+    ''');
+    await db.execute('''
+      INSERT INTO shift_retur_transisi_laci (shift_id)
+      SELECT s.id FROM shift_kasir s
+      WHERE s.status = 'buka' AND s.source_device_id = COALESCE(
+        (SELECT device_id FROM sync_state WHERE id = 'default'), 'local')
     ''');
   }
 

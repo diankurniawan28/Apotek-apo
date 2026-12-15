@@ -58,33 +58,36 @@ class ShiftRepository {
     String shiftId,
   ) async {
     final version = await db.rawQuery('PRAGMA user_version');
-    if ((version.single.values.single as int) < 24) return [];
+    final versi = version.single.values.single as int;
+    if (versi < 24) return [];
     final konfirmasi = await _bacaKonfirmasiRetur(db);
     final sudahDipilih = {
       for (final item in konfirmasi)
         if (item.dibayar) item.returId,
     };
-    // Retur yang diterima sinkronisasi bisa tiba setelah potret migrasi.
+    final returDariSinkron = versi < 25 ? '' : '''
+      UNION ALL
+      SELECT rs.id
+      FROM shift_retur_transisi_laci l
+      CROSS JOIN retur_penjualan rs
+      WHERE l.shift_id = s.id AND rs.synced_at IS NOT NULL
+        AND s.source_device_id = COALESCE(
+          (SELECT device_id FROM sync_state WHERE id = 'default'), 'local')
+    ''';
     final rows = await db.rawQuery('''
       SELECT r.id, r.nomor_retur, t.nomor_nota, r.waktu_retur,
         r.created_at AS waktu_catat_retur, s.created_at AS waktu_catat_buka,
         s.waktu_buka,
         r.total_nilai_retur - r.nilai_potong_piutang AS nominal
       FROM shift_kasir s
-      CROSS JOIN retur_penjualan r
+      JOIN retur_penjualan r ON r.id IN (
+        SELECT x.retur_id FROM shift_retur_transisi x WHERE x.shift_id = s.id
+        $returDariSinkron
+      )
       JOIN transaksi t ON t.id = r.transaksi_id
       WHERE s.id = ? AND s.status = 'buka'
         AND r.metode_refund = 'tunai' AND r.shift_refund_id IS NULL
         AND r.total_nilai_retur > r.nilai_potong_piutang
-        AND (
-          EXISTS (
-            SELECT 1 FROM shift_retur_transisi x
-            WHERE x.shift_id = s.id AND x.retur_id = r.id
-          ) OR (
-            r.synced_at IS NOT NULL AND s.source_device_id = COALESCE(
-              (SELECT device_id FROM sync_state WHERE id = 'default'), 'local')
-          )
-        )
       ORDER BY r.waktu_retur DESC, r.id
     ''', [shiftId]);
     final kandidat = <ReturTunaiTransisi>[];

@@ -70,7 +70,7 @@ Regresi v0.10.10 mencakup retur tunai v21 yang tiba setelah penerima naik dari v
 
 Regresi v0.10.11 memeriksa retur Rp10.000 saat jam pengirim satu jam lebih cepat, batas tutup sampai mikrodetik, daftar yang berubah sebelum disimpan, dan pengiriman penanda Luar Shift ke SQLite v21, v24, v25, serta v26. Simulasi kueri SQLite dengan 200.000 retur sintetis menurunkan median dari 226 ms ke 45 ms dan baris yang diteruskan ke Dart dari 33.342 ke 7 pada satu shift uji. Hasil itu mengukur kueri di laboratorium. Kinerja dengan riwayat besar di HP masih terbuka.
 
-Regresi v0.10.12 memakai SQLite sementara dan server uji untuk mengulang pembaruan dan pengiriman data awal melalui v21, v24, dan v25. Uji memeriksa tiga putaran sinkronisasi. Pengukuran kueri 200.000 retur di atas berasal dari Python dan SQLite lokal dengan data buatan dan median beberapa pengulangan per kueri. Host dan distribusi data memengaruhi milidetik. Audit independen memakai kumpulan data dan pengulangan sendiri. Waktu pada HP masih perlu diukur.
+Regresi v0.10.12 memakai SQLite sementara dan server uji untuk mengulang pembaruan dan pengiriman data awal melalui v21, v24, dan v25. Uji memeriksa tiga putaran sinkronisasi. Pengukuran kueri 200.000 retur di atas berasal dari Python 3.12 dan SQLite 3.45 pada Linux x86_64 dengan data buatan di memori. Median diambil dari 20 pengulangan sesudah lima percobaan pemanasan per kueri. Host dan distribusi data memengaruhi milidetik. Audit independen memakai kumpulan data dan pengulangan sendiri. Waktu pada HP masih perlu diukur.
 
 ## Konsinyasi
 

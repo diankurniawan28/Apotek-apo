@@ -2596,9 +2596,9 @@ void main() {
           for (final (versiLama, shiftLamaId) in jalurLama) {
             final legacy = await buka('penerima-v$versiLama', AppDatabase.schemaVersion, () => clockB);
             try {
-              if (versiPengirim >= 27) {
-                expect(await legacy.shiftRepo.kandidatReturTunaiTransisi(shiftLamaId), isEmpty);
-              }
+              final sebelumSync = await legacy.shiftRepo.kandidatReturTunaiTransisi(shiftLamaId);
+              expect(sebelumSync.map((bukti) => bukti.id),
+                  versiPengirim >= 27 ? isEmpty : [retur.id]);
               for (var putaran = 0; putaran < 3; putaran++) {
                 expect((await legacy.syncRepo.syncNow()).failedCount, 0);
                 expect(await legacy.appDb.db.query('retur_tunai_luar_shift'),
@@ -2640,6 +2640,17 @@ void main() {
             } finally {
               await relay.close();
             }
+          }
+          if (versiPengirim == 26) {
+            await devB.close();
+            devB = await buka('pendamping', AppDatabase.schemaVersion, () => clockB);
+            final bukti = await devB.appDb.db.query(
+              'audit_apotek',
+              where: 'entitas_id = ? AND aksi = ?',
+              whereArgs: [retur.id, 'retur_tunai_dicatat_luar_shift'],
+            );
+            expect(bukti, hasLength(1));
+            expect((await devB.syncRepo.syncNow()).failedCount, 0);
           }
         }
       });

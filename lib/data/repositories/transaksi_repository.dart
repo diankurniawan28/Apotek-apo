@@ -27,6 +27,7 @@ import 'fase4_db_helper.dart';
 import 'jurnal_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'pengaturan_repository.dart';
+import 'retur_luar_shift.dart';
 import 'shift_repository.dart';
 import 'sync_db_helper.dart';
 
@@ -1881,6 +1882,9 @@ class TransaksiRepository {
           now: now,
           uuid: _uuid,
         );
+      }
+      if (luarShift && versiRetur >= 27) {
+        await simpanAuditReturLuarShift(txn, returId, now);
       }
     });
 

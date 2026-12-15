@@ -171,7 +171,7 @@ Future<void> _hasilkan(
   final awal = await _sinkron(syncSumber, syncPenerima);
   final baseline = await _metrik(sumber, tanggalAkhir);
   final jumlahNota = hari * notaPerShift;
-  _periksaAngka(baseline, hari, jumlahNota, kapasitasBatch);
+  _periksaAngka(baseline, hari, jumlahNota, kapasitasBatch, notaPerShift);
   expect(await _metrik(penerima, tanggalAkhir), baseline);
   expect(awal['pushed'], awal['pulled']);
   expect(awal['failed'], 0);
@@ -191,7 +191,7 @@ Future<void> _hasilkan(
     expect((putaran['pushed'], putaran['pulled']), (0, 0));
   }
   final setelah = await _metrik(sumber, formatIsoDate(jam));
-  _periksaAngka(setelah, hari + 1, jumlahNota + 1, kapasitasBatch);
+  _periksaAngka(setelah, hari + 1, jumlahNota + 1, kapasitasBatch, notaPerShift, probe: true);
   expect(await _metrik(penerima, formatIsoDate(jam)), setelah);
   for (final db in [sumber, penerima]) {
     final bukti = await db.db.query('transaksi', columns: ['id'],
@@ -232,6 +232,7 @@ Future<Map<String, Object?>> _metrik(AppDatabase app, String tanggalAkhir) async
     SELECT COUNT(*) AS shifts,
       SUM(kas_fisik) AS physical_cash,
       SUM(kas_fisik - selisih_kas) AS expected_cash,
+      MIN(kas_fisik) AS min_shift_cash, MAX(kas_fisik) AS max_shift_cash,
       SUM(CASE WHEN status = 'ditutup' AND selisih_kas = 0
         AND total_tunai = kas_fisik THEN 0 ELSE 1 END) AS bad_shifts
     FROM shift_kasir
@@ -241,7 +242,7 @@ Future<Map<String, Object?>> _metrik(AppDatabase app, String tanggalAkhir) async
     FROM transaksi WHERE status_transaksi = 'selesai' AND metode_bayar = 'tunai'
   ''')).single;
   final alokasi = await db.rawQuery('''
-    SELECT t.id, t.nomor_nota, b.nomor_batch_snapshot, b.qty_dasar
+    SELECT t.id, t.nomor_nota, t.shift_id, b.nomor_batch_snapshot, b.qty_dasar
     FROM transaksi_item_batch b
     JOIN transaksi_item i ON i.id = b.transaksi_item_id
     JOIN transaksi t ON t.id = i.transaksi_id
@@ -268,9 +269,11 @@ Future<Map<String, Object?>> _metrik(AppDatabase app, String tanggalAkhir) async
   ''')).single;
   final stok = await StokRepository(app).listBatchSummaries(_obatId);
   expect(stok, hasLength(2));
+  final aktor = (await PenggunaRepository(app).listPengguna(hanyaAktif: true)).single;
   final buku = await BukuKasRepository(app).bukuKas(
     akunKasId: 'akunkas-kas-kecil',
     tanggalAwal: formatIsoDate(_tanggalMulai), tanggalAkhir: tanggalAkhir,
+    aktorId: aktor.id,
   );
   return {
     ...shift, ...penjualan, ...detail, ...jurnal, ...hpp,
@@ -286,7 +289,10 @@ Future<Map<String, Object?>> _metrik(AppDatabase app, String tanggalAkhir) async
   };
 }
 
-void _periksaAngka(Map<String, Object?> data, int shift, int nota, int kapasitasBatch) {
+void _periksaAngka(
+  Map<String, Object?> data, int shift, int nota, int kapasitasBatch, int notaPerShift,
+  {bool probe = false}
+) {
   expect(data, containsPair('shifts', shift));
   expect(data, containsPair('sales', nota));
   expect(data, containsPair('unique_receipts', nota));
@@ -294,6 +300,8 @@ void _periksaAngka(Map<String, Object?> data, int shift, int nota, int kapasitas
   expect(data['bad_shifts'], 0);
   expect(data['physical_cash'], nota * _harga);
   expect(data['expected_cash'], nota * _harga);
+  expect(data['min_shift_cash'], probe ? _harga : notaPerShift * _harga);
+  expect(data['max_shift_cash'], notaPerShift * _harga);
   expect(data['cash_in'], nota * _harga);
   expect(data['cash_out'], 0);
   expect(data['cash_end'], (data['cash_base'] as int) + nota * _harga);

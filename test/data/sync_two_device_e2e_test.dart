@@ -1814,15 +1814,16 @@ void main() {
       ));
     }
 
-    for (final (label, sama, lokal, bukaLaci, lewatBank, riwayatLama, campuran) in [
-      ('shift berikutnya pada HP yang sama', false, true, true, false, false, false),
-      ('shift pendamping, retur tiba sebelum shift', false, false, true, false, false, false),
-      ('shift asal masih aktif', true, true, false, false, false, false),
-      ('pengembalian melalui bank', false, false, true, true, false, false),
-      ('tanpa laci aktif pada HP pembayar', false, false, false, false, false, false),
-      ('retur SQLite v21 tanpa tautan setelah migrasi', false, false, true, false, true, false),
-      ('retur v22 diterima v21, tautan pulih setelah pembaruan', false, true, true, false, false, true),
-      ('retur asli v21 tanpa tautan tetap kosong', false, true, false, false, false, true),
+    for (final (label, sama, lokal, bukaLaci, lewatBank, riwayatLama, campuran, konfirmasiSebelumBukti) in [
+      ('shift berikutnya pada HP yang sama', false, true, true, false, false, false, false),
+      ('shift pendamping, retur tiba sebelum shift', false, false, true, false, false, false, false),
+      ('shift asal masih aktif', true, true, false, false, false, false, false),
+      ('pengembalian melalui bank', false, false, true, true, false, false, false),
+      ('tanpa laci aktif pada HP pembayar', false, false, false, false, false, false, false),
+      ('retur SQLite v21 tanpa tautan setelah migrasi', false, false, true, false, true, false, false),
+      ('retur v22 diterima v21, tautan pulih setelah pembaruan', false, true, true, false, false, true, false),
+      ('retur asli v21 tanpa tautan tetap kosong', false, true, false, false, false, true, false),
+      ('konfirmasi penerima v21 bertentangan dengan bukti v22', false, true, true, false, false, true, true),
     ]) {
       test('Laci retur penjualan lintas dua SQLite: $label', () async {
         String? pathLama;
@@ -1891,6 +1892,9 @@ void main() {
           clockB = clockB.add(const Duration(days: 1));
         }
 
+        final laciPenerima = konfirmasiSebelumBukti
+            ? await devB.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 20000)
+            : null;
         final pembayar = lokal ? devA : devB;
         final shiftB = bukaLaci
             ? await pembayar.shiftRepo.bukaShift(
@@ -1921,10 +1925,12 @@ void main() {
             shiftDibayar.id,
           );
           expect(ringkasan.ekspektasiKas, kasSaatTutup);
-          final tutup = await pembayar.shiftRepo.tutupShift(
-            shiftId: shiftDibayar.id, aktorId: apj.id, kasFisik: kasSaatTutup,
-          );
-          expect(tutup.shift.selisihKas, 0);
+          if (!konfirmasiSebelumBukti) {
+            final tutup = await pembayar.shiftRepo.tutupShift(
+              shiftId: shiftDibayar.id, aktorId: apj.id, kasFisik: kasSaatTutup,
+            );
+            expect(tutup.shift.selisihKas, 0);
+          }
         }
 
         if (campuran) {
@@ -1948,6 +1954,178 @@ void main() {
         if (campuran) {
           final afterUpgrade = (await devB.trxRepo.getTransaksiDetail(nota.transaksi.id))!;
           expect(afterUpgrade.returList.single.retur.shiftRefundId, isNull);
+        }
+        if (laciPenerima != null) {
+          final shiftPembayar = shiftB!;
+          final kandidat = await devB.shiftRepo.kandidatReturTunaiTransisi(laciPenerima.id);
+          expect(kandidat.single.id, retur.id);
+          final snapshot = await devB.shiftRepo.tutupShift(
+            shiftId: laciPenerima.id,
+            aktorId: apj.id,
+            kasFisik: 20000,
+            catatan: 'Kas fisik saat shift penerima ditutup',
+            konfirmasiRetur: (
+              ditinjau: {retur.id}, dibayarDariLaci: {retur.id},
+              alasan: 'Bukti dicocokkan sebelum perangkat menerima tautan pembayar',
+            ),
+          );
+          expect((snapshot.ekspektasiKas, snapshot.shift.kasFisik, snapshot.shift.selisihKas),
+              (10000, 20000, 10000));
+          expect(await devB.shiftRepo.sengketaReturTransisi(), isEmpty);
+
+          final jurnalAwal = <_DeviceEnv, String>{};
+          Future<void> periksa(
+            _DeviceEnv dev, {
+            required bool diputuskan,
+            bool ditutup = false,
+          }) async {
+            final sengketa = await dev.shiftRepo.sengketaReturTransisi();
+            final kasus = sengketa.single;
+            final alokasi = diputuskan ? shiftPembayar.id : null;
+            expect((kasus.perluKeputusan, kasus.shiftPembayar, kasus.shiftBuktiSinkron),
+                (!diputuskan, alokasi, shiftPembayar.id));
+            expect(kasus.shiftTerkait, {laciPenerima.id, shiftPembayar.id});
+            expect(kasus.keputusanAktif, hasLength(diputuskan ? 1 : 0));
+            final riwayat = (await dev.trxRepo.getTransaksiDetail(nota.transaksi.id))!;
+            expect(riwayat.transaksi.shiftId, shiftA.id);
+            expect(riwayat.returList.single.retur.shiftRefundId, shiftPembayar.id);
+            final penerima = await dev.shiftRepo.hitungRingkasanShift(laciPenerima.id);
+            final pembayar = await dev.shiftRepo.hitungRingkasanShift(shiftPembayar.id);
+            expect((penerima.totalReturTunai, pembayar.totalReturTunai),
+                (0, diputuskan ? 10000 : 0));
+            expect(pembayar.ekspektasiKas, diputuskan ? 10000 : 20000);
+            expect(pembayar.shift.status, ditutup ? StatusShift.ditutup : StatusShift.buka);
+            if (ditutup) {
+              expect((pembayar.shift.kasFisik, pembayar.shift.selisihKas), (10000, 0));
+              final cetakPembayar = EtiketAndDocsPdfLayout.beritaAcaraShiftLines(
+                ringkasan: pembayar,
+                pengaturan: await dev.pengaturanRepo.getPengaturan(),
+                sengketaRetur: sengketa,
+              ).map((line) => line.text);
+              expect(cetakPembayar, containsAll([
+                'Ekspektasi Kas    : Rp 10.000',
+                'Kas Fisik         : Rp 10.000',
+                'Selisih Kas       : Rp 0',
+              ]));
+            }
+            final cetak = EtiketAndDocsPdfLayout.beritaAcaraShiftLines(
+              ringkasan: penerima,
+              pengaturan: await dev.pengaturanRepo.getPengaturan(),
+              sengketaRetur: sengketa,
+            ).map((line) => line.text);
+            expect(cetak, containsAll([
+              'Ekspektasi Kas    : Rp 10.000',
+              'Kas Fisik         : Rp 20.000',
+              'Selisih Kas       : Rp 10.000',
+            ]));
+            final statusCetak = diputuskan
+                ? 'Sengketa retur telah ditinjau' : 'Sengketa retur setelah sinkronisasi';
+            expect(cetak.any((line) => line.startsWith(statusCetak)), isTrue);
+
+            const tanggal = '2026-12-07';
+            final bukuKas = BukuKasRepository(dev.appDb);
+            final buku = await bukuKas.bukuKas(
+              akunKasId: 'akunkas-kas-kecil',
+              tanggalAwal: tanggal, tanggalAkhir: tanggal, aktorId: apj.id,
+            );
+            final ref = buku.baris.singleWhere((baris) => baris.tipeSumber == 'retur_penjualan');
+            expect((ref.shiftId, ref.kredit, ref.nomorBuktiSumber),
+                (alokasi, 10000, nota.transaksi.nomorNota));
+            expect((ref.tanggal, ref.tanggalJurnal), (tanggal, tanggal));
+            expect(ref.jurnalId, jurnalAwal.putIfAbsent(dev, () => ref.jurnalId));
+            final serahTerima = await bukuKas.bukuKasShift(
+              akunKasId: 'akunkas-kas-kecil',
+              tanggalAwal: tanggal, tanggalAkhir: tanggal, aktorId: apj.id,
+            );
+            expect(serahTerima.totalKeluar, 10000);
+            expect(serahTerima.baris.singleWhere((baris) => baris.totalKeluar > 0).shiftId,
+                alokasi);
+            final arus = await LaporanRepository(dev.appDb).arusKas(
+              tanggalAwal: tanggal, tanggalAkhir: tanggal, aktorId: apj.id,
+            );
+            expect(arus.baris.where((baris) => !baris.masuk).fold(0, (total, baris) => total + baris.kas),
+                10000);
+            final batch = (await dev.stokRepo.listBatchSummaries(obat.id)).single;
+            expect((batch.saldoAktif, batch.saldoKarantina), (3, 1));
+            final audit = await dev.penggunaRepo.listAuditLogs();
+            expect(audit.where((baris) => baris.aksi == 'konfirmasi_retur_tunai_transisi'),
+                hasLength(1));
+            final putusan = audit.where((baris) => baris.aksi == 'putus_sengketa_retur_tunai');
+            expect(putusan, hasLength(diputuskan ? 1 : 0));
+            if (diputuskan) {
+              expect(putusan.single.aktorId, apj.id);
+              final detail = jsonDecode(putusan.single.detailJson!) as Map<String, dynamic>;
+              expect(detail['shift_pembayar_id'], shiftPembayar.id);
+              expect(detail['shift_bukti_sinkron_id'], shiftPembayar.id);
+              expect(detail['alasan'], contains('BUKTI-UJI-24'));
+            }
+          }
+
+          await syncBothDirections();
+          await periksa(devA, diputuskan: false);
+          await periksa(devB, diputuskan: false);
+          final jurnalPembayar = jurnalAwal.remove(devA)!;
+          await devA.close();
+          devA = _DeviceEnv(
+            appDb: await AppDatabase.openAtPath(
+              '${File(pathLama!).parent.path}/utama.db', factory: databaseFactoryFfiNoIsolate,
+            ),
+            clock: () => clockA,
+          );
+          jurnalAwal[devA] = jurnalPembayar;
+          await syncBothDirections();
+          await periksa(devA, diputuskan: false);
+          await periksa(devB, diputuskan: false);
+
+          await expectLater(
+            devA.shiftRepo.tutupShift(
+              shiftId: shiftPembayar.id,
+              aktorId: apj.id,
+              kasFisik: 10000,
+              catatan: 'Kas fisik saat shift pembayar dihitung',
+            ),
+            throwsA(isA<DomainValidationException>().having(
+              (error) => error.message, 'pesan',
+              contains('Selesaikan sengketa retur tunai'),
+            )),
+          );
+          final masihBuka = (await devA.shiftRepo.getShiftById(shiftPembayar.id))!;
+          expect((masihBuka.status, masihBuka.waktuTutup, masihBuka.kasFisik, masihBuka.selisihKas),
+              (StatusShift.buka, null, null, null));
+          final auditSetelahDitolak = await devA.penggunaRepo.listAuditLogs();
+          expect(auditSetelahDitolak.where((entry) =>
+              entry.aksi == 'tutup_shift' && entry.entitasId == shiftPembayar.id), isEmpty);
+          expect(await devA.appDb.db.query(
+            'sync_outbox',
+            where: 'event_type = ? AND aggregate_id = ?',
+            whereArgs: ['shift_closed', shiftPembayar.id],
+          ), isEmpty);
+
+          await devB.shiftRepo.putusSengketaReturTunai(
+            sengketa: (await devB.shiftRepo.sengketaReturTransisi()).single,
+            shiftPembayarId: shiftPembayar.id,
+            aktorId: apj.id,
+            pin: '123456',
+            alasan: 'BUKTI-UJI-24 mencatat uang keluar dari laci pembayar',
+          );
+          await periksa(devB, diputuskan: true);
+          for (var putaran = 0; putaran < 3; putaran++) {
+            await syncBothDirections();
+            await periksa(devA, diputuskan: true);
+            await periksa(devB, diputuskan: true);
+          }
+
+          final ditutup = await devA.shiftRepo.tutupShift(
+            shiftId: shiftPembayar.id, aktorId: apj.id, kasFisik: 10000,
+          );
+          expect((ditutup.ekspektasiKas, ditutup.shift.kasFisik, ditutup.shift.selisihKas),
+              (10000, 10000, 0));
+          for (var putaran = 0; putaran < 3; putaran++) {
+            await syncBothDirections();
+            await periksa(devA, diputuskan: true, ditutup: true);
+            await periksa(devB, diputuskan: true, ditutup: true);
+          }
+          return;
         }
         if (!lokal && shiftRefundId != null) {
           server.urutanPushBerikutnya =
@@ -2128,7 +2306,7 @@ void main() {
             expect(tertutup.ekspektasiKas, kasFisik);
             expect(tertutup.shift.kasFisik, kasFisik);
             expect(tertutup.shift.selisihKas, 0);
-            if (dipilih) expect(tertutup.totalReturTunai, 10000);
+            expect(tertutup.totalReturTunai, dipilih && buktiShiftSama ? 10000 : 0);
             if (!buktiShiftSama) {
               final shiftLain = await dev.shiftRepo.hitungRingkasanShift(shiftTerbukti.id);
               expect(shiftLain.totalReturTunai, 0);
@@ -2145,6 +2323,10 @@ void main() {
               konflik.any((item) => item.shiftTerkait.contains(shift.id)),
               !dipilih || !buktiShiftSama,
             );
+            if (konflik.isNotEmpty) {
+              expect(konflik.single.perluKeputusan, isTrue);
+              expect(konflik.single.shiftPembayar, isNull);
+            }
             final audit = (await dev.penggunaRepo.listAuditLogs()).singleWhere(
               (entry) => entry.aksi == 'konfirmasi_retur_tunai_transisi',
             );

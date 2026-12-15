@@ -181,9 +181,14 @@ class ShiftRepository {
     });
   }
 
-  Future<List<SengketaReturTunaiTransisi>> sengketaReturTransisi() async {
-    if (!await AppDatabase.hasShiftRefundSchema(_db)) return [];
-    return _sengketaRetur(_db, await _kelompokKonfirmasiRetur(_db));
+  Future<List<SengketaReturTunaiTransisi>> sengketaReturTransisi() =>
+      _sengketaReturTransisi(_db);
+
+  static Future<List<SengketaReturTunaiTransisi>> _sengketaReturTransisi(
+    DatabaseExecutor db,
+  ) async {
+    if (!await AppDatabase.hasShiftRefundSchema(db)) return [];
+    return _sengketaRetur(db, await _kelompokKonfirmasiRetur(db));
   }
 
   static Future<List<SengketaReturTunaiTransisi>> _sengketaRetur(
@@ -227,9 +232,7 @@ class ShiftRepository {
       final butuhTinjauBuktiBaru = shiftSinkron != null &&
           aktif.any((item) => item.shiftId != shiftSinkron &&
               item.shiftBuktiSinkron != shiftSinkron);
-      final perluKeputusan = aktif.isEmpty
-          ? shiftSinkron == null
-          : hasil.length != 1 || butuhTinjauBuktiBaru;
+      final perluKeputusan = hasil.length != 1 || butuhTinjauBuktiBaru;
       final retur = entry.value.first;
       sengketa.add((
         returId: entry.key,
@@ -237,9 +240,7 @@ class ShiftRepository {
         nomorNota: retur.nomorNota,
         nominal: (dataPembayaran?['nominal'] as int?) ?? retur.nominal,
         shiftTerkait: terkait,
-        shiftPembayar: perluKeputusan
-            ? null
-            : (aktif.isEmpty ? shiftSinkron : hasil.single),
+        shiftPembayar: perluKeputusan ? null : hasil.single,
         shiftBuktiSinkron: shiftSinkron,
         keputusanAktif: aktif.map((item) => item.id).toSet(),
         perluKeputusan: perluKeputusan,
@@ -262,12 +263,10 @@ class ShiftRepository {
       }
     }
     for (final sengketa in await _sengketaRetur(db, kelompok)) {
-      if (sengketa.keputusanAktif.isNotEmpty) {
-        alokasi[sengketa.returId] = (
-          shiftId: sengketa.shiftPembayar,
-          nominal: sengketa.nominal,
-        );
-      }
+      alokasi[sengketa.returId] = (
+        shiftId: sengketa.shiftPembayar,
+        nominal: sengketa.nominal,
+      );
     }
     return alokasi;
   }
@@ -673,6 +672,14 @@ class ShiftRepository {
         now: now,
         targetShiftOwnerId: ringkasan.shift.penggunaId,
       );
+
+      final sengketa = await _sengketaReturTransisi(txn);
+      if (sengketa.any((item) =>
+          item.perluKeputusan && item.shiftTerkait.contains(shiftId))) {
+        throw const DomainValidationException(
+          'Selesaikan sengketa retur tunai di menu Shift sebelum menutup shift ini.',
+        );
+      }
 
       final kandidat = await _kandidatReturTunaiTransisi(txn, shiftId);
       final kandidatIds = kandidat.map((item) => item.id).toSet();

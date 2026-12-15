@@ -315,6 +315,14 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
   }
 
   Future<void> _openTutupShift(ShiftRingkasan ringkasan) async {
+    final sengketa = await widget.shiftRepository.sengketaReturTransisi();
+    if (!mounted) return;
+    final tertunda = sengketa.where((item) =>
+        item.perluKeputusan && item.shiftTerkait.contains(ringkasan.shift.id)).toList();
+    if (tertunda.isNotEmpty) {
+      await _lihatSengketaRetur(tertunda);
+      return;
+    }
     final kandidat = await widget.shiftRepository
         .kandidatReturTunaiTransisi(ringkasan.shift.id);
     if (!mounted) return;
@@ -348,8 +356,6 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   _RingkasanShiftView(ringkasan: ringkasan),
-                  if (_sengketaUntukShift(ringkasan.shift.id).any((item) => item.perluKeputusan))
-                    const Text('Ada sengketa retur. Periksa rinciannya di menu Shift.'),
                   if (kandidat.isNotEmpty) ...<Widget>[
                     const Divider(),
                     const Text('Periksa retur tunai sebelum pembaruan'),
@@ -848,11 +854,14 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
     );
   }
 
-  Future<void> _lihatSengketaRetur() async {
+  Future<void> _lihatSengketaRetur([
+    List<SengketaReturTunaiTransisi>? penutupanTertunda,
+  ]) async {
+    final daftar = penutupanTertunda ?? _sengketaRetur;
     final nomorShift = {
       for (final shift in _shifts) shift.id: shift.nomorShift,
     };
-    for (final id in _sengketaRetur.expand((item) => item.shiftTerkait).toSet()) {
+    for (final id in daftar.expand((item) => item.shiftTerkait).toSet()) {
       if (!nomorShift.containsKey(id)) {
         final shift = await widget.shiftRepository.getShiftById(id);
         if (shift != null) nomorShift[id] = shift.nomorShift;
@@ -868,7 +877,9 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (final item in _sengketaRetur)
+              if (penutupanTertunda != null)
+                const Text('Selesaikan sengketa retur sebelum menutup shift ini.'),
+              for (final item in daftar)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text('${item.nomorRetur} · ${formatRupiah(item.nominal)}'),
@@ -909,10 +920,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
     if (pembayar == null) {
       return bukti == null
           ? 'Menunggu keputusan petugas'
-          : 'Perlu ditinjau ulang. Bukti sinkronisasi menunjuk ${nomorShift[bukti] ?? bukti}.';
-    }
-    if (item.keputusanAktif.isEmpty) {
-      return 'Bukti sinkronisasi menunjuk ${nomorShift[pembayar] ?? pembayar}.';
+          : 'Menunggu keputusan petugas. Bukti sinkronisasi menunjuk ${nomorShift[bukti] ?? bukti}.';
     }
     return 'Keputusan petugas: ${nomorShift[pembayar] ?? pembayar}.';
   }

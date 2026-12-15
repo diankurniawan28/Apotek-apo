@@ -358,7 +358,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                   _RingkasanShiftView(ringkasan: ringkasan),
                   if (kandidat.isNotEmpty) ...<Widget>[
                     const Divider(),
-                    const Text('Periksa retur tunai sebelum pembaruan'),
+                    const Text('Periksa bukti retur tunai'),
                     const Text(
                       'Pilih bukti yang dibayar dari laci shift ini. '
                       'Kosongkan pilihan jika tidak ada. Jika belum yakin, '

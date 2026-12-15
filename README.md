@@ -57,7 +57,7 @@ Jika dua shift mengklaim retur yang sama atau bukti sinkronisasi bertentangan de
 
 Uji otomatis mencakup retur shift asal dan shift berikutnya, transfer, pengembalian di luar shift, cetak ulang shift asal, serta tiga kali sinkronisasi pada dua SQLite. Uji pembaruan mencakup retur bertautan dari SQLite v22 yang diterima v21, retur asli v21 tanpa tautan, konfirmasi retur ketika shift masih terbuka, dan keputusan petugas pada klaim lintas shift. Uji jalur normal v22 → v21 → v24 mencakup bukti pembayar yang tiba setelah konfirmasi laci pada perangkat penerima, percobaan menutup shift sebelum dan sesudah keputusan, serta tiga kali sinkronisasi. Uji layar dan dialog cetak pada APK terpasang, printer fisik, pembaruan dari APK terpasang, dua HP fisik, serta riwayat besar masih terbuka.
 
-Regresi v0.10.9 menguji retur malam sebelumnya, laci lintas tengah malam, dan penutupan tanpa kandidat melalui pembaruan SQLite v21 ke v24. Setelah tiga sinkronisasi, dua basis memeriksa tanggal, nota, jurnal, nominal, stok, dan cetak ulang shift lama. Tiga tes sinkronisasi lama kini memakai waktu yang konsisten untuk catatan awal dan edit.
+Regresi v0.10.9 menguji retur malam sebelumnya, laci lintas tengah malam, penutupan tanpa kandidat, serta retur sebelum dan sesudah buka laci dalam detik yang sama melalui pembaruan SQLite v21 ke v24. Setelah tiga sinkronisasi, dua basis memeriksa tanggal, nota, jurnal, nominal, stok, dan cetak ulang shift lama. Tiga tes sinkronisasi lama kini memakai waktu yang konsisten untuk catatan awal dan edit.
 
 Catatan audit berikutnya mencakup pilihan retur hari sebelumnya saat migrasi dan tiga tes lama yang peka zona waktu. Dampak zona waktu pada APK masih perlu diperiksa.
 

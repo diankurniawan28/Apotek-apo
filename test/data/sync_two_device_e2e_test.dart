@@ -2193,8 +2193,12 @@ void main() {
       });
     }
 
-    for (final lintasTengahMalam in [false, true]) {
-      test('Kandidat retur lama mengikuti jam buka laci: lintas tengah malam $lintasTengahMalam', () async {
+    for (final (label, lintasTengahMalam, dalamDetikSama) in [
+      ('retur sebelum pergantian tanggal', false, false),
+      ('shift lintas tengah malam', true, false),
+      ('retur dan buka laci dalam detik yang sama', false, true),
+    ]) {
+      test('Kandidat retur lama mengikuti jam buka laci: $label', () async {
         final dir = await Directory.systemTemp.createTemp('apotek-jam-laci-');
         addTearDown(() => dir.delete(recursive: true));
         final path = '${dir.path}/utama.db';
@@ -2255,9 +2259,13 @@ void main() {
             (bukti) => bukti.retur.createdAt == waktu,
           ).retur.id;
         }
-        clockA = DateTime(2026, 12, 6, 23, 58);
+        clockA = dalamDetikSama
+            ? DateTime(2026, 12, 7, 0, 1, 0, 100)
+            : DateTime(2026, 12, 6, 23, 58);
         final returLama = await catatRetur();
-        clockA = DateTime(2026, 12, 6, 23, 59);
+        clockA = dalamDetikSama
+            ? DateTime(2026, 12, 7, 0, 1, 0, 500)
+            : DateTime(2026, 12, 6, 23, 59);
         await devA.shiftRepo.tutupShift(
           shiftId: lama.id, aktorId: apj.id, kasFisik: 15000,
           catatan: 'Kas fisik saat shift lama ditutup',
@@ -2268,12 +2276,15 @@ void main() {
               pengaturan: await dev.pengaturanRepo.getPengaturan(),
             ).map((line) => line.text).toList();
         final beritaAcaraLama = await cetakLama(devA);
-        clockA = lintasTengahMalam
-            ? DateTime(2026, 12, 6, 23, 59, 59)
-            : DateTime(2026, 12, 7, 0, 0, 30);
+        clockA = switch ((lintasTengahMalam, dalamDetikSama)) {
+          (true, _) => DateTime(2026, 12, 6, 23, 59, 59),
+          (_, true) => DateTime(2026, 12, 7, 0, 1, 0, 900),
+          _ => DateTime(2026, 12, 7, 0, 0, 30),
+        };
         final shift = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 20000);
-        clockA = DateTime(2026, 12, 7, 0, 1);
-        final returSah = lintasTengahMalam ? await catatRetur() : null;
+        clockA = DateTime(2026, 12, 7, 0, 1, 0, dalamDetikSama ? 950 : 0);
+        final adaReturSah = lintasTengahMalam || dalamDetikSama;
+        final returSah = adaReturSah ? await catatRetur() : null;
         const awal = '2026-12-06';
         const akhir = '2026-12-07';
         Future<List<BukuKasBaris>> barisRetur(_DeviceEnv dev) async {
@@ -2288,7 +2299,7 @@ void main() {
           baris.nomorBuktiSumber, baris.kredit,
         );
         final jurnalAwal = await barisRetur(devA);
-        expect(jurnalAwal, hasLength(lintasTengahMalam ? 2 : 1));
+        expect(jurnalAwal, hasLength(adaReturSah ? 2 : 1));
         await syncBothDirections();
         await devA.close();
         devA = _DeviceEnv(
@@ -2298,7 +2309,7 @@ void main() {
         final kandidat = await devA.shiftRepo.kandidatReturTunaiTransisi(shift.id);
         final kandidatSah = <String>{?returSah};
         expect(kandidat.map((bukti) => bukti.id), unorderedEquals(kandidatSah));
-        final kasFisik = lintasTengahMalam ? 10000 : 20000;
+        final kasFisik = adaReturSah ? 10000 : 20000;
         await expectLater(
           devA.shiftRepo.tutupShift(
             shiftId: shift.id, aktorId: apj.id, kasFisik: kasFisik,
@@ -2311,7 +2322,7 @@ void main() {
         );
         final tutup = await devA.shiftRepo.tutupShift(
           shiftId: shift.id, aktorId: apj.id, kasFisik: kasFisik,
-          konfirmasiRetur: lintasTengahMalam
+          konfirmasiRetur: adaReturSah
               ? (ditinjau: kandidatSah, dibayarDariLaci: kandidatSah, alasan: 'Bukti kas selepas tengah malam')
               : null,
         );
@@ -2323,11 +2334,11 @@ void main() {
             final baris = await barisRetur(dev);
             expect(baris.map(buktiJurnal), unorderedEquals(jurnalAwal.map(buktiJurnal)));
             expect(baris.map((r) => (r.tanggal, r.kredit, r.shiftId)), unorderedEquals([
-              (awal, 10000, null),
-              if (lintasTengahMalam) (akhir, 10000, shift.id),
+              (dalamDetikSama ? akhir : awal, 10000, null),
+              if (adaReturSah) (akhir, 10000, shift.id),
             ]));
             final batch = (await dev.stokRepo.listBatchSummaries(obat.id)).single;
-            expect((batch.saldoAktif, batch.saldoKarantina), (3, lintasTengahMalam ? 2 : 1));
+            expect((batch.saldoAktif, batch.saldoKarantina), (3, adaReturSah ? 2 : 1));
             expect(await cetakLama(dev), beritaAcaraLama);
           }
         }

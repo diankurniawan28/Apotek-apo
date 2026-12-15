@@ -85,10 +85,13 @@ class ShiftRepository {
       final retur = DateTime.tryParse(row['waktu_catat_retur'] as String);
       if (buka == null || retur == null) continue;
       final waktuRetur = row['waktu_retur'] as String;
-      // Retur tanpa zona dibandingkan dengan jam lokal yang tercatat saat buka.
+      final urutanDetik = waktuRetur.compareTo(row['waktu_buka'] as String);
+      // Jam lokal ditampilkan sampai detik dan pecahannya tersimpan di created_at.
       final sebelumBuka = retur.isUtc && buka.isUtc
           ? retur.isBefore(buka)
-          : waktuRetur.compareTo(row['waktu_buka'] as String) < 0;
+          : urutanDetik < 0 || (urutanDetik == 0 &&
+              retur.microsecondsSinceEpoch % Duration.microsecondsPerSecond <
+                  buka.microsecondsSinceEpoch % Duration.microsecondsPerSecond);
       if (sebelumBuka) continue;
       kandidat.add((
         id: id,

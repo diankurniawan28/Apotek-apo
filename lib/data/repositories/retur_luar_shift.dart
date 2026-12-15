@@ -65,5 +65,5 @@ Future<void> pulihkanPenandaDariAuditLuarShift(
     WHERE a.aksi = ? AND a.entitas = 'retur_penjualan' AND a.aktor_peran = 'sistem'
       AND r.metode_refund = 'tunai' AND r.shift_refund_id IS NULL
       ${returId == null ? '' : 'AND r.id = ?'}
-  ''', [_awalanBuktiLuarShift, _aksiLuarShift, if (returId != null) returId]);
+  ''', [_awalanBuktiLuarShift, _aksiLuarShift, ?returId]);
 }

@@ -6123,6 +6123,9 @@ void main() {
         final mutasiA = await devA.appDb.db.rawQuery(bukuMutasiPatch);
         final saldo = [{'aktif': aktif, 'karantina': karantina}];
         final eventIds = balasan.events.map((e) => e.eventId).toList();
+        final buktiLuarShift = statusTarget == StatusTransaksi.returPenuh
+            ? 'retur-luar-shift:${notaA.returList.single.retur.id}'
+            : null;
         expect(mutasiA, hasLength(eventLanjutan == null ? 2 : 3));
         expect(await devA.appDb.db.rawQuery(saldoBatchPatch), saldo);
 
@@ -6130,7 +6133,8 @@ void main() {
           final hasil = await devB.syncRepo.syncNow();
           expect(hasil.appliedCount, i == 0 ? eventIds.length : 0);
           expect(hasil.failedCount, 0);
-          expect((await devB.syncRepo.getSyncState()).lastPulledSeq, balasan.nextSeq);
+          expect((await devB.syncRepo.getSyncState()).lastPulledSeq,
+              balasan.nextSeq + (i == 1 && buktiLuarShift != null ? 1 : 0));
           expect((await db.query('obat')).single['lead_time_hari'], 7);
           expect(await db.query('satuan_obat'), hasLength(2));
           expect((await db.query('transaksi')).single['id'], notaId);
@@ -6153,8 +6157,13 @@ void main() {
           expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
         }
         final applied = await db.query('sync_applied_events');
-        expect(applied.map((r) => r['event_id']), unorderedEquals(eventIds));
-        expect(applied.map((r) => r['status']), everyElement('applied'));
+        expect(
+          applied.map((r) => (r['event_id'], r['status'])),
+          unorderedEquals([
+            for (final id in eventIds) (id, 'applied'),
+            if (buktiLuarShift != null) (buktiLuarShift, 'skipped_self'),
+          ]),
+        );
         final tickets = await db.query('sync_konflik');
         expect(tickets.map((r) => r['entitas_id']), unorderedEquals(eventIds));
         expect(tickets.map((r) => r['status']), everyElement('selesai'));

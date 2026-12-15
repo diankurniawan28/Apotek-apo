@@ -2250,7 +2250,7 @@ void main() {
               ),
             ],
           );
-          final waktu = clockA.toUtc().toIso8601String();
+          final waktu = clockA.toIso8601String();
           return detail.returList.singleWhere(
             (bukti) => bukti.retur.createdAt == waktu,
           ).retur.id;

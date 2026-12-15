@@ -66,7 +66,8 @@ class ShiftRepository {
     };
     final rows = await db.rawQuery('''
       SELECT r.id, r.nomor_retur, t.nomor_nota, r.waktu_retur,
-        r.created_at AS retur_utc, s.created_at AS buka_utc,
+        r.created_at AS waktu_catat_retur, s.created_at AS waktu_catat_buka,
+        s.waktu_buka,
         r.total_nilai_retur - r.nilai_potong_piutang AS nominal
       FROM shift_retur_transisi x
       JOIN shift_kasir s ON s.id = x.shift_id
@@ -80,18 +81,20 @@ class ShiftRepository {
     for (final row in rows) {
       final id = row['id'] as String;
       if (sudahDipilih.contains(id)) continue;
-      // Waktu tampilan mengikuti jam perangkat asal tanpa menyimpan zona waktu.
-      final buka = DateTime.tryParse(row['buka_utc'] as String);
-      final retur = DateTime.tryParse(row['retur_utc'] as String);
-      if (buka == null || retur == null || !buka.isUtc || !retur.isUtc ||
-          retur.isBefore(buka)) {
-        continue;
-      }
+      final buka = DateTime.tryParse(row['waktu_catat_buka'] as String);
+      final retur = DateTime.tryParse(row['waktu_catat_retur'] as String);
+      if (buka == null || retur == null) continue;
+      final waktuRetur = row['waktu_retur'] as String;
+      // Retur tanpa zona dibandingkan dengan jam lokal yang tercatat saat buka.
+      final sebelumBuka = retur.isUtc && buka.isUtc
+          ? retur.isBefore(buka)
+          : waktuRetur.compareTo(row['waktu_buka'] as String) < 0;
+      if (sebelumBuka) continue;
       kandidat.add((
         id: id,
         nomorRetur: row['nomor_retur'] as String,
         nomorNota: row['nomor_nota'] as String,
-        waktuRetur: row['waktu_retur'] as String,
+        waktuRetur: waktuRetur,
         nominal: row['nominal'] as int,
       ));
     }

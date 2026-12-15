@@ -51,14 +51,14 @@ class ShiftRepository {
   static const _aksiPutusSengketa = 'putus_sengketa_retur_tunai';
 
   Future<List<ReturTunaiTransisi>> kandidatReturTunaiTransisi(String shiftId) =>
-      _kandidatReturTunaiTransisi(_db, shiftId);
+      _kandidatReturTunaiTransisi(_db, shiftId, _clock());
 
   Future<List<ReturTunaiTransisi>> _kandidatReturTunaiTransisi(
     DatabaseExecutor db,
     String shiftId,
+    DateTime batasTutup,
   ) async {
-    final version = await db.rawQuery('PRAGMA user_version');
-    final versi = version.single.values.single as int;
+    final versi = await AppDatabase.readSchemaVersion(db);
     if (versi < 24) return [];
     final konfirmasi = await _bacaKonfirmasiRetur(db);
     final sudahDipilih = {
@@ -66,30 +66,49 @@ class ShiftRepository {
         if (item.dibayar) item.returId,
     };
     final returDariSinkron = versi < 25 ? '' : '''
-      UNION ALL
+      UNION
       SELECT rs.id
-      FROM shift_retur_transisi_laci l
+      FROM shift_target s
+      JOIN shift_retur_transisi_laci l ON l.shift_id = s.id
       CROSS JOIN retur_penjualan rs
-      WHERE l.shift_id = s.id AND rs.synced_at IS NOT NULL
+      WHERE rs.synced_at IS NOT NULL
+        AND rs.metode_refund = 'tunai' AND rs.shift_refund_id IS NULL
+        AND rs.total_nilai_retur > rs.nilai_potong_piutang
         AND s.source_device_id = COALESCE(
           (SELECT device_id FROM sync_state WHERE id = 'default'), 'local')
+        AND (rs.waktu_retur BETWEEN s.waktu_buka AND ?
+          OR substr(rs.created_at, 1, 19) NOT GLOB '????-??-??T??:??:??'
+          OR rs.created_at GLOB '*[Zz]'
+          OR substr(rs.created_at, 11) GLOB '*[+-]*')
     ''';
+    final saringLuarShift = versi < 26 ? '' : '''
+        AND NOT EXISTS (
+          SELECT 1 FROM retur_tunai_luar_shift l WHERE l.retur_id = r.id
+        )
+    ''';
+    final waktuTutup = formatWaktuMutasi(batasTutup);
     final rows = await db.rawQuery('''
+      WITH shift_target AS (
+        SELECT id, waktu_buka, created_at, source_device_id
+        FROM shift_kasir WHERE id = ? AND status = 'buka'
+      ), kandidat AS (
+        SELECT x.retur_id
+        FROM shift_target s JOIN shift_retur_transisi x ON x.shift_id = s.id
+        $returDariSinkron
+      )
       SELECT r.id, r.nomor_retur, t.nomor_nota, r.waktu_retur,
         r.created_at AS waktu_catat_retur, s.created_at AS waktu_catat_buka,
         s.waktu_buka,
         r.total_nilai_retur - r.nilai_potong_piutang AS nominal
-      FROM shift_kasir s
-      JOIN retur_penjualan r ON r.id IN (
-        SELECT x.retur_id FROM shift_retur_transisi x WHERE x.shift_id = s.id
-        $returDariSinkron
-      )
+      FROM shift_target s
+      CROSS JOIN kandidat k
+      JOIN retur_penjualan r ON r.id = k.retur_id
       JOIN transaksi t ON t.id = r.transaksi_id
-      WHERE s.id = ? AND s.status = 'buka'
-        AND r.metode_refund = 'tunai' AND r.shift_refund_id IS NULL
+      WHERE r.metode_refund = 'tunai' AND r.shift_refund_id IS NULL
         AND r.total_nilai_retur > r.nilai_potong_piutang
+        $saringLuarShift
       ORDER BY r.waktu_retur DESC, r.id
-    ''', [shiftId]);
+    ''', [shiftId, if (versi >= 25) waktuTutup]);
     final kandidat = <ReturTunaiTransisi>[];
     for (final row in rows) {
       final id = row['id'] as String;
@@ -98,14 +117,10 @@ class ShiftRepository {
       final retur = DateTime.tryParse(row['waktu_catat_retur'] as String);
       if (buka == null || retur == null) continue;
       final waktuRetur = row['waktu_retur'] as String;
-      final urutanDetik = waktuRetur.compareTo(row['waktu_buka'] as String);
-      // Jam lokal ditampilkan sampai detik dan pecahannya tersimpan di created_at.
-      final sebelumBuka = retur.isUtc && buka.isUtc
-          ? retur.isBefore(buka)
-          : urutanDetik < 0 || (urutanDetik == 0 &&
-              retur.microsecondsSinceEpoch % Duration.microsecondsPerSecond <
-                  buka.microsecondsSinceEpoch % Duration.microsecondsPerSecond);
-      if (sebelumBuka) continue;
+      if (_bandingWaktuRetur(retur, waktuRetur, buka, row['waktu_buka'] as String) < 0 ||
+          _bandingWaktuRetur(retur, waktuRetur, batasTutup.toUtc(), waktuTutup) > 0) {
+        continue;
+      }
       kandidat.add((
         id: id,
         nomorRetur: row['nomor_retur'] as String,
@@ -115,6 +130,21 @@ class ShiftRepository {
       ));
     }
     return kandidat;
+  }
+
+  static int _bandingWaktuRetur(
+    DateTime retur,
+    String waktuRetur,
+    DateTime batas,
+    String waktuBatas,
+  ) {
+    if (retur.isUtc && batas.isUtc) return retur.compareTo(batas);
+    final urutanDetik = waktuRetur.compareTo(waktuBatas);
+    if (urutanDetik != 0) return urutanDetik;
+    // Jam lokal ditampilkan sampai detik dan pecahannya tersimpan di created_at.
+    const satuDetik = Duration.microsecondsPerSecond;
+    return (retur.microsecondsSinceEpoch % satuDetik)
+        .compareTo(batas.microsecondsSinceEpoch % satuDetik);
   }
 
   static Future<List<_BuktiReturTransisi>> _bacaKonfirmasiRetur(
@@ -710,7 +740,7 @@ class ShiftRepository {
         );
       }
 
-      final kandidat = await _kandidatReturTunaiTransisi(txn, shiftId);
+      final kandidat = await _kandidatReturTunaiTransisi(txn, shiftId, now);
       final kandidatIds = kandidat.map((item) => item.id).toSet();
       final dipilih = konfirmasiRetur?.dibayarDariLaci ?? const <String>{};
       final alasan = konfirmasiRetur?.alasan.trim() ?? '';

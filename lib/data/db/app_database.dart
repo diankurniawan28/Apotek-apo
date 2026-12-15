@@ -12,12 +12,17 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 25;
+  static const int schemaVersion = 26;
 
   static Future<bool> hasShiftRefundSchema(DatabaseExecutor db) async {
-    final rows = await db.rawQuery('PRAGMA user_version');
-    return (rows.single.values.single as int) >= 22;
+    return await readSchemaVersion(db) >= 22;
   }
+
+  static Future<int> readSchemaVersion(DatabaseExecutor db) async {
+    final rows = await db.rawQuery('PRAGMA user_version');
+    return rows.single.values.single as int;
+  }
+
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -224,6 +229,7 @@ class AppDatabase {
     if (version >= 23) await _applyV23Schema(db);
     if (version >= 24) await _applyV24Schema(db);
     if (version >= 25) await _applyV25Schema(db);
+    if (version >= 26) await _applyV26Schema(db);
   }
 
   static Future<void> _onUpgrade(
@@ -291,6 +297,7 @@ class AppDatabase {
     if (oldVersion < 23 && newVersion >= 23) await _applyV23Schema(db);
     if (oldVersion < 24 && newVersion >= 24) await _applyV24Schema(db);
     if (oldVersion < 25 && newVersion >= 25) await _applyV25Schema(db);
+    if (oldVersion < 26 && newVersion >= 26) await _applyV26Schema(db);
   }
 
   static Future<void> _applyV22Schema(DatabaseExecutor db) async {
@@ -350,6 +357,20 @@ class AppDatabase {
       SELECT s.id FROM shift_kasir s
       WHERE s.status = 'buka' AND s.source_device_id = COALESCE(
         (SELECT device_id FROM sync_state WHERE id = 'default'), 'local')
+    ''');
+  }
+
+  static Future<void> _applyV26Schema(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE retur_tunai_luar_shift (
+        retur_id TEXT NOT NULL PRIMARY KEY REFERENCES retur_penjualan(id)
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX idx_retur_tunai_sinkron_tanpa_laci
+      ON retur_penjualan(waktu_retur)
+      WHERE synced_at IS NOT NULL AND metode_refund = 'tunai'
+        AND shift_refund_id IS NULL
     ''');
   }
 

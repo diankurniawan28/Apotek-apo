@@ -68,9 +68,10 @@ class ShiftRepository {
     final returDariSinkron = versi < 25 ? '' : '''
       UNION
       SELECT rs.id
-      FROM shift_retur_transisi_laci l
+      FROM shift_target s
+      JOIN shift_retur_transisi_laci l ON l.shift_id = s.id
       CROSS JOIN retur_penjualan rs
-      WHERE l.shift_id = s.id AND rs.synced_at IS NOT NULL
+      WHERE rs.synced_at IS NOT NULL
         AND rs.metode_refund = 'tunai' AND rs.shift_refund_id IS NULL
         AND rs.total_nilai_retur > rs.nilai_potong_piutang
         AND s.source_device_id = COALESCE(
@@ -87,22 +88,27 @@ class ShiftRepository {
     ''';
     final waktuTutup = formatWaktuMutasi(batasTutup);
     final rows = await db.rawQuery('''
+      WITH shift_target AS (
+        SELECT id, waktu_buka, created_at, source_device_id
+        FROM shift_kasir WHERE id = ? AND status = 'buka'
+      ), kandidat AS (
+        SELECT x.retur_id
+        FROM shift_target s JOIN shift_retur_transisi x ON x.shift_id = s.id
+        $returDariSinkron
+      )
       SELECT r.id, r.nomor_retur, t.nomor_nota, r.waktu_retur,
         r.created_at AS waktu_catat_retur, s.created_at AS waktu_catat_buka,
         s.waktu_buka,
         r.total_nilai_retur - r.nilai_potong_piutang AS nominal
-      FROM shift_kasir s
-      JOIN retur_penjualan r ON r.id IN (
-        SELECT x.retur_id FROM shift_retur_transisi x WHERE x.shift_id = s.id
-        $returDariSinkron
-      )
+      FROM shift_target s
+      CROSS JOIN kandidat k
+      JOIN retur_penjualan r ON r.id = k.retur_id
       JOIN transaksi t ON t.id = r.transaksi_id
-      WHERE s.id = ? AND s.status = 'buka'
-        AND r.metode_refund = 'tunai' AND r.shift_refund_id IS NULL
+      WHERE r.metode_refund = 'tunai' AND r.shift_refund_id IS NULL
         AND r.total_nilai_retur > r.nilai_potong_piutang
         $saringLuarShift
       ORDER BY r.waktu_retur DESC, r.id
-    ''', [if (versi >= 25) waktuTutup, shiftId]);
+    ''', [shiftId, if (versi >= 25) waktuTutup]);
     final kandidat = <ReturTunaiTransisi>[];
     for (final row in rows) {
       final id = row['id'] as String;

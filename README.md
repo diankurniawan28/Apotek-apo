@@ -65,6 +65,8 @@ Regresi v0.10.9 menguji retur malam sebelumnya, laci lintas tengah malam, penutu
 
 Regresi v0.10.10 mencakup retur tunai v21 yang tiba setelah penerima naik dari v21 atau v24 ke v25, laci lintas tengah malam, selisih waktu dalam satu detik, konfirmasi tanpa bukti pembayaran, dan shift yang sudah ditutup ketika retur datang. Kontrol dengan dua basis v24 memeriksa retur luar laci pada shift yang baru dibuka setelah pembaruan. Uji dua basis data memeriksa alokasi dan sengketa setelah tiga putaran sinkronisasi, serta tanggal, nota, jurnal, stok, dan angka cetak ulang. Pengujian zona waktu pada APK yang terpasang di perangkat Android masih terbuka.
 
+Regresi v0.10.11 memeriksa retur Rp10.000 saat jam pengirim satu jam lebih cepat, batas tutup sampai mikrodetik, daftar yang berubah sebelum disimpan, dan pengiriman penanda Luar Shift ke SQLite v21, v24, v25, serta v26. Simulasi kueri SQLite dengan 200.000 retur sintetis menurunkan median dari 226 ms ke 45 ms dan baris yang diteruskan ke Dart dari 33.342 ke 7 pada satu shift uji. Hasil itu mengukur kueri di laboratorium. Kinerja dengan riwayat besar di HP masih terbuka.
+
 ## Konsinyasi
 
 1. Perbarui kedua perangkat sebelum menerima titipan, lalu jalankan **Sinkronisasi**. Buka **Pembelian PBF → Konsinyasi** dan verifikasi PIN.

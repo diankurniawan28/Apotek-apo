@@ -360,11 +360,19 @@ class AppDatabase {
     ''');
   }
 
-  static Future<void> _applyV26Schema(DatabaseExecutor db) => db.execute('''
-    CREATE TABLE retur_tunai_luar_shift (
-      retur_id TEXT NOT NULL PRIMARY KEY REFERENCES retur_penjualan(id)
-    )
-  ''');
+  static Future<void> _applyV26Schema(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE retur_tunai_luar_shift (
+        retur_id TEXT NOT NULL PRIMARY KEY REFERENCES retur_penjualan(id)
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX idx_retur_tunai_sinkron_tanpa_laci
+      ON retur_penjualan(waktu_retur)
+      WHERE synced_at IS NOT NULL AND metode_refund = 'tunai'
+        AND shift_refund_id IS NULL AND total_nilai_retur > nilai_potong_piutang
+    ''');
+  }
 
   static Future<void> _applyV19Schema(DatabaseExecutor db) => db.execute('''
     ALTER TABLE konsinyasi_keputusan_setoran ADD COLUMN pembanding_id TEXT

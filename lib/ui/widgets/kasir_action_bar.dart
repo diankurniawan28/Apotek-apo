@@ -35,61 +35,72 @@ class KasirActionBar extends StatelessWidget {
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Row(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        caption,
-                        style: teks.labelMedium,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      if (amount != null)
-                        Text(
-                          amount!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: teks.titleLarge?.copyWith(
-                            color: AppTheme.textPrimary,
-                            fontWeight: FontWeight.w700,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      if (detail != null)
-                        Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            detail!,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            caption,
+                            style: teks.labelMedium,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: teks.labelLarge?.copyWith(
-                              color: AppTheme.submitTeal,
-                              fontWeight: FontWeight.w700,
-                            ),
                           ),
-                        ),
-                    ],
-                  ),
+                          if (amount != null)
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                amount!,
+                                maxLines: 1,
+                                style: teks.titleLarge?.copyWith(
+                                  color: AppTheme.textPrimary,
+                                  fontWeight: FontWeight.w700,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    FilledButton(
+                      key: actionKey,
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(88, 52),
+                        backgroundColor: AppTheme.submitTeal,
+                      ),
+                      onPressed: isSaving ? null : onPressed,
+                      child: isSaving
+                          ? const SizedBox.square(
+                              dimension: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Text(action),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 12),
-                FilledButton(
-                  key: actionKey,
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(88, 52),
-                    backgroundColor: AppTheme.submitTeal,
+                if (detail != null) ...[
+                  const SizedBox(height: 4),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      detail!,
+                      style: teks.labelLarge?.copyWith(
+                        color: AppTheme.submitTeal,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
-                  onPressed: isSaving ? null : onPressed,
-                  child: isSaving
-                      ? const SizedBox.square(
-                          dimension: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Text(action),
-                ),
+                ],
               ],
             ),
           ),

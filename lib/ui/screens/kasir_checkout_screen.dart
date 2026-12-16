@@ -388,34 +388,40 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                 : () => Navigator.of(context).pop(_transactionCommitted),
           ),
         ),
-        bottomNavigationBar: KasirActionBar(
-          caption: 'Total bayar',
-          amount: bill == null ? null : formatRupiah(totalBayar),
-          detail: kembalian == null ? null : 'Kembalian ${formatRupiah(kembalian)}',
-          action: 'Bayar & Simpan',
-          actionKey: const ValueKey<String>('bayar_simpan'),
-          isSaving: _isSaving,
-          onPressed: _simpanTransaksi,
-        ),
-        body: ListView(
-          controller: _scrollController,
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-          children: <Widget>[
-            if (_errorMessage != null) ...<Widget>[
-              InfoBannerBox(
-                text: _errorMessage!,
-                isWarning: true,
-                icon: Icons.error_outline,
+        body: Column(
+          children: [
+            Expanded(
+              child: ListView(
+                controller: _scrollController,
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+                children: <Widget>[
+                  if (_errorMessage != null) ...<Widget>[
+                    InfoBannerBox(
+                      text: _errorMessage!,
+                      isWarning: true,
+                      icon: Icons.error_outline,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (perluPemeriksaan) ...[
+                    _buildComplianceSection(ev),
+                    const SizedBox(height: 14),
+                  ],
+                  _buildPaymentSection(bill, parsedCash),
+                  const SizedBox(height: 14),
+                  _buildItemsSummaryCard(),
+                ],
               ),
-              const SizedBox(height: 12),
-            ],
-            if (perluPemeriksaan) ...[
-              _buildComplianceSection(ev),
-              const SizedBox(height: 14),
-            ],
-            _buildPaymentSection(bill, parsedCash),
-            const SizedBox(height: 14),
-            _buildItemsSummaryCard(),
+            ),
+            KasirActionBar(
+              caption: 'Total bayar',
+              amount: bill == null ? null : formatRupiah(totalBayar),
+              detail: kembalian == null ? null : 'Kembalian ${formatRupiah(kembalian)}',
+              action: 'Bayar & Simpan',
+              actionKey: const ValueKey<String>('bayar_simpan'),
+              isSaving: _isSaving,
+              onPressed: _simpanTransaksi,
+            ),
           ],
         ),
       ),

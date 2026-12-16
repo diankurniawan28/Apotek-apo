@@ -893,19 +893,19 @@ class _KasirScreenState extends State<KasirScreen> {
             ),
         ],
       ),
-      bottomNavigationBar: KasirActionBar(
-        caption: _cart.isEmpty ? 'Keranjang kosong' : 'Subtotal · $totalQtyInput item',
-        amount: formatRupiah(subtotal),
-        action: 'Bayar',
-        actionKey: const ValueKey<String>('kasir_bayar'),
-        isSaving: _checkoutOpening,
-        onPressed: canCheckout ? _lanjutCheckout : null,
-      ),
       body: Column(
         children: [
           _buildSearchBar(),
           if (_isLoading && _catalog.isNotEmpty) const LinearProgressIndicator(),
           Expanded(child: _buildBody(evaluasi)),
+          KasirActionBar(
+            caption: _cart.isEmpty ? 'Keranjang kosong' : 'Subtotal · $totalQtyInput item',
+            amount: formatRupiah(subtotal),
+            action: 'Bayar',
+            actionKey: const ValueKey<String>('kasir_bayar'),
+            isSaving: _checkoutOpening,
+            onPressed: canCheckout ? _lanjutCheckout : null,
+          ),
         ],
       ),
     );

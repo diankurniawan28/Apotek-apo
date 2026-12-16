@@ -25,21 +25,44 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
-  testWidgets('Beranda ke struk offline pada 360 dp, teks 130% dan 20 baris', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(360, 800));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+  testWidgets('Beranda ke struk offline pada 360×640 dp, teks 130% dan 20 baris', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetViewInsets);
     tester.platformDispatcher.textScaleFactorTestValue = 1.3;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
     final folderTangkapan = Platform.environment['APOTEK_TANGKAP_LAYAR'];
     const kanvas = ValueKey<String>('tangkapan_modernisasi');
-    if (folderTangkapan != null && folderTangkapan.isNotEmpty) {
+    final fontUi = Platform.environment['APOTEK_FONT_UI'];
+    if (fontUi != null) {
       await tester.runAsync(() async {
-        final berkas = File(Platform.environment['APOTEK_FONT_UI']!);
-        final font = FontLoader('Roboto')
-          ..addFont(berkas.readAsBytes().then(ByteData.sublistView));
-        await font.load();
+        final fontTeks = FontLoader('Roboto')
+          ..addFont(File(fontUi).readAsBytes().then(ByteData.sublistView));
+        final fontIkon = FontLoader('MaterialIcons')
+          ..addFont(File(Platform.environment['APOTEK_FONT_IKON']!)
+              .readAsBytes().then(ByteData.sublistView));
+        await Future.wait([fontTeks.load(), fontIkon.load()]);
       });
+    }
+
+    void terlihatDiAtasKeyboard(Finder kontrol) {
+      expect(kontrol.hitTestable(), findsOneWidget);
+      final luarKeyboard = (tester.view.physicalSize.height -
+              tester.view.viewInsets.bottom) / tester.view.devicePixelRatio;
+      final posisi = tester.getRect(kontrol);
+      expect(posisi.top, greaterThan(0), reason: '$kontrol');
+      expect(posisi.bottom, lessThanOrEqualTo(luarKeyboard), reason: '$kontrol');
+    }
+
+    Future<void> bukaKeyboard(Finder kolom) async {
+      await tester.showKeyboard(kolom);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      final teks = find.descendant(of: kolom, matching: find.byType(EditableText));
+      expect(tester.widget<EditableText>(teks).focusNode.hasFocus, isTrue);
     }
 
     Future<void> tangkap(String nama) async {
@@ -164,15 +187,6 @@ void main() {
     expect(scan, 1);
 
     final cari = find.widgetWithText(TextField, 'Cari obat');
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetDevicePixelRatio);
-    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
-    addTearDown(tester.view.resetViewInsets);
-    await tester.pumpAndSettle();
-    expect(cari.hitTestable(), findsOneWidget);
-    expect(find.text('Scan').hitTestable(), findsOneWidget);
-    tester.view.resetViewInsets();
-    await tester.pumpAndSettle();
     for (var index = 2; index <= 20; index++) {
       await tester.enterText(cari, 'UJI-${index.toString().padLeft(2, '0')}');
       await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -188,9 +202,19 @@ void main() {
     await tester.tap(find.byTooltip('Hapus pencarian'));
     await tester.pumpAndSettle();
     final bayar = find.byKey(const ValueKey<String>('kasir_bayar'));
+    final subtotal = find.text('Rp 100.250');
+    await bukaKeyboard(cari);
+    for (final kontrol in [cari, find.text('Scan'), subtotal, bayar]) {
+      terlihatDiAtasKeyboard(kontrol);
+    }
+    await tangkap('kasir-keyboard');
+    FocusManager.instance.primaryFocus?.unfocus();
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    terlihatDiAtasKeyboard(subtotal);
+    terlihatDiAtasKeyboard(bayar);
     final yBayar = tester.getTopLeft(bayar).dy;
     expect(find.text('Subtotal · 20 item'), findsOneWidget);
-    expect(find.text('Rp 100.250').hitTestable(), findsOneWidget);
     await tangkap('kasir');
     final daftar = find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first;
     await tester.drag(daftar, const Offset(0, -600));
@@ -211,17 +235,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Rp 100.500').hitTestable(), findsOneWidget);
     final uang = find.widgetWithText(TextField, 'Nominal Diterima *');
-    await tester.enterText(uang, '110000');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.ensureVisible(uang);
     await tester.pumpAndSettle();
+    await bukaKeyboard(uang);
+    await tester.enterText(uang, '110000');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(uang);
+    await tester.pumpAndSettle();
+    final total = find.text('Rp 100.500');
     final kembalian = find.text('Kembalian Rp 9.500');
-    expect(kembalian.hitTestable(), findsOneWidget);
-    final posisi = tester.getRect(kembalian);
-    expect(posisi.top, greaterThan(0));
-    expect(posisi.bottom, lessThanOrEqualTo(800));
+    final simpan = find.byKey(const ValueKey<String>('bayar_simpan'));
+    for (final kontrol in [uang, total, kembalian, simpan]) {
+      terlihatDiAtasKeyboard(kontrol);
+    }
+    expect(tester.getRect(uang).bottom, lessThan(tester.getRect(total).top));
+    await tangkap('bayar-keyboard');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    for (final kontrol in [total, kembalian, simpan]) {
+      terlihatDiAtasKeyboard(kontrol);
+    }
     expect(await db.db.query('transaksi'), isEmpty);
     await tangkap('bayar');
-    await tester.tap(find.byKey(const ValueKey<String>('bayar_simpan')));
+    await tester.tap(simpan);
     await tester.pumpAndSettle();
     expect(find.text('Transaksi Selesai'), findsOneWidget);
     final cetak = find.text('Cetak Struk Bluetooth');

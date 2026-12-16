@@ -50,10 +50,10 @@ jobs:
         env:
           APOTEK_TANGKAP_LAYAR: ${{ matrix.timezone == 'UTC' && 'ui-preview' || '' }}
         run: |
-          if [[ -n "${APOTEK_TANGKAP_LAYAR}" ]]; then
-            export APOTEK_FONT_UI="$(fc-match -f '%{file}' 'Liberation Sans')"
-            test -s "${APOTEK_FONT_UI}"
-          fi
+          export APOTEK_FONT_UI="$(fc-match -f '%{file}' 'Liberation Sans')"
+          export APOTEK_FONT_IKON="$(dirname "$(realpath "$(command -v flutter)")")/cache/artifacts/material_fonts/MaterialIcons-Regular.otf"
+          test -s "${APOTEK_FONT_UI}"
+          test -s "${APOTEK_FONT_IKON}"
           flutter test test/ui/modernisasi_kasir_test.dart --reporter expanded
 
       - name: Upload synthetic Android layout screenshots

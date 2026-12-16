@@ -544,7 +544,8 @@ class SyncRepository {
     }
 
     await _db.transaction((txn) async {
-      final adaPenandaLuarShift = await AppDatabase.readSchemaVersion(txn) >= 26;
+      final versi = await AppDatabase.readSchemaVersion(txn);
+      final adaPenandaLuarShift = versi >= 26;
 
       final voidMutasiByTrx = await _matchSnapshotVoidMutations(txn);
       // 1. Pengaturan apotek (tanpa printer lokal).
@@ -1513,12 +1514,48 @@ class SyncRepository {
           );
         }
 
+        if (versi >= versiOtorisasiSengketa) {
+          final jurnalRetur = await txn.rawQuery('''
+            WITH retur_sengketa AS (
+              SELECT DISTINCT entitas_id FROM audit_apotek
+              WHERE aksi = ? AND entitas = 'retur_penjualan'
+            )
+            SELECT j.* FROM retur_sengketa a
+            JOIN retur_penjualan r ON r.id = a.entitas_id
+            JOIN jurnal j ON j.kunci_idempoten = 'retur_penjualan:' || r.id || ':nilai'
+            WHERE r.metode_refund = 'tunai' AND r.total_nilai_retur > r.nilai_potong_piutang
+              AND j.tipe_sumber = 'retur_penjualan' AND j.sumber_id = r.id
+              AND j.jurnal_asal_id IS NULL
+            ORDER BY j.created_at, j.id
+          ''', [aksiPutusSengketa]);
+          for (final kepala in jurnalRetur) {
+            final id = kepala['id'] as String;
+            final baris = await txn.query(
+              'jurnal_baris', where: 'jurnal_id = ?', whereArgs: [id], orderBy: 'urutan',
+            );
+            await enqueueIfNotExists(
+              txn,
+              eventId: 'init-$did-jurnal-retur-$id',
+              aggregateType: 'jurnal',
+              aggregateId: id,
+              eventType: 'jurnal_posted',
+              payload: {
+                'jurnal': Map<String, Object?>.of(kepala)
+                  ..remove('source_device_id')
+                  ..remove('synced_at'),
+                'peran': 'nilai',
+                'baris': baris,
+              },
+            );
+          }
+        }
+
         final auditRows = await txn.query(
           'audit_apotek',
           orderBy: 'created_at ASC, id ASC',
         );
         final putusanPenerbit =
-            await AppDatabase.readSchemaVersion(txn) >= versiOtorisasiSengketa
+            versi >= versiOtorisasiSengketa
                 ? await putusanEfektifPenerbit(txn)
                 : const <String>{};
         for (final aRow in auditRows) {

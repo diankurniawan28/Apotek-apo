@@ -63,6 +63,9 @@ void main() {
       ids[peran] = akun.id;
     }
     await db.close();
+    await bukaDb(version: 28);
+    expect(await db.db.query('putusan_sengketa_diterima'), isEmpty);
+    await db.close();
     await bukaDb();
     await shift.bukaShift(penggunaId: ids[PeranPengguna.kasir]!, modalAwal: 0);
   });

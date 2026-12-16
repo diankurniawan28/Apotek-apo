@@ -46,9 +46,20 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.11 · Batas Waktu dan Retur Luar Shift** | `v0.10.11+37` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.11) | Tinjauan retur lama mengikuti jam buka dan tutup. Retur yang sejak dibuat dicatat di Luar Shift membawa penandanya saat sinkronisasi. |
 | **Patch v0.10.12 · Pemulihan Penanda Luar Shift** | `v0.10.12+38` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.12) | Pulihkan bukti eksplisit setelah pembaruan bergiliran dan teruskan bukti baru lewat jejak audit. |
 | **Patch v0.10.13 · Sengketa Bukti Luar Shift** | `v0.10.13+39` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.13) | Tinjau konfirmasi laci yang bertentangan dengan bukti Luar Shift yang pulih. |
+| **Patch v0.10.14 · Persetujuan Sengketa APJ** | `v0.10.14+40` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.14) | Putusan baru memerlukan PIN dan alasan APJ. Riwayat audit ditinjau melalui indeks SQLite. |
 | **Swamedikasi v1** | `v0.11.0+41` | Kandidat | Permintaan kasir, draf farmasi, putusan apoteker, catatan lokal, dan penyerahan tertaut ke nota. |
 
 ## Retur tunai dan shift kasir
+
+Mulai v0.10.14, hanya APJ yang bisa menyimpan putusan sengketa retur tunai. Putusan memerlukan PIN, referensi dan alasan, serta bukti shift yang masih berlaku. Kasir tetap dapat membuka dan menutup shift miliknya sesuai aturan.
+
+Saat naik ke SQLite v28, aplikasi mempertahankan putusan yang sudah efektif pada HP itu. Kiriman berikutnya hanya mengubah alokasi jika identitas aktornya cocok dengan akun APJ aktif yang dikenal penerima. Klaim peran di catatan dan jam pengirim tidak bisa memberi hak putus. Kiriman non-APJ tetap tampil di jejak audit. Jika dua HP sudah berbeda sebelum pembaruan, APJ perlu meninjau dan memutus ulang agar laporan selaras. Angka penutupan dan cetak ulang asli tetap tersedia.
+
+Saat memulihkan HP kosong dari data awal, putusan yang masih berlaku bisa tetap aktif setelah akun APJ dinonaktifkan jika data awal dikirim oleh HP yang dahulu menyimpan putusan lewat PIN APJ. Server mengautentikasi identitas HP yang dipasangkan. Aplikasi mencocokkan bukti penerimaan dengan perangkat, akun, dan isi putusan asli. Pairing tidak memeriksa PIN APJ dari jarak jauh. Data awal dari HP perantara tetap membawa jejak audit. Jika bukti dari penerbit asli tidak tersedia atau tidak cocok, sengketa perlu ditinjau oleh APJ. Data awal mengirim jurnal asli yang tersedia untuk retur tunai dalam riwayat sengketa. Buku Kas menampilkan nominal asli saat jurnal itu diterima dan memakai alokasi yang berlaku. Untuk memulihkan seluruh Buku Kas dan riwayat jurnal lainnya, gunakan cadangan server.
+
+Untuk pindah ke server pengganti yang kosong, daftarkan HP penerbit asli sebagai Perangkat Utama di server itu, lalu pilih **Unggah Data Awal ke Server (Inisialisasi)** dan jalankan **Sinkronisasi** sebelum memasangkan HP kosong. Perintah ini menyusun ulang data awal dari basis data HP penerbit.
+
+Uji memakai SQLite dan server uji untuk memeriksa pembaruan bergiliran, pengiriman data awal dari penerbit yang sama ke dua server terpisah, putusan dengan jam berbeda, serta pemulihan putusan, cetak ulang, dan satu baris jurnal retur setelah tiga sinkronisasi. Uji indeks memakai 200.000 entri audit sintetis. Kinerja di HP dan penggunaan APK fisik masih terbuka.
 
 Buka shift di perangkat yang membayar, lalu pilih **Riwayat → Detail transaksi → Retur Pelanggan → Tunai**. Nota tetap tertaut ke shift asal. Nominal yang dibayarkan tunai muncul pada **Pengembalian tunai dari laci** saat menutup shift pembayar dan pada kelompok shift tersebut di Buku Kas. Transfer dan potongan piutang tidak mengurangi laci. Jika perangkat belum membuka shift, retur tetap masuk Buku Kas di luar shift dan Arus Kas pada tanggal pembayaran.
 
@@ -292,7 +303,7 @@ Workflow `.github/workflows/ci.yml` berjalan otomatis pada `push`, `pull_request
 1. **Job `analyze_and_test`:**
    - `flutter pub get`
    - `flutter analyze --fatal-infos --fatal-warnings` di UTC
-   - `flutter test` di `UTC` dan `Asia/Jakarta` (seluruh tes unit, integrasi SQLite, migrasi sampai v27, sinkronisasi dua basis data, dan tes antarmuka)
+   - `flutter test` di `UTC` dan `Asia/Jakarta` (seluruh tes unit, integrasi SQLite, migrasi sampai v28, sinkronisasi dua basis data, dan tes antarmuka)
    - `python3 -m unittest discover -s sync_server/tests -v` di UTC (server sync, pairing, push/pull idempoten, revoke, backup, dan uji pemulihan)
 2. **Job `build_android_apk`:**
    - Membangun APK rilis Android (`flutter build apk --release`) dan memverifikasi tanda tangan APK.

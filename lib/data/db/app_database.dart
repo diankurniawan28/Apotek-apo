@@ -5,6 +5,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/utils/hlc_clock.dart';
+import '../repositories/putusan_sengketa_retur.dart';
 import '../repositories/retur_luar_shift.dart';
 import 'schema.dart';
 
@@ -133,6 +134,10 @@ class AppDatabase {
     await db.transaction((txn) async {
       await _addObatAnalitikColumns(txn);
       await txn.execute(kSchemaTempoVoidRefundSnapshot);
+      await txn.execute('''
+        CREATE INDEX IF NOT EXISTS idx_audit_apotek_aksi_entitas
+        ON audit_apotek(aksi, entitas, entitas_id)
+      ''');
       await _repairTempoSummary(txn);
     });
   }
@@ -231,6 +236,7 @@ class AppDatabase {
     if (version >= 24) await _applyV24Schema(db);
     if (version >= 25) await _applyV25Schema(db);
     if (version >= 26) await _applyV26Schema(db);
+    if (version >= versiOtorisasiSengketa) await pasangOtorisasiSengketa(db);
     if (version >= 29) await _applyV29Swamedikasi(db);
   }
 
@@ -301,6 +307,9 @@ class AppDatabase {
     if (oldVersion < 25 && newVersion >= 25) await _applyV25Schema(db);
     if (oldVersion < 26 && newVersion >= 26) await _applyV26Schema(db);
     if (oldVersion < 27 && newVersion >= 27) await _applyV27Schema(db);
+    if (oldVersion < versiOtorisasiSengketa && newVersion >= versiOtorisasiSengketa) {
+      await pasangOtorisasiSengketa(db);
+    }
     if (oldVersion < 29 && newVersion >= 29) await _applyV29Swamedikasi(db);
   }
 

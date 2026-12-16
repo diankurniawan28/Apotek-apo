@@ -114,6 +114,7 @@ class RbacEvaluator {
         );
 
       case AksiRbac.finalisasiSelisihAtauVoidTerkendali:
+      case AksiRbac.putusSengketaReturTunai:
         if (aktor.peran == PeranPengguna.apj) {
           return const RbacCheckResult(allowed: true);
         }

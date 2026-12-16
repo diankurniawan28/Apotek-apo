@@ -5,6 +5,7 @@ import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/absensi_repository.dart';
 import 'package:apotek_app/data/repositories/buku_kas_repository.dart';
 import 'package:apotek_app/data/repositories/akuntansi_repository.dart';
+import 'package:apotek_app/data/repositories/fase4_db_helper.dart';
 import 'package:apotek_app/data/repositories/jadwal_shift_repository.dart';
 import 'package:apotek_app/data/repositories/jurnal_repository.dart';
 import 'package:apotek_app/data/repositories/member_repository.dart';
@@ -22,6 +23,7 @@ import 'package:apotek_app/data/repositories/stok_opname_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
 import 'package:apotek_app/data/repositories/supplier_repository.dart';
 import 'package:apotek_app/data/repositories/sync_repository.dart';
+import 'package:apotek_app/data/repositories/sync_db_helper.dart';
 import 'package:apotek_app/data/repositories/target_penjualan_repository.dart';
 import 'package:apotek_app/data/repositories/transaksi_repository.dart';
 import 'package:apotek_app/domain/enums/akuntansi_enums.dart';
@@ -2678,6 +2680,11 @@ void main() {
         nomorSipa: 'SIPA-SENGKETA-LUAR', sipaKadaluarsa: '2027-12-31',
         pinIterationsOverride: PinHasher.minIterations,
       );
+      final pendamping = await devA.penggunaRepo.buatPengguna(
+        nama: 'Apoteker Lama', peran: PeranPengguna.apotekerPendamping,
+        pin: '234567', aktorId: apj.id, nomorSipa: 'SIPA-UJI-LAMA',
+        sipaKadaluarsa: '2027-12-31',
+      );
       final obat = obatTempo.copyWith(hargaJualDasar: 10000);
       final satuan = tabletTempo.copyWith(hargaJual: 10000);
       await devA.obatRepo.saveObat(obat: obat, satuanList: [satuan]);
@@ -2723,10 +2730,10 @@ void main() {
       expect((await devB.syncRepo.syncNow()).failedCount, 0);
 
       final tanggal = retur.waktuRetur.substring(0, 10);
-      Future<BukuKasBaris> barisRetur(_DeviceEnv dev) async {
+      Future<BukuKasBaris> barisRetur(_DeviceEnv dev, {String? aktor}) async {
         final buku = await BukuKasRepository(dev.appDb).bukuKas(
           akunKasId: 'akunkas-kas-kecil', tanggalAwal: tanggal,
-          tanggalAkhir: tanggal, aktorId: apj.id,
+          tanggalAkhir: tanggal, aktorId: aktor ?? apj.id,
         );
         return buku.baris.where((baris) => baris.tipeSumber == 'retur_penjualan').single;
       }
@@ -2764,7 +2771,7 @@ void main() {
       expect(halamanBukti, 3);
       expect((await devB.shiftRepo.sengketaReturTransisi()).single.perluKeputusan, isTrue);
       await devA.close();
-      devA = await buka('utama', AppDatabase.schemaVersion, () => clockA);
+      devA = await buka('utama', 27, () => clockA);
       expect(await devA.appDb.db.query('retur_tunai_luar_shift'), [{'retur_id': retur.id}]);
 
       Future<void> periksa(_DeviceEnv dev, {required bool diputuskan}) async {
@@ -2801,7 +2808,8 @@ void main() {
         expect((batch.saldoAktif, batch.saldoKarantina), (3, 1));
         final audit = await dev.penggunaRepo.listAuditLogs();
         expect(audit.where((baris) => baris.aksi == 'konfirmasi_retur_tunai_transisi'), hasLength(1));
-        final keputusan = audit.where((baris) => baris.aksi == 'putus_sengketa_retur_tunai');
+        final keputusan = audit.where((baris) =>
+            baris.aksi == 'putus_sengketa_retur_tunai' && baris.aktorId == apj.id);
         expect(keputusan, hasLength(diputuskan ? 1 : 0));
         if (diputuskan) {
           expect(keputusan.single.aktorId, apj.id);
@@ -2818,20 +2826,175 @@ void main() {
         await periksa(devB, diputuskan: false);
       }
       expect(halamanBukti, 3);
-      final sengketa = (await devA.shiftRepo.sengketaReturTransisi()).single;
-      await expectLater(devA.shiftRepo.putusSengketaReturTunai(
+
+      // Bentuk audit dari versi lama dikirim melalui outbox dan API sinkronisasi biasa.
+      final putusanLama = <String>[];
+      for (final selisih in [3, -3]) {
+        await devA.appDb.db.transaction((txn) async {
+          final audit = (await insertAuditApotekInTxn(
+            txn, now: clockA.add(Duration(days: selisih)),
+            aksi: 'putus_sengketa_retur_tunai', entitas: 'retur_penjualan',
+            entitasId: retur.id, aktor: pendamping,
+            detail: {
+              'shift_pembayar_id': shiftB.id, 'shift_bukti_sinkron_id': null,
+              'bukti_luar_shift': true, 'menggantikan': putusanLama.toList(),
+              'alasan': 'Putusan dari versi lama',
+            },
+          ))!;
+          putusanLama.add(audit.id);
+        });
+      }
+      expect((await devA.shiftRepo.sengketaReturTransisi()).single.keputusanAktif,
+          {putusanLama.last});
+      expect((await devA.syncRepo.syncNow()).failedCount, 0);
+      expect((await devB.syncRepo.syncNow()).failedCount, 0);
+      await periksa(devB, diputuskan: false);
+      expect(await devB.appDb.db.query(
+        'audit_apotek', where: "aksi = 'putus_sengketa_retur_tunai'",
+      ), hasLength(2));
+      expect(await devB.appDb.db.query('putusan_sengketa_diterima'), isEmpty);
+
+      await devA.close();
+      devA = await buka('utama', AppDatabase.schemaVersion, () => clockA);
+      expect(await devA.appDb.db.query('putusan_sengketa_diterima'),
+          [{'audit_id': putusanLama.last, 'historis': 1, 'penerbit_lokal': 0}]);
+      expect((await barisRetur(devA)).shiftId, shiftB.id);
+      expect((await barisRetur(devB)).shiftId, isNull);
+      await devA.appDb.db.transaction((txn) async {
+        final audit = (await txn.query(
+          'audit_apotek', where: 'id = ?', whereArgs: [putusanLama.last],
+        )).single;
+        await enqueueOutboxEvent(
+          txn, aggregateType: 'audit_apotek', aggregateId: 'klaim-apj',
+          eventType: 'audit_apotek_recorded', now: clockA,
+          payload: {'audit_apotek': {...audit, 'id': 'klaim-apj', 'aktor_peran': 'apj'}},
+        );
+      });
+      expect((await devA.syncRepo.syncNow()).failedCount, 0);
+      expect((await devB.syncRepo.syncNow()).failedCount, 0);
+      await periksa(devB, diputuskan: false);
+      expect(await devB.appDb.db.query(
+        'audit_apotek', where: "id = 'klaim-apj'",
+      ), hasLength(1));
+      expect(await devB.appDb.db.query('putusan_sengketa_diterima'), isEmpty);
+      final sengketa = (await devB.shiftRepo.sengketaReturTransisi()).single;
+      await expectLater(devB.shiftRepo.putusSengketaReturTunai(
         sengketa: sengketa, shiftPembayarId: shiftA.id, aktorId: apj.id, pin: '123456',
         alasan: 'Shift ini tidak terkait',
       ), throwsA(isA<DomainValidationException>()));
-      await devA.shiftRepo.putusSengketaReturTunai(
+      await devB.shiftRepo.putusSengketaReturTunai(
         sengketa: sengketa, shiftPembayarId: null, aktorId: apj.id, pin: '123456',
         alasan: 'Bukti kas keluar di luar laci',
       );
-      await periksa(devA, diputuskan: true);
+      await periksa(devB, diputuskan: true);
       for (var putaran = 0; putaran < 3; putaran++) {
         await syncBothDirections();
         await periksa(devA, diputuskan: true);
         await periksa(devB, diputuskan: true);
+      }
+
+      final lama = (await devB.shiftRepo.sengketaReturTransisi()).single;
+      await devB.shiftRepo.putusSengketaReturTunai(
+        sengketa: lama, shiftPembayarId: shiftB.id, aktorId: apj.id, pin: '123456',
+        alasan: 'APJ meninjau ulang bukti dan menetapkan laci B',
+      );
+      final ditetapkan = (await devB.shiftRepo.sengketaReturTransisi()).single;
+      final apjBaru = await devB.penggunaRepo.buatPengguna(
+        nama: 'APJ Pengganti Uji', peran: PeranPengguna.apj, pin: '456789',
+        aktorId: apj.id, nomorSipa: 'SIPA-PENGGANTI-UJI', sipaKadaluarsa: '2027-12-31',
+      );
+      await devB.penggunaRepo.ubahPengguna(
+        penggunaId: apj.id, isAktif: false, aktorId: apjBaru.id,
+      );
+      await syncBothDirections();
+      expect((await barisRetur(devB, aktor: apjBaru.id)).shiftId, shiftB.id);
+      expect(ditetapkan.keputusanAktif, hasLength(1));
+      expect(ditetapkan.keputusanAktif, isNot(lama.keputusanAktif));
+      Map<String, Object?> payloadJurnal(_LocalSyncTestServer tujuan) {
+        final event = tujuan._events.singleWhere((e) =>
+            e['event_type'] == 'jurnal_posted' && e['aggregate_id'] == jurnalAsli);
+        return Map<String, Object?>.from(event['payload'] as Map);
+      }
+      final jurnalReturAsli = payloadJurnal(server);
+
+      final serverAwal = _LocalSyncTestServer();
+      await serverAwal.start();
+      addTearDown(serverAwal.stop);
+      await devB.syncRepo.bootstrapAsPrimary(
+        serverUrl: serverAwal.baseUrl, bootstrapSecret: serverAwal.bootstrapSecret,
+        deviceName: 'Pembuat data awal uji',
+      );
+      expect(await devB.syncRepo.enqueueInitialSnapshot(), greaterThan(0));
+      expect((await devB.syncRepo.syncNow()).failedCount, 0);
+      final buktiServerAwal = serverAwal._events.singleWhere((e) =>
+          (e['payload'] as Map).containsKey('penerimaan_putusan_apj_v1'));
+      for (var putaran = 0; putaran < 3; putaran++) {
+        expect(await devB.syncRepo.enqueueInitialSnapshot(), 0);
+        expect((await devB.syncRepo.syncNow()).pushedCount, 0);
+      }
+      expect(payloadJurnal(serverAwal), jurnalReturAsli);
+      final jumlahServerAwal = serverAwal._events.length;
+
+      for (final (sumber, penerbitAsli) in [(devB, true), (devA, false)]) {
+        final serverPulih = _LocalSyncTestServer();
+        await serverPulih.start();
+        addTearDown(serverPulih.stop);
+        await sumber.syncRepo.bootstrapAsPrimary(
+          serverUrl: serverPulih.baseUrl, bootstrapSecret: serverPulih.bootstrapSecret,
+          deviceName: 'Pembuat data awal uji',
+        );
+        expect(await sumber.syncRepo.enqueueInitialSnapshot(), greaterThan(0));
+        expect((await sumber.syncRepo.syncNow()).failedCount, 0);
+        expect(serverPulih._events.every((e) => (e['event_id'] as String).startsWith('init-')),
+            isTrue);
+        for (var putaran = 0; putaran < 3; putaran++) {
+          expect(await sumber.syncRepo.enqueueInitialSnapshot(), 0);
+          expect((await sumber.syncRepo.syncNow()).pushedCount, 0);
+        }
+        expect(serverAwal._events, hasLength(jumlahServerAwal));
+        final denganBukti = serverPulih._events.indexWhere((e) =>
+            (e['payload'] as Map).containsKey('penerimaan_putusan_apj_v1'));
+        if (penerbitAsli) {
+          expect(denganBukti, greaterThanOrEqualTo(0));
+          expect(serverPulih._events[denganBukti]['aggregate_id'], ditetapkan.keputusanAktif.single);
+          expect(serverPulih._events[denganBukti]['event_id'], buktiServerAwal['event_id']);
+          expect(serverPulih._events.where((e) => e['event_id'] == buktiServerAwal['event_id']), hasLength(1));
+        } else {
+          expect(denganBukti, -1);
+        }
+        expect(payloadJurnal(serverPulih), jurnalReturAsli);
+        for (final kondisi in penerbitAsli ? ['sah', 'hilang', 'berbeda'] : ['perantara']) {
+          if (denganBukti >= 0 && kondisi != 'sah') {
+            final event = serverPulih._events[denganBukti];
+            final payload = Map<String, Object?>.from(event['payload'] as Map);
+            if (kondisi == 'hilang') {
+              payload.remove('penerimaan_putusan_apj_v1');
+            } else {
+              payload['penerimaan_putusan_apj_v1'] = 'sidik-putusan-lain';
+            }
+            serverPulih._events[denganBukti] = {...event, 'payload': payload};
+          }
+          final pulih = await buka('pulih-$kondisi', AppDatabase.schemaVersion, () => clockB);
+          addTearDown(pulih.close);
+          final pairing = await sumber.syncRepo.createPairingCode();
+          await pulih.syncRepo.claimAsCompanion(
+            serverUrl: serverPulih.baseUrl, pairingCode: pairing.pairingCode,
+            deviceName: 'HP kosong $kondisi',
+          );
+          for (var putaran = 0; putaran < 3; putaran++) {
+            expect((await pulih.syncRepo.syncNow()).failedCount, 0);
+            final pulihKasus = (await pulih.shiftRepo.sengketaReturTransisi()).single;
+            expect(pulihKasus.keputusanAktif, kondisi == 'sah' ? ditetapkan.keputusanAktif : isEmpty);
+            expect(pulihKasus.perluKeputusan, kondisi != 'sah');
+            expect((await pulih.penggunaRepo.getPenggunaById(apj.id))!.isAktif, isFalse);
+            final shift = await pulih.shiftRepo.hitungRingkasanShift(shiftB.id);
+            expect(shift.totalReturTunai, kondisi == 'sah' ? 10000 : 0);
+            expect(await cetak(pulih), cetakAsli);
+            final ref = await barisRetur(pulih, aktor: apjBaru.id);
+            expect((ref.shiftId, ref.kredit, ref.jurnalId, ref.tanggal, ref.nomorBuktiSumber),
+                (kondisi == 'sah' ? shiftB.id : null, 10000, jurnalAsli, tanggal, nota.transaksi.nomorNota));
+          }
+        }
       }
     });
 
@@ -3048,6 +3211,12 @@ void main() {
           nama: 'Kasir Sengketa Uji', peran: PeranPengguna.kasir, pin: '654321',
           aktorId: apj.id, pinIterationsOverride: PinHasher.minIterations,
         );
+        final pendamping = await devA.penggunaRepo.buatPengguna(
+          nama: 'Apoteker Pendamping Uji', peran: PeranPengguna.apotekerPendamping,
+          pin: '234567', aktorId: apj.id, nomorSipa: 'SIPA-PENDAMPING-UJI',
+          sipaKadaluarsa: '2027-12-31',
+          pinIterationsOverride: PinHasher.minIterations,
+        );
         final obat = obatTempo.copyWith(hargaJualDasar: 10000);
         final satuan = tabletTempo.copyWith(hargaJual: 10000);
         await devA.obatRepo.saveObat(obat: obat, satuanList: [satuan]);
@@ -3187,10 +3356,21 @@ void main() {
 
         final awal = (await devA.shiftRepo.sengketaReturTransisi()).single;
         expect(awal.perluKeputusan, isTrue);
+        for (final (aktor, pin) in [(kasir, '654321'), (pendamping, '234567')]) {
+          await expectLater(
+            putus(devB, shiftB.id, pemeriksa: aktor, pin: pin),
+            throwsA(isA<AuthorizationException>().having(
+              (error) => error.message, 'izin', contains('Memutus sengketa retur tunai'),
+            )),
+          );
+        }
         await expectLater(
-          putus(devB, shiftB.id, pemeriksa: kasir, pin: '654321'),
+          putus(devB, shiftB.id, pin: '654320'),
           throwsA(isA<DomainValidationException>()),
         );
+        expect(await devB.appDb.db.query(
+          'audit_apotek', where: "aksi = 'putus_sengketa_retur_tunai'",
+        ), isEmpty);
         await putus(urutan.first, shiftB.id);
         await periksaBukuKas(urutan.first, shiftB.id);
         await periksaBukuKas(urutan.last, null);

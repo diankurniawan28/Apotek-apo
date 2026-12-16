@@ -67,6 +67,10 @@ enum AksiRbac {
     'Buka/tutup shift kasir',
     'Semua peran (Kasir hanya untuk shift miliknya sendiri)',
   ),
+  putusSengketaReturTunai(
+    'Memutus sengketa retur tunai',
+    'APJ (Apoteker Penanggung Jawab)',
+  ),
   buatPiutang(
     'Membuat piutang pasien dari transaksi bermetode Tempo',
     'APJ atau Apoteker Pendamping',

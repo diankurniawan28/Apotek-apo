@@ -1,11 +1,60 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/shift_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
   sqfliteFfiInit();
+
+  test('Pembaruan mengindeks konfirmasi dan putusan pada audit yang sudah ada', () async {
+    final folder = await Directory.systemTemp.createTemp('apotek-audit-index-');
+    final path = '${folder.path}/apotek.sqlite';
+    addTearDown(() => folder.delete(recursive: true));
+    final awal = await AppDatabase.openAtPath(
+      path, factory: databaseFactoryFfiNoIsolate, version: 27,
+    );
+    try {
+      await awal.db.execute('''
+        WITH RECURSIVE nomor(n) AS (
+          VALUES(1) UNION ALL SELECT n + 1 FROM nomor WHERE n < 200000
+        )
+        INSERT INTO audit_apotek(id, waktu, aktor_peran, aksi, entitas, created_at)
+        SELECT 'audit-' || n, '2026-07-01', 'sistem', 'aksi-lain', 'pengguna', '2026-07-01'
+        FROM nomor
+      ''');
+      await awal.db.execute('''
+        INSERT INTO audit_apotek(id, waktu, aktor_peran, aksi, entitas, entitas_id, created_at)
+        VALUES
+          ('konfirmasi', '2026-07-01', 'kasir', 'konfirmasi_retur_tunai_transisi',
+            'shift_kasir', 'shift-b', '2026-07-01'),
+          ('putusan', '2026-07-01', 'apj', 'putus_sengketa_retur_tunai',
+            'retur_penjualan', 'retur-1', '2026-07-01')
+      ''');
+    } finally {
+      await awal.close();
+    }
+
+    final kini = await AppDatabase.openAtPath(path, factory: databaseFactoryFfiNoIsolate);
+    addTearDown(kini.close);
+    const sql = 'SELECT id, entitas_id, detail_json FROM audit_apotek WHERE aksi = ? AND entitas = ?';
+    for (final (aksi, entitas, id) in [
+      ('konfirmasi_retur_tunai_transisi', 'shift_kasir', 'konfirmasi'),
+      ('putus_sengketa_retur_tunai', 'retur_penjualan', 'putusan'),
+    ]) {
+      final hasil = await kini.db.rawQuery(sql, [aksi, entitas]);
+      expect(hasil.single['id'], id);
+      final rencana = await kini.db.rawQuery('EXPLAIN QUERY PLAN $sql', [aksi, entitas]);
+      expect(
+        rencana.map((row) => row['detail']),
+        contains(matches(r'SEARCH audit_apotek USING INDEX idx_audit_apotek_aksi_entitas')),
+      );
+    }
+    expect(await kini.db.rawQuery('SELECT COUNT(*) AS n FROM audit_apotek'),
+        [{'n': 200002}]);
+  });
 
   test('Kueri sengketa hanya membaca retur yang memiliki konfirmasi', () async {
     final db = await databaseFactoryFfiNoIsolate.openDatabase(inMemoryDatabasePath);

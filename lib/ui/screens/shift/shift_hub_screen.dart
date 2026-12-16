@@ -54,6 +54,9 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
   List<AuditApotekEntry> _audits = const <AuditApotekEntry>[];
   List<SengketaReturTunaiTransisi> _sengketaRetur = const [];
 
+  Iterable<Pengguna> get _apjAktif =>
+      _users.where((user) => user.isAktif && user.peran == PeranPengguna.apj);
+
   Iterable<SengketaReturTunaiTransisi> _sengketaUntukShift(String shiftId) =>
       _sengketaRetur.where((item) => item.shiftTerkait.contains(shiftId));
 
@@ -888,11 +891,13 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                     'Shift terkait: ${item.shiftTerkait.map((id) => nomorShift[id] ?? id).join(', ')}\n'
                     '${_statusSengketa(item, nomorShift)}',
                   ),
-                  trailing: TextButton(
+                  trailing: _apjAktif.isEmpty ? null : TextButton(
                     onPressed: () => Navigator.pop(ctx, item),
                     child: Text(item.perluKeputusan ? 'Putuskan' : 'Tinjau'),
                   ),
                 ),
+              if (daftar.isNotEmpty)
+                const Text('Keputusan memerlukan PIN APJ.'),
             ],
           ),
         ),
@@ -987,10 +992,10 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                   onChanged: (value) => alasan = value,
                 ),
                 DropdownButtonFormField<String>(
-                  decoration: const InputDecoration(labelText: 'Petugas pemeriksa'),
+                  decoration: const InputDecoration(labelText: 'APJ pemeriksa'),
                   isExpanded: true,
                   items: [
-                    for (final user in _users.where((user) => user.isAktif))
+                    for (final user in _apjAktif)
                       DropdownMenuItem(value: user.id, child: Text(user.nama)),
                   ],
                   onChanged: menyimpan ? null : (id) => setDialogState(() => aktorId = id),
@@ -1000,7 +1005,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                   obscureText: true,
                   keyboardType: TextInputType.number,
                   maxLength: 6,
-                  decoration: const InputDecoration(labelText: 'PIN petugas'),
+                  decoration: const InputDecoration(labelText: 'PIN APJ'),
                   onChanged: (value) => pin = value,
                 ),
                 if (error != null) Text(error!),

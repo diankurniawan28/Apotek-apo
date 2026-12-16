@@ -5,6 +5,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/utils/hlc_clock.dart';
+import '../repositories/retur_luar_shift.dart';
 import 'schema.dart';
 
 class AppDatabase {
@@ -12,12 +13,17 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 24;
+  static const int schemaVersion = 27;
 
   static Future<bool> hasShiftRefundSchema(DatabaseExecutor db) async {
-    final rows = await db.rawQuery('PRAGMA user_version');
-    return (rows.single.values.single as int) >= 22;
+    return await readSchemaVersion(db) >= 22;
   }
+
+  static Future<int> readSchemaVersion(DatabaseExecutor db) async {
+    final rows = await db.rawQuery('PRAGMA user_version');
+    return rows.single.values.single as int;
+  }
+
   static const String defaultDbFileName = 'apotek_pribadi.db';
 
   static Future<AppDatabase> openDefault() async {
@@ -223,6 +229,8 @@ class AppDatabase {
     if (version >= 22) await _applyV22Schema(db);
     if (version >= 23) await _applyV23Schema(db);
     if (version >= 24) await _applyV24Schema(db);
+    if (version >= 25) await _applyV25Schema(db);
+    if (version >= 26) await _applyV26Schema(db);
   }
 
   static Future<void> _onUpgrade(
@@ -289,6 +297,9 @@ class AppDatabase {
     if (oldVersion < 22 && newVersion >= 22) await _applyV22Schema(db);
     if (oldVersion < 23 && newVersion >= 23) await _applyV23Schema(db);
     if (oldVersion < 24 && newVersion >= 24) await _applyV24Schema(db);
+    if (oldVersion < 25 && newVersion >= 25) await _applyV25Schema(db);
+    if (oldVersion < 26 && newVersion >= 26) await _applyV26Schema(db);
+    if (oldVersion < 27 && newVersion >= 27) await _applyV27Schema(db);
   }
 
   static Future<void> _applyV22Schema(DatabaseExecutor db) async {
@@ -334,6 +345,48 @@ class AppDatabase {
       WHERE s.status = 'buka' AND s.source_device_id = COALESCE(
         (SELECT device_id FROM sync_state WHERE id = 'default'), 'local')
         AND r.metode_refund = 'tunai' AND r.shift_refund_id IS NULL
+    ''');
+  }
+
+  static Future<void> _applyV25Schema(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE shift_retur_transisi_laci (
+        shift_id TEXT NOT NULL PRIMARY KEY REFERENCES shift_kasir(id)
+      )
+    ''');
+    await db.execute('''
+      INSERT INTO shift_retur_transisi_laci (shift_id)
+      SELECT s.id FROM shift_kasir s
+      WHERE s.status = 'buka' AND s.source_device_id = COALESCE(
+        (SELECT device_id FROM sync_state WHERE id = 'default'), 'local')
+    ''');
+  }
+
+  static Future<void> _applyV26Schema(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE retur_tunai_luar_shift (
+        retur_id TEXT NOT NULL PRIMARY KEY REFERENCES retur_penjualan(id)
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX idx_retur_tunai_sinkron_tanpa_laci
+      ON retur_penjualan(waktu_retur)
+      WHERE synced_at IS NOT NULL AND metode_refund = 'tunai'
+        AND shift_refund_id IS NULL
+    ''');
+  }
+
+  static Future<void> _applyV27Schema(DatabaseExecutor db) async {
+    await pulihkanPenandaDariAuditLuarShift(db);
+    final penanda = await db.query('retur_tunai_luar_shift', columns: ['retur_id']);
+    final now = DateTime.now();
+    for (final row in penanda) {
+      await simpanAuditReturLuarShift(db, row['retur_id'] as String, now);
+    }
+    await db.execute('''
+      UPDATE sync_applied_events SET refund_link_checked = 0
+      WHERE event_type = 'retur_penjualan_created' AND status = 'applied'
+        AND server_seq > 0
     ''');
   }
 

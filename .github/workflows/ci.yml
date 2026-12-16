@@ -16,8 +16,14 @@ on:
 
 jobs:
   analyze_and_test:
-    name: Analyze & Test (SQLite FFI)
+    name: Analyze & Test (SQLite FFI, ${{ matrix.timezone }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        timezone: [UTC, Asia/Jakarta]
+    env:
+      TZ: ${{ matrix.timezone }}
 
     steps:
       - name: Checkout repository
@@ -37,12 +43,14 @@ jobs:
         run: flutter pub get
 
       - name: Run Flutter analyzer
+        if: matrix.timezone == 'UTC'
         run: flutter analyze --fatal-infos --fatal-warnings
 
       - name: Run Flutter unit, integration, and widget tests
         run: flutter test --reporter expanded
 
       - name: Run Python sync_server tests
+        if: matrix.timezone == 'UTC'
         run: python3 -m unittest discover -s sync_server/tests -v
 
   build_android_apk:
@@ -116,6 +124,11 @@ jobs:
             echo "SIGNING_STATUS=DEBUG_FALLBACK_NO_RELEASE_KEYSTORE" >> "$GITHUB_ENV"
             echo "SIGNING_STATUS=DEBUG_FALLBACK_NO_RELEASE_KEYSTORE"
           fi
+
+      - name: Configure Flutter Gradle plugin repositories
+        run: |
+          install -Dm644 .github/gradle/flutter-plugin-repositories.init.gradle \
+            "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/flutter-plugin-repositories.init.gradle"
 
       - name: Build release APK
         run: |

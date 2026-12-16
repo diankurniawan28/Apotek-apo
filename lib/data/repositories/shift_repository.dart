@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show min;
 
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
@@ -25,8 +26,9 @@ typedef _BuktiReturTransisi = ({
 
 typedef _KeputusanSengketa = ({
   String id,
-  String shiftId,
+  String? shiftId,
   String? shiftBuktiSinkron,
+  bool buktiLuarShift,
   Set<String> menggantikan,
 });
 
@@ -51,41 +53,100 @@ class ShiftRepository {
   static const _aksiPutusSengketa = 'putus_sengketa_retur_tunai';
 
   Future<List<ReturTunaiTransisi>> kandidatReturTunaiTransisi(String shiftId) =>
-      _kandidatReturTunaiTransisi(_db, shiftId);
+      _kandidatReturTunaiTransisi(_db, shiftId, _clock());
 
   Future<List<ReturTunaiTransisi>> _kandidatReturTunaiTransisi(
     DatabaseExecutor db,
     String shiftId,
+    DateTime batasTutup,
   ) async {
-    final version = await db.rawQuery('PRAGMA user_version');
-    if ((version.single.values.single as int) < 24) return [];
+    final versi = await AppDatabase.readSchemaVersion(db);
+    if (versi < 24) return [];
     final konfirmasi = await _bacaKonfirmasiRetur(db);
     final sudahDipilih = {
       for (final item in konfirmasi)
         if (item.dibayar) item.returId,
     };
+    final returDariSinkron = versi < 25 ? '' : '''
+      UNION
+      SELECT rs.id
+      FROM shift_target s
+      JOIN shift_retur_transisi_laci l ON l.shift_id = s.id
+      CROSS JOIN retur_penjualan rs
+      WHERE rs.synced_at IS NOT NULL
+        AND rs.metode_refund = 'tunai' AND rs.shift_refund_id IS NULL
+        AND rs.total_nilai_retur > rs.nilai_potong_piutang
+        AND s.source_device_id = COALESCE(
+          (SELECT device_id FROM sync_state WHERE id = 'default'), 'local')
+        AND (rs.waktu_retur BETWEEN s.waktu_buka AND ?
+          OR substr(rs.created_at, 1, 19) NOT GLOB '????-??-??T??:??:??'
+          OR rs.created_at GLOB '*[Zz]'
+          OR substr(rs.created_at, 11) GLOB '*[+-]*')
+    ''';
+    final saringLuarShift = versi < 26 ? '' : '''
+        AND NOT EXISTS (
+          SELECT 1 FROM retur_tunai_luar_shift l WHERE l.retur_id = r.id
+        )
+    ''';
+    final waktuTutup = formatWaktuMutasi(batasTutup);
     final rows = await db.rawQuery('''
+      WITH shift_target AS (
+        SELECT id, waktu_buka, created_at, source_device_id
+        FROM shift_kasir WHERE id = ? AND status = 'buka'
+      ), kandidat AS (
+        SELECT x.retur_id
+        FROM shift_target s JOIN shift_retur_transisi x ON x.shift_id = s.id
+        $returDariSinkron
+      )
       SELECT r.id, r.nomor_retur, t.nomor_nota, r.waktu_retur,
+        r.created_at AS waktu_catat_retur, s.created_at AS waktu_catat_buka,
+        s.waktu_buka,
         r.total_nilai_retur - r.nilai_potong_piutang AS nominal
-      FROM shift_retur_transisi x
-      JOIN shift_kasir s ON s.id = x.shift_id
-      JOIN retur_penjualan r ON r.id = x.retur_id
+      FROM shift_target s
+      CROSS JOIN kandidat k
+      JOIN retur_penjualan r ON r.id = k.retur_id
       JOIN transaksi t ON t.id = r.transaksi_id
-      WHERE x.shift_id = ? AND s.status = 'buka' AND r.shift_refund_id IS NULL
+      WHERE r.metode_refund = 'tunai' AND r.shift_refund_id IS NULL
         AND r.total_nilai_retur > r.nilai_potong_piutang
+        $saringLuarShift
       ORDER BY r.waktu_retur DESC, r.id
-    ''', [shiftId]);
-    return [
-      for (final row in rows)
-        if (!sudahDipilih.contains(row['id']))
-          (
-            id: row['id'] as String,
-            nomorRetur: row['nomor_retur'] as String,
-            nomorNota: row['nomor_nota'] as String,
-            waktuRetur: row['waktu_retur'] as String,
-            nominal: row['nominal'] as int,
-          ),
-    ];
+    ''', [shiftId, if (versi >= 25) waktuTutup]);
+    final kandidat = <ReturTunaiTransisi>[];
+    for (final row in rows) {
+      final id = row['id'] as String;
+      if (sudahDipilih.contains(id)) continue;
+      final buka = DateTime.tryParse(row['waktu_catat_buka'] as String);
+      final retur = DateTime.tryParse(row['waktu_catat_retur'] as String);
+      if (buka == null || retur == null) continue;
+      final waktuRetur = row['waktu_retur'] as String;
+      if (_bandingWaktuRetur(retur, waktuRetur, buka, row['waktu_buka'] as String) < 0 ||
+          _bandingWaktuRetur(retur, waktuRetur, batasTutup.toUtc(), waktuTutup) > 0) {
+        continue;
+      }
+      kandidat.add((
+        id: id,
+        nomorRetur: row['nomor_retur'] as String,
+        nomorNota: row['nomor_nota'] as String,
+        waktuRetur: waktuRetur,
+        nominal: row['nominal'] as int,
+      ));
+    }
+    return kandidat;
+  }
+
+  static int _bandingWaktuRetur(
+    DateTime retur,
+    String waktuRetur,
+    DateTime batas,
+    String waktuBatas,
+  ) {
+    if (retur.isUtc && batas.isUtc) return retur.compareTo(batas);
+    final urutanDetik = waktuRetur.compareTo(waktuBatas);
+    if (urutanDetik != 0) return urutanDetik;
+    // Jam lokal ditampilkan sampai detik dan pecahannya tersimpan di created_at.
+    const satuDetik = Duration.microsecondsPerSecond;
+    return (retur.microsecondsSinceEpoch % satuDetik)
+        .compareTo(batas.microsecondsSinceEpoch % satuDetik);
   }
 
   static Future<List<_BuktiReturTransisi>> _bacaKonfirmasiRetur(
@@ -153,18 +214,21 @@ class ShiftRepository {
     for (final row in rows) {
       final returId = row['entitas_id'];
       final raw = row['detail_json'];
-      if (returId is! String || raw is! String) continue;
+      if (returId is! String) continue;
+      final riwayat = keputusan.putIfAbsent(returId, () => []);
+      if (raw is! String) continue;
       try {
         final detail = jsonDecode(raw);
         if (detail case {
-          'shift_pembayar_id': final String shiftId,
+          'shift_pembayar_id': final String? shiftId,
           'shift_bukti_sinkron_id': final String? shiftBuktiSinkron,
           'menggantikan': final List sebelumnya,
-        }) {
-          (keputusan[returId] ??= []).add((
+        } when shiftId != null || detail['bukti_luar_shift'] == true) {
+          riwayat.add((
             id: row['id'] as String,
             shiftId: shiftId,
             shiftBuktiSinkron: shiftBuktiSinkron,
+            buktiLuarShift: detail['bukti_luar_shift'] == true,
             menggantikan: sebelumnya.whereType<String>().toSet(),
           ));
         }
@@ -197,17 +261,28 @@ class ShiftRepository {
   ) async {
     if (konfirmasi.isEmpty) return [];
     final keputusan = await _bacaKeputusanAktif(db);
-    final returTunai = await db.rawQuery('''
-      SELECT id, shift_refund_id, total_nilai_retur - nilai_potong_piutang AS nominal
-      FROM retur_penjualan
-      WHERE metode_refund = 'tunai' AND total_nilai_retur > nilai_potong_piutang
-        AND (shift_refund_id IS NOT NULL OR id IN (
-          SELECT entitas_id FROM audit_apotek WHERE aksi = ? AND entitas = ?
-        ))
-    ''', [_aksiPutusSengketa, 'retur_penjualan']);
-    final pembayaran = {
-      for (final row in returTunai) row['id'] as String: row,
-    };
+    final adaPenandaLuarShift = await AppDatabase.readSchemaVersion(db) >= 26;
+    final buktiLuarShiftSql = adaPenandaLuarShift
+        ? 'EXISTS (SELECT 1 FROM retur_tunai_luar_shift WHERE retur_id = r.id)'
+        : '0';
+    final pembayaran = <String, Map<String, Object?>>{};
+    final returIds = konfirmasi.keys.toList();
+    // SQLite versi lama membatasi kueri hingga 999 parameter.
+    const ukuranKelompok = 500;
+    for (var mulai = 0; mulai < returIds.length; mulai += ukuranKelompok) {
+      final ids = returIds.sublist(mulai, min(mulai + ukuranKelompok, returIds.length));
+      final placeholders = List.filled(ids.length, '?').join(', ');
+      final returTunai = await db.rawQuery('''
+        SELECT r.id, r.shift_refund_id, r.total_nilai_retur - r.nilai_potong_piutang AS nominal,
+          ($buktiLuarShiftSql) AS bukti_luar_shift
+        FROM retur_penjualan r
+        WHERE r.id IN ($placeholders)
+          AND r.metode_refund = 'tunai' AND r.total_nilai_retur > r.nilai_potong_piutang
+      ''', ids);
+      for (final row in returTunai) {
+        pembayaran[row['id'] as String] = row;
+      }
+    }
     final sengketa = <SengketaReturTunaiTransisi>[];
     for (final entry in konfirmasi.entries) {
       final shiftDiklaim = {
@@ -216,8 +291,10 @@ class ShiftRepository {
       };
       final dataPembayaran = pembayaran[entry.key];
       final shiftSinkron = dataPembayaran?['shift_refund_id'] as String?;
+      final adaPenanda = dataPembayaran?['bukti_luar_shift'] == 1;
+      final buktiLuarShift = shiftSinkron == null && adaPenanda;
       final terkait = <String>{
-        if (shiftDiklaim.length > 1) ...shiftDiklaim,
+        if (shiftDiklaim.length > 1 || buktiLuarShift) ...shiftDiklaim,
         if (shiftSinkron != null)
           for (final bukti in entry.value)
             if (bukti.dibayar != (bukti.shiftId == shiftSinkron))
@@ -229,19 +306,24 @@ class ShiftRepository {
           ? const <_KeputusanSengketa>[]
           : keputusan[entry.key] ?? const <_KeputusanSengketa>[];
       final hasil = aktif.map((item) => item.shiftId).toSet();
-      final butuhTinjauBuktiBaru = shiftSinkron != null &&
-          aktif.any((item) => item.shiftId != shiftSinkron &&
-              item.shiftBuktiSinkron != shiftSinkron);
+      final butuhTinjauBuktiBaru = aktif.any((item) =>
+          item.buktiLuarShift != buktiLuarShift ||
+          (shiftSinkron != null && item.shiftId != shiftSinkron &&
+              item.shiftBuktiSinkron != shiftSinkron));
       final perluKeputusan = hasil.length != 1 || butuhTinjauBuktiBaru;
       final retur = entry.value.first;
+      final adaBuktiPembayaran =
+          shiftSinkron != null || adaPenanda || keputusan.containsKey(entry.key);
+      final nominalPembayaran = dataPembayaran?['nominal'] as int?;
       sengketa.add((
         returId: entry.key,
         nomorRetur: retur.nomorRetur,
         nomorNota: retur.nomorNota,
-        nominal: (dataPembayaran?['nominal'] as int?) ?? retur.nominal,
+        nominal: adaBuktiPembayaran ? nominalPembayaran ?? retur.nominal : retur.nominal,
         shiftTerkait: terkait,
         shiftPembayar: perluKeputusan ? null : hasil.single,
         shiftBuktiSinkron: shiftSinkron,
+        buktiLuarShift: buktiLuarShift,
         keputusanAktif: aktif.map((item) => item.id).toSet(),
         perluKeputusan: perluKeputusan,
       ));
@@ -273,7 +355,7 @@ class ShiftRepository {
 
   Future<void> putusSengketaReturTunai({
     required SengketaReturTunaiTransisi sengketa,
-    required String shiftPembayarId,
+    required String? shiftPembayarId,
     required String aktorId,
     required String pin,
     required String alasan,
@@ -295,14 +377,16 @@ class ShiftRepository {
       final terkini = kasus.where((item) => item.returId == sengketa.returId).firstOrNull;
       if (terkini == null ||
           terkini.shiftBuktiSinkron != sengketa.shiftBuktiSinkron ||
+          terkini.buktiLuarShift != sengketa.buktiLuarShift ||
           terkini.shiftTerkait.length != sengketa.shiftTerkait.length ||
           !terkini.shiftTerkait.containsAll(sengketa.shiftTerkait) ||
           terkini.keputusanAktif.length != sengketa.keputusanAktif.length ||
           !terkini.keputusanAktif.containsAll(sengketa.keputusanAktif)) {
         throw const DomainValidationException('Bukti sengketa berubah. Muat ulang sebelum memutuskan.');
       }
-      if (!terkini.shiftTerkait.contains(shiftPembayarId)) {
-        throw const DomainValidationException('Pilih shift pembayar dari daftar shift terkait.');
+      if (shiftPembayarId == null ? !terkini.buktiLuarShift :
+          !terkini.shiftTerkait.contains(shiftPembayarId)) {
+        throw const DomainValidationException('Pilih alokasi dari bukti yang terkait dengan retur.');
       }
       final dataRetur = await txn.rawQuery('''
         SELECT r.nomor_retur, t.nomor_nota,
@@ -344,6 +428,7 @@ class ShiftRepository {
           'shift_terkait': nomorShift,
           'shift_pembayar_id': shiftPembayarId,
           'shift_bukti_sinkron_id': terkini.shiftBuktiSinkron,
+          if (terkini.buktiLuarShift) 'bukti_luar_shift': true,
           'menggantikan': terkini.keputusanAktif.toList(),
           'alasan': alasanBukti,
         },
@@ -681,7 +766,7 @@ class ShiftRepository {
         );
       }
 
-      final kandidat = await _kandidatReturTunaiTransisi(txn, shiftId);
+      final kandidat = await _kandidatReturTunaiTransisi(txn, shiftId, now);
       final kandidatIds = kandidat.map((item) => item.id).toSet();
       final dipilih = konfirmasiRetur?.dibayarDariLaci ?? const <String>{};
       final alasan = konfirmasiRetur?.alasan.trim() ?? '';

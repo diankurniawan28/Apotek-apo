@@ -27,6 +27,7 @@ import 'fase4_db_helper.dart';
 import 'jurnal_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'pengaturan_repository.dart';
+import 'retur_luar_shift.dart';
 import 'shift_repository.dart';
 import 'sync_db_helper.dart';
 
@@ -1545,10 +1546,13 @@ class TransaksiRepository {
       final tuslahRetur = komponenRetur.tuslah;
       final pembulatanRetur = komponenRetur.pembulatan;
 
-      final shiftRefund = effectiveMetodeRefund == MetodeBayar.tunai &&
-              await AppDatabase.hasShiftRefundSchema(txn)
+      final versiRetur = effectiveMetodeRefund == MetodeBayar.tunai
+          ? await AppDatabase.readSchemaVersion(txn)
+          : 0;
+      final shiftRefund = versiRetur >= 22
           ? await ShiftRepository.getShiftAktifInExecutor(txn)
           : null;
+      final luarShift = versiRetur >= 26 && shiftRefund == null;
       final returHeader = ReturPenjualan(
         id: returId,
         nomorRetur: nomorRetur,
@@ -1572,6 +1576,9 @@ class TransaksiRepository {
         'retur_penjualan',
         returHeader.toDbMap(includeV5: hasV5, includeV9: hasV9),
       );
+      if (luarShift) {
+        await txn.insert('retur_tunai_luar_shift', {'retur_id': returId});
+      }
 
       final returItemMaps = <Map<String, Object?>>[];
       final returMutasiMaps = <Map<String, Object?>>[];
@@ -1848,7 +1855,8 @@ class TransaksiRepository {
           payload: <String, Object?>{
             'retur': returHeader.toDbMap(includeV5: true, includeV9: hasV9)
               ..remove('shift_refund_id'),
-            if (shiftRefund != null) 'shift_refund_id': shiftRefund.id,
+            if (shiftRefund != null || luarShift)
+              'shift_refund_id': shiftRefund?.id,
             'items': returItemMaps,
             'mutasi_list': returMutasiMaps,
             'transaksi_status': nextStatus.dbValue,
@@ -1874,6 +1882,9 @@ class TransaksiRepository {
           now: now,
           uuid: _uuid,
         );
+      }
+      if (luarShift && versiRetur >= 27) {
+        await simpanAuditReturLuarShift(txn, returId, now);
       }
     });
 

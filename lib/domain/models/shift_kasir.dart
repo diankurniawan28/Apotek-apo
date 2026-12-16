@@ -124,6 +124,7 @@ typedef SengketaReturTunaiTransisi = ({
   Set<String> shiftTerkait,
   String? shiftPembayar,
   String? shiftBuktiSinkron,
+  bool buktiLuarShift,
   Set<String> keputusanAktif,
   bool perluKeputusan,
 });

@@ -17,7 +17,7 @@ import '../../services/document_printer_service.dart';
 import '../../services/thermal_printer_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
-import '../widgets/sticky_save_bar.dart';
+import '../widgets/kasir_action_bar.dart';
 import 'transaksi_sukses_screen.dart';
 
 class KasirCheckoutScreen extends StatefulWidget {
@@ -367,9 +367,8 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         }
       },
       child: Scaffold(
-        backgroundColor: Colors.white,
         appBar: AppBar(
-          title: const Text('Checkout & Kepatuhan'),
+          title: const Text('Bayar'),
           leading: IconButton(
             tooltip: 'Back',
             icon: const Icon(Icons.arrow_back),
@@ -378,10 +377,11 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                 : () => Navigator.of(context).pop(_transactionCommitted),
           ),
         ),
-        bottomNavigationBar: StickySaveBar(
-          label: bill != null
-              ? 'Bayar & Simpan (${formatRupiah(totalBayar)})'
-              : 'Bayar & Simpan',
+        bottomNavigationBar: KasirActionBar(
+          caption: 'Total bayar',
+          amount: bill == null ? null : formatRupiah(totalBayar),
+          action: 'Bayar & Simpan',
+          actionKey: const ValueKey<String>('bayar_simpan'),
           isSaving: _isSaving,
           onPressed: _simpanTransaksi,
         ),
@@ -397,11 +397,11 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               ),
               const SizedBox(height: 12),
             ],
-            _buildItemsSummaryCard(),
+            _buildPaymentSection(bill),
             const SizedBox(height: 14),
             _buildComplianceSection(ev),
             const SizedBox(height: 14),
-            _buildPaymentSection(bill),
+            _buildItemsSummaryCard(),
           ],
         ),
       ),
@@ -850,63 +850,14 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               ),
             ),
             const SizedBox(height: 10),
-            TextField(
-              controller: _diskonNotaController,
-              keyboardType: TextInputType.number,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                labelText: 'Diskon Nota (Rp)',
-                prefixText: 'Rp ',
-              ),
-            ),
-            if (widget.evaluasi.requiresResep || widget.resepDetail != null) ...<Widget>[
-              const SizedBox(height: 10),
-              TextField(
-                controller: _tuslahController,
-                keyboardType: TextInputType.number,
-                onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(
-                  labelText: 'Tuslah / Embalase (Rp, transparan di struk)',
-                  prefixText: 'Rp ',
-                ),
-              ),
-            ],
-            const SizedBox(height: 12),
-            if (bill != null) ...<Widget>[
-              _PayRow('Subtotal', formatRupiah(bill.subtotal)),
-              if (bill.diskonNota > 0)
-                _PayRow('Diskon Nota', '-${formatRupiah(bill.diskonNota)}'),
-              if (bill.tuslahEmbalase > 0)
-                _PayRow(
-                  'Tuslah / Embalase',
-                  formatRupiah(bill.tuslahEmbalase),
-                ),
-              if (bill.pembulatanNominal != 0)
-                _PayRow(
-                  'Pembulatan Tunai',
-                  '${bill.pembulatanNominal > 0 ? '+' : '-'}${formatRupiah(bill.pembulatanNominal.abs())}',
-                ),
-              const Divider(height: 16),
-              _PayRow(
-                'TOTAL BAYAR',
-                formatRupiah(bill.totalBayar),
-                bold: true,
-              ),
-              const SizedBox(height: 12),
-            ] else ...<Widget>[
-              const InfoBannerBox(
-                isWarning: true,
-                text: 'Format diskon nota tidak valid atau melebihi subtotal.',
-              ),
-              const SizedBox(height: 12),
-            ],
             const Text(
-              'Metode Pembayaran',
+              'Cara bayar',
               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
             ),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
+              runSpacing: 4,
               children: MetodeBayar.values.map((m) {
                 return ChoiceChip(
                   label: Text(m.label),
@@ -923,6 +874,13 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                 );
               }).toList(),
             ),
+            if (bill == null) ...[
+              const SizedBox(height: 12),
+              const InfoBannerBox(
+                isWarning: true,
+                text: 'Periksa nilai di Rincian dan catatan nota.',
+              ),
+            ],
             const SizedBox(height: 12),
             if (_metodeBayar == MetodeBayar.tunai) ...<Widget>[
               TextField(
@@ -933,25 +891,6 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                   labelText: 'Nominal Diterima *',
                   prefixText: 'Rp ',
                 ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: <Widget>[
-                  ActionChip(
-                    label: Text(
-                      bill != null ? 'Pas (${formatRupiah(totalBayar)})' : 'Pas',
-                    ),
-                    onPressed:
-                        bill != null ? () => _setCashNominal(totalBayar) : null,
-                  ),
-                  for (final denom in <int>[10000, 20000, 50000, 100000])
-                    ActionChip(
-                      label: Text(formatRupiah(denom)),
-                      onPressed: () => _setCashNominal(denom),
-                    ),
-                ],
               ),
               if (bill != null) ...<Widget>[
                 const SizedBox(height: 10),
@@ -974,6 +913,25 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                     bold: true,
                   ),
               ],
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: <Widget>[
+                  ActionChip(
+                    label: Text(
+                      bill != null ? 'Pas (${formatRupiah(totalBayar)})' : 'Pas',
+                    ),
+                    onPressed:
+                        bill != null ? () => _setCashNominal(totalBayar) : null,
+                  ),
+                  for (final denom in <int>[10000, 20000, 50000, 100000])
+                    ActionChip(
+                      label: Text(formatRupiah(denom)),
+                      onPressed: () => _setCashNominal(denom),
+                    ),
+                ],
+              ),
             ] else if (_metodeBayar == MetodeBayar.tempo) ...<Widget>[
               const InfoBannerBox(
                 icon: Icons.schedule,
@@ -990,23 +948,63 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               ),
             ],
             const SizedBox(height: 12),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: TextField(
-                    controller: _kasirController,
-                    decoration: const InputDecoration(labelText: 'Nama Kasir'),
+            const Divider(),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 8),
+              title: const Text('Rincian dan catatan nota'),
+              children: [
+            TextField(
+              controller: _diskonNotaController,
+              keyboardType: TextInputType.number,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                labelText: 'Diskon Nota (Rp)',
+                prefixText: 'Rp ',
+              ),
+            ),
+            if (widget.evaluasi.requiresResep || widget.resepDetail != null) ...<Widget>[
+              const SizedBox(height: 10),
+              TextField(
+                controller: _tuslahController,
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'Tuslah / Embalase (Rp, transparan di struk)',
+                  prefixText: 'Rp ',
+                ),
+              ),
+            ],
+
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _kasirController,
+                  decoration: const InputDecoration(labelText: 'Nama Kasir'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _catatanController,
+                  decoration: const InputDecoration(
+                    labelText: 'Catatan Nota (Opsional)',
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextField(
-                    controller: _catatanController,
-                    decoration: const InputDecoration(
-                      labelText: 'Catatan Nota (Opsional)',
-                    ),
-                  ),
+            const SizedBox(height: 12),
+            if (bill != null) ...<Widget>[
+              _PayRow('Subtotal', formatRupiah(bill.subtotal)),
+              if (bill.diskonNota > 0)
+                _PayRow('Diskon Nota', '-${formatRupiah(bill.diskonNota)}'),
+              if (bill.tuslahEmbalase > 0)
+                _PayRow(
+                  'Tuslah / Embalase',
+                  formatRupiah(bill.tuslahEmbalase),
                 ),
+              if (bill.pembulatanNominal != 0)
+                _PayRow(
+                  'Pembulatan Tunai',
+                  '${bill.pembulatanNominal > 0 ? '+' : '-'}${formatRupiah(bill.pembulatanNominal.abs())}',
+                ),
+              const SizedBox(height: 12),
+            ],
               ],
             ),
           ],

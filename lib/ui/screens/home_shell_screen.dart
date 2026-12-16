@@ -32,6 +32,7 @@ import '../../services/barcode_scanner_service.dart';
 import '../../services/document_printer_service.dart';
 import '../../services/register_npp_export_service.dart';
 import '../../services/thermal_printer_service.dart';
+import 'beranda_operasional_screen.dart';
 import 'beranda_screen.dart';
 import 'kasir_screen.dart';
 import 'keuangan/keuangan_hub_screen.dart';
@@ -40,6 +41,7 @@ import 'pengaturan_screen.dart';
 import 'resep/resep_list_screen.dart';
 import 'riwayat_screen.dart';
 import 'sdm/sdm_hub_screen.dart';
+import 'sync_screen.dart';
 
 class HomeShellScreen extends StatefulWidget {
   const HomeShellScreen({
@@ -77,7 +79,7 @@ class HomeShellScreen extends StatefulWidget {
     this.documentPrinterService,
     this.barcodeScanner,
     this.clock,
-    this.initialTabIndex = 0,
+    this.initialTabIndex = 2,
   });
 
   final ObatRepository obatRepository;
@@ -171,20 +173,14 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             onTransactionCompleted: _notifyDataMutated,
           ),
           _buildResepTab(),
-          BerandaScreen(
-            obatRepository: widget.obatRepository,
-            stokRepository: widget.stokRepository,
-            stokOpnameRepository: widget.stokOpnameRepository,
-            rakRepository: widget.rakRepository,
+          BerandaOperasionalScreen(
+            shiftRepository: widget.shiftRepository,
             syncRepository: widget.syncRepository,
-            penggunaRepository: widget.penggunaRepository,
-            registerNppRepository: widget.registerNppRepository,
-            registerNppExporter: widget.registerNppExporter,
-            documentPrinterService: _documentPrinterService,
-            clock: widget.clock,
-            barcodeScanner: widget.barcodeScanner,
             refreshSignal: _refreshSignal,
-            onDataMutated: _notifyDataMutated,
+            onKasir: () => _pilihTab(0),
+            onStok: _bukaStok,
+            onShift: widget.shiftRepository == null ? null : () => _pilihTab(5),
+            onSync: widget.syncRepository == null ? null : _bukaSync,
           ),
           PembelianHubScreen(
             pembelianRepository: widget.pembelianRepository,
@@ -225,13 +221,41 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           ),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (index) {
-          setState(() => _currentIndex = index);
+      bottomNavigationBar: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= _destinasi.length * 48) {
+            return NavigationBar(
+              selectedIndex: _currentIndex,
+              onDestinationSelected: _pilihTab,
+              destinations: _destinasi,
+            );
+          }
+          final pilihan = _tabRingkas.indexOf(_currentIndex);
+          return NavigationBar(
+            selectedIndex: pilihan >= 0 ? pilihan : _tabRingkas.length,
+            onDestinationSelected: (index) {
+              if (index < _tabRingkas.length) {
+                _pilihTab(_tabRingkas[index]);
+              } else {
+                _bukaMenuLain();
+              }
+            },
+            destinations: [
+              for (final index in _tabRingkas) _destinasi[index],
+              const NavigationDestination(
+                icon: Icon(Icons.apps_outlined),
+                label: 'Lainnya',
+              ),
+            ],
+          );
         },
-        destinations: const <NavigationDestination>[
-          NavigationDestination(
+      ),
+    );
+  }
+
+  static const _tabRingkas = [2, 0, 6];
+  static const _destinasi = <NavigationDestination>[
+    NavigationDestination(
             icon: Icon(Icons.point_of_sale_outlined),
             selectedIcon: Icon(Icons.point_of_sale),
             label: 'Kasir',
@@ -242,9 +266,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             label: 'Resep',
           ),
           NavigationDestination(
-            icon: Icon(Icons.inventory_2_outlined),
-            selectedIcon: Icon(Icons.inventory_2),
-            label: 'Stok',
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home),
+            label: 'Beranda',
           ),
           NavigationDestination(
             icon: Icon(Icons.local_shipping_outlined),
@@ -271,7 +295,62 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             selectedIcon: Icon(Icons.settings),
             label: 'Pengaturan',
           ),
-        ],
+  ];
+
+  void _pilihTab(int index) => setState(() => _currentIndex = index);
+
+  Future<void> _bukaMenuLain() async {
+    final index = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (var index = 0; index < _destinasi.length; index++)
+              if (!_tabRingkas.contains(index))
+                ListTile(
+                  leading: _destinasi[index].icon,
+                  title: Text(_destinasi[index].label),
+                  selected: index == _currentIndex,
+                  onTap: () => Navigator.pop(context, index),
+                ),
+          ],
+        ),
+      ),
+    );
+    if (mounted && index != null) _pilihTab(index);
+  }
+
+  void _bukaStok() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => BerandaScreen(
+            obatRepository: widget.obatRepository,
+            stokRepository: widget.stokRepository,
+            stokOpnameRepository: widget.stokOpnameRepository,
+            rakRepository: widget.rakRepository,
+            syncRepository: widget.syncRepository,
+            penggunaRepository: widget.penggunaRepository,
+            registerNppRepository: widget.registerNppRepository,
+            registerNppExporter: widget.registerNppExporter,
+            documentPrinterService: _documentPrinterService,
+            clock: widget.clock,
+            barcodeScanner: widget.barcodeScanner,
+            refreshSignal: _refreshSignal,
+            onDataMutated: _notifyDataMutated,
+          ),
+      ),
+    );
+  }
+
+  void _bukaSync() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => SyncScreen(
+          syncRepository: widget.syncRepository!,
+          onDataSynced: _notifyDataMutated,
+        ),
       ),
     );
   }

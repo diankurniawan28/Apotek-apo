@@ -32,7 +32,7 @@ import '../../services/document_printer_service.dart';
 import '../../services/thermal_printer_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
-import '../widgets/sticky_save_bar.dart';
+import '../widgets/kasir_action_bar.dart';
 import 'swamedikasi_screen.dart';
 import 'kasir_checkout_screen.dart';
 
@@ -882,11 +882,6 @@ class _KasirScreenState extends State<KasirScreen> {
                 )),
               ),
             ),
-          IconButton(
-            tooltip: 'Scan Barcode / QR',
-            onPressed: _scanDanTambah,
-            icon: const Icon(Icons.qr_code_scanner),
-          ),
           if (_cart.isNotEmpty)
             IconButton(
               tooltip: 'Kosongkan Keranjang',
@@ -898,21 +893,75 @@ class _KasirScreenState extends State<KasirScreen> {
             ),
         ],
       ),
-      bottomNavigationBar: StickySaveBar(
-        label: _cart.isEmpty
-            ? 'Keranjang Kosong'
-            : 'Checkout ($totalQtyInput item | ${formatRupiah(subtotal)})',
-        enabled: canCheckout && !_checkoutOpening,
+      bottomNavigationBar: KasirActionBar(
+        caption: _cart.isEmpty ? 'Keranjang kosong' : 'Subtotal · $totalQtyInput item',
+        amount: formatRupiah(subtotal),
+        action: 'Bayar',
+        actionKey: const ValueKey<String>('kasir_bayar'),
         isSaving: _checkoutOpening,
-        onPressed: canCheckout && !_checkoutOpening ? _lanjutCheckout : null,
+        onPressed: canCheckout ? _lanjutCheckout : null,
       ),
-      body: _buildBody(evaluasi),
+      body: Column(
+        children: [
+          _buildSearchBar(),
+          if (_isLoading && _catalog.isNotEmpty) const LinearProgressIndicator(),
+          Expanded(child: _buildBody(evaluasi)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSearchBar() {
+    return Material(
+      color: AppTheme.surfaceWhite,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _searchController,
+                onChanged: (_) => _onSearchChanged(),
+                onSubmitted: (_) {
+                  _searchDebounce?.cancel();
+                  _loadCatalog();
+                },
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  labelText: 'Cari obat',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: _searchController.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Hapus pencarian',
+                          onPressed: () {
+                            _searchDebounce?.cancel();
+                            _searchController.clear();
+                            _loadCatalog();
+                          },
+                          icon: const Icon(Icons.close),
+                        ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Tooltip(
+              message: 'Scan Barcode / QR',
+              child: OutlinedButton.icon(
+                onPressed: _scanDanTambah,
+                icon: const Icon(Icons.qr_code_scanner),
+                label: const Text('Scan'),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
   Widget _buildBody(EvaluasiKepatuhan? evaluasi) {
     if (_isLoading && _catalog.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: CircularProgressIndicator(semanticsLabel: 'Memuat katalog'));
     }
     if (_errorMessage != null && _catalog.isEmpty) {
       return Center(
@@ -940,6 +989,9 @@ class _KasirScreenState extends State<KasirScreen> {
     }
 
     final fefoPreviews = _computeSequentialFefoPreviews();
+    final mencari = _searchController.text.trim().isNotEmpty;
+    final keranjang =
+        evaluasi == null ? null : _buildCartSection(evaluasi, fefoPreviews);
 
     return RefreshIndicator(
       onRefresh: _loadCatalog,
@@ -1013,39 +1065,6 @@ class _KasirScreenState extends State<KasirScreen> {
             ),
             const SizedBox(height: 10),
           ],
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: TextField(
-                  controller: _searchController,
-                  onChanged: (_) => _onSearchChanged(),
-                  decoration: InputDecoration(
-                    hintText: 'Cari obat, SKU, atau barcode',
-                    prefixIcon: const Icon(Icons.search),
-                    suffixIcon: _searchController.text.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: 'Hapus pencarian',
-                            onPressed: () {
-                              _searchController.clear();
-                              _loadCatalog();
-                            },
-                            icon: const Icon(Icons.close),
-                          ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              SizedBox(
-                height: 50,
-                child: ElevatedButton.icon(
-                  onPressed: _scanDanTambah,
-                  icon: const Icon(Icons.qr_code_scanner),
-                  label: const Text('Scan'),
-                ),
-              ),
-            ],
-          ),
           if (_scanInfoBanner != null) ...<Widget>[
             const SizedBox(height: 10),
             InfoBannerBox(
@@ -1053,33 +1072,46 @@ class _KasirScreenState extends State<KasirScreen> {
               icon: Icons.info_outline,
             ),
           ],
-          if (evaluasi != null) ...<Widget>[
-            const SizedBox(height: 14),
-            _buildCartSection(evaluasi, fefoPreviews),
-          ],
-          const SizedBox(height: 16),
-          const Text(
-            'Katalog Obat Siap Jual',
-            style: TextStyle(
-              fontSize: 15.5,
-              fontWeight: FontWeight.w700,
-              color: AppTheme.brandBlue,
+          if (_errorMessage != null)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.error_outline),
+                title: Text(_errorMessage!),
+                trailing: IconButton(
+                  onPressed: _loadCatalog,
+                  tooltip: 'Coba Lagi',
+                  icon: const Icon(Icons.refresh),
+                ),
+              ),
             ),
+          if (!mencari && keranjang != null) keranjang,
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text('Katalog obat', style: Theme.of(context).textTheme.titleMedium),
           ),
-          const SizedBox(height: 8),
           if (_catalog.isEmpty)
-            const Card(
+            Card(
               child: Padding(
-                padding: EdgeInsets.all(20),
-                child: Text(
-                  'Tidak ada obat aktif ditemukan. Tambah obat atau muat contoh dummy di tab Stok & Obat.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: AppTheme.textSecondary),
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    Text(mencari ? 'Tidak ada obat yang cocok.' : 'Katalog siap jual kosong.'),
+                    if (mencari)
+                      TextButton(
+                        onPressed: () {
+                          _searchDebounce?.cancel();
+                          _searchController.clear();
+                          _loadCatalog();
+                        },
+                        child: const Text('Hapus pencarian'),
+                      ),
+                  ],
                 ),
               ),
             )
           else
             ..._catalog.map(_buildCatalogCard),
+          if (mencari && keranjang != null) keranjang,
         ],
       ),
     );
@@ -1214,10 +1246,7 @@ class _KasirScreenState extends State<KasirScreen> {
                       ],
                     ),
                     const SizedBox(height: 6),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
+                    DropdownButtonFormField<String>(
                             key: ValueKey<String>(
                               '${line.lineKey}_${line.satuan.id}_${line.satuanDropdownRev}',
                             ),
@@ -1287,9 +1316,10 @@ class _KasirScreenState extends State<KasirScreen> {
                                 }
                               });
                             },
-                          ),
-                        ),
-                        const SizedBox(width: 8),
+                    ),
+                    Row(
+                      children: [
+                        const Expanded(child: Text('Jumlah')),
                         IconButton.outlined(
                           tooltip: 'Kurangi',
                           onPressed: () => _ubahQty(line, -1),
@@ -1313,18 +1343,18 @@ class _KasirScreenState extends State<KasirScreen> {
                       ],
                     ),
                     const SizedBox(height: 6),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text(
+                    Text(
                             'FEFO: ${allocs.isEmpty ? 'Stok kurang' : allocs.map((a) => '${a.batchSummary.batch.nomorBatch} (${a.qtyDasarDiambil})').join(', ')}'
                             '${(line.obat.lokasiRak ?? '').trim().isEmpty ? '' : ' · Rak ${line.obat.lokasiRak!.trim()}'}',
                             style: const TextStyle(
                               fontSize: 12,
                               color: AppTheme.textSecondary,
                             ),
-                          ),
-                        ),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
                         TextButton(
                           onPressed: () => _editDiskonItem(line),
                           child: Text(

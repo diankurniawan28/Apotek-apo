@@ -48,6 +48,16 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.13 · Sengketa Bukti Luar Shift** | `v0.10.13+39` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.13) | Tinjau konfirmasi laci yang bertentangan dengan bukti Luar Shift yang pulih. |
 | **Patch v0.10.14 · Persetujuan Sengketa APJ** | `v0.10.14+40` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.14) | Putusan baru memerlukan PIN dan alasan APJ. Riwayat audit ditinjau melalui indeks SQLite. |
 | **Swamedikasi v1** | `v0.11.0+41` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.11.0) | Permintaan kasir, draf farmasi, putusan apoteker, catatan lokal, dan penyerahan tertaut ke nota. |
+| **Modernisasi Android** | `v0.12.0+43` | Kandidat | Beranda operasional, pencarian dan total tetap di Kasir, serta layar Bayar. |
+
+## Beranda, Kasir, dan Bayar
+
+- **Beranda** menampilkan shift perangkat dan hasil sinkronisasi terakhir. Buka Kasir atau pilih **Lihat stok** untuk masuk ke pencarian obat, batch dan tindakan stok. Pada layar sempit, **Lainnya** membuka modul yang tidak ada di bilah navigasi.
+- **Kasir** menyediakan pencarian dengan keyboard dan tombol Scan di atas. Jumlah dan subtotal keranjang tetap terlihat di dekat tombol **Bayar** saat daftar digulir.
+- **Bayar** menampilkan cara bayar, uang diterima dan kembalian. Total setelah pembulatan tetap dekat tombol **Bayar & Simpan**. Diskon, pembulatan dan catatan tersedia di **Rincian dan catatan nota**. Pemeriksaan resep, hak pengguna dan alokasi FEFO mengikuti alur penjualan biasa.
+
+GitHub Actions menjalankan alur sintetis pada lebar Android 360 dp dengan teks 130% dan menyimpan tangkapan Beranda, Kasir, dan Bayar sebagai artefak. Uji memakai SQLite lokal, pemindai simulasi dan printer tiruan. Kamera, APK terpasang dan printer fisik masih perlu diuji.
+
 
 ## Retur tunai dan shift kasir
 

@@ -45,7 +45,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.10 · Retur Lama dari Sinkronisasi** | `v0.10.10+36` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.10) | Petugas dapat meninjau retur lama yang diterima setelah pembaruan, untuk shift lokal yang masih terbuka saat pembaruan. |
 | **Patch v0.10.11 · Batas Waktu dan Retur Luar Shift** | `v0.10.11+37` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.11) | Tinjauan retur lama mengikuti jam buka dan tutup. Retur yang sejak dibuat dicatat di Luar Shift membawa penandanya saat sinkronisasi. |
 | **Patch v0.10.12 · Pemulihan Penanda Luar Shift** | `v0.10.12+38` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.12) | Pulihkan bukti eksplisit setelah pembaruan bergiliran dan teruskan bukti baru lewat jejak audit. |
-| **Patch v0.10.13 · Sengketa Bukti Luar Shift** | `v0.10.13+39` | Kandidat | Tinjau konfirmasi laci yang bertentangan dengan bukti Luar Shift yang pulih. |
+| **Patch v0.10.13 · Sengketa Bukti Luar Shift** | `v0.10.13+39` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.13) | Tinjau konfirmasi laci yang bertentangan dengan bukti Luar Shift yang pulih. |
 
 ## Retur tunai dan shift kasir
 

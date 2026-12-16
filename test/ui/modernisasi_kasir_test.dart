@@ -240,7 +240,7 @@ void main() {
     await bukaKeyboard(uang);
     await tester.enterText(uang, '110000');
     await tester.pumpAndSettle();
-    await tester.ensureVisible(uang);
+    await Scrollable.ensureVisible(tester.element(uang), alignment: 0.35);
     await tester.pumpAndSettle();
     final total = find.text('Rp 100.500');
     final kembalian = find.text('Kembalian Rp 9.500');
@@ -252,6 +252,8 @@ void main() {
     await tangkap('bayar-keyboard');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    await Scrollable.ensureVisible(tester.element(find.text('Pembayaran')));
     await tester.pumpAndSettle();
     for (final kontrol in [total, kembalian, simpan]) {
       terlihatDiAtasKeyboard(kontrol);

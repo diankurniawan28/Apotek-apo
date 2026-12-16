@@ -59,7 +59,7 @@ class _SwamedikasiScreenState extends State<SwamedikasiScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) _kunci();
+    if (state == AppLifecycleState.hidden) _kunci();
   }
 
   void _kunci() {
@@ -323,7 +323,7 @@ class _FormLayananState extends State<_FormLayanan> {
         if (_pesan case final pesan?) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(pesan)),
         _isian(_keluhan, 'Keluhan', bacaSaja: selesai, lines: 2),
         _isian(_durasi, 'Durasi', bacaSaja: selesai),
-        _isian(_info, 'Alergi, obat yang digunakan, dan informasi relevan', bacaSaja: selesai, lines: 2),
+        _isian(_info, 'Alergi dan obat saat ini', bacaSaja: selesai, lines: 2),
         if (apoteker && !selesai)
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
@@ -443,7 +443,7 @@ class _FormLayananState extends State<_FormLayanan> {
       controller: controller, readOnly: bacaSaja || _sibuk,
       minLines: lines, maxLines: lines == 1 ? 1 : 5,
       keyboardType: angka ? TextInputType.number : null,
-      autocorrect: false, enableSuggestions: false,
+      autocorrect: false, enableSuggestions: false, enableIMEPersonalizedLearning: false,
       decoration: InputDecoration(labelText: label, floatingLabelBehavior: FloatingLabelBehavior.always),
     ),
   );

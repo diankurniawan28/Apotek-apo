@@ -140,6 +140,8 @@ void main() {
       for (final batch in baris.batches) {
         final mutasi = (await db.db.query('mutasi_stok', where: 'id = ?', whereArgs: [batch.mutasiStokId])).single;
         expect(mutasi['batch_id'], batch.batchId);
+        expect(mutasi['qty_keluar'], batch.qtyDasar);
+        expect(mutasi['jenis_mutasi'], JenisMutasi.penjualanDispensing.dbValue);
       }
     }
     expect(await db.db.query('transaksi'), hasLength(1));
@@ -213,6 +215,17 @@ void main() {
         metodeBayar: MetodeBayar.tunai, nominalDiterima: 50000,
       ), throwsA(anyOf(isA<DomainValidationException>(), isA<InsufficientStockException>())));
     }
+    await db.db.execute('''
+      CREATE TRIGGER uji_gagal_tutup BEFORE UPDATE ON swamedikasi_lokal
+      WHEN NEW.status = 'diserahkan'
+      BEGIN SELECT RAISE(ABORT, 'Uji rollback penyerahan'); END
+    ''');
+    final antreanSebelum = await db.db.query('sync_outbox', columns: ['id']);
+    await expectLater(transaksi.simpanPenyerahanSwamedikasi(
+      penyerahan: perintah(apj, layanan), items: [bebas],
+      metodeBayar: MetodeBayar.tunai, nominalDiterima: 5000,
+    ), throwsA(isA<DatabaseException>()));
+    expect(await db.db.query('sync_outbox', columns: ['id']), antreanSebelum);
     expect(await db.db.query('transaksi'), isEmpty);
     expect(await db.db.query('mutasi_stok', columns: ['id']), hasLength(4));
     expect((await swamedikasi.ambilUntukDitinjau(apj, layanan.id)).status, StatusSwamedikasi.draf);

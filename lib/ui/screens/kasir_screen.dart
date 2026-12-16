@@ -1025,9 +1025,9 @@ class _KasirScreenState extends State<KasirScreen> {
                     ? Icons.verified_user_outlined
                     : Icons.warning_amber_rounded,
                 text:
-                    'Shift Aktif: ${_activeShift!.nomorShift} | Petugas: ${_activePetugas?.nama ?? '-'} (${_activePetugas?.peran.label ?? '-'})'
-                    '${_activeApotekerJaga != null ? ' | Apoteker Jaga: ${_activeApotekerJaga!.nama}' : ''}'
-                    '${!_shiftHasActiveApoteker ? '\nTanpa Apoteker ber-SIPA: obat keras/NPP/psikotropika/OOT keras diblokir (OBT & Bebas tetap diizinkan).' : ''}',
+                    '${_activeShift!.nomorShift} aktif · ${_activePetugas?.nama ?? '-'}'
+                    '${_activeApotekerJaga != null ? '\nApoteker jaga: ${_activeApotekerJaga!.nama}' : ''}'
+                    '${!_shiftHasActiveApoteker ? '\nTanpa apoteker ber-SIPA. Obat yang memerlukan apoteker diblokir.' : ''}',
               ),
             const SizedBox(height: 10),
           ],
@@ -1095,7 +1095,11 @@ class _KasirScreenState extends State<KasirScreen> {
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   children: [
-                    Text(mencari ? 'Tidak ada obat yang cocok.' : 'Katalog siap jual kosong.'),
+                    Text(
+                      mencari
+                          ? 'Tidak ada obat yang cocok.'
+                          : 'Katalog siap jual kosong. Tambah obat di Beranda → Lihat stok.',
+                    ),
                     if (mencari)
                       TextButton(
                         onPressed: () {
@@ -1247,75 +1251,75 @@ class _KasirScreenState extends State<KasirScreen> {
                     ),
                     const SizedBox(height: 6),
                     DropdownButtonFormField<String>(
-                            key: ValueKey<String>(
-                              '${line.lineKey}_${line.satuan.id}_${line.satuanDropdownRev}',
-                            ),
-                            initialValue: line.satuan.id,
-                            isExpanded: true,
-                            decoration: const InputDecoration(
-                              labelText: 'Satuan',
-                              contentPadding: EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
+                      key: ValueKey<String>(
+                        '${line.lineKey}_${line.satuan.id}_${line.satuanDropdownRev}',
+                      ),
+                      initialValue: line.satuan.id,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Satuan',
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                      ),
+                      items: line.satuanList
+                          .map(
+                            (s) => DropdownMenuItem<String>(
+                              value: s.id,
+                              child: Text(
+                                '${s.namaSatuan} (${formatRupiah(s.hargaJual)})',
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
-                            items: line.satuanList
-                                .map(
-                                  (s) => DropdownMenuItem<String>(
-                                    value: s.id,
-                                    child: Text(
-                                      '${s.namaSatuan} (${formatRupiah(s.hargaJual)})',
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                )
-                                .toList(),
-                            onChanged: (val) {
-                              if (val == null) return;
-                              final picked = line.satuanList.firstWhere(
-                                (s) => s.id == val,
-                                orElse: () => line.satuan,
-                              );
-                              final batches = _batchesByObat[obat.id] ??
-                                  const <BatchStokSummary>[];
-                              final avail = batches
-                                  .where((b) => b.bisaDijualFefo)
-                                  .fold<int>(0, (sum, b) => sum + b.saldoAktif);
-                              final others =
-                                  _totalQtyDasarInCartForObat(obat.id) -
-                                      line.qtyDasar;
-                              if (others +
-                                      (line.qtyInput * picked.faktorKeDasar) >
-                                  avail) {
-                                _showSnack(
-                                  'Stok layak jual tidak cukup untuk satuan ${picked.namaSatuan}.',
-                                );
-                                setState(() => line.satuanDropdownRev++);
-                                return;
-                              }
-                              setState(() {
-                                final duplicateIdx = _cart.indexWhere(
-                                  (c) =>
-                                      !identical(c, line) &&
-                                      c.obat.id == obat.id &&
-                                      c.satuan.id == picked.id,
-                                );
-                                if (duplicateIdx >= 0) {
-                                  final target = _cart[duplicateIdx];
-                                  target.qtyInput += line.qtyInput;
-                                  target.diskonItem += line.diskonItem;
-                                  if (target.diskonItem > target.gross) {
-                                    target.diskonItem = target.gross;
-                                  }
-                                  _cart.remove(line);
-                                } else {
-                                  line.satuan = picked;
-                                  if (line.diskonItem > line.gross) {
-                                    line.diskonItem = line.gross;
-                                  }
-                                }
-                              });
-                            },
+                          )
+                          .toList(),
+                      onChanged: (val) {
+                        if (val == null) return;
+                        final picked = line.satuanList.firstWhere(
+                          (s) => s.id == val,
+                          orElse: () => line.satuan,
+                        );
+                        final batches = _batchesByObat[obat.id] ??
+                            const <BatchStokSummary>[];
+                        final avail = batches
+                            .where((b) => b.bisaDijualFefo)
+                            .fold<int>(0, (sum, b) => sum + b.saldoAktif);
+                        final others =
+                            _totalQtyDasarInCartForObat(obat.id) -
+                                line.qtyDasar;
+                        if (others +
+                                (line.qtyInput * picked.faktorKeDasar) >
+                            avail) {
+                          _showSnack(
+                            'Stok layak jual tidak cukup untuk satuan ${picked.namaSatuan}.',
+                          );
+                          setState(() => line.satuanDropdownRev++);
+                          return;
+                        }
+                        setState(() {
+                          final duplicateIdx = _cart.indexWhere(
+                            (c) =>
+                                !identical(c, line) &&
+                                c.obat.id == obat.id &&
+                                c.satuan.id == picked.id,
+                          );
+                          if (duplicateIdx >= 0) {
+                            final target = _cart[duplicateIdx];
+                            target.qtyInput += line.qtyInput;
+                            target.diskonItem += line.diskonItem;
+                            if (target.diskonItem > target.gross) {
+                              target.diskonItem = target.gross;
+                            }
+                            _cart.remove(line);
+                          } else {
+                            line.satuan = picked;
+                            if (line.diskonItem > line.gross) {
+                              line.diskonItem = line.gross;
+                            }
+                          }
+                        });
+                      },
                     ),
                     Row(
                       children: [
@@ -1344,12 +1348,12 @@ class _KasirScreenState extends State<KasirScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                            'FEFO: ${allocs.isEmpty ? 'Stok kurang' : allocs.map((a) => '${a.batchSummary.batch.nomorBatch} (${a.qtyDasarDiambil})').join(', ')}'
-                            '${(line.obat.lokasiRak ?? '').trim().isEmpty ? '' : ' · Rak ${line.obat.lokasiRak!.trim()}'}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppTheme.textSecondary,
-                            ),
+                      'FEFO: ${allocs.isEmpty ? 'Stok kurang' : allocs.map((a) => '${a.batchSummary.batch.nomorBatch} (${a.qtyDasarDiambil})').join(', ')}'
+                      '${(line.obat.lokasiRak ?? '').trim().isEmpty ? '' : ' · Rak ${line.obat.lokasiRak!.trim()}'}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
                     ),
                     Wrap(
                       spacing: 8,

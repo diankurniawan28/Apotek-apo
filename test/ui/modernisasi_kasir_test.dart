@@ -164,14 +164,24 @@ void main() {
     expect(scan, 1);
 
     final cari = find.widgetWithText(TextField, 'Cari obat');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    expect(cari.hitTestable(), findsOneWidget);
+    expect(find.text('Scan').hitTestable(), findsOneWidget);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
     for (var index = 2; index <= 20; index++) {
       await tester.enterText(cari, 'UJI-${index.toString().padLeft(2, '0')}');
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pumpAndSettle();
-      final tambah = find.text('+ Tambah');
+      final tambah = find.widgetWithText(ElevatedButton, '+ Tambah');
       await tester.ensureVisible(tambah);
+      await tester.pumpAndSettle();
+      expect(tambah.hitTestable(), findsOneWidget, reason: 'Obat Uji $index');
       await tester.tap(tambah);
       await tester.pumpAndSettle();
+      expect(find.text('Subtotal · $index item'), findsOneWidget);
     }
     await tester.tap(find.byTooltip('Hapus pencarian'));
     await tester.pumpAndSettle();
@@ -190,6 +200,13 @@ void main() {
     await tester.tap(bayar);
     await tester.pumpAndSettle();
     expect(find.text('Cara bayar'), findsOneWidget);
+    expect(find.text('Pembulatan tunai'), findsOneWidget);
+    expect(find.text('Rp 100.500').hitTestable(), findsOneWidget);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'QRIS'));
+    await tester.pumpAndSettle();
+    expect(find.text('Rp 100.250').hitTestable(), findsOneWidget);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Tunai'));
+    await tester.pumpAndSettle();
     expect(find.text('Rp 100.500').hitTestable(), findsOneWidget);
     final uang = find.widgetWithText(TextField, 'Nominal Diterima *');
     await tester.enterText(uang, '110000');
@@ -197,6 +214,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Kembalian').hitTestable(), findsOneWidget);
     expect(find.text('Rp 9.500').hitTestable(), findsOneWidget);
+    expect(await db.db.query('transaksi'), isEmpty);
     await tangkap('bayar');
     await tester.tap(find.byKey(const ValueKey<String>('bayar_simpan')));
     await tester.pumpAndSettle();
@@ -218,5 +236,5 @@ void main() {
         (a['nomor_batch_snapshot'] as String).startsWith('AWAL-') &&
         a['qty_dasar'] == 1), isTrue);
     expect(tester.takeException(), isNull);
-  });
+  }, tags: ['pratinjau-android']);
 }

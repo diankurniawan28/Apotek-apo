@@ -358,6 +358,11 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
     final bill = _computeBillSummary();
     final totalBayar = bill?.totalBayar ?? 0;
     final ev = widget.evaluasi;
+    final perluPemeriksaan = ev.requiresResep ||
+        ev.requiresOwaCheck ||
+        ev.requiresPrekursorOotBtCheck ||
+        ev.hasLasa ||
+        ev.hasColdChain;
 
     return PopScope(
       canPop: false,
@@ -397,9 +402,11 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               ),
               const SizedBox(height: 12),
             ],
+            if (perluPemeriksaan) ...[
+              _buildComplianceSection(ev),
+              const SizedBox(height: 14),
+            ],
             _buildPaymentSection(bill),
-            const SizedBox(height: 14),
-            _buildComplianceSection(ev),
             const SizedBox(height: 14),
             _buildItemsSummaryCard(),
           ],
@@ -882,6 +889,13 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               ),
             ],
             const SizedBox(height: 12),
+            if (bill != null && bill.pembulatanNominal != 0) ...[
+              _PayRow(
+                'Pembulatan tunai',
+                '${bill.pembulatanNominal > 0 ? '+' : '-'}${formatRupiah(bill.pembulatanNominal.abs())}',
+              ),
+              const SizedBox(height: 12),
+            ],
             if (_metodeBayar == MetodeBayar.tunai) ...<Widget>[
               TextField(
                 controller: _nominalDiterimaController,
@@ -954,27 +968,27 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               childrenPadding: const EdgeInsets.only(bottom: 8),
               title: const Text('Rincian dan catatan nota'),
               children: [
-            TextField(
-              controller: _diskonNotaController,
-              keyboardType: TextInputType.number,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                labelText: 'Diskon Nota (Rp)',
-                prefixText: 'Rp ',
-              ),
-            ),
-            if (widget.evaluasi.requiresResep || widget.resepDetail != null) ...<Widget>[
-              const SizedBox(height: 10),
-              TextField(
-                controller: _tuslahController,
-                keyboardType: TextInputType.number,
-                onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(
-                  labelText: 'Tuslah / Embalase (Rp, transparan di struk)',
-                  prefixText: 'Rp ',
+                TextField(
+                  controller: _diskonNotaController,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    labelText: 'Diskon Nota (Rp)',
+                    prefixText: 'Rp ',
+                  ),
                 ),
-              ),
-            ],
+                if (widget.evaluasi.requiresResep || widget.resepDetail != null) ...<Widget>[
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _tuslahController,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'Tuslah / Embalase (Rp, transparan di struk)',
+                      prefixText: 'Rp ',
+                    ),
+                  ),
+                ],
 
                 const SizedBox(height: 10),
                 TextField(
@@ -988,23 +1002,18 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                     labelText: 'Catatan Nota (Opsional)',
                   ),
                 ),
-            const SizedBox(height: 12),
-            if (bill != null) ...<Widget>[
-              _PayRow('Subtotal', formatRupiah(bill.subtotal)),
-              if (bill.diskonNota > 0)
-                _PayRow('Diskon Nota', '-${formatRupiah(bill.diskonNota)}'),
-              if (bill.tuslahEmbalase > 0)
-                _PayRow(
-                  'Tuslah / Embalase',
-                  formatRupiah(bill.tuslahEmbalase),
-                ),
-              if (bill.pembulatanNominal != 0)
-                _PayRow(
-                  'Pembulatan Tunai',
-                  '${bill.pembulatanNominal > 0 ? '+' : '-'}${formatRupiah(bill.pembulatanNominal.abs())}',
-                ),
-              const SizedBox(height: 12),
-            ],
+                const SizedBox(height: 12),
+                if (bill != null) ...<Widget>[
+                  _PayRow('Subtotal', formatRupiah(bill.subtotal)),
+                  if (bill.diskonNota > 0)
+                    _PayRow('Diskon Nota', '-${formatRupiah(bill.diskonNota)}'),
+                  if (bill.tuslahEmbalase > 0)
+                    _PayRow(
+                      'Tuslah / Embalase',
+                      formatRupiah(bill.tuslahEmbalase),
+                    ),
+                  const SizedBox(height: 12),
+                ],
               ],
             ),
           ],

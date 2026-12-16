@@ -256,45 +256,45 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   static const _tabRingkas = [2, 0, 6];
   static const _destinasi = <NavigationDestination>[
     NavigationDestination(
-            icon: Icon(Icons.point_of_sale_outlined),
-            selectedIcon: Icon(Icons.point_of_sale),
-            label: 'Kasir',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.medication_outlined),
-            selectedIcon: Icon(Icons.medication),
-            label: 'Resep',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home),
-            label: 'Beranda',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.local_shipping_outlined),
-            selectedIcon: Icon(Icons.local_shipping),
-            label: 'Pembelian',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.account_balance_wallet_outlined),
-            selectedIcon: Icon(Icons.account_balance_wallet),
-            label: 'Keuangan',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.badge_outlined),
-            selectedIcon: Icon(Icons.badge),
-            label: 'SDM',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.receipt_long_outlined),
-            selectedIcon: Icon(Icons.receipt_long),
-            label: 'Riwayat',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings),
-            label: 'Pengaturan',
-          ),
+      icon: Icon(Icons.point_of_sale_outlined),
+      selectedIcon: Icon(Icons.point_of_sale),
+      label: 'Kasir',
+    ),
+    NavigationDestination(
+      icon: Icon(Icons.medication_outlined),
+      selectedIcon: Icon(Icons.medication),
+      label: 'Resep',
+    ),
+    NavigationDestination(
+      icon: Icon(Icons.home_outlined),
+      selectedIcon: Icon(Icons.home),
+      label: 'Beranda',
+    ),
+    NavigationDestination(
+      icon: Icon(Icons.local_shipping_outlined),
+      selectedIcon: Icon(Icons.local_shipping),
+      label: 'Pembelian',
+    ),
+    NavigationDestination(
+      icon: Icon(Icons.account_balance_wallet_outlined),
+      selectedIcon: Icon(Icons.account_balance_wallet),
+      label: 'Keuangan',
+    ),
+    NavigationDestination(
+      icon: Icon(Icons.badge_outlined),
+      selectedIcon: Icon(Icons.badge),
+      label: 'SDM',
+    ),
+    NavigationDestination(
+      icon: Icon(Icons.receipt_long_outlined),
+      selectedIcon: Icon(Icons.receipt_long),
+      label: 'Riwayat',
+    ),
+    NavigationDestination(
+      icon: Icon(Icons.settings_outlined),
+      selectedIcon: Icon(Icons.settings),
+      label: 'Pengaturan',
+    ),
   ];
 
   void _pilihTab(int index) => setState(() => _currentIndex = index);
@@ -326,26 +326,26 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => BerandaScreen(
-            obatRepository: widget.obatRepository,
-            stokRepository: widget.stokRepository,
-            stokOpnameRepository: widget.stokOpnameRepository,
-            rakRepository: widget.rakRepository,
-            syncRepository: widget.syncRepository,
-            penggunaRepository: widget.penggunaRepository,
-            registerNppRepository: widget.registerNppRepository,
-            registerNppExporter: widget.registerNppExporter,
-            documentPrinterService: _documentPrinterService,
-            clock: widget.clock,
-            barcodeScanner: widget.barcodeScanner,
-            refreshSignal: _refreshSignal,
-            onDataMutated: _notifyDataMutated,
-          ),
+          obatRepository: widget.obatRepository,
+          stokRepository: widget.stokRepository,
+          stokOpnameRepository: widget.stokOpnameRepository,
+          rakRepository: widget.rakRepository,
+          syncRepository: widget.syncRepository,
+          penggunaRepository: widget.penggunaRepository,
+          registerNppRepository: widget.registerNppRepository,
+          registerNppExporter: widget.registerNppExporter,
+          documentPrinterService: _documentPrinterService,
+          clock: widget.clock,
+          barcodeScanner: widget.barcodeScanner,
+          refreshSignal: _refreshSignal,
+          onDataMutated: _notifyDataMutated,
+        ),
       ),
     );
   }
 
-  void _bukaSync() {
-    Navigator.of(context).push<void>(
+  Future<void> _bukaSync() async {
+    await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => SyncScreen(
           syncRepository: widget.syncRepository!,
@@ -353,6 +353,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         ),
       ),
     );
+    if (mounted) _notifyDataMutated();
   }
 
   Widget _buildResepTab() {

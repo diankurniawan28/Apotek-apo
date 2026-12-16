@@ -242,7 +242,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Keranjang Penjualan'), findsOneWidget);
-      expect(find.textContaining('Checkout (1 item'), findsOneWidget);
+      expect(find.byKey(const ValueKey<String>('kasir_bayar')), findsOneWidget);
     });
 
     testWidgets('P1-6 UI: ObatFormScreen mengunci satuan yang sudah direferensikan nota', (tester) async {

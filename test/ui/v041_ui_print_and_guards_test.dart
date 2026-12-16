@@ -386,8 +386,8 @@ void main() {
       await tester.tap(find.text('+ Tambah'));
       await settleDb(tester);
 
-      final checkoutBar = find.byType(StickySaveBar);
-      expect(find.textContaining('Checkout (1 item'), findsOneWidget);
+      final checkoutBar = find.byKey(const ValueKey<String>('kasir_bayar'));
+      expect(checkoutBar, findsOneWidget);
       await tester.tap(checkoutBar);
       await tester.pump();
       await tester.tap(checkoutBar, warnIfMissed: false);
@@ -398,8 +398,8 @@ void main() {
       await settleDb(tester);
 
       // 2) KasirCheckoutScreen: double-tap Bayar & Simpan hanya memanggil simpanPenjualan 1x dan Back dinonaktifkan saat saving.
-      expect(find.text('Checkout & Kepatuhan'), findsOneWidget);
-      final payBar = find.byType(StickySaveBar);
+      expect(find.text('Cara bayar'), findsOneWidget);
+      final payBar = find.byKey(const ValueKey<String>('bayar_simpan'));
       await tester.tap(payBar);
       await tester.pump();
       await tester.tap(payBar, warnIfMissed: false);

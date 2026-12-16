@@ -32,12 +32,12 @@ class AppTheme {
 
     return base.copyWith(
       scaffoldBackgroundColor: canvasBg,
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
         backgroundColor: brandBlue,
         foregroundColor: Colors.white,
         elevation: 0,
         centerTitle: false,
-        titleTextStyle: TextStyle(
+        titleTextStyle: base.textTheme.titleLarge?.copyWith(
           color: Colors.white,
           fontSize: 19,
           fontWeight: FontWeight.w600,
@@ -98,7 +98,7 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
           ),
-          textStyle: const TextStyle(
+          textStyle: base.textTheme.labelLarge?.copyWith(
             fontWeight: FontWeight.w600,
             fontSize: 15,
           ),
@@ -112,7 +112,7 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
           ),
-          textStyle: const TextStyle(
+          textStyle: base.textTheme.labelLarge?.copyWith(
             fontWeight: FontWeight.w600,
             fontSize: 14,
           ),

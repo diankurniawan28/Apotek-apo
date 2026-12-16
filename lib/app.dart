@@ -71,7 +71,7 @@ class ApotekApp extends StatelessWidget {
     this.documentPrinterService,
     this.barcodeScanner,
     this.clock,
-    this.initialTabIndex = 0,
+    this.initialTabIndex = 2,
   });
 
   final ObatRepository obatRepository;

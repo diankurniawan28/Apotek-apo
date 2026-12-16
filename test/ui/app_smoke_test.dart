@@ -75,13 +75,15 @@ void main() {
           thermalPrinterService: printerService,
           barcodeScanner: fakeScanner,
           clock: () => fixedToday,
-          initialTabIndex: 2, // Mulai dari tab Stok & Obat
+          initialTabIndex: 2, // Mulai dari Beranda
         ),
       );
       await tester.pumpAndSettle();
 
       // 1. Tab Stok & Obat: muat dummy data, buka Stok Opname, lalu buka Detail 3 tab.
       expect(find.text('Apotek Pribadi'), findsOneWidget);
+      await tester.tap(find.text('Lihat stok'));
+      await tester.pumpAndSettle();
       final dummyBtn = find.text('Muat Contoh Data Dummy');
       await tester.ensureVisible(dummyBtn);
       await tester.pumpAndSettle();
@@ -116,6 +118,9 @@ void main() {
       expect(find.text('Ringkasan'), findsOneWidget);
       expect(find.text('Batch & ED'), findsOneWidget);
       expect(find.text('Kartu Stok'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
       await tester.pageBack();
       await tester.pumpAndSettle();
 
@@ -177,9 +182,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Keranjang Penjualan'), findsOneWidget);
 
-      await tester.tap(find.textContaining('Checkout (1 item'));
+      await tester.tap(find.byKey(const ValueKey<String>('kasir_bayar')));
       await tester.pumpAndSettle();
-      expect(find.text('Checkout & Kepatuhan'), findsOneWidget);
+      expect(find.text('Cara bayar'), findsOneWidget);
 
       printerService.shouldFailPrint = true;
       await tester.tap(find.textContaining('Bayar & Simpan'));

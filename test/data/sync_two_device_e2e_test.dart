@@ -2910,6 +2910,10 @@ void main() {
       expect((await barisRetur(devB, aktor: apjBaru.id)).shiftId, shiftB.id);
       expect(ditetapkan.keputusanAktif, hasLength(1));
       expect(ditetapkan.keputusanAktif, isNot(lama.keputusanAktif));
+      final jurnalRetur = server._events.singleWhere((e) {
+        return e['event_type'] == 'jurnal_posted' &&
+            (e['payload'] as Map)['jurnal']['id'] == jurnalAsli;
+      });
 
       for (final (sumber, penerbitAsli) in [(devB, true), (devA, false)]) {
         final serverPulih = _LocalSyncTestServer();
@@ -2931,6 +2935,7 @@ void main() {
         } else {
           expect(denganBukti, -1);
         }
+        final perangkatPulih = <String, _DeviceEnv>{};
         for (final kondisi in penerbitAsli ? ['sah', 'hilang', 'berbeda'] : ['perantara']) {
           if (denganBukti >= 0 && kondisi != 'sah') {
             final event = serverPulih._events[denganBukti];
@@ -2943,6 +2948,7 @@ void main() {
             serverPulih._events[denganBukti] = {...event, 'payload': payload};
           }
           final pulih = await buka('pulih-$kondisi', AppDatabase.schemaVersion, () => clockB);
+          perangkatPulih[kondisi] = pulih;
           addTearDown(pulih.close);
           final pairing = await sumber.syncRepo.createPairingCode();
           await pulih.syncRepo.claimAsCompanion(
@@ -2955,9 +2961,24 @@ void main() {
             expect(pulihKasus.keputusanAktif, kondisi == 'sah' ? ditetapkan.keputusanAktif : isEmpty);
             expect(pulihKasus.perluKeputusan, kondisi != 'sah');
             expect((await pulih.penggunaRepo.getPenggunaById(apj.id))!.isAktif, isFalse);
-            final ref = await barisRetur(pulih, aktor: apjBaru.id);
-            expect((ref.shiftId, ref.kredit), (kondisi == 'sah' ? shiftB.id : null, 10000));
+            final shift = await pulih.shiftRepo.hitungRingkasanShift(shiftB.id);
+            expect(shift.totalReturTunai, kondisi == 'sah' ? 10000 : 0);
             expect(await cetak(pulih), cetakAsli);
+          }
+        }
+        // Data awal tidak mengirim jurnal. Periksa alokasi Buku Kas ketika
+        // jurnal asli masuk lewat jalur jurnal_posted yang biasa.
+        final profil = await sumber.syncRepo.getSyncState();
+        await HttpSyncClient().pushEvents(
+          serverUrl: serverPulih.baseUrl, authToken: profil.authToken!,
+          events: [{...jurnalRetur, 'source_device_id': profil.deviceId}],
+        );
+        for (final entry in perangkatPulih.entries) {
+          for (var putaran = 0; putaran < 3; putaran++) {
+            expect((await entry.value.syncRepo.syncNow()).failedCount, 0);
+            final ref = await barisRetur(entry.value, aktor: apjBaru.id);
+            expect((ref.shiftId, ref.kredit, ref.jurnalId),
+                (entry.key == 'sah' ? shiftB.id : null, 10000, jurnalAsli));
           }
         }
       }

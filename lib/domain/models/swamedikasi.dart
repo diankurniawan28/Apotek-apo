@@ -1,3 +1,5 @@
+String kodePermintaanSwamedikasi(String id) => id.split('-').first;
+
 enum StatusSwamedikasi {
   permintaan('Permintaan baru'),
   draf('Draf layanan'),
@@ -28,6 +30,8 @@ class CatatanSwamedikasi {
 class LayananSwamedikasi {
   LayananSwamedikasi.fromDb(Map<String, Object?> row)
       : id = row['id'] as String,
+        kodeTampil = (row['kode_tampil'] as String?) ??
+            kodePermintaanSwamedikasi(row['id'] as String),
         status = StatusSwamedikasi.values.byName(row['status'] as String),
         revisi = row['revisi'] as int,
         waktuBuka = row['waktu_buka'] as String,
@@ -46,6 +50,7 @@ class LayananSwamedikasi {
         transaksiId = row['transaksi_id'] as String?;
 
   final String id;
+  final String kodeTampil;
   final StatusSwamedikasi status;
   final int revisi;
   final String waktuBuka;

@@ -22,7 +22,8 @@ void main() {
     final db = await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate);
     addTearDown(db.close);
     final pengguna = PenggunaRepository(db);
-    final transaksi = TransaksiRepository(db);
+    final now = DateTime(2026, 12, 16, 12);
+    final transaksi = TransaksiRepository(db, clock: () => now);
     final apj = await pengguna.buatPengguna(
       nama: 'APJ Uji', peran: PeranPengguna.apj, pin: '123456',
       nomorSipa: 'SIPA Uji', pinIterationsOverride: PinHasher.minIterations,
@@ -32,13 +33,24 @@ void main() {
       pinIterationsOverride: PinHasher.minIterations,
     );
     final akses = await pengguna.verifikasiAksesLaporan(penggunaId: apj.id, pin: '123456');
-    const id = 'uji-rujuk-lokal';
-    await transaksi.swamedikasi.bukaPermintaan(akses, id);
+    const idA = 'a4a74c59-68e9-4544-a755-71429144427f';
+    const idB = 'a4a74c59-6991-42b9-9d69-be22cb63c9b8';
+    await transaksi.swamedikasi.bukaPermintaan(akses, idA);
     await transaksi.swamedikasi.simpanDraf(
-      akses, await transaksi.swamedikasi.ambilUntukDitinjau(akses, id),
+      akses, await transaksi.swamedikasi.ambilUntukDitinjau(akses, idA),
       const CatatanSwamedikasi(keluhan: 'Keluhan uji', durasi: 'Durasi uji'),
       kondisiRujukan: 'Kondisi uji',
     );
+    final waktuLama = now.toUtc().toIso8601String();
+    await db.db.insert('swamedikasi_lokal', {
+      'id': idB,
+      'status': StatusSwamedikasi.draf.name,
+      'waktu_buka': waktuLama,
+      'waktu_ubah': waktuLama,
+      'pembuka_id': apj.id,
+      'keluhan': 'Keluhan lama kedua',
+      'durasi': 'Durasi uji',
+    });
 
     await tester.pumpWidget(MaterialApp(
       builder: (context, child) => MediaQuery(
@@ -69,15 +81,59 @@ void main() {
     expect(find.text('Buka permintaan'), findsOneWidget);
     expect(find.text('Draf layanan'), findsNothing);
     expect(find.text('Keluhan uji'), findsNothing);
-    await tester.tap(find.text('Buka permintaan'));
-    await tester.pumpAndSettle();
-    expect(find.text('Permintaan dibuka. Teruskan kepada petugas farmasi.'), findsOneWidget);
+    expect(find.text('Keluhan lama kedua'), findsNothing);
+    expect(find.text('Kode $idA'), findsNothing);
+    expect(find.text('Kode $idB'), findsNothing);
+    Future<String> bukaPermintaan() async {
+      await tester.tap(find.text('Buka permintaan'));
+      await tester.pumpAndSettle();
+      expect(find.text('Permintaan dibuka'), findsOneWidget);
+      final kode = find.textContaining(RegExp(r'^Kode [a-f0-9]{8}$'));
+      expect(kode, findsOneWidget);
+      expect(tester.getRect(kode).bottom, lessThan(800));
+      return tester.widget<Text>(kode).data!;
+    }
+
+    final pertama = await bukaPermintaan();
+    await tester.pump(const Duration(seconds: 30));
+    expect(find.text(pertama), findsOneWidget);
+    final kedua = await bukaPermintaan();
+    expect(kedua, isNot(pertama));
+    expect(find.text(pertama), findsNothing);
+    expect(find.text('Draf layanan'), findsNothing);
+    expect(find.text('Keluhan uji'), findsNothing);
+
+    final antrean = await db.db.query(
+      'swamedikasi_lokal', columns: ['waktu_buka'], where: 'status = ?',
+      whereArgs: ['permintaan'],
+    );
+    expect(antrean.map((row) => row['waktu_buka']), List.filled(2, now.toUtc().toIso8601String()));
     await tester.tap(find.byTooltip('Kunci catatan'));
     await tester.pumpAndSettle();
 
     await masuk('APJ Uji');
-    await tester.tap(find.text('Draf layanan'));
+    for (final kode in [pertama, kedua]) {
+      final baris = find.ancestor(of: find.text(kode), matching: find.byType(ListTile));
+      expect(baris, findsOneWidget);
+      expect(find.descendant(of: baris, matching: find.text('Permintaan baru')), findsOneWidget);
+    }
+    Future<void> bukaDraf(String id) async {
+      final baris = find.widgetWithText(ListTile, 'Kode $id');
+      expect(baris, findsOneWidget);
+      expect(find.descendant(of: baris, matching: find.text('Draf layanan')), findsOneWidget);
+      await tester.ensureVisible(baris);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(baris);
+      await tester.pumpAndSettle();
+    }
+
+    await bukaDraf(idB);
+    expect(find.text('Keluhan lama kedua'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
+    await bukaDraf(idA);
+    expect(find.text('Keluhan uji'), findsOneWidget);
     final hasil = find.text('Hasil: Dirujuk');
     final daftarPanjang = find.descendant(
       of: find.byType(ListView), matching: find.byType(Scrollable),

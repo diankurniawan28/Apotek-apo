@@ -44,6 +44,7 @@ class _SwamedikasiScreenState extends State<SwamedikasiScreen>
   int _batas = 50;
   String _permintaanId = const Uuid().v4();
   String? _pesan;
+  String? _kodeTerakhir;
   bool _sibuk = false;
 
   @override
@@ -71,6 +72,7 @@ class _SwamedikasiScreenState extends State<SwamedikasiScreen>
       _daftar = null;
       _batas = 50;
       _pesan = null;
+      _kodeTerakhir = null;
       _sibuk = false;
     });
   }
@@ -102,13 +104,16 @@ class _SwamedikasiScreenState extends State<SwamedikasiScreen>
       _pesan = null;
     });
     try {
-      await widget.repository.bukaPermintaan(akses, _permintaanId);
+      final kode = await widget.repository.bukaPermintaan(akses, _permintaanId);
       _permintaanId = const Uuid().v4();
       if (!mounted || _akses != akses) return;
       setState(() {
-        _pesan = 'Permintaan dibuka. Teruskan kepada petugas farmasi.';
+        _kodeTerakhir = kode;
         if (_petugas?.peran.isTenagaKefarmasian == true) _muat(akses);
       });
+    } on KodePermintaanSwamedikasiBentrok catch (e) {
+      _permintaanId = const Uuid().v4();
+      if (mounted && _akses == akses) setState(() => _pesan = e.message);
     } catch (e) {
       if (mounted && _akses == akses) setState(() => _pesan = _pesanAman(e));
     } finally {
@@ -156,6 +161,28 @@ class _SwamedikasiScreenState extends State<SwamedikasiScreen>
                         const SizedBox(height: 12),
                         FilledButton(onPressed: _sibuk ? null : () => _buka(akses), child: const Text('Buka permintaan')),
                         if (_pesan case final pesan?) Text(pesan),
+                        if (_kodeTerakhir case final kode?)
+                          Semantics(
+                            liveRegion: true,
+                            child: Card(
+                              child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text('Permintaan dibuka'),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Kode $kode',
+                                      style: Theme.of(context).textTheme.titleLarge,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    const Text('Sampaikan kode kepada petugas farmasi.'),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
                         if (_daftar case final daftar?)
                           FutureBuilder<List<LayananSwamedikasi>>(
                             future: daftar,
@@ -168,8 +195,15 @@ class _SwamedikasiScreenState extends State<SwamedikasiScreen>
                                 children: [
                                   for (final row in rows)
                                     ListTile(
-                                      title: Text(row.status.label),
-                                      subtitle: Text('${_waktu(row.waktuBuka)} · ${row.id.split('-').first}'),
+                                      title: Text('Kode ${row.kodeTampil}'),
+                                      subtitle: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(row.status.label),
+                                          Text(_waktu(row.waktuBuka)),
+                                        ],
+                                      ),
+                                      isThreeLine: true,
                                       onTap: () => setState(() => _layanan = row),
                                     ),
                                   if (rows.length >= _batas)

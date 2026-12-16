@@ -56,7 +56,9 @@ Saat naik ke SQLite v28, aplikasi mempertahankan putusan yang sudah efektif pada
 
 Saat memulihkan HP kosong dari data awal, putusan yang masih berlaku bisa tetap aktif setelah akun APJ dinonaktifkan jika data awal dikirim oleh HP yang dahulu menyimpan putusan lewat PIN APJ. Server mengautentikasi identitas HP yang dipasangkan. Aplikasi mencocokkan bukti penerimaan dengan perangkat, akun, dan isi putusan asli. Pairing tidak memeriksa PIN APJ dari jarak jauh. Data awal dari HP perantara tetap membawa jejak audit. Jika bukti dari penerbit asli tidak tersedia atau tidak cocok, sengketa perlu ditinjau oleh APJ. Pemulihan data awal memeriksa putusan dan angka shift. Buku Kas baru dapat menampilkan arus retur setelah menerima jurnal aslinya melalui sinkronisasi jurnal.
 
-Uji memakai dua SQLite dan server uji untuk memeriksa pembaruan bergiliran, data awal, putusan dengan jam berbeda, dan tiga sinkronisasi setelah putusan APJ. Uji indeks memakai 200.000 entri audit sintetis. Kinerja di HP dan penggunaan APK fisik masih terbuka.
+Untuk pindah ke server pengganti yang kosong, daftarkan HP penerbit asli sebagai Perangkat Utama di server itu, lalu pilih **Buat Data Awal (Snapshot)** dan jalankan **Sinkronisasi** sebelum memasangkan HP kosong. Perintah ini menyusun ulang data awal dari basis data HP penerbit.
+
+Uji memakai SQLite dan server uji untuk memeriksa pembaruan bergiliran, pengiriman ulang data awal dari penerbit yang sama ke server pengganti, putusan dengan jam berbeda, dan tiga sinkronisasi setelah putusan APJ. Uji indeks memakai 200.000 entri audit sintetis. Kinerja di HP dan penggunaan APK fisik masih terbuka.
 
 Buka shift di perangkat yang membayar, lalu pilih **Riwayat → Detail transaksi → Retur Pelanggan → Tunai**. Nota tetap tertaut ke shift asal. Nominal yang dibayarkan tunai muncul pada **Pengembalian tunai dari laci** saat menutup shift pembayar dan pada kelompok shift tersebut di Buku Kas. Transfer dan potongan piutang tidak mengurangi laci. Jika perangkat belum membuka shift, retur tetap masuk Buku Kas di luar shift dan Arus Kas pada tanggal pembayaran.
 

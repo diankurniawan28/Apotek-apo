@@ -133,6 +133,30 @@ class SyncRepository {
     required String deviceName,
     String petugas = 'Owner',
   }) async {
+    if (_bootstrapBerjalan) {
+      throw const DomainValidationException('Tunggu pendaftaran Perangkat Utama selesai.');
+    }
+    _bootstrapBerjalan = true;
+    try {
+      final sync = _syncInFlight;
+      if (sync != null) await sync;
+      return await _bootstrapPrimary(
+        serverUrl: serverUrl,
+        bootstrapSecret: bootstrapSecret,
+        deviceName: deviceName,
+        petugas: petugas,
+      );
+    } finally {
+      _bootstrapBerjalan = false;
+    }
+  }
+
+  Future<SyncState> _bootstrapPrimary({
+    required String serverUrl,
+    required String bootstrapSecret,
+    required String deviceName,
+    required String petugas,
+  }) async {
     final cleanSecret = bootstrapSecret.trim();
     if (cleanSecret.isEmpty) {
       throw const DomainValidationException('Bootstrap secret wajib diisi.');
@@ -153,7 +177,6 @@ class SyncRepository {
     final now = _clock();
     final nowIso = now.toUtc().toIso8601String();
     final petugasFinal = petugas.trim().isEmpty ? 'Owner' : petugas.trim();
-    final serverChanged = current.serverUrl?.trim() != normalizedUrl;
 
     await _db.transaction((txn) async {
       await txn.update(
@@ -165,13 +188,22 @@ class SyncRepository {
           'batasi_terkendali_utama': 1,
           'server_url': normalizedUrl,
           'auth_token': res.authToken,
-          if (serverChanged) 'last_pulled_seq': 0,
+          'last_pulled_seq': 0,
           'last_sync_error': null,
           'updated_at': nowIso,
         },
         where: 'id = ?',
         whereArgs: const <Object?>['default'],
       );
+      final idSnapshot = 'init-${current.deviceId}-*';
+      // Bangun ulang data awal yang pernah dikirim supaya urutan dan isinya
+      // mengikuti basis data sekarang setelah Perangkat Utama terdaftar lagi.
+      await txn.rawDelete('''
+        DELETE FROM sync_outbox
+        WHERE event_id GLOB ? AND EXISTS (
+          SELECT 1 FROM sync_outbox WHERE event_id GLOB ? AND pushed_at IS NOT NULL
+        )
+      ''', [idSnapshot, idSnapshot]);
       await _insertAuditLog(
         txn,
         waktuLog: formatWaktuMutasi(now),
@@ -1575,8 +1607,12 @@ class SyncRepository {
   }
 
   Future<SyncRunResult>? _syncInFlight;
+  bool _bootstrapBerjalan = false;
 
   Future<SyncRunResult> syncNow() {
+    if (_bootstrapBerjalan) {
+      return Future.error(const DomainValidationException('Tunggu pendaftaran Perangkat Utama selesai.'));
+    }
     final pending = _syncInFlight;
     if (pending != null) return pending;
     final run = _runSyncCycle().whenComplete(() {

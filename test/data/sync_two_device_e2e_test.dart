@@ -2915,6 +2915,23 @@ void main() {
             (e['payload'] as Map)['jurnal']['id'] == jurnalAsli;
       });
 
+      final serverAwal = _LocalSyncTestServer();
+      await serverAwal.start();
+      addTearDown(serverAwal.stop);
+      await devB.syncRepo.bootstrapAsPrimary(
+        serverUrl: serverAwal.baseUrl, bootstrapSecret: serverAwal.bootstrapSecret,
+        deviceName: 'Pembuat data awal uji',
+      );
+      expect(await devB.syncRepo.enqueueInitialSnapshot(), greaterThan(0));
+      expect((await devB.syncRepo.syncNow()).failedCount, 0);
+      final buktiServerAwal = serverAwal._events.singleWhere((e) =>
+          (e['payload'] as Map).containsKey('penerimaan_putusan_apj_v1'));
+      for (var putaran = 0; putaran < 3; putaran++) {
+        expect(await devB.syncRepo.enqueueInitialSnapshot(), 0);
+        expect((await devB.syncRepo.syncNow()).pushedCount, 0);
+      }
+      final jumlahServerAwal = serverAwal._events.length;
+
       for (final (sumber, penerbitAsli) in [(devB, true), (devA, false)]) {
         final serverPulih = _LocalSyncTestServer();
         await serverPulih.start();
@@ -2927,11 +2944,18 @@ void main() {
         expect((await sumber.syncRepo.syncNow()).failedCount, 0);
         expect(serverPulih._events.every((e) => (e['event_id'] as String).startsWith('init-')),
             isTrue);
+        for (var putaran = 0; putaran < 3; putaran++) {
+          expect(await sumber.syncRepo.enqueueInitialSnapshot(), 0);
+          expect((await sumber.syncRepo.syncNow()).pushedCount, 0);
+        }
+        expect(serverAwal._events, hasLength(jumlahServerAwal));
         final denganBukti = serverPulih._events.indexWhere((e) =>
             (e['payload'] as Map).containsKey('penerimaan_putusan_apj_v1'));
         if (penerbitAsli) {
           expect(denganBukti, greaterThanOrEqualTo(0));
           expect(serverPulih._events[denganBukti]['aggregate_id'], ditetapkan.keputusanAktif.single);
+          expect(serverPulih._events[denganBukti]['event_id'], buktiServerAwal['event_id']);
+          expect(serverPulih._events.where((e) => e['event_id'] == buktiServerAwal['event_id']), hasLength(1));
         } else {
           expect(denganBukti, -1);
         }

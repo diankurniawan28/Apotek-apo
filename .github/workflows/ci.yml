@@ -125,6 +125,11 @@ jobs:
             echo "SIGNING_STATUS=DEBUG_FALLBACK_NO_RELEASE_KEYSTORE"
           fi
 
+      - name: Configure Flutter Gradle plugin repositories
+        run: |
+          install -Dm644 .github/gradle/flutter-plugin-repositories.init.gradle \
+            "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/flutter-plugin-repositories.init.gradle"
+
       - name: Build release APK
         run: |
           if [[ "${SIGNING_STATUS}" == "RELEASE_SIGNED" ]]; then

@@ -283,6 +283,7 @@ Workflow `.github/workflows/ci.yml` berjalan otomatis pada `push`, `pull_request
    - `python3 -m unittest discover -s sync_server/tests -v` di UTC (server sync, pairing, push/pull idempoten, revoke, backup, dan uji pemulihan)
 2. **Job `build_android_apk`:**
    - Membangun APK rilis Android (`flutter build apk --release`) dan memverifikasi tanda tangan APK.
+   - Saat menyiapkan plugin Gradle bawaan Flutter, CI mencari pustaka Kotlin langsung di Maven Central terlebih dahulu. Plugin lain tetap tersedia melalui Gradle Plugin Portal.
    - **Release signing** memerlukan 4 GitHub Secrets berikut di *Settings → Secrets and variables → Actions*:
      1. `ANDROID_KEYSTORE_BASE64`
      2. `ANDROID_KEYSTORE_PASSWORD`

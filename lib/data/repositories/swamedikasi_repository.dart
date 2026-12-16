@@ -43,7 +43,13 @@ class SwamedikasiRepository {
         whereArgs: [kode, '$kode-', '$kode.', id],
         limit: 1,
       );
-      if (bentrok.isNotEmpty) throw const KodePermintaanSwamedikasiBentrok();
+      if (bentrok.isNotEmpty) {
+        final lama = await txn.query(
+          _tabel, columns: ['id'], where: 'id = ?', whereArgs: [id], limit: 1,
+        );
+        if (lama.isNotEmpty) return id;
+        throw const KodePermintaanSwamedikasiBentrok();
+      }
       final now = _clock().toUtc().toIso8601String();
       await txn.insert(_tabel, {
         'id': id, 'status': StatusSwamedikasi.permintaan.name,
@@ -55,12 +61,22 @@ class SwamedikasiRepository {
 
   Future<List<LayananSwamedikasi>> daftar(AksesLaporan akses, {int batas = 50}) async {
     final aktor = await akses.aktorBerwenang(_db, AksiRbac.bacaDanSiapkanSwamedikasi);
-    final rows = await _db.query(
-      _tabel,
-      where: aktor.peran.isApoteker ? null : "status IN ('permintaan', 'draf')",
-      orderBy: 'waktu_ubah DESC, id',
-      limit: batas,
-    );
+    const prefix = "substr(s.id, 1, instr(s.id || '-', '-') - 1)";
+    final filter = aktor.peran.isApoteker
+        ? ''
+        : "WHERE s.status IN ('permintaan', 'draf')";
+    final rows = await _db.rawQuery('''
+      SELECT s.*, CASE WHEN EXISTS (
+        SELECT 1 FROM $_tabel AS lain
+        WHERE lain.id != s.id
+          AND (lain.id = $prefix
+            OR (lain.id >= ($prefix || '-') AND lain.id < ($prefix || '.')))
+      ) THEN s.id ELSE $prefix END AS kode_tampil
+      FROM $_tabel AS s
+      $filter
+      ORDER BY s.waktu_ubah DESC, s.id
+      LIMIT ?
+    ''', [batas]);
     return rows.map(LayananSwamedikasi.fromDb).toList();
   }
 

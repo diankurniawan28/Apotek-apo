@@ -195,7 +195,7 @@ class _SwamedikasiScreenState extends State<SwamedikasiScreen>
                                 children: [
                                   for (final row in rows)
                                     ListTile(
-                                      title: Text('Kode ${kodePermintaanSwamedikasi(row.id)}'),
+                                      title: Text('Kode ${row.kodeTampil}'),
                                       subtitle: Column(
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [

@@ -8,6 +8,8 @@ on:
     paths:
       - '.github/workflows/p1-fixture.yml'
       - 'tool/p1_fixture/**'
+      - 'tool/check_release_readme.py'
+      - 'tool/test_check_release_readme.py'
   workflow_dispatch:
 
 jobs:
@@ -31,6 +33,12 @@ jobs:
 
       - name: Prepare release source
         run: |
+          python3 -m unittest tool.test_check_release_readme
+          git worktree add --detach "$RUNNER_TEMP/p1-readme-tag" refs/tags/v0.10.13
+          if (cd "$RUNNER_TEMP/p1-readme-tag" && python3 "$GITHUB_WORKSPACE/tool/check_release_readme.py" v0.10.13 "$GITHUB_REPOSITORY"); then
+            echo "Pemeriksa gagal menolak README tag lama yang masih Kandidat." >&2
+            exit 1
+          fi
           git worktree add --detach "$RUNNER_TEMP/p1-app" refs/tags/v0.10.7
           mkdir -p "$RUNNER_TEMP/p1-app/tool"
           cp -r tool/p1_fixture "$RUNNER_TEMP/p1-app/tool/"
@@ -75,7 +83,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        release: [v0.10.7, v0.10.8]
+        release: [v0.10.7, v0.10.8, v0.10.13]
     steps:
       - uses: actions/checkout@v4
         with:

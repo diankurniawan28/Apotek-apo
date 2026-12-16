@@ -296,11 +296,28 @@ Workflow `.github/workflows/ci.yml` berjalan otomatis pada `push`, `pull_request
 
 Workflow **Fixture Android P1** membuat riwayat sintetis di SQLite sementara melalui repository aplikasi dari tag v0.10.7. Mode kecil membuat 6 nota. Mode P1 membuat 10.000 nota tunai satu unit dalam 100 shift sejak 1 Juli sampai 8 Oktober 2026 WIB. Patokannya adalah kas Rp100.000.000, selisih kas Rp0 di setiap shift, serta sisa 2.000 unit senilai Rp12.000.000. Satu nota tambahan diuji setelah baseline diekspor, termasuk tiga putaran sinkronisasi.
 
-Unduh **apotek-p1-baseline** dari hasil workflow. `events.jsonl` berisi satu rekaman sinkronisasi JSON per baris. `manifest.json` berisi checksum, jumlah rekaman, tanggal, kas, stok, jurnal, dan hasil penjualan tambahan. Job replay memakai paket baseline yang sama pada kode tag v0.10.7 dan v0.10.8. Artefak **apotek-p1-replay-v0.10.7** dan **apotek-p1-replay-v0.10.8** mencatat hasil penerimaan masing-masing.
+Unduh **apotek-p1-baseline** dari hasil workflow. `events.jsonl` berisi satu rekaman sinkronisasi JSON per baris. `manifest.json` berisi checksum, jumlah rekaman, tanggal, kas, stok, jurnal, dan hasil penjualan tambahan. Job replay memuat paket baseline yang sama ke server HTTPS sementara dan memasangkan penerima dari kode tag v0.10.7, v0.10.8, dan v0.10.13. Artefak **apotek-p1-replay-<versi>** berisi hasil, termasuk pemeriksaan PIN akun uji dan jumlah rekaman yang diterima.
 
-Helper `tool/p1_fixture/run.py` membuka server uji lokal yang baru untuk tiap pengisian. Penulis melakukan bootstrap ke server kosong dan mengirim lewat API sinkronisasi biasa, maksimum 200 rekaman per permintaan. Paket mengecualikan token, kode pairing, dan data PIN. Pengisian membuat PIN sintetis baru untuk akun uji tanpa menyimpannya di artefak. Database server dan aplikasi bersifat sementara.
+Untuk pembanding lapangan, gunakan v0.10.8 dan v0.10.13 pada HP uji kosong dengan salinan paket dan server uji terpisah untuk masing-masing versi. v0.10.7 adalah sumber paket dan kontrol kompatibilitas tambahan. Cocokkan kas, nota dan stok dengan manifest sebelum mencatat waktu. Jalur Actions memakai kode tag dengan SQLite sementara. Instalasi APK, waktu muat di HP, dan penerapan HTTPS lapangan masih terbuka.
 
-Workflow memeriksa jalur sinkronisasi dari kode kedua rilis. APK terpasang, waktu muat di HP, dan server HTTPS uji lapangan masih menunggu verifikasi. APK menerima riwayat melalui pairing dan sinkronisasi.
+1. Di host uji yang sudah disetujui, jalankan instance khusus P1. Direktori `$HOME/p1-server` harus baru. Biarkan proses berjalan agar berkas SQLite dan sesi pairing tersedia untuk HP. Arahkan HTTPS uji terpisah ke port loopback 8788 dan teruskan header `X-Apotek-P1-Fixture` pada respons `/health`. Gunakan sertifikat yang dipercaya HP uji dan akses terbatas ke tim QA.
+
+   ```sh
+   python3 -m tool.p1_fixture.loader serve "$HOME/p1-server"
+   ```
+
+2. Dari checkout PR ini, muat artefak dengan origin HTTPS yang sudah disetujui. Jalankan di host uji atau gunakan salinan privat `bootstrap.json` yang diberikan pengelola uji. Pemuat memeriksa penanda server P1, bahwa riwayat kosong, serta checksum sebelum mengirim maksimal 200 rekaman per permintaan. Jika pengisian gagal di tengah, siapkan instance kosong baru.
+
+   ```sh
+   python3 -m tool.p1_fixture.loader load ./apotek-p1-baseline \
+     "$HOME/p1-server/bootstrap.json" "$HOME/p1-operator" --approved-url "$P1_URL"
+   python3 -m tool.p1_fixture.loader pair pairing.json \
+     "$HOME/p1-operator" --approved-url "$P1_URL"
+   ```
+
+3. Operator menerima kode dan PIN sintetis dari `pairing.json` melalui jalur privat. Gunakan **Klaim Sebagai Pendamping** di HP, lalu sinkronkan. Buat berkas pairing bernama baru untuk HP berikutnya atau saat kode kedaluwarsa. Simpan `bootstrap.json`, `session.json`, dan semua berkas pairing di luar paket, log, dan artefak Actions. Pemberian akun uji ke operator cukup dengan URL, kode pairing, dan PIN dari berkas pairing.
+
+Pada tag rilis berikutnya, CI memeriksa bahwa baris untuk versi `pubspec.yaml` sudah berstatus **Terbit** dengan tautan ke tag yang sama. Perbarui README sebelum membuat tag. Tag historis tetap memakai dokumen pada commit asalnya.
 
 ## Aturan Operasional & Batas Verifikasi
 - **Build & Tes Flutter:** selalu dijalankan melalui GitHub Actions (tidak membangun Flutter/Android SDK secara lokal di VPS).

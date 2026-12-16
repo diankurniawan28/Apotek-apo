@@ -14,9 +14,7 @@ import 'package:apotek_app/domain/enums/farmasi_enums.dart';
 import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/enums/kasir_enums.dart';
 import 'package:apotek_app/domain/models/obat.dart';
-import 'package:apotek_app/domain/models/sync_models.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
-import 'package:apotek_app/domain/utils/pin_hasher.dart';
 import 'package:apotek_app/domain/utils/tanggal_ed_parser.dart';
 import 'package:apotek_app/services/sync_client.dart';
 import 'package:crypto/crypto.dart';
@@ -47,21 +45,23 @@ void main() {
     final tempat = Directory(Platform.environment['APOTEK_P1_DIRECTORY']!);
     final url = Platform.environment['APOTEK_P1_SERVER']!;
     final uri = Uri.parse(url);
+    final replay = mode == 'replay';
     expect((uri.scheme, uri.host, uri.hasPort, uri.path, uri.query),
-        ('http', '127.0.0.1', true, '', ''));
-    final secret = Platform.environment['APOTEK_P1_BOOTSTRAP']!;
-    final client = HttpSyncClient();
-    expect((await client.checkHealth(url)).latestServerSeq, 0,
-        reason: 'Gunakan server uji yang baru dan kosong');
+        (replay ? 'https' : 'http', '127.0.0.1', true, '', ''));
+    final ca = Platform.environment['APOTEK_P1_CA'];
+    final context = ca == null ? null : (SecurityContext()..setTrustedCertificates(ca));
+    final client = HttpSyncClient(httpClientFactory: () => HttpClient(context: context));
     expect(_tanggalMulai.timeZoneOffset, const Duration(hours: 7));
 
     final scratch = await Directory.systemTemp.createTemp('apotek-fixture-p1-');
     try {
       final penerima = await _bukaDb(scratch, 'penerima');
       try {
-        if (mode == 'replay') {
-          await _isiUlang(client, url, secret, version, tempat, penerima);
+        if (replay) {
+          await _verifikasiPenerima(client, url, version, tempat, penerima);
         } else {
+          expect((await client.checkHealth(url)).latestServerSeq, 0);
+          final secret = Platform.environment['APOTEK_P1_BOOTSTRAP']!;
           final sumber = await _bukaDb(scratch, 'sumber');
           try {
             await _hasilkan(client, url, secret, version, tempat, sumber, penerima,
@@ -346,62 +346,41 @@ Future<int> _ekspor(HttpSyncClient client, String url, String token, File arsip)
   }
 }
 
-Future<void> _isiUlang(
-  HttpSyncClient client, String url, String secret, String version,
+Future<void> _verifikasiPenerima(
+  HttpSyncClient client, String url, String version,
   Directory tempat, AppDatabase db,
 ) async {
   final manifest = jsonDecode(await File('${tempat.path}/manifest.json').readAsString())
       as Map<String, Object?>;
   expect(manifest['format'], 1);
-  final arsip = File('${tempat.path}/events.jsonl');
-  expect((await sha256.bind(arsip.openRead()).first).toString(), manifest['events_sha256']);
-
-  final batch = <Map<String, Object?>>[];
-  SyncPairingResult? utama;
-  var kirim = 0;
-  Future<void> push(SyncPairingResult perangkat) async {
-    final hasil = await client.pushEvents(
-      serverUrl: url, authToken: perangkat.authToken, events: batch,
-    );
-    expect(hasil.results, hasLength(batch.length));
-    expect(hasil.results.every((e) => e.status == 'inserted'), isTrue);
-    kirim += hasil.results.length;
-    batch.clear();
-  }
-
-  await for (final baris in arsip.openRead().transform(utf8.decoder).transform(const LineSplitter())) {
-    final event = jsonDecode(baris) as Map<String, Object?>;
-    final id = event['source_device_id'] as String;
-    final perangkat = utama ??= await client.bootstrap(
-      serverUrl: url, bootstrapSecret: secret, deviceId: id, deviceName: 'Pemuat P1',
-    );
-    expect(id, perangkat.deviceId);
-    if (event['event_type'] == 'pengguna_upserted') {
-      final payload = event['payload'] as Map<String, Object?>;
-      final pengguna = payload['pengguna'] as Map<String, Object?>;
-      expect(pengguna.containsKey('pin_hash') || pengguna.containsKey('pin_salt'), isFalse);
-      final pin = PinHasher.hashPin(_pinSekaliPakai());
-      pengguna['pin_hash'] = pin.hashHex;
-      pengguna['pin_salt'] = pin.saltHex;
-      pengguna['pin_iterations'] = pin.iterations;
-    }
-    batch.add(event);
-    if (batch.length == 200) await push(perangkat);
-  }
-  expect(utama, isNotNull);
-  if (batch.isNotEmpty) await push(utama!);
+  final kirim = int.parse(Platform.environment['APOTEK_P1_PUSHED']!);
   expect(kirim, manifest['exported_events']);
-  final sync = await _pasangkanPendamping(client, url, utama!.authToken, db);
+  final pairing = jsonDecode(
+    await File(Platform.environment['APOTEK_P1_PAIRING']!).readAsString(),
+  ) as Map<String, Object?>;
+  final sync = SyncRepository(db, client: client);
+  await sync.claimAsCompanion(
+    serverUrl: url, pairingCode: pairing['pairing_code'] as String,
+    deviceName: 'Penerima P1',
+  );
   final terima = await sync.syncNow();
   final data = await _metrik(db, manifest['last_date'] as String);
   expect(data, manifest['baseline']);
   expect(terima.pulledCount, kirim);
   expect(terima.failedCount + terima.openConflictCount, 0);
+  final akun = PenggunaRepository(db);
+  final aktor = (await akun.listPengguna(hanyaAktif: true)).single;
+  await akun.verifikasiPin(penggunaId: aktor.id, pin: pairing['pin'] as String);
+  for (var putaran = 0; putaran < 2; putaran++) {
+    final ulang = await sync.syncNow();
+    expect((ulang.pulledCount, ulang.failedCount, ulang.openConflictCount), (0, 0, 0));
+  }
+  expect(await _metrik(db, manifest['last_date'] as String), data);
   await _tulisJson(File('${tempat.path}/replay-$version.json'), {
     'receiver_version': version, 'baseline': data,
     'pushed': kirim, 'pulled': terima.pulledCount,
     'applied': terima.appliedCount, 'failed': terima.failedCount,
-    'events_sha256': manifest['events_sha256'],
+    'events_sha256': manifest['events_sha256'], 'pin_verified': true,
   });
   stdout.writeln('Replay $version: $kirim rekaman, metrik baseline cocok.');
 }

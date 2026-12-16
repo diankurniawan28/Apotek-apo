@@ -123,7 +123,7 @@ void main() {
     expect((await swamedikasi.ambilUntukDitinjau(apoteker, layanan.id)).catatan.keluhan, keluhan);
     Future<TransaksiDetail> serahkan(AksesLaporan aktor) => transaksi.simpanPenyerahanSwamedikasi(
       penyerahan: perintah(aktor, layanan), items: [bebas, obt],
-      metodeBayar: MetodeBayar.tunai, nominalDiterima: 20000,
+      metodeBayar: MetodeBayar.tunai, totalDisetujui: 20000, nominalDiterima: 20000,
     );
     final duaPercobaan = await Future.wait([serahkan(apoteker), serahkan(apoteker)]);
     final notaId = duaPercobaan.first.transaksi.id;
@@ -205,7 +205,7 @@ void main() {
       ), throwsA(isA<AuthorizationException>()));
       await expectLater(transaksi.simpanPenyerahanSwamedikasi(
         penyerahan: perintah(aktor, layanan), items: [bebas],
-        metodeBayar: MetodeBayar.tunai, nominalDiterima: 5000,
+        metodeBayar: MetodeBayar.tunai, totalDisetujui: 5000, nominalDiterima: 5000,
       ), throwsA(isA<AuthorizationException>()));
     }
     final kasir = await akses(PeranPengguna.kasir);
@@ -213,7 +213,7 @@ void main() {
     for (final item in [keras, takJelas, CartItemRequest(obat: bebas.obat, satuan: bebas.satuan, qtyInput: 10)]) {
       await expectLater(transaksi.simpanPenyerahanSwamedikasi(
         penyerahan: perintah(apj, layanan), items: [item],
-        metodeBayar: MetodeBayar.tunai, nominalDiterima: 50000,
+        metodeBayar: MetodeBayar.tunai, totalDisetujui: item.qtyInput * item.satuan.hargaJual, nominalDiterima: 50000,
       ), throwsA(anyOf(isA<DomainValidationException>(), isA<InsufficientStockException>())));
     }
     await db.db.execute('''
@@ -224,7 +224,7 @@ void main() {
     final antreanSebelum = await db.db.query('sync_outbox', columns: ['id']);
     await expectLater(transaksi.simpanPenyerahanSwamedikasi(
       penyerahan: perintah(apj, layanan), items: [bebas],
-      metodeBayar: MetodeBayar.tunai, nominalDiterima: 5000,
+      metodeBayar: MetodeBayar.tunai, totalDisetujui: 5000, nominalDiterima: 5000,
     ), throwsA(isA<DatabaseException>()));
     expect(await db.db.query('sync_outbox', columns: ['id']), antreanSebelum);
     expect(await db.db.query('transaksi'), isEmpty);
@@ -232,12 +232,53 @@ void main() {
     expect((await swamedikasi.ambilUntukDitinjau(apj, layanan.id)).status, StatusSwamedikasi.draf);
   });
 
+  test('Total dan kembalian tunai mengikuti pembulatan, perubahan harga meminta konfirmasi ulang', () async {
+    final obatTunai = await siapkanObat('tunai', GolonganObat.bebas);
+    final obatNontunai = await siapkanObat('nontunai', GolonganObat.bebasTerbatas);
+    final apj = await akses(PeranPengguna.apj);
+    final cfg = PengaturanRepository(db);
+    await cfg.savePengaturan((await cfg.getPengaturan()).copyWith(pembulatanTunaiKelipatan: 500));
+    final tunai = await draf('pembulatan-uji');
+    await db.db.update('satuan_obat', {'harga_jual': 5250}, where: 'id = ?', whereArgs: [obatTunai.satuan.id]);
+    final quote = await transaksi.tinjauPembayaranSwamedikasi([obatTunai], MetodeBayar.tunai);
+    expect((quote.ringkasan.subtotal, quote.ringkasan.pembulatanNominal, quote.ringkasan.totalBayar), (5250, 250, 5500));
+    Future<TransaksiDetail> bayarTunai(int nominal) => transaksi.simpanPenyerahanSwamedikasi(
+      penyerahan: perintah(apj, tunai), items: quote.items, metodeBayar: MetodeBayar.tunai,
+      totalDisetujui: quote.ringkasan.totalBayar, nominalDiterima: nominal,
+    );
+    await expectLater(bayarTunai(5250), throwsA(isA<DomainValidationException>()));
+    expect(await db.db.query('transaksi'), isEmpty);
+    final notaTunai = await bayarTunai(6000);
+    expect((notaTunai.transaksi.totalBayar, notaTunai.transaksi.nominalDiterima, notaTunai.transaksi.kembalian), (5500, 6000, 500));
+
+    final nontunai = await draf('perubahan-harga-uji');
+    for (final (metode, hargaAwal, hargaBaru) in [
+      (MetodeBayar.qris, 5000, 5500), (MetodeBayar.transfer, 5500, 4500),
+    ]) {
+      final awal = await transaksi.tinjauPembayaranSwamedikasi([obatNontunai], metode);
+      expect(awal.ringkasan.totalBayar, hargaAwal);
+      await db.db.update('satuan_obat', {'harga_jual': hargaBaru}, where: 'id = ?', whereArgs: [obatNontunai.satuan.id]);
+      await expectLater(transaksi.simpanPenyerahanSwamedikasi(
+        penyerahan: perintah(apj, nontunai), items: awal.items, metodeBayar: metode,
+        totalDisetujui: hargaAwal, nominalDiterima: hargaAwal,
+      ), throwsA(isA<TagihanSwamedikasiBerubah>()));
+      expect(await db.db.query('transaksi'), hasLength(1));
+    }
+    final terbaru = await transaksi.tinjauPembayaranSwamedikasi([obatNontunai], MetodeBayar.transfer);
+    final notaTransfer = await transaksi.simpanPenyerahanSwamedikasi(
+      penyerahan: perintah(apj, nontunai), items: terbaru.items, metodeBayar: MetodeBayar.transfer,
+      totalDisetujui: terbaru.ringkasan.totalBayar, nominalDiterima: terbaru.ringkasan.totalBayar,
+    );
+    expect((notaTransfer.transaksi.totalBayar, notaTransfer.transaksi.nominalDiterima, notaTransfer.transaksi.kembalian),
+        (4500, 4500, 0));
+  });
+
   test('Rujukan hanya bisa ditutup sebagai Dirujuk, kedua putusan tanpa obat tidak memutasi stok', () async {
     final bebas = await siapkanObat('bebas', GolonganObat.bebas);
     final apj = await akses(PeranPengguna.apj);
     final rujuk = await draf('rujuk', rujuk: true);
     await expectLater(transaksi.simpanPenyerahanSwamedikasi(
-      penyerahan: perintah(apj, rujuk), items: [bebas], metodeBayar: MetodeBayar.tunai, nominalDiterima: 5000,
+      penyerahan: perintah(apj, rujuk), items: [bebas], metodeBayar: MetodeBayar.tunai, totalDisetujui: 5000, nominalDiterima: 5000,
     ), throwsA(isA<DomainValidationException>()));
     Future<void> tutup(LayananSwamedikasi layanan, StatusSwamedikasi hasil) => swamedikasi.tutupTanpaPenjualan(
       akses: apj, layanan: layanan, hasil: hasil, alasan: 'ALASAN SINTETIS SWA', edukasi: edukasi,

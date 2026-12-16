@@ -11,6 +11,7 @@ import '../../domain/models/obat.dart';
 import '../../domain/models/pengguna.dart';
 import '../../domain/models/swamedikasi.dart';
 import '../../domain/models/transaksi.dart';
+import '../../domain/utils/pembayaran_calculator.dart';
 import '../../domain/utils/rupiah.dart';
 import '../widgets/akses_laporan_prompt.dart';
 
@@ -226,6 +227,7 @@ class _FormLayananState extends State<_FormLayanan> {
   ObatWithSatuan? _pilihan;
   SatuanObat? _satuan;
   TransaksiDetail? _nota;
+  RingkasanPembayaran? _tagihan;
   MetodeBayar _metodeBayar = MetodeBayar.tunai;
   StatusSwamedikasi _hasil = StatusSwamedikasi.diserahkan;
   late bool _perluRujukan = _layanan.perluRujukan;
@@ -263,6 +265,9 @@ class _FormLayananState extends State<_FormLayanan> {
     });
     try {
       await aksi();
+    } on TagihanSwamedikasiBerubah catch (e) {
+      _tagihan = null;
+      if (mounted) _pesan = e.message;
     } catch (e) {
       if (mounted) _pesan = _pesanAman(e);
     } finally {
@@ -293,14 +298,20 @@ class _FormLayananState extends State<_FormLayanan> {
     }
     final hasil = _perluRujukan ? StatusSwamedikasi.dirujuk : _hasil;
     if (hasil == StatusSwamedikasi.diserahkan) {
+      final tagihan = _tagihan;
+      if (tagihan == null) {
+        throw const DomainValidationException('Periksa total sebelum mencatat pembayaran.');
+      }
       _nota = await widget.transaksiRepository.simpanPenyerahanSwamedikasi(
         penyerahan: PenyerahanSwamedikasi(
           akses: widget.akses, id: _layanan.id, revisi: _layanan.revisi, edukasi: _edukasi.text,
         ),
         items: _items,
         metodeBayar: _metodeBayar,
+        totalDisetujui: tagihan.totalBayar,
         nominalDiterima: _metodeBayar == MetodeBayar.tunai
-            ? parseRupiahInput(_tunai.text, fieldName: 'Tunai diterima') : null,
+            ? parseRupiahInput(_tunai.text, fieldName: 'Tunai diterima', allowEmptyAsZero: false)
+            : tagihan.totalBayar,
         konfirmasiCekLasa: _cekLasa,
       );
       widget.onPenjualan();
@@ -320,7 +331,6 @@ class _FormLayananState extends State<_FormLayanan> {
       padding: const EdgeInsets.all(16),
       children: [
         Text(_layanan.status.label, style: Theme.of(context).textTheme.titleLarge),
-        if (_pesan case final pesan?) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(pesan)),
         _isian(_keluhan, 'Keluhan', bacaSaja: selesai, lines: 2),
         _isian(_durasi, 'Durasi', bacaSaja: selesai),
         _isian(_info, 'Alergi dan obat saat ini', bacaSaja: selesai, lines: 2),
@@ -334,6 +344,7 @@ class _FormLayananState extends State<_FormLayanan> {
         if (_perluRujukan)
           _isian(_kondisi, 'Kondisi yang memerlukan rujukan', bacaSaja: selesai || !apoteker, lines: 2),
         if (!selesai) OutlinedButton(onPressed: _sibuk ? null : () => _jalankan(_simpanDraf), child: const Text('Simpan draf')),
+        if (_pesan case final pesan? when !apoteker || _layanan.status != StatusSwamedikasi.draf) Text(pesan),
         if (selesai) ..._ringkasan(),
         if (apoteker && _layanan.status == StatusSwamedikasi.draf) ...[
           const Divider(height: 32),
@@ -352,8 +363,10 @@ class _FormLayananState extends State<_FormLayanan> {
             _isian(_alasan, 'Alasan putusan', lines: 2)
           else
             ..._penyerahan(),
+          if (_pesan case final pesan?) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(pesan)),
           FilledButton(
-            onPressed: _sibuk ? null : () => _jalankan(_simpanHasil),
+            onPressed: _sibuk || (!_perluRujukan && _hasil == StatusSwamedikasi.diserahkan && _tagihan == null)
+                ? null : () => _jalankan(_simpanHasil),
             child: Text(_perluRujukan || _hasil != StatusSwamedikasi.diserahkan
                 ? 'Simpan putusan' : 'Simpan penyerahan dan penjualan'),
           ),
@@ -368,6 +381,11 @@ class _FormLayananState extends State<_FormLayanan> {
     if (_layanan.waktuPutusan case final waktu?) Text('Waktu putusan: ${_waktu(waktu)}'),
     if (_nota case final nota?) ...[
       Text('Nota ${nota.transaksi.nomorNota}'),
+      Text('Total bayar ${formatRupiah(nota.transaksi.totalBayar)}'),
+      if (nota.transaksi.metodeBayar == MetodeBayar.tunai) ...[
+        Text('Tunai diterima ${formatRupiah(nota.transaksi.nominalDiterima)}'),
+        Text('Kembalian ${formatRupiah(nota.transaksi.kembalian)}'),
+      ],
       for (final baris in nota.items) ...[
         Text('${baris.item.namaObatSnapshot}: ${baris.item.qtyInput} ${baris.item.satuanNamaSnapshot}'),
         for (final batch in baris.batches)
@@ -410,6 +428,7 @@ class _FormLayananState extends State<_FormLayanan> {
           throw const DomainValidationException('Masukkan jumlah lebih dari nol.');
         }
         _items.add(CartItemRequest(obat: pilihan.obat, satuan: _satuan!, qtyInput: jumlah));
+        _tagihan = null;
         _pilihan = null;
         _satuan = null;
         _jumlah.text = '1';
@@ -419,20 +438,56 @@ class _FormLayananState extends State<_FormLayanan> {
     for (final item in _items)
       ListTile(title: Text(item.obat.namaObat), subtitle: Text('${item.qtyInput} ${item.satuan.namaSatuan}'),
         trailing: IconButton(tooltip: 'Hapus obat', icon: const Icon(Icons.close),
-          onPressed: _sibuk ? null : () => setState(() => _items.remove(item))),
+          onPressed: _sibuk ? null : () => setState(() {
+            _items.remove(item);
+            _tagihan = null;
+          })),
       ),
     if (_items.any((item) => item.obat.isLasa))
       CheckboxListTile(
         value: _cekLasa, onChanged: _sibuk ? null : (value) => setState(() => _cekLasa = value!),
         title: const Text('Saya sudah memeriksa obat dengan nama atau rupa mirip (LASA).'),
       ),
-    Text('Subtotal: ${formatRupiah(_items.fold(0, (total, item) => total + item.qtyInput * item.satuan.hargaJual))}'),
     DropdownButton<MetodeBayar>(
       isExpanded: true, value: _metodeBayar,
       items: [for (final metode in MetodeBayar.metodeUangMasuk) DropdownMenuItem(value: metode, child: Text(metode.label))],
-      onChanged: _sibuk ? null : (value) => setState(() => _metodeBayar = value!),
+      onChanged: _sibuk ? null : (value) => setState(() {
+        _metodeBayar = value!;
+        _tagihan = null;
+      }),
     ),
-    if (_metodeBayar == MetodeBayar.tunai) _isian(_tunai, 'Tunai diterima (Rp)', angka: true),
+    OutlinedButton(
+      onPressed: _sibuk || _items.isEmpty ? null : () => _jalankan(() async {
+        final tinjauan = await widget.transaksiRepository.tinjauPembayaranSwamedikasi(_items, _metodeBayar);
+        _items
+          ..clear()
+          ..addAll(tinjauan.items);
+        _tagihan = tinjauan.ringkasan;
+      }),
+      child: const Text('Periksa total'),
+    ),
+    if (_tagihan case final tagihan?) ...[
+      Text('Subtotal ${formatRupiah(tagihan.subtotal)}'),
+      if (tagihan.pembulatanNominal != 0)
+        Text('Pembulatan ${formatRupiah(tagihan.pembulatanNominal)}'),
+      Text('Total bayar ${formatRupiah(tagihan.totalBayar)}'),
+      if (_metodeBayar == MetodeBayar.tunai) ...[
+        _isian(_tunai, 'Tunai diterima (Rp)', angka: true),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _tunai,
+          builder: (_, input, _) {
+            try {
+              final tunai = parseRupiahInput(input.text, allowEmptyAsZero: false);
+              return Text(tunai < tagihan.totalBayar
+                  ? 'Kurang ${formatRupiah(tagihan.totalBayar - tunai)}'
+                  : 'Kembalian ${formatRupiah(tunai - tagihan.totalBayar)}');
+            } on DomainValidationException {
+              return const SizedBox.shrink();
+            }
+          },
+        ),
+      ],
+    ],
   ];
 
   Widget _isian(TextEditingController controller, String label, {

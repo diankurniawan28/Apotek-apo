@@ -59,6 +59,7 @@ RingkasanPembayaran hitungRingkasanPembayaran({
   int kelipatanPembulatanTunai = 0,
   int pajakNominal = 0,
   int tuslahEmbalase = 0,
+  bool pratinjau = false,
 }) {
   if (subtotalItems.isEmpty) {
     throw const DomainValidationException('Keranjang penjualan tidak boleh kosong.');
@@ -91,7 +92,10 @@ RingkasanPembayaran hitungRingkasanPembayaran({
   late final int diterimaFinal;
   late final int kembalianFinal;
 
-  if (metodeBayar == MetodeBayar.tunai) {
+  if (pratinjau) {
+    diterimaFinal = totalBayar;
+    kembalianFinal = 0;
+  } else if (metodeBayar == MetodeBayar.tunai) {
     if (nominalDiterima == null) {
       throw const DomainValidationException(
         'Nominal uang tunai diterima wajib diisi.',

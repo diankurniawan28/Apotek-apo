@@ -98,11 +98,47 @@ class TransaksiRepository {
     );
   }
 
+  Future<({List<CartItemRequest> items, RingkasanPembayaran ringkasan})>
+      tinjauPembayaranSwamedikasi(List<CartItemRequest> items, MetodeBayar metodeBayar) =>
+      _db.transaction((txn) async {
+        final pengaturan = await _pengaturanRepository.getPengaturanInExecutor(txn);
+        final mutakhir = <CartItemRequest>[];
+        for (final item in items) {
+          mutakhir.add(CartItemRequest(
+            obat: item.obat,
+            satuan: await _bacaSatuanKasir(txn, item.obat, item.satuan),
+            qtyInput: item.qtyInput,
+            diskonItem: item.diskonItem,
+          ));
+        }
+        final ringkasan = hitungRingkasanPembayaran(
+          subtotalItems: [for (final item in mutakhir) item.qtyInput * item.satuan.hargaJual - item.diskonItem],
+          diskonNota: 0,
+          metodeBayar: metodeBayar,
+          kelipatanPembulatanTunai: pengaturan.pembulatanTunaiKelipatan,
+          pratinjau: true,
+        );
+        return (items: mutakhir, ringkasan: ringkasan);
+      });
+
+  Future<SatuanObat> _bacaSatuanKasir(DatabaseExecutor db, Obat obat, SatuanObat input) async {
+    final rows = await db.query('satuan_obat',
+      where: 'id = ? AND obat_id = ?', whereArgs: [input.id, obat.id], limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw DomainValidationException(
+        'Satuan "${input.namaSatuan}" untuk "${obat.namaObat}" tidak ditemukan.',
+      );
+    }
+    return SatuanObat.fromDbMap(rows.single);
+  }
+
   Future<TransaksiDetail> simpanPenyerahanSwamedikasi({
     required PenyerahanSwamedikasi penyerahan,
     required List<CartItemRequest> items,
     required MetodeBayar metodeBayar,
-    int? nominalDiterima,
+    required int totalDisetujui,
+    required int nominalDiterima,
     bool konfirmasiCekLasa = false,
   }) {
     if (items.isEmpty) {
@@ -130,6 +166,7 @@ class TransaksiRepository {
       waktuStr: formatWaktuMutasi(now),
       nowIso: now.toUtc().toIso8601String(),
       penyerahan: penyerahan,
+      totalDisetujui: totalDisetujui,
     );
   }
 
@@ -151,6 +188,7 @@ class TransaksiRepository {
     required String waktuStr,
     required String nowIso,
     PenyerahanSwamedikasi? penyerahan,
+    int? totalDisetujui,
   }) async {
     for (var attempt = 0; attempt <= 3; attempt++) {
       try {
@@ -257,18 +295,11 @@ class TransaksiRepository {
           actionLabel: 'Penjualan kasir',
         );
 
-        final satuanRows = await txn.query(
-          'satuan_obat',
-          where: 'id = ? AND obat_id = ?',
-          whereArgs: <Object?>[req.satuan.id, obat.id],
-          limit: 1,
-        );
-        if (satuanRows.isEmpty) {
-          throw DomainValidationException(
-            'Satuan "${req.satuan.namaSatuan}" untuk "${obat.namaObat}" tidak ditemukan.',
-          );
+        final satuan = await _bacaSatuanKasir(txn, obat, req.satuan);
+        if (penyerahan != null && (satuan.hargaJual != req.satuan.hargaJual ||
+            satuan.faktorKeDasar != req.satuan.faktorKeDasar)) {
+          throw const TagihanSwamedikasiBerubah();
         }
-        final satuan = SatuanObat.fromDbMap(satuanRows.first);
         final gross = req.qtyInput * satuan.hargaJual;
         if (req.diskonItem > gross) {
           throw DomainValidationException(
@@ -436,6 +467,20 @@ class TransaksiRepository {
       );
 
       final effectivePajak = pengaturan.modePkp ? pajakNominal : 0;
+      if (totalDisetujui != null) {
+        final tagihanKini = hitungRingkasanPembayaran(
+          subtotalItems: subtotalItems,
+          diskonNota: diskonNota,
+          metodeBayar: metodeBayar,
+          kelipatanPembulatanTunai: pengaturan.pembulatanTunaiKelipatan,
+          pajakNominal: effectivePajak,
+          tuslahEmbalase: tuslahEmbalase,
+          pratinjau: true,
+        );
+        if (tagihanKini.totalBayar != totalDisetujui) {
+          throw const TagihanSwamedikasiBerubah();
+        }
+      }
       final paymentSummary = hitungRingkasanPembayaran(
         subtotalItems: subtotalItems,
         diskonNota: diskonNota,

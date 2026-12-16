@@ -46,11 +46,11 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.11 · Batas Waktu dan Retur Luar Shift** | `v0.10.11+37` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.11) | Tinjauan retur lama mengikuti jam buka dan tutup. Retur yang sejak dibuat dicatat di Luar Shift membawa penandanya saat sinkronisasi. |
 | **Patch v0.10.12 · Pemulihan Penanda Luar Shift** | `v0.10.12+38` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.12) | Pulihkan bukti eksplisit setelah pembaruan bergiliran dan teruskan bukti baru lewat jejak audit. |
 | **Patch v0.10.13 · Sengketa Bukti Luar Shift** | `v0.10.13+39` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.13) | Tinjau konfirmasi laci yang bertentangan dengan bukti Luar Shift yang pulih. |
-| **Patch v0.10.14 · Persetujuan Sengketa APJ** | `v0.10.14+40` | Kandidat | Putusan baru memerlukan PIN dan alasan APJ. Riwayat audit ditinjau melalui indeks SQLite. |
+| **Patch v0.10.14 · Persetujuan Sengketa APJ** | `v0.10.14+40` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.14) | Putusan baru memerlukan PIN dan alasan APJ. Riwayat audit ditinjau melalui indeks SQLite. |
 
 ## Retur tunai dan shift kasir
 
-Mulai kandidat v0.10.14, hanya APJ yang bisa menyimpan putusan sengketa retur tunai. Putusan memerlukan PIN, referensi dan alasan, serta bukti shift yang masih berlaku. Kasir tetap dapat membuka dan menutup shift miliknya sesuai aturan.
+Mulai v0.10.14, hanya APJ yang bisa menyimpan putusan sengketa retur tunai. Putusan memerlukan PIN, referensi dan alasan, serta bukti shift yang masih berlaku. Kasir tetap dapat membuka dan menutup shift miliknya sesuai aturan.
 
 Saat naik ke SQLite v28, aplikasi mempertahankan putusan yang sudah efektif pada HP itu. Kiriman berikutnya hanya mengubah alokasi jika identitas aktornya cocok dengan akun APJ aktif yang dikenal penerima. Klaim peran di catatan dan jam pengirim tidak bisa memberi hak putus. Kiriman non-APJ tetap tampil di jejak audit. Jika dua HP sudah berbeda sebelum pembaruan, APJ perlu meninjau dan memutus ulang agar laporan selaras. Angka penutupan dan cetak ulang asli tetap tersedia.
 

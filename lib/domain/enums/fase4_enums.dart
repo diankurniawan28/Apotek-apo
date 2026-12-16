@@ -47,6 +47,18 @@ enum AksiRbac {
     'Penjualan OBT/obat bebas & pembayaran kasir',
     'APJ, Apoteker Pendamping, TTK/TVF, atau Kasir',
   ),
+  bukaSwamedikasi(
+    'Membuka permintaan Swamedikasi',
+    'Semua peran',
+  ),
+  bacaDanSiapkanSwamedikasi(
+    'Membaca dan menyiapkan draf Swamedikasi',
+    'APJ, Apoteker Pendamping, atau TTK/TVF',
+  ),
+  putusSwamedikasi(
+    'Memutus layanan Swamedikasi',
+    'APJ atau Apoteker Pendamping',
+  ),
   finalisasiSelisihAtauVoidTerkendali(
     'Finalisasi selisih stok terkendali / void transaksi terkendali',
     'APJ (Apoteker Penanggung Jawab)',

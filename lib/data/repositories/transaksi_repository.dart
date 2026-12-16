@@ -29,6 +29,7 @@ import 'mutasi_stok_writer.dart';
 import 'pengaturan_repository.dart';
 import 'retur_luar_shift.dart';
 import 'shift_repository.dart';
+import 'swamedikasi_repository.dart';
 import 'sync_db_helper.dart';
 
 class TransaksiRepository {
@@ -50,6 +51,8 @@ class TransaksiRepository {
   final DateTime Function() _clock;
 
   Database get _db => _appDb.db;
+
+  SwamedikasiRepository get swamedikasi => SwamedikasiRepository(_appDb, clock: _clock);
 
   Future<TransaksiDetail> simpanPenjualan({
     required List<CartItemRequest> items,
@@ -95,6 +98,41 @@ class TransaksiRepository {
     );
   }
 
+  Future<TransaksiDetail> simpanPenyerahanSwamedikasi({
+    required PenyerahanSwamedikasi penyerahan,
+    required List<CartItemRequest> items,
+    required MetodeBayar metodeBayar,
+    int? nominalDiterima,
+    bool konfirmasiCekLasa = false,
+  }) {
+    if (items.isEmpty) {
+      throw const DomainValidationException('Pilih obat yang diserahkan.');
+    }
+    if (!MetodeBayar.metodeUangMasuk.contains(metodeBayar)) {
+      throw const DomainValidationException('Pilih pembayaran Tunai, Transfer, atau QRIS.');
+    }
+    final now = _clock();
+    return _runSaleWithUniqueRetry(
+      items: items,
+      infoFarmasi: InfoFarmasiInput(konfirmasiCekLasa: konfirmasiCekLasa),
+      metodeBayar: metodeBayar,
+      diskonNota: 0,
+      nominalDiterima: nominalDiterima,
+      referensiPembayaran: null,
+      namaKasir: null,
+      catatan: null,
+      pajakNominal: 0,
+      tuslahEmbalase: 0,
+      shiftId: null,
+      petugasId: null,
+      resepId: null,
+      now: now,
+      waktuStr: formatWaktuMutasi(now),
+      nowIso: now.toUtc().toIso8601String(),
+      penyerahan: penyerahan,
+    );
+  }
+
   Future<TransaksiDetail> _runSaleWithUniqueRetry({
     required List<CartItemRequest> items,
     required InfoFarmasiInput infoFarmasi,
@@ -112,6 +150,7 @@ class TransaksiRepository {
     required DateTime now,
     required String waktuStr,
     required String nowIso,
+    PenyerahanSwamedikasi? penyerahan,
   }) async {
     for (var attempt = 0; attempt <= 3; attempt++) {
       try {
@@ -122,6 +161,15 @@ class TransaksiRepository {
       final rbacActive = await hasActivePenggunaInExecutor(txn);
 
       Pengguna? petugas;
+      if (penyerahan != null) {
+        final siap = await swamedikasi.siapkanPenyerahan(txn, penyerahan);
+        final sebelumnya = siap.layanan.transaksiId;
+        if (sebelumnya != null) {
+          return (await _getTransaksiDetailInExecutor(txn, sebelumnya))!;
+        }
+        petugas = siap.apoteker;
+      }
+
       if (petugasId != null && petugasId.trim().isNotEmpty) {
         petugas = await loadPenggunaInExecutor(txn, petugasId);
         if (petugas == null) {
@@ -130,7 +178,12 @@ class TransaksiRepository {
       }
 
       ShiftKasir? activeShift;
-      if (shiftId != null && shiftId.trim().isNotEmpty) {
+      if (penyerahan != null) {
+        activeShift = await ShiftRepository.getShiftAktifInExecutor(txn);
+        if (activeShift == null) {
+          throw const DomainValidationException('Buka shift perangkat ini sebelum mencatat penyerahan.');
+        }
+      } else if (shiftId != null && shiftId.trim().isNotEmpty) {
         final shiftRows = await txn.query(
           'shift_kasir',
           where: 'id = ?',
@@ -183,6 +236,9 @@ class TransaksiRepository {
           throw DomainValidationException(
             'Obat "${req.obat.namaObat}" tidak ditemukan.',
           );
+        }
+        if (penyerahan != null && !await SwamedikasiRepository.obatLayak(txn, req.obat.id)) {
+          throw const DomainValidationException('Golongan atau status obat tidak memenuhi syarat Swamedikasi.');
         }
         final obat = Obat.fromDbMap(obatRows.first);
         if (!obat.isAktif) {
@@ -912,6 +968,9 @@ class TransaksiRepository {
         );
       }
 
+      if (penyerahan != null) {
+        await swamedikasi.rekamPenyerahan(txn, penyerahan, transaksiId, now);
+      }
       return TransaksiDetail(
         transaksi: transaksi,
         infoFarmasi: infoRow,

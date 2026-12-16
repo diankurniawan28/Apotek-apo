@@ -46,6 +46,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.11 · Batas Waktu dan Retur Luar Shift** | `v0.10.11+37` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.11) | Tinjauan retur lama mengikuti jam buka dan tutup. Retur yang sejak dibuat dicatat di Luar Shift membawa penandanya saat sinkronisasi. |
 | **Patch v0.10.12 · Pemulihan Penanda Luar Shift** | `v0.10.12+38` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.12) | Pulihkan bukti eksplisit setelah pembaruan bergiliran dan teruskan bukti baru lewat jejak audit. |
 | **Patch v0.10.13 · Sengketa Bukti Luar Shift** | `v0.10.13+39` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.13) | Tinjau konfirmasi laci yang bertentangan dengan bukti Luar Shift yang pulih. |
+| **Swamedikasi v1** | `v0.11.0+41` | Kandidat | Permintaan kasir, draf farmasi, putusan apoteker, catatan lokal, dan penyerahan tertaut ke nota. |
 
 ## Retur tunai dan shift kasir
 
@@ -74,6 +75,18 @@ Regresi v0.10.11 memeriksa retur Rp10.000 saat jam pengirim satu jam lebih cepat
 Regresi v0.10.12 memakai SQLite sementara dan server uji untuk mengulang pembaruan dan pengiriman data awal melalui v21, v24, dan v25. Uji memeriksa tiga putaran sinkronisasi. Pengukuran kueri 200.000 retur di atas berasal dari Python 3.12 dan SQLite 3.45 pada Linux x86_64 dengan data buatan di memori. Median diambil dari 20 pengulangan sesudah lima percobaan pemanasan per kueri. Host dan distribusi data memengaruhi milidetik. Audit independen memakai kumpulan data dan pengulangan sendiri. Waktu pada HP masih perlu diukur.
 
 Regresi v0.10.13 menutup shift sintetis pada v26 setelah penerima v24 menyimpan retur tanpa penanda. Sesudah naik ke v27, tes mensimulasikan catatan server dengan ID salah, bukti yang tak tersedia, serta pemulihan saat catatan yang cocok tersedia lagi. Ketiganya memakai satu permintaan halaman bukti per sinkronisasi dalam skenario satu retur. Setelah pulih, tes memastikan halaman tersebut tak diminta ulang dan memeriksa laporan dua basis data sebelum serta sesudah putusan **Luar Shift**, masing-masing selama tiga putaran sinkronisasi. Uji kueri dengan 200.001 retur Luar Shift sintetis di SQLite memeriksa bahwa hanya retur yang dikonfirmasi dibaca berdasarkan ID, juga saat 1.201 konfirmasi perlu dibagi menjadi beberapa kueri. Uji memakai SQLite dan server uji, dengan skema tetap v27. Ukuran waktu serta perilaku APK pada HP fisik masih terbuka.
+
+## Swamedikasi v1
+
+1. Di **Kasir**, buka pintasan **Swamedikasi** dan verifikasi PIN. Kasir membuka permintaan. TTK/TVF atau apoteker membuka permintaan yang sama di HP itu, mengisi keluhan, durasi, serta informasi relevan seperti alergi dan obat yang digunakan, lalu menyimpan draf.
+2. APJ atau Apoteker Pendamping masuk dengan PIN sendiri untuk memeriksa draf, mencatat edukasi, dan menetapkan hasil. Bila apoteker menandai **Perlu rujukan**, catat kondisi dan alasan lalu simpan sebagai **Dirujuk**. Hasil **Tidak diserahkan** juga membutuhkan alasan. Kedua hasil itu menyimpan catatan layanan tanpa membuat penjualan.
+3. Untuk penyerahan, buka shift lokal dan pilih obat serta jumlah di bawah **Putusan apoteker**. Pencarian menawarkan obat bebas dan obat bebas terbatas yang tercatat layak dijual di master. Pilih pembayaran Tunai, Transfer, atau QRIS. Aplikasi memakai alokasi FEFO kasir dan menyimpan satu nota bersama putusan. Buka kembali layanan untuk melihat nota, jumlah, batch, dan tanggal kedaluwarsa. Pencetakan memakai nota biasa di **Riwayat**.
+
+Catatan klinis tersimpan di SQLite pada HP pencatat. Kunci catatan sebelum serah terima perangkat. Struk, laporan, ekspor Buku Kas, dan sinkronisasi umum memakai data transaksi biasa. Data awal dan HP pengganti tidak memulihkan catatan klinis. Kehilangan atau penghapusan data aplikasi pada HP itu dapat menghilangkan catatan layanan. Pembatasan aplikasi memakai peran dan PIN lokal. Perlindungan penyimpanan mengikuti perangkat.
+
+Apoteker menentukan produk, rujukan, jumlah dan edukasi. Cakupan v1 adalah obat bebas dan obat bebas terbatas dalam jalur reguler. Rujukan kebijakan fitur adalah [Permenkes 73/2016](https://jdih.kemkes.go.id/storage/documents/pdfs/2016permenkes073.pdf) dan [Permenkes 5/2026 Pasal 77](https://jdih.kemkes.go.id/storage/documents/pdfs/2026permenkes005.pdf). Obat keras tertentu dan OWA di luar cakupan v1.
+
+Uji otomatis menggunakan catatan sintetis pada SQLite dan layar Flutter. Pengujian APK di HP fisik, printer, dan pembaruan dari APK terpasang masih terbuka. Saat kandidat akan diterbitkan, pastikan README pada main dan commit yang akan ditag menunjukkan status serta cakupan rilis yang sama.
 
 ## Konsinyasi
 

@@ -31,6 +31,7 @@ import 'konsinyasi_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'pengguna_repository.dart';
 import 'retur_luar_shift.dart';
+import 'putusan_sengketa_retur.dart';
 import 'retur_tempo_refund.dart';
 import 'sync_db_helper.dart';
 
@@ -7141,11 +7142,17 @@ class SyncRepository {
     if (!await hasV7Fase4Schema(txn)) return;
     final auditMap = _asMap(payload['audit_apotek']);
     if (auditMap == null) return;
+    final periksaPutusan = auditPutusanSengketa(auditMap) &&
+        await AppDatabase.readSchemaVersion(txn) >= versiOtorisasiSengketa;
+    final auditBaru = periksaPutusan && (await txn.query(
+      'audit_apotek', columns: ['id'], where: 'id = ?', whereArgs: [auditMap['id']],
+    )).isEmpty;
     await txn.insert(
       'audit_apotek',
       auditMap,
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
+    if (auditBaru) await terimaPutusanApj(txn, auditMap);
     final returId = returIdDariAuditLuarShift(auditMap);
     if (returId != null && await AppDatabase.readSchemaVersion(txn) >= 27) {
       await pulihkanPenandaDariAuditLuarShift(txn, returId: returId);

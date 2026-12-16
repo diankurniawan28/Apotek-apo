@@ -13,6 +13,7 @@ import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
 import 'pengguna_repository.dart';
+import 'putusan_sengketa_retur.dart';
 import 'sync_db_helper.dart';
 
 typedef _BuktiReturTransisi = ({
@@ -22,14 +23,6 @@ typedef _BuktiReturTransisi = ({
   String nomorNota,
   int nominal,
   bool dibayar,
-});
-
-typedef _KeputusanSengketa = ({
-  String id,
-  String? shiftId,
-  String? shiftBuktiSinkron,
-  bool buktiLuarShift,
-  Set<String> menggantikan,
 });
 
 class ShiftRepository {
@@ -50,7 +43,6 @@ class ShiftRepository {
   Database get _db => _appDb.db;
 
   static const _aksiKonfirmasiRetur = 'konfirmasi_retur_tunai_transisi';
-  static const _aksiPutusSengketa = 'putus_sengketa_retur_tunai';
 
   Future<List<ReturTunaiTransisi>> kandidatReturTunaiTransisi(String shiftId) =>
       _kandidatReturTunaiTransisi(_db, shiftId, _clock());
@@ -201,50 +193,6 @@ class ShiftRepository {
     return kelompok;
   }
 
-  static Future<Map<String, List<_KeputusanSengketa>>> _bacaKeputusanAktif(
-    DatabaseExecutor db,
-  ) async {
-    final rows = await db.query(
-      'audit_apotek',
-      columns: ['id', 'entitas_id', 'detail_json'],
-      where: 'aksi = ? AND entitas = ?',
-      whereArgs: [_aksiPutusSengketa, 'retur_penjualan'],
-    );
-    final keputusan = <String, List<_KeputusanSengketa>>{};
-    for (final row in rows) {
-      final returId = row['entitas_id'];
-      final raw = row['detail_json'];
-      if (returId is! String) continue;
-      final riwayat = keputusan.putIfAbsent(returId, () => []);
-      if (raw is! String) continue;
-      try {
-        final detail = jsonDecode(raw);
-        if (detail case {
-          'shift_pembayar_id': final String? shiftId,
-          'shift_bukti_sinkron_id': final String? shiftBuktiSinkron,
-          'menggantikan': final List sebelumnya,
-        } when shiftId != null || detail['bukti_luar_shift'] == true) {
-          riwayat.add((
-            id: row['id'] as String,
-            shiftId: shiftId,
-            shiftBuktiSinkron: shiftBuktiSinkron,
-            buktiLuarShift: detail['bukti_luar_shift'] == true,
-            menggantikan: sebelumnya.whereType<String>().toSet(),
-          ));
-        }
-      } on FormatException {
-        continue;
-      }
-    }
-    return keputusan.map((returId, entries) {
-      final digantikan = entries.expand((item) => item.menggantikan).toSet();
-      return MapEntry(
-        returId,
-        entries.where((item) => !digantikan.contains(item.id)).toList(),
-      );
-    });
-  }
-
   Future<List<SengketaReturTunaiTransisi>> sengketaReturTransisi() =>
       _sengketaReturTransisi(_db);
 
@@ -260,7 +208,9 @@ class ShiftRepository {
     Map<String, List<_BuktiReturTransisi>> konfirmasi,
   ) async {
     if (konfirmasi.isEmpty) return [];
-    final keputusan = await _bacaKeputusanAktif(db);
+    final keputusan = await bacaKeputusanSengketa(
+      db, batasi: await AppDatabase.readSchemaVersion(db) >= versiOtorisasiSengketa,
+    );
     final adaPenandaLuarShift = await AppDatabase.readSchemaVersion(db) >= 26;
     final buktiLuarShiftSql = adaPenandaLuarShift
         ? 'EXISTS (SELECT 1 FROM retur_tunai_luar_shift WHERE retur_id = r.id)'
@@ -303,8 +253,8 @@ class ShiftRepository {
       if (terkait.isEmpty) continue;
 
       final aktif = dataPembayaran == null
-          ? const <_KeputusanSengketa>[]
-          : keputusan[entry.key] ?? const <_KeputusanSengketa>[];
+          ? const <KeputusanSengketa>[]
+          : keputusan[entry.key] ?? const <KeputusanSengketa>[];
       final hasil = aktif.map((item) => item.shiftId).toSet();
       final butuhTinjauBuktiBaru = aktif.any((item) =>
           item.buktiLuarShift != buktiLuarShift ||
@@ -419,10 +369,10 @@ class ShiftRepository {
         nomorShift[shiftId] = shift.nomorShift;
       }
       final retur = dataRetur.single;
-      await insertAuditApotekInTxn(
+      final putusan = await insertAuditApotekInTxn(
         txn,
         now: now,
-        aksi: _aksiPutusSengketa,
+        aksi: aksiPutusSengketa,
         entitas: 'retur_penjualan',
         entitasId: terkini.returId,
         aktor: aktor,
@@ -439,6 +389,10 @@ class ShiftRepository {
         },
         uuid: _uuid,
       );
+      if (putusan != null &&
+          await AppDatabase.readSchemaVersion(txn) >= versiOtorisasiSengketa) {
+        await terimaPutusanApj(txn, putusan.toDbMap());
+      }
     });
   }
 

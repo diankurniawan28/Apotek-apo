@@ -5,6 +5,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/utils/hlc_clock.dart';
+import '../repositories/putusan_sengketa_retur.dart';
 import '../repositories/retur_luar_shift.dart';
 import 'schema.dart';
 
@@ -13,7 +14,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = 27;
+  static const int schemaVersion = versiOtorisasiSengketa;
 
   static Future<bool> hasShiftRefundSchema(DatabaseExecutor db) async {
     return await readSchemaVersion(db) >= 22;
@@ -235,6 +236,7 @@ class AppDatabase {
     if (version >= 24) await _applyV24Schema(db);
     if (version >= 25) await _applyV25Schema(db);
     if (version >= 26) await _applyV26Schema(db);
+    if (version >= versiOtorisasiSengketa) await pasangOtorisasiSengketa(db);
   }
 
   static Future<void> _onUpgrade(
@@ -304,6 +306,9 @@ class AppDatabase {
     if (oldVersion < 25 && newVersion >= 25) await _applyV25Schema(db);
     if (oldVersion < 26 && newVersion >= 26) await _applyV26Schema(db);
     if (oldVersion < 27 && newVersion >= 27) await _applyV27Schema(db);
+    if (oldVersion < versiOtorisasiSengketa && newVersion >= versiOtorisasiSengketa) {
+      await pasangOtorisasiSengketa(db);
+    }
   }
 
   static Future<void> _applyV22Schema(DatabaseExecutor db) async {

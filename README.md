@@ -50,7 +50,11 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 
 ## Retur tunai dan shift kasir
 
-Mulai kandidat v0.10.14, hanya APJ yang bisa menyimpan putusan sengketa retur tunai. Putusan memerlukan PIN, referensi dan alasan, serta bukti shift yang masih berlaku. Kasir tetap dapat membuka dan menutup shift miliknya sesuai aturan. Putusan historis tetap tampil dan tersinkron. Uji memakai dua SQLite dan server uji, termasuk 200.000 entri audit sintetis untuk pemeriksaan indeks. Kinerja di HP dan penggunaan APK fisik masih terbuka.
+Mulai kandidat v0.10.14, hanya APJ yang bisa menyimpan putusan sengketa retur tunai. Putusan memerlukan PIN, referensi dan alasan, serta bukti shift yang masih berlaku. Kasir tetap dapat membuka dan menutup shift miliknya sesuai aturan.
+
+Saat naik ke SQLite v28, aplikasi mempertahankan putusan yang sudah efektif pada HP itu. Kiriman berikutnya hanya mengubah alokasi jika identitas aktornya cocok dengan akun APJ aktif yang dikenal penerima. Klaim peran di catatan dan jam pengirim tidak bisa memberi hak putus. Kiriman non-APJ tetap tampil di jejak audit. Jika dua HP sudah berbeda sebelum pembaruan, APJ perlu meninjau dan memutus ulang agar laporan selaras. Angka penutupan dan cetak ulang asli tetap tersedia.
+
+Uji memakai dua SQLite dan server uji untuk memeriksa pembaruan bergiliran, data awal, putusan dengan jam berbeda, dan tiga sinkronisasi setelah putusan APJ. Uji indeks memakai 200.000 entri audit sintetis. Kinerja di HP dan penggunaan APK fisik masih terbuka.
 
 Buka shift di perangkat yang membayar, lalu pilih **Riwayat → Detail transaksi → Retur Pelanggan → Tunai**. Nota tetap tertaut ke shift asal. Nominal yang dibayarkan tunai muncul pada **Pengembalian tunai dari laci** saat menutup shift pembayar dan pada kelompok shift tersebut di Buku Kas. Transfer dan potongan piutang tidak mengurangi laci. Jika perangkat belum membuka shift, retur tetap masuk Buku Kas di luar shift dan Arus Kas pada tanggal pembayaran.
 
@@ -264,7 +268,7 @@ Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanj
 
 ## Struktur Direktori
 - `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync/fase4, model data (termasuk `pengguna`, `shift_kasir`, `resep`, `keuangan`, `mutasi_stok`), aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), pembelian (`BigInt`), RBAC, BUD racikan, aging utang/piutang, builder CSV Register NPP, dan hasher PIN, serta pemformat struk ESC/POS dan layout PDF etiket/dokumen.
-- `lib/data/db/`: skema SQLite `v1–v27`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
+- `lib/data/db/`: skema SQLite `v1–v28`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
 - `lib/data/repositories/shift_repository.dart` dan `buku_kas_repository.dart`: pemeriksaan waktu pada potret kandidat migrasi dan retur yang diterima lewat sinkronisasi, serta alokasi retur tunai dari bukti dan keputusan petugas untuk Ringkasan Shift dan Buku Kas.
 - `lib/data/repositories/konsinyasi_repository.dart`: mutasi titipan, saldo per penitip, bukti setoran bank, keputusan APJ, dan tautan bukti pembanding.
 - `lib/data/db/app_database.dart`: migrasi v16–v21 untuk keputusan setoran, jurnal efektif, posting ulang, dan penahanan berdasarkan bukti pembanding. Migrasi v22 menambah tautan retur tunai ke shift pembayar. Migrasi v23 menandai catatan retur yang perlu diperiksa ulang saat sinkronisasi. Migrasi v24 mencatat kandidat bukti retur yang sudah ada. Migrasi v25 mencatat shift lokal yang masih terbuka saat pembaruan, termasuk saat belum ada retur yang dapat ditinjau. Migrasi v26 menambah penanda retur Luar Shift tanpa mengisi asal catatan lama dari perkiraan. Migrasi v27 memeriksa ulang bukti sinkronisasi yang pernah diterima dan meneruskan penanda melalui audit.
@@ -282,7 +286,7 @@ Workflow `.github/workflows/ci.yml` berjalan otomatis pada `push`, `pull_request
 1. **Job `analyze_and_test`:**
    - `flutter pub get`
    - `flutter analyze --fatal-infos --fatal-warnings` di UTC
-   - `flutter test` di `UTC` dan `Asia/Jakarta` (seluruh tes unit, integrasi SQLite, migrasi sampai v27, sinkronisasi dua basis data, dan tes antarmuka)
+   - `flutter test` di `UTC` dan `Asia/Jakarta` (seluruh tes unit, integrasi SQLite, migrasi sampai v28, sinkronisasi dua basis data, dan tes antarmuka)
    - `python3 -m unittest discover -s sync_server/tests -v` di UTC (server sync, pairing, push/pull idempoten, revoke, backup, dan uji pemulihan)
 2. **Job `build_android_apk`:**
    - Membangun APK rilis Android (`flutter build apk --release`) dan memverifikasi tanda tangan APK.

@@ -13,9 +13,10 @@ void main() {
     final folder = await Directory.systemTemp.createTemp('apotek-audit-index-');
     final path = '${folder.path}/apotek.sqlite';
     addTearDown(() => folder.delete(recursive: true));
-    final awal = await AppDatabase.openAtPath(path, factory: databaseFactoryFfiNoIsolate);
+    final awal = await AppDatabase.openAtPath(
+      path, factory: databaseFactoryFfiNoIsolate, version: 27,
+    );
     try {
-      await awal.db.execute('DROP INDEX idx_audit_apotek_aksi_entitas');
       await awal.db.execute('''
         WITH RECURSIVE nomor(n) AS (
           VALUES(1) UNION ALL SELECT n + 1 FROM nomor WHERE n < 200000

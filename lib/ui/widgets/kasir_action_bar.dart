@@ -10,6 +10,7 @@ class KasirActionBar extends StatelessWidget {
     required this.action,
     required this.actionKey,
     required this.onPressed,
+    this.detail,
     this.isSaving = false,
   });
 
@@ -18,6 +19,7 @@ class KasirActionBar extends StatelessWidget {
   final String action;
   final Key actionKey;
   final VoidCallback? onPressed;
+  final String? detail;
   final bool isSaving;
 
   @override
@@ -48,6 +50,17 @@ class KasirActionBar extends StatelessWidget {
                             color: AppTheme.textPrimary,
                             fontWeight: FontWeight.w700,
                             fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      if (detail != null)
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            detail!,
+                            style: teks.labelLarge?.copyWith(
+                              color: AppTheme.submitTeal,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
                     ],

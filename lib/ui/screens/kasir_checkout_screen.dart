@@ -357,6 +357,12 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
   Widget build(BuildContext context) {
     final bill = _computeBillSummary();
     final totalBayar = bill?.totalBayar ?? 0;
+    final parsedCash = bill != null && _metodeBayar == MetodeBayar.tunai
+        ? _tryParseCashReceived(totalBayar: totalBayar)
+        : null;
+    final kembalian = parsedCash != null && parsedCash >= totalBayar
+        ? parsedCash - totalBayar
+        : null;
     final ev = widget.evaluasi;
     final perluPemeriksaan = ev.requiresResep ||
         ev.requiresOwaCheck ||
@@ -385,6 +391,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         bottomNavigationBar: KasirActionBar(
           caption: 'Total bayar',
           amount: bill == null ? null : formatRupiah(totalBayar),
+          detail: kembalian == null ? null : 'Kembalian ${formatRupiah(kembalian)}',
           action: 'Bayar & Simpan',
           actionKey: const ValueKey<String>('bayar_simpan'),
           isSaving: _isSaving,
@@ -406,7 +413,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               _buildComplianceSection(ev),
               const SizedBox(height: 14),
             ],
-            _buildPaymentSection(bill),
+            _buildPaymentSection(bill, parsedCash),
             const SizedBox(height: 14),
             _buildItemsSummaryCard(),
           ],
@@ -830,16 +837,10 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
     );
   }
 
-  Widget _buildPaymentSection(RingkasanPembayaran? bill) {
+  Widget _buildPaymentSection(RingkasanPembayaran? bill, int? parsedCash) {
     final totalBayar = bill?.totalBayar ?? 0;
-    final parsedCash = bill != null && _metodeBayar == MetodeBayar.tunai
-        ? _tryParseCashReceived(totalBayar: totalBayar)
-        : null;
     final shortfall = parsedCash != null && parsedCash < totalBayar
         ? totalBayar - parsedCash
-        : 0;
-    final change = parsedCash != null && parsedCash >= totalBayar
-        ? parsedCash - totalBayar
         : 0;
 
     return Card(
@@ -906,26 +907,14 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                   prefixText: 'Rp ',
                 ),
               ),
-              if (bill != null) ...<Widget>[
+              if (bill != null && (parsedCash == null || shortfall > 0)) ...[
                 const SizedBox(height: 10),
-                if (parsedCash == null)
-                  const InfoBannerBox(
-                    isWarning: true,
-                    text:
-                        'Masukkan nominal uang tunai diterima dalam bilangan bulat Rupiah.',
-                  )
-                else if (shortfall > 0)
-                  InfoBannerBox(
-                    isWarning: true,
-                    text:
-                        'Nominal diterima kurang ${formatRupiah(shortfall)} dari total bayar.',
-                  )
-                else
-                  _PayRow(
-                    'Kembalian',
-                    formatRupiah(change),
-                    bold: true,
-                  ),
+                InfoBannerBox(
+                  isWarning: true,
+                  text: parsedCash == null
+                      ? 'Masukkan uang diterima dalam bilangan bulat Rupiah.'
+                      : 'Nominal diterima kurang ${formatRupiah(shortfall)} dari total bayar.',
+                ),
               ],
               const SizedBox(height: 8),
               Wrap(

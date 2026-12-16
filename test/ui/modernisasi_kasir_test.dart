@@ -164,6 +164,8 @@ void main() {
     expect(scan, 1);
 
     final cari = find.widgetWithText(TextField, 'Cari obat');
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
     tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     addTearDown(tester.view.resetViewInsets);
     await tester.pumpAndSettle();
@@ -212,8 +214,11 @@ void main() {
     await tester.enterText(uang, '110000');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
-    expect(find.text('Kembalian').hitTestable(), findsOneWidget);
-    expect(find.text('Rp 9.500').hitTestable(), findsOneWidget);
+    final kembalian = find.text('Kembalian Rp 9.500');
+    expect(kembalian.hitTestable(), findsOneWidget);
+    final posisi = tester.getRect(kembalian);
+    expect(posisi.top, greaterThan(0));
+    expect(posisi.bottom, lessThanOrEqualTo(800));
     expect(await db.db.query('transaksi'), isEmpty);
     await tangkap('bayar');
     await tester.tap(find.byKey(const ValueKey<String>('bayar_simpan')));

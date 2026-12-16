@@ -111,6 +111,7 @@ void main() {
       PenyerahanSwamedikasi(akses: akses, id: layanan.id, revisi: layanan.revisi, edukasi: edukasi);
 
   test('Dua golongan layak, FEFO, buka ulang dan retry konkuren mempertahankan satu nota', () async {
+    expect(await db.db.getVersion(), 29);
     final bebas = await siapkanObat('bebas', GolonganObat.bebas, jumlah: 3);
     final obt = await siapkanObat('obt', GolonganObat.bebasTerbatas);
     final layanan = await draf('layanan-1');

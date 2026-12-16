@@ -116,7 +116,7 @@ void main() {
       final db = await openLatest(dbPath);
       addTearDown(db.close);
 
-      expect(AppDatabase.schemaVersion, 27);
+      expect(await db.db.getVersion(), AppDatabase.schemaVersion);
 
       // Enam tabel baru + indeks ada.
       for (final table in <String>[

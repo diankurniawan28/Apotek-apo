@@ -74,7 +74,10 @@ void main() {
     await tester.tap(find.text('Draf layanan'));
     await tester.pumpAndSettle();
     final hasil = find.text('Hasil: Dirujuk');
-    await tester.scrollUntilVisible(hasil, 240);
+    final daftarPanjang = find.descendant(
+      of: find.byType(ListView), matching: find.byType(Scrollable),
+    ).first;
+    await tester.scrollUntilVisible(hasil, 240, scrollable: daftarPanjang);
     expect(hasil, findsOneWidget);
     expect(find.text('Simpan penyerahan dan penjualan'), findsNothing);
     expect(tester.takeException(), isNull);

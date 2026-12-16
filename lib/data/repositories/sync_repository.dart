@@ -1481,8 +1481,13 @@ class SyncRepository {
           'audit_apotek',
           orderBy: 'created_at ASC, id ASC',
         );
+        final putusanPenerbit =
+            await AppDatabase.readSchemaVersion(txn) >= versiOtorisasiSengketa
+                ? await putusanEfektifPenerbit(txn)
+                : const <String>{};
         for (final aRow in auditRows) {
           final aid = aRow['id'] as String;
+          final bukti = putusanPenerbit.contains(aid) ? sidikPutusanSnapshot(aRow, did) : null;
           await enqueueIfNotExists(
             txn,
             eventId: 'init-$did-audit-$aid',
@@ -1491,6 +1496,7 @@ class SyncRepository {
             eventType: 'audit_apotek_recorded',
             payload: <String, Object?>{
               'audit_apotek': Map<String, Object?>.from(aRow),
+              if (bukti != null) kBuktiPutusanSnapshot: bukti,
             },
           );
         }
@@ -3428,7 +3434,7 @@ class SyncRepository {
           nowIso: nowIso,
         );
       case 'audit_apotek_recorded':
-        await _applyRemoteAuditApotekRecorded(txn, payload: p);
+        await _applyRemoteAuditApotekRecorded(txn, event);
       case 'shift_opened':
       case 'shift_closed':
         await _applyRemoteShiftEvent(
@@ -7136,10 +7142,10 @@ class SyncRepository {
   }
 
   Future<void> _applyRemoteAuditApotekRecorded(
-    Transaction txn, {
-    required Map<String, Object?> payload,
-  }) async {
+    Transaction txn, SyncPullEvent event,
+  ) async {
     if (!await hasV7Fase4Schema(txn)) return;
+    final payload = event.payload;
     final auditMap = _asMap(payload['audit_apotek']);
     if (auditMap == null) return;
     final periksaPutusan = auditPutusanSengketa(auditMap) &&
@@ -7152,7 +7158,13 @@ class SyncRepository {
       auditMap,
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
-    if (auditBaru) await terimaPutusanApj(txn, auditMap);
+    if (periksaPutusan && event.eventId.startsWith('init-')) {
+      await terimaPutusanSnapshot(txn, audit: auditMap, eventId: event.eventId,
+        pengirim: event.sourceDeviceId, bukti: payload[kBuktiPutusanSnapshot],
+      );
+    } else if (auditBaru && auditMap['source_device_id'] == event.sourceDeviceId) {
+      await terimaPutusanApj(txn, auditMap);
+    }
     final returId = returIdDariAuditLuarShift(auditMap);
     if (returId != null && await AppDatabase.readSchemaVersion(txn) >= 27) {
       await pulihkanPenandaDariAuditLuarShift(txn, returId: returId);

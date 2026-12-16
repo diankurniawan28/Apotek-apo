@@ -391,7 +391,7 @@ class ShiftRepository {
       );
       if (putusan != null &&
           await AppDatabase.readSchemaVersion(txn) >= versiOtorisasiSengketa) {
-        await terimaPutusanApj(txn, putusan.toDbMap());
+        await terimaPutusanApj(txn, putusan.toDbMap(), penerbitLokal: true);
       }
     });
   }

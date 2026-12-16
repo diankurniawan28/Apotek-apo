@@ -47,7 +47,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.12 · Pemulihan Penanda Luar Shift** | `v0.10.12+38` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.12) | Pulihkan bukti eksplisit setelah pembaruan bergiliran dan teruskan bukti baru lewat jejak audit. |
 | **Patch v0.10.13 · Sengketa Bukti Luar Shift** | `v0.10.13+39` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.13) | Tinjau konfirmasi laci yang bertentangan dengan bukti Luar Shift yang pulih. |
 | **Patch v0.10.14 · Persetujuan Sengketa APJ** | `v0.10.14+40` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.14) | Putusan baru memerlukan PIN dan alasan APJ. Riwayat audit ditinjau melalui indeks SQLite. |
-| **Swamedikasi v1** | `v0.11.0+41` | Kandidat | Permintaan kasir, draf farmasi, putusan apoteker, catatan lokal, dan penyerahan tertaut ke nota. |
+| **Swamedikasi v1** | `v0.11.0+41` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.11.0) | Permintaan kasir, draf farmasi, putusan apoteker, catatan lokal, dan penyerahan tertaut ke nota. |
 
 ## Retur tunai dan shift kasir
 
@@ -97,7 +97,7 @@ Catatan klinis tersimpan di SQLite pada HP pencatat. Kunci catatan sebelum serah
 
 Apoteker menentukan produk, rujukan, jumlah dan edukasi. Cakupan v1 adalah obat bebas dan obat bebas terbatas dalam jalur reguler. Rujukan kebijakan fitur adalah [Permenkes 73/2016](https://jdih.kemkes.go.id/storage/documents/pdfs/2016permenkes073.pdf) dan [Permenkes 5/2026 Pasal 77](https://jdih.kemkes.go.id/storage/documents/pdfs/2026permenkes005.pdf). Obat keras tertentu dan OWA di luar cakupan v1.
 
-Uji otomatis menggunakan catatan sintetis pada SQLite dan layar Flutter. Pengujian APK di HP fisik, printer, dan pembaruan dari APK terpasang masih terbuka. Saat kandidat akan diterbitkan, pastikan README pada main dan commit yang akan ditag menunjukkan status serta cakupan rilis yang sama.
+Uji otomatis menggunakan catatan sintetis pada SQLite dan layar Flutter. Pengujian APK di HP fisik, printer, dan pembaruan dari APK terpasang masih terbuka.
 
 ## Konsinyasi
 

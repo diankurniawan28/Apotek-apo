@@ -33,13 +33,24 @@ void main() {
       pinIterationsOverride: PinHasher.minIterations,
     );
     final akses = await pengguna.verifikasiAksesLaporan(penggunaId: apj.id, pin: '123456');
-    const id = 'uji-rujuk-lokal';
-    await transaksi.swamedikasi.bukaPermintaan(akses, id);
+    const idA = 'a4a74c59-68e9-4544-a755-71429144427f';
+    const idB = 'a4a74c59-6991-42b9-9d69-be22cb63c9b8';
+    await transaksi.swamedikasi.bukaPermintaan(akses, idA);
     await transaksi.swamedikasi.simpanDraf(
-      akses, await transaksi.swamedikasi.ambilUntukDitinjau(akses, id),
+      akses, await transaksi.swamedikasi.ambilUntukDitinjau(akses, idA),
       const CatatanSwamedikasi(keluhan: 'Keluhan uji', durasi: 'Durasi uji'),
       kondisiRujukan: 'Kondisi uji',
     );
+    final waktuLama = now.toUtc().toIso8601String();
+    await db.db.insert('swamedikasi_lokal', {
+      'id': idB,
+      'status': StatusSwamedikasi.draf.name,
+      'waktu_buka': waktuLama,
+      'waktu_ubah': waktuLama,
+      'pembuka_id': apj.id,
+      'keluhan': 'Keluhan lama kedua',
+      'durasi': 'Durasi uji',
+    });
 
     await tester.pumpWidget(MaterialApp(
       builder: (context, child) => MediaQuery(
@@ -70,6 +81,9 @@ void main() {
     expect(find.text('Buka permintaan'), findsOneWidget);
     expect(find.text('Draf layanan'), findsNothing);
     expect(find.text('Keluhan uji'), findsNothing);
+    expect(find.text('Keluhan lama kedua'), findsNothing);
+    expect(find.text('Kode $idA'), findsNothing);
+    expect(find.text('Kode $idB'), findsNothing);
     Future<String> bukaPermintaan() async {
       await tester.tap(find.text('Buka permintaan'));
       await tester.pumpAndSettle();
@@ -103,13 +117,23 @@ void main() {
       expect(baris, findsOneWidget);
       expect(find.descendant(of: baris, matching: find.text('Permintaan baru')), findsOneWidget);
     }
-    final draf = find.ancestor(
-      of: find.text('Draf layanan'), matching: find.byType(ListTile),
-    );
-    await tester.ensureVisible(draf);
+    Future<void> bukaDraf(String id) async {
+      final baris = find.widgetWithText(ListTile, 'Kode $id');
+      expect(baris, findsOneWidget);
+      expect(find.descendant(of: baris, matching: find.text('Draf layanan')), findsOneWidget);
+      await tester.ensureVisible(baris);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(baris);
+      await tester.pumpAndSettle();
+    }
+
+    await bukaDraf(idB);
+    expect(find.text('Keluhan lama kedua'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
-    await tester.tap(draf);
-    await tester.pumpAndSettle();
+    await bukaDraf(idA);
+    expect(find.text('Keluhan uji'), findsOneWidget);
     final hasil = find.text('Hasil: Dirujuk');
     final daftarPanjang = find.descendant(
       of: find.byType(ListView), matching: find.byType(Scrollable),

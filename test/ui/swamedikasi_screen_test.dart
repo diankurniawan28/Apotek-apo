@@ -103,7 +103,12 @@ void main() {
       expect(baris, findsOneWidget);
       expect(find.descendant(of: baris, matching: find.text('Permintaan baru')), findsOneWidget);
     }
-    await tester.tap(find.text('Draf layanan'));
+    final draf = find.ancestor(
+      of: find.text('Draf layanan'), matching: find.byType(ListTile),
+    );
+    await tester.ensureVisible(draf);
+    await tester.pumpAndSettle();
+    await tester.tap(draf);
     await tester.pumpAndSettle();
     final hasil = find.text('Hasil: Dirujuk');
     final daftarPanjang = find.descendant(

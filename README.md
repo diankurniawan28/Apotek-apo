@@ -49,7 +49,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.14 · Persetujuan Sengketa APJ** | `v0.10.14+40` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.14) | Putusan baru memerlukan PIN dan alasan APJ. Riwayat audit ditinjau melalui indeks SQLite. |
 | **Swamedikasi v1** | `v0.11.0+41` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.11.0) | Permintaan kasir, draf farmasi, putusan apoteker, catatan lokal, dan penyerahan tertaut ke nota. |
 | **Patch kode permintaan Swamedikasi** | `v0.11.1+42` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.11.1) | Kode nonklinis di konfirmasi kasir cocok dengan antrean farmasi di HP yang sama. |
-| **Modernisasi Android** | `v0.12.0+43` | Kandidat | Beranda operasional, pencarian dan total tetap di Kasir, serta layar Bayar. |
+| **Modernisasi Android** | `v0.12.0+43` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.12.0) | Beranda operasional, pencarian dan total tetap di Kasir, serta layar Bayar. |
 
 ## Beranda, Kasir, dan Bayar
 

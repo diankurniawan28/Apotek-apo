@@ -56,7 +56,7 @@ Saat naik ke SQLite v28, aplikasi mempertahankan putusan yang sudah efektif pada
 
 Saat memulihkan HP kosong dari data awal, putusan yang masih berlaku bisa tetap aktif setelah akun APJ dinonaktifkan jika data awal dikirim oleh HP yang dahulu menyimpan putusan lewat PIN APJ. Server mengautentikasi identitas HP yang dipasangkan. Aplikasi mencocokkan bukti penerimaan dengan perangkat, akun, dan isi putusan asli. Pairing tidak memeriksa PIN APJ dari jarak jauh. Data awal dari HP perantara tetap membawa jejak audit. Jika bukti dari penerbit asli tidak tersedia atau tidak cocok, sengketa perlu ditinjau oleh APJ. Pemulihan data awal memeriksa putusan dan angka shift. Buku Kas baru dapat menampilkan arus retur setelah menerima jurnal aslinya melalui sinkronisasi jurnal.
 
-Untuk pindah ke server pengganti yang kosong, daftarkan HP penerbit asli sebagai Perangkat Utama di server itu, lalu pilih **Buat Data Awal (Snapshot)** dan jalankan **Sinkronisasi** sebelum memasangkan HP kosong. Perintah ini menyusun ulang data awal dari basis data HP penerbit.
+Untuk pindah ke server pengganti yang kosong, daftarkan HP penerbit asli sebagai Perangkat Utama di server itu, lalu pilih **Unggah Data Awal ke Server (Inisialisasi)** dan jalankan **Sinkronisasi** sebelum memasangkan HP kosong. Perintah ini menyusun ulang data awal dari basis data HP penerbit.
 
 Uji memakai SQLite dan server uji untuk memeriksa pembaruan bergiliran, pengiriman ulang data awal dari penerbit yang sama ke server pengganti, putusan dengan jam berbeda, dan tiga sinkronisasi setelah putusan APJ. Uji indeks memakai 200.000 entri audit sintetis. Kinerja di HP dan penggunaan APK fisik masih terbuka.
 

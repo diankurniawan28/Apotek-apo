@@ -198,12 +198,16 @@ class SyncRepository {
       final idSnapshot = 'init-${current.deviceId}-*';
       // Bangun ulang data awal yang pernah dikirim supaya urutan dan isinya
       // mengikuti basis data sekarang setelah Perangkat Utama terdaftar lagi.
-      await txn.rawDelete('''
-        DELETE FROM sync_outbox
-        WHERE event_id GLOB ? AND EXISTS (
-          SELECT 1 FROM sync_outbox WHERE event_id GLOB ? AND pushed_at IS NOT NULL
-        )
-      ''', [idSnapshot, idSnapshot]);
+      final snapshotTerkirim = await txn.query(
+        'sync_outbox',
+        columns: ['id'],
+        where: 'event_id GLOB ? AND pushed_at IS NOT NULL',
+        whereArgs: [idSnapshot],
+        limit: 1,
+      );
+      if (snapshotTerkirim.isNotEmpty) {
+        await txn.delete('sync_outbox', where: 'event_id GLOB ?', whereArgs: [idSnapshot]);
+      }
       await _insertAuditLog(
         txn,
         waktuLog: formatWaktuMutasi(now),

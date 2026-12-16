@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show min;
 
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
@@ -25,8 +26,9 @@ typedef _BuktiReturTransisi = ({
 
 typedef _KeputusanSengketa = ({
   String id,
-  String shiftId,
+  String? shiftId,
   String? shiftBuktiSinkron,
+  bool buktiLuarShift,
   Set<String> menggantikan,
 });
 
@@ -212,18 +214,21 @@ class ShiftRepository {
     for (final row in rows) {
       final returId = row['entitas_id'];
       final raw = row['detail_json'];
-      if (returId is! String || raw is! String) continue;
+      if (returId is! String) continue;
+      final riwayat = keputusan.putIfAbsent(returId, () => []);
+      if (raw is! String) continue;
       try {
         final detail = jsonDecode(raw);
         if (detail case {
-          'shift_pembayar_id': final String shiftId,
+          'shift_pembayar_id': final String? shiftId,
           'shift_bukti_sinkron_id': final String? shiftBuktiSinkron,
           'menggantikan': final List sebelumnya,
-        }) {
-          (keputusan[returId] ??= []).add((
+        } when shiftId != null || detail['bukti_luar_shift'] == true) {
+          riwayat.add((
             id: row['id'] as String,
             shiftId: shiftId,
             shiftBuktiSinkron: shiftBuktiSinkron,
+            buktiLuarShift: detail['bukti_luar_shift'] == true,
             menggantikan: sebelumnya.whereType<String>().toSet(),
           ));
         }
@@ -256,17 +261,28 @@ class ShiftRepository {
   ) async {
     if (konfirmasi.isEmpty) return [];
     final keputusan = await _bacaKeputusanAktif(db);
-    final returTunai = await db.rawQuery('''
-      SELECT id, shift_refund_id, total_nilai_retur - nilai_potong_piutang AS nominal
-      FROM retur_penjualan
-      WHERE metode_refund = 'tunai' AND total_nilai_retur > nilai_potong_piutang
-        AND (shift_refund_id IS NOT NULL OR id IN (
-          SELECT entitas_id FROM audit_apotek WHERE aksi = ? AND entitas = ?
-        ))
-    ''', [_aksiPutusSengketa, 'retur_penjualan']);
-    final pembayaran = {
-      for (final row in returTunai) row['id'] as String: row,
-    };
+    final adaPenandaLuarShift = await AppDatabase.readSchemaVersion(db) >= 26;
+    final buktiLuarShiftSql = adaPenandaLuarShift
+        ? 'EXISTS (SELECT 1 FROM retur_tunai_luar_shift WHERE retur_id = r.id)'
+        : '0';
+    final pembayaran = <String, Map<String, Object?>>{};
+    final returIds = konfirmasi.keys.toList();
+    // SQLite versi lama membatasi kueri hingga 999 parameter.
+    const ukuranKelompok = 500;
+    for (var mulai = 0; mulai < returIds.length; mulai += ukuranKelompok) {
+      final ids = returIds.sublist(mulai, min(mulai + ukuranKelompok, returIds.length));
+      final placeholders = List.filled(ids.length, '?').join(', ');
+      final returTunai = await db.rawQuery('''
+        SELECT r.id, r.shift_refund_id, r.total_nilai_retur - r.nilai_potong_piutang AS nominal,
+          ($buktiLuarShiftSql) AS bukti_luar_shift
+        FROM retur_penjualan r
+        WHERE r.id IN ($placeholders)
+          AND r.metode_refund = 'tunai' AND r.total_nilai_retur > r.nilai_potong_piutang
+      ''', ids);
+      for (final row in returTunai) {
+        pembayaran[row['id'] as String] = row;
+      }
+    }
     final sengketa = <SengketaReturTunaiTransisi>[];
     for (final entry in konfirmasi.entries) {
       final shiftDiklaim = {
@@ -275,8 +291,10 @@ class ShiftRepository {
       };
       final dataPembayaran = pembayaran[entry.key];
       final shiftSinkron = dataPembayaran?['shift_refund_id'] as String?;
+      final adaPenanda = dataPembayaran?['bukti_luar_shift'] == 1;
+      final buktiLuarShift = shiftSinkron == null && adaPenanda;
       final terkait = <String>{
-        if (shiftDiklaim.length > 1) ...shiftDiklaim,
+        if (shiftDiklaim.length > 1 || buktiLuarShift) ...shiftDiklaim,
         if (shiftSinkron != null)
           for (final bukti in entry.value)
             if (bukti.dibayar != (bukti.shiftId == shiftSinkron))
@@ -288,19 +306,24 @@ class ShiftRepository {
           ? const <_KeputusanSengketa>[]
           : keputusan[entry.key] ?? const <_KeputusanSengketa>[];
       final hasil = aktif.map((item) => item.shiftId).toSet();
-      final butuhTinjauBuktiBaru = shiftSinkron != null &&
-          aktif.any((item) => item.shiftId != shiftSinkron &&
-              item.shiftBuktiSinkron != shiftSinkron);
+      final butuhTinjauBuktiBaru = aktif.any((item) =>
+          item.buktiLuarShift != buktiLuarShift ||
+          (shiftSinkron != null && item.shiftId != shiftSinkron &&
+              item.shiftBuktiSinkron != shiftSinkron));
       final perluKeputusan = hasil.length != 1 || butuhTinjauBuktiBaru;
       final retur = entry.value.first;
+      final adaBuktiPembayaran =
+          shiftSinkron != null || adaPenanda || keputusan.containsKey(entry.key);
+      final nominalPembayaran = dataPembayaran?['nominal'] as int?;
       sengketa.add((
         returId: entry.key,
         nomorRetur: retur.nomorRetur,
         nomorNota: retur.nomorNota,
-        nominal: (dataPembayaran?['nominal'] as int?) ?? retur.nominal,
+        nominal: adaBuktiPembayaran ? nominalPembayaran ?? retur.nominal : retur.nominal,
         shiftTerkait: terkait,
         shiftPembayar: perluKeputusan ? null : hasil.single,
         shiftBuktiSinkron: shiftSinkron,
+        buktiLuarShift: buktiLuarShift,
         keputusanAktif: aktif.map((item) => item.id).toSet(),
         perluKeputusan: perluKeputusan,
       ));
@@ -332,7 +355,7 @@ class ShiftRepository {
 
   Future<void> putusSengketaReturTunai({
     required SengketaReturTunaiTransisi sengketa,
-    required String shiftPembayarId,
+    required String? shiftPembayarId,
     required String aktorId,
     required String pin,
     required String alasan,
@@ -354,14 +377,16 @@ class ShiftRepository {
       final terkini = kasus.where((item) => item.returId == sengketa.returId).firstOrNull;
       if (terkini == null ||
           terkini.shiftBuktiSinkron != sengketa.shiftBuktiSinkron ||
+          terkini.buktiLuarShift != sengketa.buktiLuarShift ||
           terkini.shiftTerkait.length != sengketa.shiftTerkait.length ||
           !terkini.shiftTerkait.containsAll(sengketa.shiftTerkait) ||
           terkini.keputusanAktif.length != sengketa.keputusanAktif.length ||
           !terkini.keputusanAktif.containsAll(sengketa.keputusanAktif)) {
         throw const DomainValidationException('Bukti sengketa berubah. Muat ulang sebelum memutuskan.');
       }
-      if (!terkini.shiftTerkait.contains(shiftPembayarId)) {
-        throw const DomainValidationException('Pilih shift pembayar dari daftar shift terkait.');
+      if (shiftPembayarId == null ? !terkini.buktiLuarShift :
+          !terkini.shiftTerkait.contains(shiftPembayarId)) {
+        throw const DomainValidationException('Pilih alokasi dari bukti yang terkait dengan retur.');
       }
       final dataRetur = await txn.rawQuery('''
         SELECT r.nomor_retur, t.nomor_nota,
@@ -403,6 +428,7 @@ class ShiftRepository {
           'shift_terkait': nomorShift,
           'shift_pembayar_id': shiftPembayarId,
           'shift_bukti_sinkron_id': terkini.shiftBuktiSinkron,
+          if (terkini.buktiLuarShift) 'bukti_luar_shift': true,
           'menggantikan': terkini.keputusanAktif.toList(),
           'alasan': alasanBukti,
         },

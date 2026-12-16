@@ -1,0 +1,13 @@
+gradle.beforeSettings { settings ->
+    if (settings.settingsDir.toPath().endsWith('packages/flutter_tools/gradle')) {
+        settings.pluginManagement.repositories {
+            // Flutter's included build otherwise resolves Kotlin through the Plugin Portal.
+            mavenCentral {
+                content {
+                    includeGroup('org.jetbrains.kotlin')
+                }
+            }
+            gradlePluginPortal()
+        }
+    }
+}

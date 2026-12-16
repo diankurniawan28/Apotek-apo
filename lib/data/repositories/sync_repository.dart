@@ -31,6 +31,7 @@ import 'konsinyasi_repository.dart';
 import 'mutasi_stok_writer.dart';
 import 'pengguna_repository.dart';
 import 'retur_luar_shift.dart';
+import 'putusan_sengketa_retur.dart';
 import 'retur_tempo_refund.dart';
 import 'sync_db_helper.dart';
 
@@ -132,6 +133,30 @@ class SyncRepository {
     required String deviceName,
     String petugas = 'Owner',
   }) async {
+    if (_bootstrapBerjalan) {
+      throw const DomainValidationException('Tunggu pendaftaran Perangkat Utama selesai.');
+    }
+    _bootstrapBerjalan = true;
+    try {
+      final sync = _syncInFlight;
+      if (sync != null) await sync;
+      return await _bootstrapPrimary(
+        serverUrl: serverUrl,
+        bootstrapSecret: bootstrapSecret,
+        deviceName: deviceName,
+        petugas: petugas,
+      );
+    } finally {
+      _bootstrapBerjalan = false;
+    }
+  }
+
+  Future<SyncState> _bootstrapPrimary({
+    required String serverUrl,
+    required String bootstrapSecret,
+    required String deviceName,
+    required String petugas,
+  }) async {
     final cleanSecret = bootstrapSecret.trim();
     if (cleanSecret.isEmpty) {
       throw const DomainValidationException('Bootstrap secret wajib diisi.');
@@ -152,7 +177,6 @@ class SyncRepository {
     final now = _clock();
     final nowIso = now.toUtc().toIso8601String();
     final petugasFinal = petugas.trim().isEmpty ? 'Owner' : petugas.trim();
-    final serverChanged = current.serverUrl?.trim() != normalizedUrl;
 
     await _db.transaction((txn) async {
       await txn.update(
@@ -164,13 +188,26 @@ class SyncRepository {
           'batasi_terkendali_utama': 1,
           'server_url': normalizedUrl,
           'auth_token': res.authToken,
-          if (serverChanged) 'last_pulled_seq': 0,
+          'last_pulled_seq': 0,
           'last_sync_error': null,
           'updated_at': nowIso,
         },
         where: 'id = ?',
         whereArgs: const <Object?>['default'],
       );
+      final idSnapshot = 'init-${current.deviceId}-*';
+      // Bangun ulang data awal yang pernah dikirim supaya urutan dan isinya
+      // mengikuti basis data sekarang setelah Perangkat Utama terdaftar lagi.
+      final snapshotTerkirim = await txn.query(
+        'sync_outbox',
+        columns: ['id'],
+        where: 'event_id GLOB ? AND pushed_at IS NOT NULL',
+        whereArgs: [idSnapshot],
+        limit: 1,
+      );
+      if (snapshotTerkirim.isNotEmpty) {
+        await txn.delete('sync_outbox', where: 'event_id GLOB ?', whereArgs: [idSnapshot]);
+      }
       await _insertAuditLog(
         txn,
         waktuLog: formatWaktuMutasi(now),
@@ -507,7 +544,8 @@ class SyncRepository {
     }
 
     await _db.transaction((txn) async {
-      final adaPenandaLuarShift = await AppDatabase.readSchemaVersion(txn) >= 26;
+      final versi = await AppDatabase.readSchemaVersion(txn);
+      final adaPenandaLuarShift = versi >= 26;
 
       final voidMutasiByTrx = await _matchSnapshotVoidMutations(txn);
       // 1. Pengaturan apotek (tanpa printer lokal).
@@ -1476,12 +1514,53 @@ class SyncRepository {
           );
         }
 
+        if (versi >= versiOtorisasiSengketa) {
+          final jurnalRetur = await txn.rawQuery('''
+            WITH retur_sengketa AS (
+              SELECT DISTINCT entitas_id FROM audit_apotek
+              WHERE aksi = ? AND entitas = 'retur_penjualan'
+            )
+            SELECT j.* FROM retur_sengketa a
+            JOIN retur_penjualan r ON r.id = a.entitas_id
+            JOIN jurnal j ON j.kunci_idempoten = 'retur_penjualan:' || r.id || ':nilai'
+            WHERE r.metode_refund = 'tunai' AND r.total_nilai_retur > r.nilai_potong_piutang
+              AND j.tipe_sumber = 'retur_penjualan' AND j.sumber_id = r.id
+              AND j.jurnal_asal_id IS NULL
+            ORDER BY j.created_at, j.id
+          ''', [aksiPutusSengketa]);
+          for (final kepala in jurnalRetur) {
+            final id = kepala['id'] as String;
+            final baris = await txn.query(
+              'jurnal_baris', where: 'jurnal_id = ?', whereArgs: [id], orderBy: 'urutan',
+            );
+            await enqueueIfNotExists(
+              txn,
+              eventId: 'init-$did-jurnal-retur-$id',
+              aggregateType: 'jurnal',
+              aggregateId: id,
+              eventType: 'jurnal_posted',
+              payload: {
+                'jurnal': Map<String, Object?>.of(kepala)
+                  ..remove('source_device_id')
+                  ..remove('synced_at'),
+                'peran': 'nilai',
+                'baris': baris,
+              },
+            );
+          }
+        }
+
         final auditRows = await txn.query(
           'audit_apotek',
           orderBy: 'created_at ASC, id ASC',
         );
+        final putusanPenerbit =
+            versi >= versiOtorisasiSengketa
+                ? await putusanEfektifPenerbit(txn)
+                : const <String>{};
         for (final aRow in auditRows) {
           final aid = aRow['id'] as String;
+          final bukti = putusanPenerbit.contains(aid) ? sidikPutusanSnapshot(aRow, did) : null;
           await enqueueIfNotExists(
             txn,
             eventId: 'init-$did-audit-$aid',
@@ -1490,6 +1569,7 @@ class SyncRepository {
             eventType: 'audit_apotek_recorded',
             payload: <String, Object?>{
               'audit_apotek': Map<String, Object?>.from(aRow),
+              kBuktiPutusanSnapshot: ?bukti,
             },
           );
         }
@@ -1568,8 +1648,12 @@ class SyncRepository {
   }
 
   Future<SyncRunResult>? _syncInFlight;
+  bool _bootstrapBerjalan = false;
 
   Future<SyncRunResult> syncNow() {
+    if (_bootstrapBerjalan) {
+      return Future.error(const DomainValidationException('Tunggu pendaftaran Perangkat Utama selesai.'));
+    }
     final pending = _syncInFlight;
     if (pending != null) return pending;
     final run = _runSyncCycle().whenComplete(() {
@@ -3427,7 +3511,7 @@ class SyncRepository {
           nowIso: nowIso,
         );
       case 'audit_apotek_recorded':
-        await _applyRemoteAuditApotekRecorded(txn, payload: p);
+        await _applyRemoteAuditApotekRecorded(txn, event);
       case 'shift_opened':
       case 'shift_closed':
         await _applyRemoteShiftEvent(
@@ -7135,17 +7219,29 @@ class SyncRepository {
   }
 
   Future<void> _applyRemoteAuditApotekRecorded(
-    Transaction txn, {
-    required Map<String, Object?> payload,
-  }) async {
+    Transaction txn, SyncPullEvent event,
+  ) async {
     if (!await hasV7Fase4Schema(txn)) return;
+    final payload = event.payload;
     final auditMap = _asMap(payload['audit_apotek']);
     if (auditMap == null) return;
+    final periksaPutusan = auditPutusanSengketa(auditMap) &&
+        await AppDatabase.readSchemaVersion(txn) >= versiOtorisasiSengketa;
+    final auditBaru = periksaPutusan && (await txn.query(
+      'audit_apotek', columns: ['id'], where: 'id = ?', whereArgs: [auditMap['id']],
+    )).isEmpty;
     await txn.insert(
       'audit_apotek',
       auditMap,
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
+    if (periksaPutusan && event.eventId.startsWith('init-')) {
+      await terimaPutusanSnapshot(txn, audit: auditMap, eventId: event.eventId,
+        pengirim: event.sourceDeviceId, bukti: payload[kBuktiPutusanSnapshot],
+      );
+    } else if (auditBaru && auditMap['source_device_id'] == event.sourceDeviceId) {
+      await terimaPutusanApj(txn, auditMap);
+    }
     final returId = returIdDariAuditLuarShift(auditMap);
     if (returId != null && await AppDatabase.readSchemaVersion(txn) >= 27) {
       await pulihkanPenandaDariAuditLuarShift(txn, returId: returId);

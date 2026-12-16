@@ -1013,11 +1013,10 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
 }
 
 class _PayRow extends StatelessWidget {
-  const _PayRow(this.label, this.value, {this.bold = false});
+  const _PayRow(this.label, this.value);
 
   final String label;
   final String value;
-  final bool bold;
 
   @override
   Widget build(BuildContext context) {
@@ -1028,18 +1027,18 @@ class _PayRow extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              style: TextStyle(
-                fontSize: bold ? 15 : 13.5,
-                fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w500,
               ),
             ),
           ),
           Text(
             value,
-            style: TextStyle(
-              fontSize: bold ? 16.5 : 13.5,
-              fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
-              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+            style: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
             ),
           ),
         ],

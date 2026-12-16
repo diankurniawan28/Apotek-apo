@@ -56,7 +56,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 - **Kasir** menyediakan pencarian dengan keyboard dan tombol Scan di atas. Jumlah dan subtotal keranjang tetap terlihat di dekat tombol **Bayar** saat daftar digulir.
 - **Bayar** menampilkan cara bayar, uang diterima dan kembalian. Total setelah pembulatan dan kembalian tetap dekat tombol **Bayar & Simpan**. Diskon, pembulatan dan catatan tersedia di **Rincian dan catatan nota**. Pemeriksaan resep, hak pengguna dan alokasi FEFO mengikuti alur penjualan biasa.
 
-GitHub Actions menjalankan alur sintetis pada lebar Android 360 dp dengan teks 130% dan menyimpan tangkapan Beranda, Kasir, dan Bayar sebagai artefak. Uji memakai SQLite lokal, pemindai simulasi dan printer tiruan. Kamera, APK terpasang dan printer fisik masih perlu diuji.
+GitHub Actions menjalankan alur sintetis pada layar Android 360 × 640 dp dengan teks 130%. Uji memeriksa subtotal, total, kembalian, dan tombol bayar di atas area keyboard setinggi 300 dp, lalu memeriksanya lagi setelah keyboard ditutup. Tangkapan Beranda, Kasir, dan Bayar tersedia sebagai artefak, termasuk Kasir dan Bayar saat keyboard disimulasikan. Uji memakai SQLite lokal, pemindai simulasi, dan printer tiruan. Kamera, APK terpasang, dan printer fisik masih perlu diuji.
 
 
 ## Retur tunai dan shift kasir

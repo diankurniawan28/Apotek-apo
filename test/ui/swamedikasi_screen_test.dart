@@ -74,7 +74,7 @@ void main() {
       await tester.tap(find.text('Buka permintaan'));
       await tester.pumpAndSettle();
       expect(find.text('Permintaan dibuka'), findsOneWidget);
-      final kode = find.textMatching(RegExp(r'^Kode [a-f0-9]{8}$'));
+      final kode = find.textContaining(RegExp(r'^Kode [a-f0-9]{8}$'));
       expect(kode, findsOneWidget);
       expect(tester.getRect(kode).bottom, lessThan(800));
       return tester.widget<Text>(kode).data!;

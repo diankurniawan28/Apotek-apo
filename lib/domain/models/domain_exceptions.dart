@@ -51,3 +51,8 @@ class TagihanSwamedikasiBerubah extends DomainValidationException {
   const TagihanSwamedikasiBerubah()
       : super('Harga atau pembulatan berubah. Periksa total dan konfirmasi pembayaran kembali.');
 }
+
+class KodePermintaanSwamedikasiBentrok extends DomainValidationException {
+  const KodePermintaanSwamedikasiBentrok()
+      : super('Kode permintaan sudah digunakan. Pilih Buka permintaan untuk mencoba lagi.');
+}

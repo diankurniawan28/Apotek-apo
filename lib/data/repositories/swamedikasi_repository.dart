@@ -26,7 +26,7 @@ class SwamedikasiRepository {
   Future<Pengguna> petugas(AksesLaporan akses) =>
       akses.aktorBerwenang(_db, AksiRbac.bukaSwamedikasi);
 
-  Future<void> bukaPermintaan(AksesLaporan akses, String id) {
+  Future<String> bukaPermintaan(AksesLaporan akses, String id) {
     if (id.trim().isEmpty) {
       throw const DomainValidationException('Nomor permintaan belum dibuat.');
     }
@@ -34,11 +34,22 @@ class SwamedikasiRepository {
       final aktor = await akses.aktorBerwenang(
         _db, AksiRbac.bukaSwamedikasi, executor: txn,
       );
+      final kode = kodePermintaanSwamedikasi(id);
+      // UUID mulai dengan kode dan tanda hubung. Rentang ini memakai indeks ID.
+      final bentrok = await txn.query(
+        _tabel,
+        columns: ['id'],
+        where: '(id = ? OR (id >= ? AND id < ?)) AND id != ?',
+        whereArgs: [kode, '$kode-', '$kode.', id],
+        limit: 1,
+      );
+      if (bentrok.isNotEmpty) throw const KodePermintaanSwamedikasiBentrok();
       final now = _clock().toUtc().toIso8601String();
       await txn.insert(_tabel, {
         'id': id, 'status': StatusSwamedikasi.permintaan.name,
         'waktu_buka': now, 'waktu_ubah': now, 'pembuka_id': aktor.id,
       }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      return kode;
     });
   }
 

@@ -113,6 +113,22 @@ void main() {
   PenyerahanSwamedikasi perintah(AksesLaporan akses, LayananSwamedikasi layanan) =>
       PenyerahanSwamedikasi(akses: akses, id: layanan.id, revisi: layanan.revisi, edukasi: edukasi);
 
+  test('Kode permintaan unik, dan percobaan ulang ID mengembalikan kode yang sama', () async {
+    final kasir = await akses(PeranPengguna.kasir);
+    const id = 'a4a74c59-68e9-4544-a755-71429144427f';
+    const bentrok = 'a4a74c59-6991-42b9-9d69-be22cb63c9b8';
+    const lain = 'a4a74c5a-6991-42b9-9d69-be22cb63c9b8';
+    expect(await swamedikasi.bukaPermintaan(kasir, id), 'a4a74c59');
+    expect(await swamedikasi.bukaPermintaan(kasir, id), 'a4a74c59');
+    await expectLater(
+      swamedikasi.bukaPermintaan(kasir, bentrok),
+      throwsA(isA<KodePermintaanSwamedikasiBentrok>()),
+    );
+    expect(await swamedikasi.bukaPermintaan(kasir, lain), 'a4a74c5a');
+    final daftar = await swamedikasi.daftar(await akses(PeranPengguna.ttk));
+    expect(daftar.map((layanan) => layanan.id), unorderedEquals([id, lain]));
+  });
+
   test('Dua golongan layak, FEFO, buka ulang dan retry konkuren mempertahankan satu nota', () async {
     expect(await db.db.getVersion(), 29);
     final bebas = await siapkanObat('bebas', GolonganObat.bebas, jumlah: 3);

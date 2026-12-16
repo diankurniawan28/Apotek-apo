@@ -1,3 +1,5 @@
+String kodePermintaanSwamedikasi(String id) => id.split('-').first;
+
 enum StatusSwamedikasi {
   permintaan('Permintaan baru'),
   draf('Draf layanan'),

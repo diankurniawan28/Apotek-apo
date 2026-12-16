@@ -22,7 +22,8 @@ void main() {
     final db = await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate);
     addTearDown(db.close);
     final pengguna = PenggunaRepository(db);
-    final transaksi = TransaksiRepository(db);
+    final now = DateTime(2026, 12, 16, 12);
+    final transaksi = TransaksiRepository(db, clock: () => now);
     final apj = await pengguna.buatPengguna(
       nama: 'APJ Uji', peran: PeranPengguna.apj, pin: '123456',
       nomorSipa: 'SIPA Uji', pinIterationsOverride: PinHasher.minIterations,
@@ -69,13 +70,39 @@ void main() {
     expect(find.text('Buka permintaan'), findsOneWidget);
     expect(find.text('Draf layanan'), findsNothing);
     expect(find.text('Keluhan uji'), findsNothing);
-    await tester.tap(find.text('Buka permintaan'));
-    await tester.pumpAndSettle();
-    expect(find.text('Permintaan dibuka. Teruskan kepada petugas farmasi.'), findsOneWidget);
+    Future<String> bukaPermintaan() async {
+      await tester.tap(find.text('Buka permintaan'));
+      await tester.pumpAndSettle();
+      expect(find.text('Permintaan dibuka'), findsOneWidget);
+      final kode = find.textMatching(RegExp(r'^Kode [a-f0-9]{8}$'));
+      expect(kode, findsOneWidget);
+      expect(tester.getRect(kode).bottom, lessThan(800));
+      return tester.widget<Text>(kode).data!;
+    }
+
+    final pertama = await bukaPermintaan();
+    await tester.pump(const Duration(seconds: 30));
+    expect(find.text(pertama), findsOneWidget);
+    final kedua = await bukaPermintaan();
+    expect(kedua, isNot(pertama));
+    expect(find.text(pertama), findsNothing);
+    expect(find.text('Draf layanan'), findsNothing);
+    expect(find.text('Keluhan uji'), findsNothing);
+
+    final antrean = await db.db.query(
+      'swamedikasi_lokal', columns: ['waktu_buka'], where: 'status = ?',
+      whereArgs: ['permintaan'],
+    );
+    expect(antrean.map((row) => row['waktu_buka']), List.filled(2, now.toUtc().toIso8601String()));
     await tester.tap(find.byTooltip('Kunci catatan'));
     await tester.pumpAndSettle();
 
     await masuk('APJ Uji');
+    for (final kode in [pertama, kedua]) {
+      final baris = find.ancestor(of: find.text(kode), matching: find.byType(ListTile));
+      expect(baris, findsOneWidget);
+      expect(find.descendant(of: baris, matching: find.text('Permintaan baru')), findsOneWidget);
+    }
     await tester.tap(find.text('Draf layanan'));
     await tester.pumpAndSettle();
     final hasil = find.text('Hasil: Dirujuk');

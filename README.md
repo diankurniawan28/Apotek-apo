@@ -48,6 +48,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.13 · Sengketa Bukti Luar Shift** | `v0.10.13+39` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.13) | Tinjau konfirmasi laci yang bertentangan dengan bukti Luar Shift yang pulih. |
 | **Patch v0.10.14 · Persetujuan Sengketa APJ** | `v0.10.14+40` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.14) | Putusan baru memerlukan PIN dan alasan APJ. Riwayat audit ditinjau melalui indeks SQLite. |
 | **Swamedikasi v1** | `v0.11.0+41` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.11.0) | Permintaan kasir, draf farmasi, putusan apoteker, catatan lokal, dan penyerahan tertaut ke nota. |
+| **Patch kode permintaan Swamedikasi** | `v0.11.1+42` | Kandidat | Kode nonklinis di konfirmasi kasir cocok dengan antrean farmasi di HP yang sama. |
 
 ## Retur tunai dan shift kasir
 
@@ -90,14 +91,15 @@ Regresi v0.10.13 menutup shift sintetis pada v26 setelah penerima v24 menyimpan 
 ## Swamedikasi v1
 
 1. Di **Kasir**, buka pintasan **Swamedikasi** dan verifikasi PIN. Kasir membuka permintaan. TTK/TVF atau apoteker membuka permintaan yang sama di HP itu, mengisi keluhan, durasi, serta informasi relevan seperti alergi dan obat yang digunakan, lalu menyimpan draf.
-2. APJ atau Apoteker Pendamping masuk dengan PIN sendiri untuk memeriksa draf, mencatat edukasi, dan menetapkan hasil. Bila apoteker menandai **Perlu rujukan**, catat kondisi dan alasan lalu simpan sebagai **Dirujuk**. Hasil **Tidak diserahkan** juga membutuhkan alasan. Kedua hasil itu menyimpan catatan layanan tanpa membuat penjualan.
-3. Untuk penyerahan, buka shift lokal dan pilih obat serta jumlah di bawah **Putusan apoteker**. Pencarian menawarkan obat bebas dan obat bebas terbatas yang tercatat layak dijual di master. Pilih pembayaran Tunai, Transfer, atau QRIS lalu tekan **Periksa total**. Periksa pembulatan dan kembalian sebelum menyimpan. Jika harga master atau pembulatan berubah, periksa total kembali sebelum mengonfirmasi pembayaran. Aplikasi memakai alokasi FEFO kasir dan menyimpan satu nota bersama putusan. Buka kembali layanan untuk melihat nota, jumlah, batch, dan tanggal kedaluwarsa. Pencetakan memakai nota biasa di **Riwayat**.
+2. Mulai v0.11.1, kasir menyampaikan **Kode** yang tampil setelah membuka permintaan. Konfirmasi tetap terlihat sampai permintaan berikutnya berhasil dibuka atau catatan dikunci. Petugas farmasi mencocokkan kode pada antrean di HP yang sama. Kode tidak memuat catatan klinis.
+3. APJ atau Apoteker Pendamping masuk dengan PIN sendiri untuk memeriksa draf, mencatat edukasi, dan menetapkan hasil. Bila apoteker menandai **Perlu rujukan**, catat kondisi dan alasan lalu simpan sebagai **Dirujuk**. Hasil **Tidak diserahkan** juga membutuhkan alasan. Kedua hasil itu menyimpan catatan layanan tanpa membuat penjualan.
+4. Untuk penyerahan, buka shift lokal dan pilih obat serta jumlah di bawah **Putusan apoteker**. Pencarian menawarkan obat bebas dan obat bebas terbatas yang tercatat layak dijual di master. Pilih pembayaran Tunai, Transfer, atau QRIS lalu tekan **Periksa total**. Periksa pembulatan dan kembalian sebelum menyimpan. Jika harga master atau pembulatan berubah, periksa total kembali sebelum mengonfirmasi pembayaran. Aplikasi memakai alokasi FEFO kasir dan menyimpan satu nota bersama putusan. Buka kembali layanan untuk melihat nota, jumlah, batch, dan tanggal kedaluwarsa. Pencetakan memakai nota biasa di **Riwayat**.
 
 Catatan klinis tersimpan di SQLite pada HP pencatat. Kunci catatan sebelum serah terima perangkat. Struk, laporan, ekspor Buku Kas, dan sinkronisasi umum memakai data transaksi biasa. Data awal dan HP pengganti tidak memulihkan catatan klinis. Kehilangan atau penghapusan data aplikasi pada HP itu dapat menghilangkan catatan layanan. Pembatasan aplikasi memakai peran dan PIN lokal. Perlindungan penyimpanan mengikuti perangkat.
 
 Apoteker menentukan produk, rujukan, jumlah dan edukasi. Cakupan v1 adalah obat bebas dan obat bebas terbatas dalam jalur reguler. Rujukan kebijakan fitur adalah [Permenkes 73/2016](https://jdih.kemkes.go.id/storage/documents/pdfs/2016permenkes073.pdf) dan [Permenkes 5/2026 Pasal 77](https://jdih.kemkes.go.id/storage/documents/pdfs/2026permenkes005.pdf). Obat keras tertentu dan OWA di luar cakupan v1.
 
-Uji otomatis menggunakan catatan sintetis pada SQLite dan layar Flutter. Pengujian APK di HP fisik, printer, dan pembaruan dari APK terpasang masih terbuka.
+Uji otomatis menggunakan catatan sintetis pada SQLite dan layar Flutter, termasuk dua permintaan pada jam yang sama, tampilan kode pada lebar 360 dan teks 200%, serta pencocokan kode sesudah ganti peran. Pengujian APK di HP fisik, printer, dan pembaruan dari APK terpasang masih terbuka.
 
 ## Konsinyasi
 

@@ -3048,6 +3048,12 @@ void main() {
           nama: 'Kasir Sengketa Uji', peran: PeranPengguna.kasir, pin: '654321',
           aktorId: apj.id, pinIterationsOverride: PinHasher.minIterations,
         );
+        final pendamping = await devA.penggunaRepo.buatPengguna(
+          nama: 'Apoteker Pendamping Uji', peran: PeranPengguna.apotekerPendamping,
+          pin: '234567', aktorId: apj.id, nomorSipa: 'SIPA-PENDAMPING-UJI',
+          sipaKadaluarsa: '2027-12-31',
+          pinIterationsOverride: PinHasher.minIterations,
+        );
         final obat = obatTempo.copyWith(hargaJualDasar: 10000);
         final satuan = tabletTempo.copyWith(hargaJual: 10000);
         await devA.obatRepo.saveObat(obat: obat, satuanList: [satuan]);
@@ -3187,10 +3193,21 @@ void main() {
 
         final awal = (await devA.shiftRepo.sengketaReturTransisi()).single;
         expect(awal.perluKeputusan, isTrue);
+        for (final (aktor, pin) in [(kasir, '654321'), (pendamping, '234567')]) {
+          await expectLater(
+            putus(devB, shiftB.id, pemeriksa: aktor, pin: pin),
+            throwsA(isA<AuthorizationException>().having(
+              (error) => error.message, 'izin', contains('Memutus sengketa retur tunai'),
+            )),
+          );
+        }
         await expectLater(
-          putus(devB, shiftB.id, pemeriksa: kasir, pin: '654321'),
+          putus(devB, shiftB.id, pin: '654320'),
           throwsA(isA<DomainValidationException>()),
         );
+        expect(await devB.appDb.db.query(
+          'audit_apotek', where: "aksi = 'putus_sengketa_retur_tunai'",
+        ), isEmpty);
         await putus(urutan.first, shiftB.id);
         await periksaBukuKas(urutan.first, shiftB.id);
         await periksaBukuKas(urutan.last, null);

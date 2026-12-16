@@ -46,8 +46,11 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.11 · Batas Waktu dan Retur Luar Shift** | `v0.10.11+37` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.11) | Tinjauan retur lama mengikuti jam buka dan tutup. Retur yang sejak dibuat dicatat di Luar Shift membawa penandanya saat sinkronisasi. |
 | **Patch v0.10.12 · Pemulihan Penanda Luar Shift** | `v0.10.12+38` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.12) | Pulihkan bukti eksplisit setelah pembaruan bergiliran dan teruskan bukti baru lewat jejak audit. |
 | **Patch v0.10.13 · Sengketa Bukti Luar Shift** | `v0.10.13+39` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.13) | Tinjau konfirmasi laci yang bertentangan dengan bukti Luar Shift yang pulih. |
+| **Patch v0.10.14 · Persetujuan Sengketa APJ** | `v0.10.14+40` | Kandidat | Putusan baru memerlukan PIN dan alasan APJ. Riwayat audit ditinjau melalui indeks SQLite. |
 
 ## Retur tunai dan shift kasir
+
+Mulai kandidat v0.10.14, hanya APJ yang bisa menyimpan putusan sengketa retur tunai. Putusan memerlukan PIN, referensi dan alasan, serta bukti shift yang masih berlaku. Kasir tetap dapat membuka dan menutup shift miliknya sesuai aturan. Putusan historis tetap tampil dan tersinkron. Uji memakai dua SQLite dan server uji, termasuk 200.000 entri audit sintetis untuk pemeriksaan indeks. Kinerja di HP dan penggunaan APK fisik masih terbuka.
 
 Buka shift di perangkat yang membayar, lalu pilih **Riwayat → Detail transaksi → Retur Pelanggan → Tunai**. Nota tetap tertaut ke shift asal. Nominal yang dibayarkan tunai muncul pada **Pengembalian tunai dari laci** saat menutup shift pembayar dan pada kelompok shift tersebut di Buku Kas. Transfer dan potongan piutang tidak mengurangi laci. Jika perangkat belum membuka shift, retur tetap masuk Buku Kas di luar shift dan Arus Kas pada tanggal pembayaran.
 

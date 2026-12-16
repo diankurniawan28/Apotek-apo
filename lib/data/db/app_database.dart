@@ -133,6 +133,10 @@ class AppDatabase {
     await db.transaction((txn) async {
       await _addObatAnalitikColumns(txn);
       await txn.execute(kSchemaTempoVoidRefundSnapshot);
+      await txn.execute('''
+        CREATE INDEX IF NOT EXISTS idx_audit_apotek_aksi_entitas
+        ON audit_apotek(aksi, entitas, entitas_id)
+      ''');
       await _repairTempoSummary(txn);
     });
   }

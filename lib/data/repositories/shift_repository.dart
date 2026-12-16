@@ -372,6 +372,11 @@ class ShiftRepository {
       if (aktor == null) {
         throw const DomainValidationException('Petugas pemeriksa tidak ditemukan.');
       }
+      RbacEvaluator.assertAllowed(
+        aktor: aktor,
+        aksi: AksiRbac.putusSengketaReturTunai,
+        now: now,
+      );
       final konfirmasi = await _kelompokKonfirmasiRetur(txn);
       final kasus = await _sengketaRetur(txn, konfirmasi);
       final terkini = kasus.where((item) => item.returId == sengketa.returId).firstOrNull;

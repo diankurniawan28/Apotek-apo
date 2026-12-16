@@ -2927,7 +2927,7 @@ void main() {
             (e['payload'] as Map).containsKey('penerimaan_putusan_apj_v1'));
         if (penerbitAsli) {
           expect(denganBukti, greaterThanOrEqualTo(0));
-          expect(serverPulih._events[ denganBukti ]['aggregate_id'], ditetapkan.keputusanAktif.single);
+          expect(serverPulih._events[denganBukti]['aggregate_id'], ditetapkan.keputusanAktif.single);
         } else {
           expect(denganBukti, -1);
         }

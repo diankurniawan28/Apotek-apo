@@ -88,8 +88,9 @@ bool auditPutusanSengketa(Map<String, Object?> audit) =>
     audit['aksi'] == aksiPutusSengketa && audit['entitas'] == 'retur_penjualan';
 
 Future<void> terimaPutusanApj(
-  DatabaseExecutor db, Map<String, Object?> audit, {bool penerbitLokal = false},
-) async {
+  DatabaseExecutor db, Map<String, Object?> audit, {
+  bool penerbitLokal = false,
+}) async {
   final id = audit['id'];
   final aktorId = audit['aktor_id'];
   if (id is! String || aktorId is! String || audit['aktor_peran'] != 'apj') return;
@@ -118,7 +119,9 @@ String? sidikPutusanSnapshot(Map<String, Object?> audit, String deviceId) {
   if (!auditPutusanSengketa(audit) || audit['source_device_id'] != deviceId ||
       audit['aktor_peran'] != 'apj' || audit['aktor_id'] is! String ||
       audit['id'] is! String || audit['detail_json'] is! String ||
-      audit['entitas_id'] is! String) return null;
+      audit['entitas_id'] is! String) {
+    return null;
+  }
   final isi = jsonEncode([
     deviceId, audit['id'], audit['aktor_id'], audit['aktor_peran'], audit['entitas_id'],
     audit['detail_json'],
@@ -135,7 +138,9 @@ Future<void> terimaPutusanSnapshot(
 }) async {
   final id = audit['id'];
   if (bukti is! String || eventId != 'init-$pengirim-audit-$id' ||
-      bukti != sidikPutusanSnapshot(audit, pengirim)) return;
+      bukti != sidikPutusanSnapshot(audit, pengirim)) {
+    return;
+  }
   final rows = await db.query('audit_apotek', where: 'id = ?', whereArgs: [id]);
   // Audit tersimpan mungkin berbeda dari salinan dengan ID yang sama.
   if (rows.isEmpty || sidikPutusanSnapshot(rows.single, pengirim) != bukti) return;

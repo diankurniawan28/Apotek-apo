@@ -1496,7 +1496,7 @@ class SyncRepository {
             eventType: 'audit_apotek_recorded',
             payload: <String, Object?>{
               'audit_apotek': Map<String, Object?>.from(aRow),
-              if (bukti != null) kBuktiPutusanSnapshot: bukti,
+              kBuktiPutusanSnapshot: ?bukti,
             },
           );
         }

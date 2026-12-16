@@ -42,10 +42,17 @@ class KasirActionBar extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(caption, style: teks.labelMedium),
+                      Text(
+                        caption,
+                        style: teks.labelMedium,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                       if (amount != null)
                         Text(
                           amount!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: teks.titleLarge?.copyWith(
                             color: AppTheme.textPrimary,
                             fontWeight: FontWeight.w700,
@@ -57,6 +64,8 @@ class KasirActionBar extends StatelessWidget {
                           liveRegion: true,
                           child: Text(
                             detail!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: teks.labelLarge?.copyWith(
                               color: AppTheme.submitTeal,
                               fontWeight: FontWeight.w700,

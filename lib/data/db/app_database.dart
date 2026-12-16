@@ -14,7 +14,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int schemaVersion = versiOtorisasiSengketa;
+  static const int schemaVersion = 29;
 
   static Future<bool> hasShiftRefundSchema(DatabaseExecutor db) async {
     return await readSchemaVersion(db) >= 22;
@@ -237,6 +237,7 @@ class AppDatabase {
     if (version >= 25) await _applyV25Schema(db);
     if (version >= 26) await _applyV26Schema(db);
     if (version >= versiOtorisasiSengketa) await pasangOtorisasiSengketa(db);
+    if (version >= 29) await _applyV29Swamedikasi(db);
   }
 
   static Future<void> _onUpgrade(
@@ -309,6 +310,39 @@ class AppDatabase {
     if (oldVersion < versiOtorisasiSengketa && newVersion >= versiOtorisasiSengketa) {
       await pasangOtorisasiSengketa(db);
     }
+    if (oldVersion < 29 && newVersion >= 29) await _applyV29Swamedikasi(db);
+  }
+
+  static Future<void> _applyV29Swamedikasi(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE swamedikasi_lokal (
+        id TEXT PRIMARY KEY NOT NULL,
+        status TEXT NOT NULL CHECK (status IN (
+          'permintaan', 'draf', 'diserahkan', 'tidakDiserahkan', 'dirujuk'
+        )),
+        revisi INTEGER NOT NULL DEFAULT 0,
+        waktu_buka TEXT NOT NULL,
+        waktu_ubah TEXT NOT NULL,
+        pembuka_id TEXT NOT NULL REFERENCES pengguna(id),
+        petugas_draf_id TEXT REFERENCES pengguna(id),
+        keluhan TEXT,
+        durasi TEXT,
+        informasi TEXT,
+        kondisi_rujukan TEXT,
+        edukasi TEXT,
+        alasan TEXT,
+        waktu_putusan TEXT,
+        apoteker_id TEXT REFERENCES pengguna(id),
+        transaksi_id TEXT UNIQUE REFERENCES transaksi(id),
+        CHECK ((status = 'diserahkan') = (transaksi_id IS NOT NULL)),
+        CHECK (kondisi_rujukan IS NULL OR status IN ('draf', 'dirujuk')),
+        CHECK ((status IN ('diserahkan', 'tidakDiserahkan', 'dirujuk'))
+          = (waktu_putusan IS NOT NULL AND apoteker_id IS NOT NULL))
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX idx_swamedikasi_lokal_waktu ON swamedikasi_lokal(waktu_ubah DESC, id)
+    ''');
   }
 
   static Future<void> _applyV22Schema(DatabaseExecutor db) async {

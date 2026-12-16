@@ -29,6 +29,7 @@ import 'mutasi_stok_writer.dart';
 import 'pengaturan_repository.dart';
 import 'retur_luar_shift.dart';
 import 'shift_repository.dart';
+import 'swamedikasi_repository.dart';
 import 'sync_db_helper.dart';
 
 class TransaksiRepository {
@@ -50,6 +51,8 @@ class TransaksiRepository {
   final DateTime Function() _clock;
 
   Database get _db => _appDb.db;
+
+  SwamedikasiRepository get swamedikasi => SwamedikasiRepository(_appDb, clock: _clock);
 
   Future<TransaksiDetail> simpanPenjualan({
     required List<CartItemRequest> items,
@@ -95,6 +98,78 @@ class TransaksiRepository {
     );
   }
 
+  Future<({List<CartItemRequest> items, RingkasanPembayaran ringkasan})>
+      tinjauPembayaranSwamedikasi(List<CartItemRequest> items, MetodeBayar metodeBayar) =>
+      _db.transaction((txn) async {
+        final pengaturan = await _pengaturanRepository.getPengaturanInExecutor(txn);
+        final mutakhir = <CartItemRequest>[];
+        for (final item in items) {
+          mutakhir.add(CartItemRequest(
+            obat: item.obat,
+            satuan: await _bacaSatuanKasir(txn, item.obat, item.satuan),
+            qtyInput: item.qtyInput,
+            diskonItem: item.diskonItem,
+          ));
+        }
+        final ringkasan = hitungRingkasanPembayaran(
+          subtotalItems: [for (final item in mutakhir) item.qtyInput * item.satuan.hargaJual - item.diskonItem],
+          diskonNota: 0,
+          metodeBayar: metodeBayar,
+          kelipatanPembulatanTunai: pengaturan.pembulatanTunaiKelipatan,
+          pratinjau: true,
+        );
+        return (items: mutakhir, ringkasan: ringkasan);
+      });
+
+  Future<SatuanObat> _bacaSatuanKasir(DatabaseExecutor db, Obat obat, SatuanObat input) async {
+    final rows = await db.query('satuan_obat',
+      where: 'id = ? AND obat_id = ?', whereArgs: [input.id, obat.id], limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw DomainValidationException(
+        'Satuan "${input.namaSatuan}" untuk "${obat.namaObat}" tidak ditemukan.',
+      );
+    }
+    return SatuanObat.fromDbMap(rows.single);
+  }
+
+  Future<TransaksiDetail> simpanPenyerahanSwamedikasi({
+    required PenyerahanSwamedikasi penyerahan,
+    required List<CartItemRequest> items,
+    required MetodeBayar metodeBayar,
+    required int totalDisetujui,
+    required int nominalDiterima,
+    bool konfirmasiCekLasa = false,
+  }) {
+    if (items.isEmpty) {
+      throw const DomainValidationException('Pilih obat yang diserahkan.');
+    }
+    if (!MetodeBayar.metodeUangMasuk.contains(metodeBayar)) {
+      throw const DomainValidationException('Pilih pembayaran Tunai, Transfer, atau QRIS.');
+    }
+    final now = _clock();
+    return _runSaleWithUniqueRetry(
+      items: items,
+      infoFarmasi: InfoFarmasiInput(konfirmasiCekLasa: konfirmasiCekLasa),
+      metodeBayar: metodeBayar,
+      diskonNota: 0,
+      nominalDiterima: nominalDiterima,
+      referensiPembayaran: null,
+      namaKasir: null,
+      catatan: null,
+      pajakNominal: 0,
+      tuslahEmbalase: 0,
+      shiftId: null,
+      petugasId: null,
+      resepId: null,
+      now: now,
+      waktuStr: formatWaktuMutasi(now),
+      nowIso: now.toUtc().toIso8601String(),
+      penyerahan: penyerahan,
+      totalDisetujui: totalDisetujui,
+    );
+  }
+
   Future<TransaksiDetail> _runSaleWithUniqueRetry({
     required List<CartItemRequest> items,
     required InfoFarmasiInput infoFarmasi,
@@ -112,6 +187,8 @@ class TransaksiRepository {
     required DateTime now,
     required String waktuStr,
     required String nowIso,
+    PenyerahanSwamedikasi? penyerahan,
+    int? totalDisetujui,
   }) async {
     for (var attempt = 0; attempt <= 3; attempt++) {
       try {
@@ -122,6 +199,15 @@ class TransaksiRepository {
       final rbacActive = await hasActivePenggunaInExecutor(txn);
 
       Pengguna? petugas;
+      if (penyerahan != null) {
+        final siap = await swamedikasi.siapkanPenyerahan(txn, penyerahan);
+        final sebelumnya = siap.layanan.transaksiId;
+        if (sebelumnya != null) {
+          return (await _getTransaksiDetailInExecutor(txn, sebelumnya))!;
+        }
+        petugas = siap.apoteker;
+      }
+
       if (petugasId != null && petugasId.trim().isNotEmpty) {
         petugas = await loadPenggunaInExecutor(txn, petugasId);
         if (petugas == null) {
@@ -130,7 +216,12 @@ class TransaksiRepository {
       }
 
       ShiftKasir? activeShift;
-      if (shiftId != null && shiftId.trim().isNotEmpty) {
+      if (penyerahan != null) {
+        activeShift = await ShiftRepository.getShiftAktifInExecutor(txn);
+        if (activeShift == null) {
+          throw const DomainValidationException('Buka shift perangkat ini sebelum mencatat penyerahan.');
+        }
+      } else if (shiftId != null && shiftId.trim().isNotEmpty) {
         final shiftRows = await txn.query(
           'shift_kasir',
           where: 'id = ?',
@@ -184,6 +275,9 @@ class TransaksiRepository {
             'Obat "${req.obat.namaObat}" tidak ditemukan.',
           );
         }
+        if (penyerahan != null && !await SwamedikasiRepository.obatLayak(txn, req.obat.id)) {
+          throw const DomainValidationException('Golongan atau status obat tidak memenuhi syarat Swamedikasi.');
+        }
         final obat = Obat.fromDbMap(obatRows.first);
         if (!obat.isAktif) {
           throw DomainValidationException(
@@ -201,18 +295,11 @@ class TransaksiRepository {
           actionLabel: 'Penjualan kasir',
         );
 
-        final satuanRows = await txn.query(
-          'satuan_obat',
-          where: 'id = ? AND obat_id = ?',
-          whereArgs: <Object?>[req.satuan.id, obat.id],
-          limit: 1,
-        );
-        if (satuanRows.isEmpty) {
-          throw DomainValidationException(
-            'Satuan "${req.satuan.namaSatuan}" untuk "${obat.namaObat}" tidak ditemukan.',
-          );
+        final satuan = await _bacaSatuanKasir(txn, obat, req.satuan);
+        if (penyerahan != null && (satuan.hargaJual != req.satuan.hargaJual ||
+            satuan.faktorKeDasar != req.satuan.faktorKeDasar)) {
+          throw const TagihanSwamedikasiBerubah();
         }
-        final satuan = SatuanObat.fromDbMap(satuanRows.first);
         final gross = req.qtyInput * satuan.hargaJual;
         if (req.diskonItem > gross) {
           throw DomainValidationException(
@@ -380,6 +467,20 @@ class TransaksiRepository {
       );
 
       final effectivePajak = pengaturan.modePkp ? pajakNominal : 0;
+      if (totalDisetujui != null) {
+        final tagihanKini = hitungRingkasanPembayaran(
+          subtotalItems: subtotalItems,
+          diskonNota: diskonNota,
+          metodeBayar: metodeBayar,
+          kelipatanPembulatanTunai: pengaturan.pembulatanTunaiKelipatan,
+          pajakNominal: effectivePajak,
+          tuslahEmbalase: tuslahEmbalase,
+          pratinjau: true,
+        );
+        if (tagihanKini.totalBayar != totalDisetujui) {
+          throw const TagihanSwamedikasiBerubah();
+        }
+      }
       final paymentSummary = hitungRingkasanPembayaran(
         subtotalItems: subtotalItems,
         diskonNota: diskonNota,
@@ -912,6 +1013,9 @@ class TransaksiRepository {
         );
       }
 
+      if (penyerahan != null) {
+        await swamedikasi.rekamPenyerahan(txn, penyerahan, transaksiId, now);
+      }
       return TransaksiDetail(
         transaksi: transaksi,
         infoFarmasi: infoRow,

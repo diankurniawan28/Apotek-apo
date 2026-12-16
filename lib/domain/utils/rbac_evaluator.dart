@@ -90,6 +90,7 @@ class RbacEvaluator {
 
       case AksiRbac.bacaUsulBelanja:
       case AksiRbac.siapkanEtiketStokEntri:
+      case AksiRbac.bacaDanSiapkanSwamedikasi:
         if (aktor.peran.isTenagaKefarmasian) {
           return const RbacCheckResult(allowed: true);
         }
@@ -100,7 +101,17 @@ class RbacEvaluator {
         );
 
       case AksiRbac.jualObtBebasDanBayar:
+      case AksiRbac.bukaSwamedikasi:
         return const RbacCheckResult(allowed: true);
+
+      case AksiRbac.putusSwamedikasi:
+        if (aktor.peran.isApoteker) {
+          return const RbacCheckResult(allowed: true);
+        }
+        return const RbacCheckResult(
+          allowed: false,
+          reason: 'Putusan Swamedikasi memerlukan PIN APJ atau Apoteker Pendamping.',
+        );
 
       case AksiRbac.finalisasiSelisihAtauVoidTerkendali:
       case AksiRbac.putusSengketaReturTunai:

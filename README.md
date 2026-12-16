@@ -47,6 +47,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch v0.10.12 · Pemulihan Penanda Luar Shift** | `v0.10.12+38` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.12) | Pulihkan bukti eksplisit setelah pembaruan bergiliran dan teruskan bukti baru lewat jejak audit. |
 | **Patch v0.10.13 · Sengketa Bukti Luar Shift** | `v0.10.13+39` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.13) | Tinjau konfirmasi laci yang bertentangan dengan bukti Luar Shift yang pulih. |
 | **Patch v0.10.14 · Persetujuan Sengketa APJ** | `v0.10.14+40` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.10.14) | Putusan baru memerlukan PIN dan alasan APJ. Riwayat audit ditinjau melalui indeks SQLite. |
+| **Swamedikasi v1** | `v0.11.0+41` | Kandidat | Permintaan kasir, draf farmasi, putusan apoteker, catatan lokal, dan penyerahan tertaut ke nota. |
 
 ## Retur tunai dan shift kasir
 
@@ -85,6 +86,18 @@ Regresi v0.10.11 memeriksa retur Rp10.000 saat jam pengirim satu jam lebih cepat
 Regresi v0.10.12 memakai SQLite sementara dan server uji untuk mengulang pembaruan dan pengiriman data awal melalui v21, v24, dan v25. Uji memeriksa tiga putaran sinkronisasi. Pengukuran kueri 200.000 retur di atas berasal dari Python 3.12 dan SQLite 3.45 pada Linux x86_64 dengan data buatan di memori. Median diambil dari 20 pengulangan sesudah lima percobaan pemanasan per kueri. Host dan distribusi data memengaruhi milidetik. Audit independen memakai kumpulan data dan pengulangan sendiri. Waktu pada HP masih perlu diukur.
 
 Regresi v0.10.13 menutup shift sintetis pada v26 setelah penerima v24 menyimpan retur tanpa penanda. Sesudah naik ke v27, tes mensimulasikan catatan server dengan ID salah, bukti yang tak tersedia, serta pemulihan saat catatan yang cocok tersedia lagi. Ketiganya memakai satu permintaan halaman bukti per sinkronisasi dalam skenario satu retur. Setelah pulih, tes memastikan halaman tersebut tak diminta ulang dan memeriksa laporan dua basis data sebelum serta sesudah putusan **Luar Shift**, masing-masing selama tiga putaran sinkronisasi. Uji kueri dengan 200.001 retur Luar Shift sintetis di SQLite memeriksa bahwa hanya retur yang dikonfirmasi dibaca berdasarkan ID, juga saat 1.201 konfirmasi perlu dibagi menjadi beberapa kueri. Uji memakai SQLite dan server uji, dengan skema tetap v27. Ukuran waktu serta perilaku APK pada HP fisik masih terbuka.
+
+## Swamedikasi v1
+
+1. Di **Kasir**, buka pintasan **Swamedikasi** dan verifikasi PIN. Kasir membuka permintaan. TTK/TVF atau apoteker membuka permintaan yang sama di HP itu, mengisi keluhan, durasi, serta informasi relevan seperti alergi dan obat yang digunakan, lalu menyimpan draf.
+2. APJ atau Apoteker Pendamping masuk dengan PIN sendiri untuk memeriksa draf, mencatat edukasi, dan menetapkan hasil. Bila apoteker menandai **Perlu rujukan**, catat kondisi dan alasan lalu simpan sebagai **Dirujuk**. Hasil **Tidak diserahkan** juga membutuhkan alasan. Kedua hasil itu menyimpan catatan layanan tanpa membuat penjualan.
+3. Untuk penyerahan, buka shift lokal dan pilih obat serta jumlah di bawah **Putusan apoteker**. Pencarian menawarkan obat bebas dan obat bebas terbatas yang tercatat layak dijual di master. Pilih pembayaran Tunai, Transfer, atau QRIS lalu tekan **Periksa total**. Periksa pembulatan dan kembalian sebelum menyimpan. Jika harga master atau pembulatan berubah, periksa total kembali sebelum mengonfirmasi pembayaran. Aplikasi memakai alokasi FEFO kasir dan menyimpan satu nota bersama putusan. Buka kembali layanan untuk melihat nota, jumlah, batch, dan tanggal kedaluwarsa. Pencetakan memakai nota biasa di **Riwayat**.
+
+Catatan klinis tersimpan di SQLite pada HP pencatat. Kunci catatan sebelum serah terima perangkat. Struk, laporan, ekspor Buku Kas, dan sinkronisasi umum memakai data transaksi biasa. Data awal dan HP pengganti tidak memulihkan catatan klinis. Kehilangan atau penghapusan data aplikasi pada HP itu dapat menghilangkan catatan layanan. Pembatasan aplikasi memakai peran dan PIN lokal. Perlindungan penyimpanan mengikuti perangkat.
+
+Apoteker menentukan produk, rujukan, jumlah dan edukasi. Cakupan v1 adalah obat bebas dan obat bebas terbatas dalam jalur reguler. Rujukan kebijakan fitur adalah [Permenkes 73/2016](https://jdih.kemkes.go.id/storage/documents/pdfs/2016permenkes073.pdf) dan [Permenkes 5/2026 Pasal 77](https://jdih.kemkes.go.id/storage/documents/pdfs/2026permenkes005.pdf). Obat keras tertentu dan OWA di luar cakupan v1.
+
+Uji otomatis menggunakan catatan sintetis pada SQLite dan layar Flutter. Pengujian APK di HP fisik, printer, dan pembaruan dari APK terpasang masih terbuka. Saat kandidat akan diterbitkan, pastikan README pada main dan commit yang akan ditag menunjukkan status serta cakupan rilis yang sama.
 
 ## Konsinyasi
 
@@ -272,7 +285,7 @@ Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanj
 
 ## Struktur Direktori
 - `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync/fase4, model data (termasuk `pengguna`, `shift_kasir`, `resep`, `keuangan`, `mutasi_stok`), aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), pembelian (`BigInt`), RBAC, BUD racikan, aging utang/piutang, builder CSV Register NPP, dan hasher PIN, serta pemformat struk ESC/POS dan layout PDF etiket/dokumen.
-- `lib/data/db/`: skema SQLite `v1–v28`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
+- `lib/data/db/`: skema SQLite `v1–v29`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
 - `lib/data/repositories/shift_repository.dart` dan `buku_kas_repository.dart`: pemeriksaan waktu pada potret kandidat migrasi dan retur yang diterima lewat sinkronisasi, serta alokasi retur tunai dari bukti dan keputusan petugas untuk Ringkasan Shift dan Buku Kas.
 - `lib/data/repositories/konsinyasi_repository.dart`: mutasi titipan, saldo per penitip, bukti setoran bank, keputusan APJ, dan tautan bukti pembanding.
 - `lib/data/db/app_database.dart`: migrasi v16–v21 untuk keputusan setoran, jurnal efektif, posting ulang, dan penahanan berdasarkan bukti pembanding. Migrasi v22 menambah tautan retur tunai ke shift pembayar. Migrasi v23 menandai catatan retur yang perlu diperiksa ulang saat sinkronisasi. Migrasi v24 mencatat kandidat bukti retur yang sudah ada. Migrasi v25 mencatat shift lokal yang masih terbuka saat pembaruan, termasuk saat belum ada retur yang dapat ditinjau. Migrasi v26 menambah penanda retur Luar Shift tanpa mengisi asal catatan lama dari perkiraan. Migrasi v27 memeriksa ulang bukti sinkronisasi yang pernah diterima dan meneruskan penanda melalui audit.

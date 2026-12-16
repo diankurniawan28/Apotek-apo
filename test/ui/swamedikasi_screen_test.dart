@@ -1,0 +1,169 @@
+import 'package:apotek_app/data/db/app_database.dart';
+import 'package:apotek_app/data/repositories/obat_repository.dart';
+import 'package:apotek_app/data/repositories/pengguna_repository.dart';
+import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
+import 'package:apotek_app/data/repositories/shift_repository.dart';
+import 'package:apotek_app/data/repositories/stok_repository.dart';
+import 'package:apotek_app/data/repositories/transaksi_repository.dart';
+import 'package:apotek_app/domain/enums/fase4_enums.dart';
+import 'package:apotek_app/domain/enums/farmasi_enums.dart';
+import 'package:apotek_app/domain/models/obat.dart';
+import 'package:apotek_app/domain/models/swamedikasi.dart';
+import 'package:apotek_app/domain/utils/pin_hasher.dart';
+import 'package:apotek_app/ui/screens/swamedikasi_screen.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+void main() {
+  testWidgets('Teks 200 persen, kasir tanpa catatan, apoteker hanya bisa menutup rujukan', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final db = await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate);
+    addTearDown(db.close);
+    final pengguna = PenggunaRepository(db);
+    final transaksi = TransaksiRepository(db);
+    final apj = await pengguna.buatPengguna(
+      nama: 'APJ Uji', peran: PeranPengguna.apj, pin: '123456',
+      nomorSipa: 'SIPA Uji', pinIterationsOverride: PinHasher.minIterations,
+    );
+    await pengguna.buatPengguna(
+      nama: 'Kasir Uji', peran: PeranPengguna.kasir, pin: '123456',
+      pinIterationsOverride: PinHasher.minIterations,
+    );
+    final akses = await pengguna.verifikasiAksesLaporan(penggunaId: apj.id, pin: '123456');
+    const id = 'uji-rujuk-lokal';
+    await transaksi.swamedikasi.bukaPermintaan(akses, id);
+    await transaksi.swamedikasi.simpanDraf(
+      akses, await transaksi.swamedikasi.ambilUntukDitinjau(akses, id),
+      const CatatanSwamedikasi(keluhan: 'Keluhan uji', durasi: 'Durasi uji'),
+      kondisiRujukan: 'Kondisi uji',
+    );
+
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(2)),
+        child: child!,
+      ),
+      home: SwamedikasiScreen(
+        repository: transaksi.swamedikasi, penggunaRepository: pengguna,
+        transaksiRepository: transaksi, obatRepository: ObatRepository(db),
+        onPenjualan: () => fail('Rujukan tidak boleh mencatat penjualan'),
+      ),
+    ));
+
+    Future<void> masuk(String nama) async {
+      await tester.tap(find.text('Buka Swamedikasi'));
+      await tester.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
+      await tester.tap(find.descendant(of: dialog, matching: find.byType(DropdownButton<String>)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(nama).last);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.descendant(of: dialog, matching: find.byType(TextField)), '123456');
+      await tester.tap(find.text('Verifikasi'));
+      await tester.pumpAndSettle();
+    }
+
+    await masuk('Kasir Uji');
+    expect(find.text('Buka permintaan'), findsOneWidget);
+    expect(find.text('Draf layanan'), findsNothing);
+    expect(find.text('Keluhan uji'), findsNothing);
+    await tester.tap(find.text('Buka permintaan'));
+    await tester.pumpAndSettle();
+    expect(find.text('Permintaan dibuka. Teruskan kepada petugas farmasi.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Kunci catatan'));
+    await tester.pumpAndSettle();
+
+    await masuk('APJ Uji');
+    await tester.tap(find.text('Draf layanan'));
+    await tester.pumpAndSettle();
+    final hasil = find.text('Hasil: Dirujuk');
+    final daftarPanjang = find.descendant(
+      of: find.byType(ListView), matching: find.byType(Scrollable),
+    ).first;
+    await tester.scrollUntilVisible(hasil, 240, scrollable: daftarPanjang);
+    expect(hasil, findsOneWidget);
+    expect(find.text('Simpan penyerahan dan penjualan'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Pembulatan, uang kurang, total akhir dan kembalian tampil sesuai nota', (tester) async {
+    final db = await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate);
+    addTearDown(db.close);
+    final now = DateTime(2026, 12, 16, 12);
+    final pengguna = PenggunaRepository(db, clock: () => now);
+    final obat = ObatRepository(db, clock: () => now);
+    final transaksi = TransaksiRepository(db, clock: () => now);
+    final apj = await pengguna.buatPengguna(
+      nama: 'APJ Uji', peran: PeranPengguna.apj, pin: '123456', nomorSipa: 'SIPA Uji',
+      pinIterationsOverride: PinHasher.minIterations,
+    );
+    await ShiftRepository(db, clock: () => now).bukaShift(penggunaId: apj.id, modalAwal: 0);
+    final cfg = PengaturanRepository(db, clock: () => now);
+    await cfg.savePengaturan((await cfg.getPengaturan()).copyWith(pembulatanTunaiKelipatan: 500));
+    const satuan = SatuanObat(id: 's1', obatId: 'o1', namaSatuan: 'Unit',
+      faktorKeDasar: 1, isSatuanDasar: true, isSatuanJualDefault: true, hargaJual: 5250);
+    await obat.saveObat(obat: Obat(
+      id: 'o1', kodeSku: 'UJI-1', namaObat: 'Obat Uji Bulat', golonganObat: GolonganObat.bebas,
+      jenisSp: JenisSp.reguler, wajibResep: false, lemariKhususNpp: false, satuanDasar: 'Unit',
+      hargaJualDasar: 5250, createdAt: now.toIso8601String(), updatedAt: now.toIso8601String(),
+    ), satuanList: [satuan]);
+    await StokRepository(db, clock: () => now).catatStokMasuk(
+      obatId: 'o1', jenisMutasi: JenisMutasi.saldoAwal, nomorBatch: 'LOT-UJI', tanggalEdInput: '12/2027',
+      satuan: satuan, qtyInput: 2, hargaBeliSatuanInput: 2000,
+    );
+    final akses = await pengguna.verifikasiAksesLaporan(penggunaId: apj.id, pin: '123456');
+    const id = 'uji-bayar-lokal';
+    await transaksi.swamedikasi.bukaPermintaan(akses, id);
+    await transaksi.swamedikasi.simpanDraf(akses, await transaksi.swamedikasi.ambilUntukDitinjau(akses, id),
+      const CatatanSwamedikasi(keluhan: 'Keluhan uji', durasi: 'Durasi uji'));
+    await tester.pumpWidget(MaterialApp(home: SwamedikasiScreen(
+      repository: transaksi.swamedikasi, penggunaRepository: pengguna, transaksiRepository: transaksi,
+      obatRepository: obat, onPenjualan: () {},
+    )));
+    await tester.tap(find.text('Buka Swamedikasi'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('APJ Uji').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '123456');
+    await tester.tap(find.text('Verifikasi'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Draf layanan'));
+    await tester.pumpAndSettle();
+
+    final gulir = find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first;
+    Future<void> tapTeks(String label) async {
+      final target = find.text(label);
+      await tester.scrollUntilVisible(target, 80, scrollable: gulir);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+    Future<void> isi(String label, String teks) async {
+      final target = find.byWidgetPredicate((w) => w is TextField && w.decoration?.labelText == label);
+      await tester.scrollUntilVisible(target, 80, scrollable: gulir);
+      await tester.enterText(target, teks);
+      await tester.pumpAndSettle();
+    }
+
+    await isi('Edukasi yang diberikan', 'Edukasi uji');
+    await tapTeks('Cari obat');
+    await tapTeks('Obat Uji Bulat');
+    await tapTeks('Tambahkan obat');
+    await tapTeks('Periksa total');
+    final total = find.text('Total bayar Rp 5.500');
+    await tester.scrollUntilVisible(total, 80, scrollable: gulir);
+    expect(total, findsOneWidget);
+    await isi('Tunai diterima (Rp)', '5250');
+    expect(find.text('Kurang Rp 250'), findsOneWidget);
+    await isi('Tunai diterima (Rp)', '6000');
+    expect(find.text('Kembalian Rp 500'), findsOneWidget);
+    await tapTeks('Simpan penyerahan dan penjualan');
+    expect(find.text('Diserahkan'), findsOneWidget);
+    expect(find.text('Total bayar Rp 5.500'), findsOneWidget);
+    expect(find.text('Kembalian Rp 500'), findsOneWidget);
+    expect((await db.db.query('transaksi')).single['total_bayar'], 5500);
+  });
+}

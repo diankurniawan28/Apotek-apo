@@ -46,3 +46,8 @@ class BuktiBankKonsinyasiSamaException extends DomainValidationException {
     'Saldo dan buku bank baru berubah setelah APJ mengesahkan pembayaran.',
   );
 }
+
+class TagihanSwamedikasiBerubah extends DomainValidationException {
+  const TagihanSwamedikasiBerubah()
+      : super('Harga atau pembulatan berubah. Periksa total dan konfirmasi pembayaran kembali.');
+}

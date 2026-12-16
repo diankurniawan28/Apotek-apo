@@ -44,8 +44,6 @@ void main() {
     test(
       'Upgrade nyata v1/v2/v3/v4/v5 -> v6 idempoten, backfill urutan_baris & HLC, serta aktifkan ulang seluruh trigger immutable',
       () async {
-        expect(AppDatabase.schemaVersion, 28);
-
         for (final startVersion in <int>[1, 2, 3, 4, 5]) {
           final dbPath = p.join(tempDir.path, 'legacy_v$startVersion.db');
           final oldDb = await AppDatabase.openAtPath(
@@ -225,6 +223,7 @@ void main() {
             dbPath,
             factory: databaseFactoryFfiNoIsolate,
           );
+          expect(await v5Db.db.getVersion(), AppDatabase.schemaVersion);
 
           final tables = (await v5Db.db.rawQuery(
             "SELECT name FROM sqlite_master WHERE type = 'table'",

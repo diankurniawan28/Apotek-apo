@@ -33,6 +33,7 @@ import '../../services/thermal_printer_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
 import '../widgets/sticky_save_bar.dart';
+import 'swamedikasi_screen.dart';
 import 'kasir_checkout_screen.dart';
 
 class _KasirCartLine {
@@ -863,6 +864,24 @@ class _KasirScreenState extends State<KasirScreen> {
       appBar: AppBar(
         title: const Text('Kasir Apotek'),
         actions: <Widget>[
+          if (widget.penggunaRepository case final pengguna?)
+            IconButton(
+              tooltip: 'Swamedikasi',
+              icon: const Icon(Icons.medical_services_outlined),
+              onPressed: () => Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(builder: (_) => SwamedikasiScreen(
+                  repository: widget.transaksiRepository.swamedikasi,
+                  penggunaRepository: pengguna,
+                  transaksiRepository: widget.transaksiRepository,
+                  obatRepository: widget.obatRepository,
+                  onPenjualan: () {
+                    if (!mounted) return;
+                    _loadCatalog();
+                    widget.onTransactionCompleted?.call();
+                  },
+                )),
+              ),
+            ),
           IconButton(
             tooltip: 'Scan Barcode / QR',
             onPressed: _scanDanTambah,

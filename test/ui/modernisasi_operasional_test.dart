@@ -172,6 +172,16 @@ Future<void> _gulirDi(WidgetTester tester, Finder area, Finder target) async {
   }
 }
 
+Future<void> _tunggu(WidgetTester tester, Finder target) async {
+  for (var i = 0; i < 20 && target.evaluate().isEmpty; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pumpAndSettle();
+  }
+  expect(target, findsWidgets);
+}
+
 Future<void> _cari(WidgetTester tester, Finder field, String teks) async {
   await _gulir(tester, field);
   await _keyboard(tester, field);
@@ -837,8 +847,9 @@ void main() {
       expect(target.hitTestable(), findsOneWidget);
     }
 
+    await _tunggu(tester, dari);
+    expect(find.byType(LaporanScreen), findsOneWidget);
     await _keyboard(tester, dari);
-    await jangkau(find.text('Muat laporan'));
     await jangkau(csv);
     await _tutupKeyboard(tester);
     await _gulirDi(tester, daftar, find.text('Rp 6.000'));

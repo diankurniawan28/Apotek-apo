@@ -451,6 +451,7 @@ void main() {
     await tester.tap(find.text('Buka permintaan'));
     await tester.pumpAndSettle();
     expect(find.text('Permintaan dibuka'), findsOneWidget);
+    await _tangkap(tester, 'swamedikasi');
     final rows = await db.db.query('swamedikasi_lokal');
     expect(rows, hasLength(1));
     final kode = (rows.single['id'] as String).split('-').first;

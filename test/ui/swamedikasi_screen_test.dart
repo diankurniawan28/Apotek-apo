@@ -318,19 +318,16 @@ void main() {
       }
     }
 
-    final kodeAntrean = [find.text('Kode $id'), find.text('Kode $idLama')];
-    for (final teks in kodeAntrean) {
-      expect(teks, findsOneWidget);
-    }
-    final kodeTerbawah = kodeAntrean.reduce((a, b) =>
-        tester.getRect(a).bottom > tester.getRect(b).bottom ? a : b);
-    await Scrollable.ensureVisible(
-      tester.element(kodeTerbawah),
-      alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-    );
-    await tester.pumpAndSettle();
+    // Dua kode 36 karakter (awalan sama) harus utuh tanpa elipsis dan dapat
+    // dijangkau lewat gulir pada 360x640 dp teks 200% (tinggi dua kartu
+    // melebihi satu viewport 640 dp saat teks digandakan).
     final viewport = tester.getRect(find.byType(ListView));
-    for (final teks in kodeAntrean) {
+    for (final kode in ['Kode $id', 'Kode $idLama']) {
+      expect(kode.length, 41);
+      final teks = find.text(kode);
+      expect(teks, findsOneWidget);
+      await tester.ensureVisible(teks);
+      await tester.pumpAndSettle();
       expect(teks.hitTestable(), findsOneWidget);
       final batas = tester.getRect(teks);
       expect(batas.left, greaterThanOrEqualTo(viewport.left));

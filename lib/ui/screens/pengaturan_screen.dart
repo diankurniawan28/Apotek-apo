@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/repositories/pengaturan_repository.dart';
 import '../../data/repositories/laporan_repository.dart';
 import '../../data/repositories/sync_repository.dart';
-import '../../domain/enums/sync_enums.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/pengaturan_apotek.dart';
 import '../../domain/models/sync_models.dart';
@@ -105,6 +104,28 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
 
   void _onExternalRefresh() {
     _refreshSyncSummary();
+  }
+
+  /// Dua field/aksi berdampingan hanya bila layar cukup lebar dan teks tidak
+  /// diperbesar; selain itu ditumpuk agar tidak meluap pada 360x640 teks 130%.
+  Widget _responsivePair(BuildContext context, Widget first, Widget? second) {
+    final narrow = MediaQuery.sizeOf(context).width < 380 ||
+        MediaQuery.textScalerOf(context).scale(1) > 1.15;
+    if (second == null) return first;
+    if (narrow) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[first, const SizedBox(height: 10), second],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Expanded(child: first),
+        const SizedBox(width: 10),
+        Expanded(child: second),
+      ],
+    );
   }
 
   Future<void> _refreshSyncSummary() async {
@@ -297,6 +318,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('Izin Perangkat Terdekat (Bluetooth)'),
         content: Text(
           '$detailMessage\n\nAktifkan izin "Perangkat Terdekat (Bluetooth)" di Setelan Aplikasi agar aplikasi dapat membaca printer thermal paired dan mengirim struk Bluetooth. Cetak Dokumen Nota 80 mm atau A4 ke printer Wi-Fi tidak memerlukan izin Bluetooth.',
@@ -467,13 +489,20 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: AppTheme.canvasBg,
       appBar: AppBar(title: const Text('Pengaturan Apotek & Struk')),
       bottomNavigationBar: (_isLoading || _current == null)
           ? null
-          : StickySaveBar(
-              label: 'Simpan Pengaturan',
-              isSaving: _isSaving,
-              onPressed: _simpanPengaturan,
+          : Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(context).bottom,
+              ),
+              child: StickySaveBar(
+                key: const Key('pengaturan_simpan'),
+                label: 'Simpan Pengaturan',
+                isSaving: _isSaving,
+                onPressed: _simpanPengaturan,
+              ),
             ),
       body: _buildBody(),
     );
@@ -506,6 +535,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
     return Form(
       key: _formKey,
       child: ListView(
+        key: const Key('pengaturan_form_scroll'),
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
         children: <Widget>[
           if (_errorMessage != null)
@@ -559,26 +589,22 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                     decoration: const InputDecoration(labelText: 'Nomor SIA'),
                   ),
                   const SizedBox(height: 10),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: TextFormField(
-                          controller: _apotekerCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Nama Apoteker',
-                          ),
-                        ),
+                  _responsivePair(
+                    context,
+                    TextFormField(
+                      key: const Key('pengaturan_nama_apoteker'),
+                      controller: _apotekerCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nama Apoteker',
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextFormField(
-                          controller: _sipaCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Nomor SIPA',
-                          ),
-                        ),
+                    ),
+                    TextFormField(
+                      key: const Key('pengaturan_nomor_sipa'),
+                      controller: _sipaCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nomor SIPA',
                       ),
-                    ],
+                    ),
                   ),
                   const SizedBox(height: 10),
                   TextFormField(
@@ -811,6 +837,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 14),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
@@ -837,6 +864,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                   const SizedBox(height: 8),
                   if (current.printerMacAddress != null) ...<Widget>[
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         Expanded(
                           child: Text(
@@ -844,6 +872,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                             style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
                         ),
+                        const SizedBox(width: 8),
                         TextButton(
                           onPressed: _hapusPrinter,
                           child: const Text('Hapus'),
@@ -867,31 +896,26 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                     ),
                   ],
                   const SizedBox(height: 10),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed:
-                              _loadingPrinters ? null : _cariPrinterPaired,
-                          icon: const Icon(Icons.bluetooth_searching),
-                          label: Text(
-                            _loadingPrinters
-                                ? 'Memuat...'
-                                : 'Cari Printer Paired',
-                          ),
-                        ),
+                  _responsivePair(
+                    context,
+                    OutlinedButton.icon(
+                      onPressed: _loadingPrinters ? null : _cariPrinterPaired,
+                      icon: const Icon(Icons.bluetooth_searching),
+                      label: Text(
+                        _loadingPrinters
+                            ? 'Memuat...'
+                            : 'Cari Printer Paired',
+                        textAlign: TextAlign.center,
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: _testingPrint ? null : _tesCetak,
-                          icon: const Icon(Icons.print_outlined),
-                          label: Text(
-                            _testingPrint ? 'Mencetak...' : 'Tes Cetak',
-                          ),
-                        ),
+                    ),
+                    ElevatedButton.icon(
+                      onPressed: _testingPrint ? null : _tesCetak,
+                      icon: const Icon(Icons.print_outlined),
+                      label: Text(
+                        _testingPrint ? 'Mencetak...' : 'Tes Cetak',
+                        textAlign: TextAlign.center,
                       ),
-                    ],
+                    ),
                   ),
                   if (_pairedPrinters.isNotEmpty) ...<Widget>[
                     const SizedBox(height: 10),
@@ -968,10 +992,46 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                   ),
                   const SizedBox(height: 8),
                   TextFormField(
+                    key: const Key('pengaturan_jam_operasional'),
                     controller: _jamOperasionalCtrl,
                     decoration: const InputDecoration(
                       labelText: 'Jam Operasional Apotek (Opsional)',
                       hintText: 'Contoh: Senin-Sabtu 08.00-21.00',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Card(
+            key: Key('pengaturan_data_lokal_card'),
+            child: Padding(
+              padding: EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    'Data Lokal & Cadangan',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.brandBlue,
+                    ),
+                  ),
+                  SizedBox(height: 8),
+                  InfoBannerBox(
+                    icon: Icons.storage_outlined,
+                    text:
+                        'Pengaturan tidak menyediakan tindakan cadangkan, pulihkan, atau reset data. Sinkronisasi antarperangkat bukan pengganti cadangan.',
+                  ),
+                  SizedBox(height: 8),
+                  Text(
+                    'Lihat nomor versi terpasang di Setelan Android > Aplikasi > Apotek Pribadi.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppTheme.textSecondary,
+                      height: 1.35,
                     ),
                   ),
                 ],
@@ -1001,28 +1061,13 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Row(
-              children: <Widget>[
-                const Expanded(
-                  child: Text(
-                    'Sinkronisasi 2 Perangkat (Tailscale HTTPS)',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.brandBlue,
-                    ),
-                  ),
-                ),
-                if (sync != null)
-                  StatusPill(
-                    text: sync.deviceRole == DeviceRole.utama
-                        ? 'UTAMA (${sync.deviceCode})'
-                        : 'PENDAMPING (${sync.deviceCode})',
-                    color: sync.deviceRole == DeviceRole.utama
-                        ? AppTheme.brandBlue
-                        : const Color(0xFF6B21A8),
-                  ),
-              ],
+            const Text(
+              'Sinkronisasi 2 Perangkat (Tailscale HTTPS)',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.brandBlue,
+              ),
             ),
             const SizedBox(height: 8),
             Text(
@@ -1050,26 +1095,31 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
               ),
             ],
             const SizedBox(height: 10),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: _openSyncScreen,
-                    icon: const Icon(Icons.sync),
-                    label: const Text('Kelola Sinkronisasi'),
+            SizedBox(
+              width: double.infinity,
+              child: _responsivePair(
+                context,
+                ElevatedButton.icon(
+                  key: const Key('pengaturan_kelola_sync'),
+                  onPressed: _openSyncScreen,
+                  icon: const Icon(Icons.sync),
+                  label: const Text(
+                    'Kelola Sinkronisasi',
+                    textAlign: TextAlign.center,
                   ),
                 ),
-                if (_openConflicts > 0) ...<Widget>[
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _openSyncReconciliation,
-                      icon: const Icon(Icons.fact_check_outlined),
-                      label: Text('Rekonsiliasi ($_openConflicts)'),
-                    ),
-                  ),
-                ],
-              ],
+                _openConflicts > 0
+                    ? OutlinedButton.icon(
+                        key: const Key('pengaturan_rekonsiliasi'),
+                        onPressed: _openSyncReconciliation,
+                        icon: const Icon(Icons.fact_check_outlined),
+                        label: Text(
+                          'Rekonsiliasi ($_openConflicts)',
+                          textAlign: TextAlign.center,
+                        ),
+                      )
+                    : null,
+              ),
             ),
           ],
         ),

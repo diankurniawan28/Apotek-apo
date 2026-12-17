@@ -3,7 +3,24 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:apotek_app/data/db/app_database.dart';
+import 'package:apotek_app/data/repositories/akuntansi_repository.dart';
+import 'package:apotek_app/data/repositories/buku_kas_repository.dart';
+import 'package:apotek_app/data/repositories/tutup_buku_repository.dart';
+import 'package:apotek_app/ui/screens/keuangan/buku_kas_screen.dart';
+import 'package:apotek_app/ui/screens/keuangan/jurnal_manual_screen.dart';
+import 'package:apotek_app/ui/screens/keuangan/tutup_buku_screen.dart';
+import 'package:apotek_app/domain/enums/sync_enums.dart';
+import 'package:apotek_app/services/register_npp_export_service.dart';
+import 'package:apotek_app/ui/screens/keuangan/laporan_screen.dart';
+import 'package:apotek_app/ui/screens/sync_reconciliation_screen.dart';
 import 'package:apotek_app/data/repositories/keuangan_repository.dart';
+import 'package:apotek_app/data/repositories/laporan_repository.dart';
+import 'package:apotek_app/data/repositories/shift_repository.dart';
+import 'package:apotek_app/data/repositories/sync_repository.dart';
+import 'package:apotek_app/ui/screens/keuangan/keuangan_hub_screen.dart';
+import 'package:apotek_app/ui/screens/pengaturan_screen.dart';
+import 'package:apotek_app/ui/screens/shift/shift_hub_screen.dart';
+import 'package:apotek_app/ui/screens/sync_screen.dart';
 import 'package:apotek_app/data/repositories/konsinyasi_repository.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/pembelian_repository.dart';
@@ -14,6 +31,7 @@ import 'package:apotek_app/data/repositories/stok_opname_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
 import 'package:apotek_app/data/repositories/supplier_repository.dart';
 import 'package:apotek_app/data/repositories/transaksi_repository.dart';
+import 'package:apotek_app/domain/enums/akuntansi_enums.dart';
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
 import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/enums/kasir_enums.dart';
@@ -67,7 +85,11 @@ Future<void> _tampilkan(WidgetTester tester, Widget layar) async {
   await tester.pumpWidget(
     RepaintBoundary(
       key: _kanvas,
-      child: MaterialApp(theme: AppTheme.buildLightTheme(), home: layar),
+      child: MaterialApp(
+        theme: AppTheme.buildLightTheme(),
+        debugShowCheckedModeBanner: false,
+        home: layar,
+      ),
     ),
   );
   await tester.pumpAndSettle();
@@ -126,6 +148,46 @@ Finder _daftar() => find
     )
     .first;
 
+Future<void> _gulirDi(WidgetTester tester, Finder area, Finder target) async {
+  final viewport = find.descendant(
+    of: area,
+    matching: find.byWidgetPredicate(
+      (widget) => widget is Scrollable &&
+          widget.axisDirection == AxisDirection.down,
+    ),
+  ).first;
+  final position = tester.state<ScrollableState>(viewport).position;
+  if (target.evaluate().isEmpty) {
+    position.jumpTo(0);
+    await tester.pumpAndSettle();
+  }
+  while (target.evaluate().isEmpty &&
+      position.pixels < position.maxScrollExtent) {
+    final next = (position.pixels + 160).clamp(0.0, position.maxScrollExtent);
+    position.jumpTo(next.toDouble());
+    await tester.pumpAndSettle();
+  }
+  await tester.ensureVisible(target.first);
+  await tester.pumpAndSettle();
+  if (target.hitTestable().evaluate().isEmpty) {
+    final bar = find.ancestor(of: target, matching: find.byType(TabBar));
+    if (bar.evaluate().isNotEmpty) {
+      await tester.drag(bar.first, const Offset(-120, 0));
+      await tester.pumpAndSettle();
+    }
+  }
+}
+
+Future<void> _tunggu(WidgetTester tester, Finder target) async {
+  for (var i = 0; i < 20 && target.evaluate().isEmpty; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pumpAndSettle();
+  }
+  expect(target, findsWidgets);
+}
+
 Future<void> _cari(WidgetTester tester, Finder field, String teks) async {
   await _gulir(tester, field);
   await _keyboard(tester, field);
@@ -143,7 +205,16 @@ Future<void> _gulir(WidgetTester tester, Finder target) async {
     await tester.pumpAndSettle();
     return;
   }
-  await tester.scrollUntilVisible(target, 220, scrollable: _daftar());
+  final daftar = _daftar();
+  if (daftar.evaluate().isNotEmpty) {
+    await tester.scrollUntilVisible(target, 220, scrollable: daftar);
+  } else {
+    final gulir = find.byType(Scrollable);
+    for (var i = 0; i < 20 && target.evaluate().isEmpty; i++) {
+      await tester.drag(gulir.first, const Offset(0, -240));
+      await tester.pumpAndSettle();
+    }
+  }
   await tester.pumpAndSettle();
 }
 
@@ -183,6 +254,53 @@ Future<ObatWithSatuan> _obat(AppDatabase db) async {
     hargaBeliSatuanInput: 2000,
   );
   return (await repo.getObatWithSatuan(obat.id))!;
+}
+
+class _CsvTiruan implements RegisterNppExporter {
+  final hasil = <({String nama, String isi})>[];
+
+  @override
+  Future<String?> saveCsv({required String fileName, required String csv}) async {
+    hasil.add((nama: fileName, isi: csv));
+    return 'uji/$fileName';
+  }
+}
+
+Future<PenggunaRepository> _siapkanAkuntansi(AppDatabase db) async {
+  final pengguna = PenggunaRepository(db, clock: () => _now);
+  final apj = await pengguna.buatPengguna(
+    nama: 'APJ Sintetis',
+    peran: PeranPengguna.apj,
+    pin: '123456',
+    nomorSipa: 'SIPA-UJI',
+    sipaKadaluarsa: '2028-12-31',
+    pinIterationsOverride: PinHasher.minIterations,
+  );
+  final akuntansi = AkuntansiRepository(db, clock: () => _now);
+  for (final (kode, nominal) in const [
+    ('1-1000', 100000),
+    ('1-1300', 40000),
+    ('3-1000', 140000),
+  ]) {
+    final akun = await db.db.query(
+      'akun', columns: ['id'], where: 'kode = ?', whereArgs: [kode],
+    );
+    await akuntansi.simpanSaldoAwalDraft(
+      akunId: akun.single['id'] as String,
+      tanggalBukti: '2026-12-01',
+      nominal: nominal,
+      noBukti: 'BA-$kode',
+      aktorId: apj.id,
+      aktorPeran: PeranPengguna.apj,
+    );
+  }
+  await akuntansi.finalisasiSaldoAwal(
+    aktorId: apj.id,
+    aktorPeran: PeranPengguna.apj,
+    namaApoteker: apj.nama,
+    nomorSipa: 'SIPA-UJI',
+  );
+  return pengguna;
 }
 
 void main() {
@@ -232,7 +350,11 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    final tambah = find.widgetWithText(FloatingActionButton, 'Tambah Obat');
+    final tambah = find.byKey(const Key('beranda_tambah_obat_btn'));
+    for (var i = 0; i < 6 && tambah.evaluate().isEmpty; i++) {
+      await tester.drag(find.byType(ListView).first, const Offset(0, 400));
+      await tester.pumpAndSettle();
+    }
     expect(tambah.hitTestable(), findsOneWidget);
     await tester.tap(tambah);
     await tester.pumpAndSettle();
@@ -356,6 +478,7 @@ void main() {
       ),
     );
     expect(find.text('Resep & Racikan'), findsOneWidget);
+    expect(find.byKey(const Key('resep_baru_btn')).hitTestable(), findsOneWidget);
     await _tangkap(tester, 'resep-racikan');
 
     final cari = find.widgetWithText(TextField, 'Cari resep');
@@ -393,6 +516,96 @@ void main() {
     await tester.ensureVisible(bud);
     await tester.pumpAndSettle();
     expect(bud.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, tags: ['pratinjau-android']);
+
+  testWidgets('Serahkan resep terskrin dari detail ke keranjang Kasir', (
+    tester,
+  ) async {
+    await _siapkan(tester);
+    final db = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    addTearDown(db.close);
+    final obat = await _obat(db);
+    final pengguna = PenggunaRepository(db, clock: () => _now);
+    final apj = await pengguna.buatPengguna(
+      nama: 'APJ Uji',
+      peran: PeranPengguna.apj,
+      pin: '123456',
+      nomorSipa: 'SIPA Uji',
+      sipaKadaluarsa: '2028-12-31',
+      pinIterationsOverride: PinHasher.minIterations,
+    );
+    final resep = ResepRepository(db, clock: () => _now);
+    final draft = await resep.simpanDraftResep(
+      tanggalResepInput: '2026-12-16',
+      jenisResep: JenisResep.biasa,
+      namaPasien: 'Pasien Sintetis',
+      namaDokter: 'dr. Uji',
+      aktorId: apj.id,
+      items: <ResepItemInput>[
+        ResepItemInput(
+          obatId: obat.obat.id,
+          satuanId: obat.satuanList.single.id,
+          qtyInput: 2,
+          signa: '2x1',
+        ),
+      ],
+    );
+    await resep.simpanSkriningResep(
+      resepId: draft.resep.id,
+      administratif: StatusSkrining.sesuai,
+      farmasetik: StatusSkrining.sesuai,
+      klinis: StatusSkrining.sesuai,
+      catatanKlinis: 'Catatan klinis sintetis privat',
+      statusTujuan: StatusResep.terskrin,
+      apotekerId: apj.id,
+    );
+    await _tampilkan(
+      tester,
+      HomeShellScreen(
+        initialTabIndex: 1,
+        obatRepository: ObatRepository(db, clock: () => _now),
+        stokRepository: StokRepository(db, clock: () => _now),
+        transaksiRepository: TransaksiRepository(db, clock: () => _now),
+        pengaturanRepository: PengaturanRepository(db, clock: () => _now),
+        supplierRepository: SupplierRepository(db, clock: () => _now),
+        pembelianRepository: PembelianRepository(db, clock: () => _now),
+        stokOpnameRepository: StokOpnameRepository(db, clock: () => _now),
+        penggunaRepository: pengguna,
+        resepRepository: resep,
+        thermalPrinterService: FakeThermalPrinterService(),
+        documentPrinterService: FakeDocumentPrinterService(),
+        clock: () => _now,
+      ),
+    );
+    final kartu = find.byKey(ValueKey('resep_card_${draft.resep.id}'));
+    await _gulir(tester, kartu);
+    await tester.tap(kartu);
+    await tester.pumpAndSettle();
+    final serahkan = find.byKey(const Key('resep_serahkan_kasir_btn'));
+    await _gulir(tester, serahkan);
+    expect(serahkan.hitTestable(), findsOneWidget);
+    await tester.tap(serahkan);
+    await tester.pumpAndSettle();
+
+    final bar = find.byType(NavigationBar);
+    final kasir = find.descendant(of: bar, matching: find.text('Kasir'));
+    await tester.tap(kasir);
+    await tester.pumpAndSettle();
+    final nav = tester.widget<NavigationBar>(bar);
+    expect(
+      (nav.destinations[nav.selectedIndex] as NavigationDestination).label,
+      'Kasir',
+    );
+    final hapus = find.byTooltip('Hapus item');
+    await _gulir(tester, hapus);
+    expect(hapus.hitTestable(), findsOneWidget);
+    expect(find.text('Keranjang Penjualan'), findsOneWidget);
+    expect(find.text('Obat Sintetis'), findsWidgets);
+    expect(find.text('Subtotal · 2 item'), findsOneWidget);
+    expect(find.text('Catatan klinis sintetis privat'), findsNothing);
     expect(tester.takeException(), isNull);
   }, tags: ['pratinjau-android']);
 
@@ -557,6 +770,515 @@ void main() {
     expect(find.text('Retur Pelanggan (Karantina)'), findsOneWidget);
     expect(await db.db.query('transaksi'), hasLength(1));
     expect(tester.takeException(), isNull);
+  }, tags: ['pratinjau-android']);
+
+  testWidgets('Keuangan: nilai, saldo berimbang, dan ekspor laporan', (
+    tester,
+  ) async {
+    await _siapkan(tester);
+    final db = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    addTearDown(db.close);
+    final obat = await _obat(db);
+    final pengguna = await _siapkanAkuntansi(db);
+    final apj = (await pengguna.listPengguna(hanyaAktif: true)).single;
+    final kasir = await pengguna.buatPengguna(
+      nama: 'Kasir Sintetis',
+      peran: PeranPengguna.kasir,
+      pin: '123456',
+      aktorId: apj.id,
+      pinIterationsOverride: PinHasher.minIterations,
+    );
+    final shift = await ShiftRepository(db, clock: () => _now).bukaShift(
+      penggunaId: kasir.id,
+      modalAwal: 0,
+    );
+    final transaksi = TransaksiRepository(db, clock: () => _now);
+    await transaksi.simpanPenjualan(
+      items: <CartItemRequest>[
+        CartItemRequest(
+          obat: obat.obat,
+          satuan: obat.satuanList.single,
+          qtyInput: 2,
+        ),
+      ],
+      infoFarmasi: const InfoFarmasiInput(),
+      metodeBayar: MetodeBayar.tunai,
+      nominalDiterima: 10000,
+      shiftId: shift.id,
+      petugasId: kasir.id,
+    );
+    final stok = await StokRepository(db, clock: () => _now)
+        .listBatchSummaries(obat.obat.id);
+    expect(stok.single.saldoAktif, 18);
+    final laporan = LaporanRepository(db);
+    await _tampilkan(
+      tester,
+      KeuanganHubScreen(
+        keuanganRepository: KeuanganRepository(db, clock: () => _now),
+        transaksiRepository: transaksi,
+        laporanRepository: laporan,
+        penggunaRepository: pengguna,
+        clock: () => _now,
+      ),
+    );
+    expect(find.text('Keuangan'), findsOneWidget);
+    await _tangkap(tester, 'keuangan-hub');
+    final tabLaporan = find.widgetWithText(Tab, 'Laporan');
+    await tester.ensureVisible(tabLaporan);
+    await tester.pumpAndSettle();
+    expect(tabLaporan.hitTestable(), findsOneWidget);
+    await tester.tap(tabLaporan);
+    await tester.pumpAndSettle();
+    expect(find.byType(LaporanScreen), findsOneWidget);
+
+    final eksportir = _CsvTiruan();
+    await _tampilkan(
+      tester,
+      Scaffold(
+        body: LaporanScreen(
+          laporanRepository: laporan,
+          penggunaRepository: pengguna,
+          csvExporter: eksportir,
+          clock: () => _now,
+        ),
+      ),
+    );
+    final daftar = find.byKey(const ValueKey('laporan-scroll'));
+    final dari = find.widgetWithText(TextField, 'Dari (YYYY-MM-DD)');
+    final csv = find.text('Ekspor CSV');
+    Future<void> jangkau(Finder target) async {
+      await _gulirDi(tester, daftar, target);
+      expect(target.hitTestable(), findsOneWidget);
+    }
+
+    await _tunggu(tester, dari);
+    expect(find.byType(LaporanScreen), findsOneWidget);
+    await _keyboard(tester, dari);
+    await jangkau(csv);
+    await _tutupKeyboard(tester);
+    await _gulirDi(tester, daftar, find.text('Rp 6.000'));
+    expect(find.text('Rp 6.000').hitTestable(), findsWidgets);
+    await _tangkap(tester, 'laporan-laba-rugi');
+
+    final arusKas = find.widgetWithText(Tab, 'Arus Kas');
+    await jangkau(arusKas);
+    await tester.tap(arusKas);
+    await tester.pumpAndSettle();
+    await jangkau(find.text('Rp 100.000'));
+    await jangkau(find.text('Rp 110.000'));
+    await jangkau(find.text('+Rp 10.000'));
+    await jangkau(csv);
+    await _tangkap(tester, 'laporan-arus-kas');
+    await _gulirDi(tester, daftar, dari);
+    await _keyboard(tester, dari);
+    await jangkau(csv);
+    await tester.tap(csv);
+    await tester.pumpAndSettle();
+    await _tutupKeyboard(tester);
+    expect(eksportir.hasil.single.nama, 'arus_kas_2026-12-01_2026-12-31.csv');
+    expect(eksportir.hasil.single.isi, '\uFEFFArus Kas,2026-12-01,2026-12-31\n'
+        'Kategori,Arah,Kas (Rp),Bank (Rp),Total (Rp)\n'
+        'Saldo awal,,100000,0,100000\n'
+        'operasi,Masuk,10000,0,10000\n'
+        'Saldo akhir,,110000,0,110000\n');
+
+    final neraca = find.widgetWithText(Tab, 'Neraca');
+    await jangkau(neraca);
+    await tester.tap(neraca);
+    await tester.pumpAndSettle();
+    await jangkau(find.text('Neraca seimbang'));
+    await jangkau(find.text('Total aset Rp 146.000 = kewajiban + ekuitas.'));
+    await jangkau(find.text('Rp 36.000'));
+    await _tangkap(tester, 'laporan-neraca');
+    final posisi = find.widgetWithText(TextField, 'Posisi per tanggal (YYYY-MM-DD)');
+    await _gulirDi(tester, daftar, posisi);
+    await _keyboard(tester, posisi);
+    await jangkau(find.text('Muat neraca'));
+    await jangkau(csv);
+    await tester.tap(csv);
+    await tester.pumpAndSettle();
+    await _tutupKeyboard(tester);
+    expect(eksportir.hasil, hasLength(2));
+    expect(eksportir.hasil.last.nama, 'neraca_2026-12-16.csv');
+    expect(eksportir.hasil.last.isi.split('\n'), containsAllInOrder([
+      '\uFEFFNeraca,2026-12-16',
+      'Kelompok,Kode,Nama,Saldo (Rp)',
+      'Aset,1-1000,Kas,110000',
+      'Aset,1-1300,Persediaan Obat,36000',
+      'Ekuitas,3-1000,Modal Pemilik,140000',
+      'Ekuitas,LR,Laba berjalan,6000',
+      'Total aset,,,146000',
+      'Total kewajiban,,,0',
+      'Total ekuitas,,,146000',
+      'Selisih neraca,,,0',
+    ]));
+    expect(tester.takeException(), isNull);
+  }, tags: ['pratinjau-android']);
+
+  testWidgets('Tutup buku: buka dan tutup periode saat keyboard terbuka', (
+    tester,
+  ) async {
+    await _siapkan(tester);
+    final db = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    addTearDown(db.close);
+    final pengguna = await _siapkanAkuntansi(db);
+    final apj = (await pengguna.listPengguna(hanyaAktif: true)).single;
+    final repo = TutupBukuRepository(db, clock: () => _now);
+    await _tampilkan(
+      tester,
+      Scaffold(
+        body: TutupBukuScreen(
+          tutupBukuRepository: repo,
+          penggunaRepository: pengguna,
+          clock: () => _now,
+        ),
+      ),
+    );
+    final bukaPeriode = find.text('Buka periode baru');
+    await _tunggu(tester, bukaPeriode);
+    await tester.tap(bukaPeriode);
+    await tester.pumpAndSettle();
+    final kode = find.widgetWithText(TextField, 'Kode periode (YYYY-MM)');
+    await _keyboard(tester, kode);
+    await tester.enterText(kode, '2027-01');
+    final buka = find.widgetWithText(FilledButton, 'Buka');
+    expect(buka.hitTestable(), findsOneWidget);
+    expect(tester.view.viewInsets.bottom, 300);
+    await tester.tap(buka);
+    await tester.pumpAndSettle();
+    final periode = (await repo.listPeriode()).singleWhere(
+      (p) => p.kode == '2027-01',
+    );
+    expect(periode.status, 'terbuka');
+    await _tutupKeyboard(tester);
+
+    final daftar = find.byKey(const ValueKey('tutup-buku-scroll'));
+    await _tunggu(tester, daftar);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    Finder aksiPeriode(String label) => find.descendant(
+      of: find.widgetWithText(Card, 'Periode 2027-01'),
+      matching: find.text(label),
+    );
+    // Tidak ada server di fixture ini; kosongkan outbox seolah sudah terkirim.
+    for (final (label, berikutnya) in const [
+      ('Minta Tutup', 'Setuju'),
+      ('Setuju', 'Tutup Periode'),
+      ('Tutup Periode', 'Ditutup'),
+    ]) {
+      await db.db.delete('sync_outbox');
+      final aksi = aksiPeriode(label);
+      await _gulirDi(tester, daftar, aksi);
+      expect(aksi.hitTestable(), findsOneWidget);
+      expect(tester.view.viewInsets.bottom, 300);
+      await tester.tap(aksi);
+      await tester.pumpAndSettle();
+      await _tunggu(tester, daftar);
+      await _gulirDi(tester, daftar, aksiPeriode(berikutnya));
+      expect(aksiPeriode(berikutnya), findsWidgets);
+      expect(aksiPeriode(berikutnya).hitTestable(), findsWidgets);
+    }
+    final ditutup = (await repo.listPeriode()).singleWhere(
+      (p) => p.id == periode.id,
+    );
+    expect(ditutup.status, 'ditutup');
+    expect(ditutup.ditutupOleh, apj.id);
+    expect(tester.takeException(), isNull);
+    await _tutupKeyboard(tester);
+  }, tags: ['pratinjau-android']);
+
+  testWidgets('Jurnal manual: simpan draf saat keyboard terbuka', (tester) async {
+    await _siapkan(tester);
+    final db = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    addTearDown(db.close);
+    final pengguna = await _siapkanAkuntansi(db);
+    final repo = AkuntansiRepository(db, clock: () => _now);
+    await _tampilkan(
+      tester,
+      Scaffold(
+        body: JurnalManualScreen(
+          akuntansiRepository: repo,
+          penggunaRepository: pengguna,
+          clock: () => _now,
+        ),
+      ),
+    );
+    final daftar = find.byKey(const ValueKey('jurnal-manual-scroll'));
+    await _tunggu(tester, daftar);
+    final kredit = find.ancestor(
+      of: find.text('Akun kredit'),
+      matching: find.byType(DropdownButtonFormField<String>),
+    );
+    await _gulirDi(tester, daftar, kredit);
+    final menuKredit = find.descendant(
+      of: kredit,
+      matching: find.byType(DropdownButton<String>),
+    );
+    await tester.tap(menuKredit.hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1-1000 - Kas').hitTestable().last);
+    await tester.pumpAndSettle();
+    final nominal = find.widgetWithText(TextFormField, 'Nominal (Rupiah)');
+    await _gulirDi(tester, daftar, nominal);
+    await _keyboard(tester, nominal);
+    await tester.enterText(nominal, '25000');
+    await tester.pumpAndSettle();
+    final simpan = find.text('Simpan Draf');
+    await _gulirDi(tester, daftar, simpan);
+    expect(simpan.hitTestable(), findsOneWidget);
+    expect(tester.view.viewInsets.bottom, 300);
+    await tester.tap(simpan);
+    await tester.pumpAndSettle();
+    final draf = await repo.listJurnalManualDraf();
+    expect(draf, hasLength(1));
+    expect(draf.single.nominal, 25000);
+    expect(draf.single.status, StatusJurnalManualDraf.menungguOtorisasi);
+    expect(tester.takeException(), isNull);
+    await _tutupKeyboard(tester);
+  }, tags: ['pratinjau-android']);
+
+  testWidgets('Buku kas: tampilkan dan ekspor saat keyboard terbuka', (
+    tester,
+  ) async {
+    await _siapkan(tester);
+    final db = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    addTearDown(db.close);
+    final pengguna = await _siapkanAkuntansi(db);
+    final eksportir = _CsvTiruan();
+    await _tampilkan(
+      tester,
+      Scaffold(
+        body: BukuKasScreen(
+          bukuKasRepository: BukuKasRepository(db),
+          penggunaRepository: pengguna,
+          csvExporter: eksportir,
+          clock: () => _now,
+        ),
+      ),
+    );
+    final dari = find.widgetWithText(TextField, 'Dari (YYYY-MM-DD)');
+    await _tunggu(tester, find.text('Saldo akhir'));
+    await _keyboard(tester, dari);
+    await tester.enterText(dari, '2027-01-01');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Sampai (YYYY-MM-DD)'),
+      '2027-01-31',
+    );
+    await tester.pumpAndSettle();
+    final daftar = find.byKey(const ValueKey('buku-kas-scroll'));
+    final tampilkan = find.text('Tampilkan');
+    await _gulirDi(tester, daftar, tampilkan);
+    expect(tampilkan.hitTestable(), findsOneWidget);
+    expect(tester.view.viewInsets.bottom, 300);
+    await tester.tap(tampilkan);
+    await tester.pumpAndSettle();
+    final kosong = find.text('Tidak ada mutasi pada rentang ini.');
+    final ekspor = find.text('Ekspor CSV');
+    final eksporAktif = find.ancestor(
+      of: ekspor,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is FilledButton && widget.onPressed != null,
+      ),
+    );
+    await _tunggu(tester, eksporAktif);
+    await _gulirDi(tester, daftar, kosong);
+    expect(kosong.hitTestable(), findsOneWidget);
+    await _gulirDi(tester, daftar, ekspor);
+    expect(ekspor.hitTestable(), findsOneWidget);
+    expect(tester.view.viewInsets.bottom, 300);
+    await tester.tap(ekspor);
+    await tester.pumpAndSettle();
+    expect(eksportir.hasil, hasLength(1));
+    expect(
+      eksportir.hasil.single.nama,
+      'buku-kas-KAS-01-2027-01-01-2027-01-31.csv',
+    );
+    expect(eksportir.hasil.single.isi, contains('2027-01-01,2027-01-31'));
+    expect(eksportir.hasil.single.isi, contains('Saldo awal,100000'));
+    expect(tester.takeException(), isNull);
+    await _tutupKeyboard(tester);
+  }, tags: ['pratinjau-android']);
+
+  testWidgets('Pengguna dan PIN dapat dijangkau di layar sempit', (tester) async {
+    await _siapkan(tester);
+    final db = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    addTearDown(db.close);
+    final pengguna = PenggunaRepository(db, clock: () => _now);
+    await _tampilkan(
+      tester,
+      ShiftHubScreen(
+        shiftRepository: ShiftRepository(db, penggunaRepository: pengguna),
+        penggunaRepository: pengguna,
+        pengaturanRepository: PengaturanRepository(db),
+        documentPrinterService: FakeDocumentPrinterService(),
+        clock: () => _now,
+      ),
+    );
+    final tab = find.widgetWithText(Tab, 'Pengguna');
+    await tester.tap(tab);
+    await tester.pumpAndSettle();
+    final tambah = find.byKey(const Key('pengguna_tambah_btn'));
+    await _gulir(tester, tambah);
+    expect(tambah.hitTestable(), findsOneWidget);
+    await _tangkap(tester, 'sdm-pengguna');
+    await tester.tap(tambah);
+    await tester.pumpAndSettle();
+    final pin = find.widgetWithText(TextField, 'PIN 6 digit');
+    final simpan = find.widgetWithText(FilledButton, 'Simpan');
+    await _keyboard(tester, pin);
+    expect(simpan.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _tutupKeyboard(tester);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    await tester.pumpAndSettle();
+    await _gulir(tester, pin);
+    expect(pin.hitTestable(), findsOneWidget);
+    expect(simpan, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, tags: ['pratinjau-android']);
+
+  testWidgets('Buka dan tutup shift dengan keyboard 300 dp', (tester) async {
+    await _siapkan(tester);
+    final db = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    addTearDown(db.close);
+    final pengguna = PenggunaRepository(db, clock: () => _now);
+    await pengguna.buatPengguna(
+      nama: 'APJ Shift Sintetis',
+      peran: PeranPengguna.apj,
+      pin: '123456',
+      nomorSipa: 'SIPA-UJI',
+      sipaKadaluarsa: '2028-12-31',
+      pinIterationsOverride: PinHasher.minIterations,
+    );
+    final shift = ShiftRepository(db, penggunaRepository: pengguna, clock: () => _now);
+    await _tampilkan(
+      tester,
+      ShiftHubScreen(
+        shiftRepository: shift,
+        penggunaRepository: pengguna,
+        pengaturanRepository: PengaturanRepository(db),
+        documentPrinterService: FakeDocumentPrinterService(),
+        clock: () => _now,
+      ),
+    );
+    final buka = find.byKey(const Key('shift_buka_btn'));
+    await _gulir(tester, buka);
+    await tester.tap(buka.hitTestable());
+    await tester.pumpAndSettle();
+    final pin = find.widgetWithText(TextField, 'PIN 6 digit kasir');
+    await _keyboard(tester, pin);
+    await tester.enterText(pin, '123456');
+    final dialog = find.byType(AlertDialog);
+    Finder aksi(String label) => find.descendant(
+          of: dialog,
+          matching: find.widgetWithText(FilledButton, label),
+        );
+    final bukaDialog = aksi('Buka Shift');
+    expect(bukaDialog.hitTestable(), findsOneWidget);
+    await tester.tap(bukaDialog);
+    await tester.pumpAndSettle();
+    expect(await shift.getShiftAktif(), isNotNull);
+    await _tutupKeyboard(tester);
+
+    final tutup = find.byKey(const Key('shift_tutup_btn'));
+    await _gulir(tester, tutup);
+    await tester.tap(tutup.hitTestable());
+    await tester.pumpAndSettle();
+    await _keyboard(tester, find.widgetWithText(TextField, 'Kas fisik dihitung (Rupiah)'));
+    expect(aksi('Tutup Shift').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _tutupKeyboard(tester);
+  }, tags: ['pratinjau-android']);
+
+  testWidgets('Rekonsiliasi stok: tombol simpan di atas keyboard 300 dp', (
+    tester,
+  ) async {
+    await _siapkan(tester);
+    final db = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    addTearDown(db.close);
+    final obat = await _obat(db);
+    final stok = StokRepository(db, clock: () => _now);
+    final batch = (await stok.listBatchSummaries(obat.obat.id)).single.batch;
+    await db.db.insert('sync_konflik', <String, Object?>{
+      'id': 'konflik-stok-uji',
+      'tipe_konflik': TipeKonflikSync.stokNegatifGabungan.dbValue,
+      'tingkat': TingkatKonflikSync.sedang.dbValue,
+      'status': StatusKonflikSync.terbuka.dbValue,
+      'obat_id': obat.obat.id,
+      'batch_id': batch.id,
+      'saldo_gabungan': -2,
+      'ringkasan': 'Selisih batch sintetis dari sinkronisasi offline.',
+      'created_at': _now.toUtc().toIso8601String(),
+    });
+    final sync = SyncRepository(db, clock: () => _now);
+    await _tampilkan(tester, SyncReconciliationScreen(syncRepository: sync));
+    final buat = find.text('Buat Berita Acara Rekonsiliasi');
+    await _gulirDi(tester, find.byKey(const Key('reconcile_scroll')), buat);
+    await tester.tap(buat.hitTestable());
+    await tester.pumpAndSettle();
+    await _keyboard(tester, find.byKey(const Key('reconcile_alasan')));
+    final simpan = find.widgetWithText(ElevatedButton, 'Simpan Berita Acara');
+    expect(simpan.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _tutupKeyboard(tester);
+  }, tags: ['pratinjau-android']);
+
+  testWidgets('Pengaturan perangkat dan status Sync tanpa jaringan', (
+    tester,
+  ) async {
+    await _siapkan(tester);
+    final db = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    addTearDown(db.close);
+    final sync = SyncRepository(db, clock: () => _now);
+    await _tampilkan(
+      tester,
+      PengaturanScreen(
+        pengaturanRepository: PengaturanRepository(db, clock: () => _now),
+        syncRepository: sync,
+        thermalPrinterService: FakeThermalPrinterService(),
+      ),
+    );
+    await _tangkap(tester, 'pengaturan-apotek');
+    final daftarPengaturan = find.byKey(const Key('pengaturan_form_scroll'));
+    final nama = find.widgetWithText(TextFormField, 'Nama Apotek *');
+    await _gulirDi(tester, daftarPengaturan, nama);
+    await _keyboard(tester, nama);
+    expect(find.text('Simpan Pengaturan').hitTestable(), findsOneWidget);
+    await _tutupKeyboard(tester);
+    final kelola = find.byKey(const Key('pengaturan_kelola_sync'));
+    await _gulirDi(tester, daftarPengaturan, kelola);
+    expect(kelola.hitTestable(), findsOneWidget);
+    await tester.tap(kelola);
+    await tester.pumpAndSettle();
+    expect(find.byType(SyncScreen), findsOneWidget);
+    await _tangkap(tester, 'sinkronisasi-perangkat');
+    final daftarSync = find
+        .descendant(of: find.byType(SyncScreen), matching: find.byType(ListView))
+        .first;
+    final perangkat = find.byKey(const Key('sync_nama_perangkat'));
+    await _gulirDi(tester, daftarSync, perangkat);
+    await _keyboard(tester, perangkat);
+    final simpan = find.text('Simpan URL');
+    await _gulirDi(tester, daftarSync, simpan);
+    expect(simpan.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _tutupKeyboard(tester);
   }, tags: ['pratinjau-android']);
 
   testWidgets('navigasi adaptif pada 360, 384, 450, dan 800 dp', (

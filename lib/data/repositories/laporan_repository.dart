@@ -634,6 +634,7 @@ class LaporanRepository {
     final diag = await diagnostikSubledger(
       tanggal: tanggalAkhir,
       ambangPersen: ambangPersen,
+      aktorId: aktorId,
     );
     if (diag.perluRekonsiliasi) {
       alasan.add('Selisih subledger di atas ambang materialitas');

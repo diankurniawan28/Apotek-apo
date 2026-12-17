@@ -4,6 +4,9 @@ import '../../../data/repositories/pengguna_repository.dart';
 import '../../../data/repositories/tutup_buku_repository.dart';
 import '../../../domain/enums/fase4_enums.dart';
 import '../../../domain/models/pengguna.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/farmasi_badges.dart';
+import 'keuangan_widgets.dart';
 
 /// Layar Tutup Buku (Fase 5): daftar periode dan status, minta tutup,
 /// konfirmasi perangkat, dan penutupan. Hanya APJ yang dapat meminta dan
@@ -177,28 +180,35 @@ class _TutupBukuScreenState extends State<TutupBukuScreen> {
     final now = _now();
     final defaultKode =
         '${now.year}-${now.month.toString().padLeft(2, '0')}';
-    final controller = TextEditingController(text: defaultKode);
+    final kodeCtrl = TextEditingController(text: defaultKode);
     final kode = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Buka periode baru'),
-        content: TextField(
-          controller: controller,
-          decoration: const InputDecoration(
-            labelText: 'Kode periode (YYYY-MM)',
-            border: OutlineInputBorder(),
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: () {
+          kodeCtrl.dispose();
+        },
+        child: AlertDialog(
+          scrollable: true,
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          title: const Text('Buka periode baru'),
+          content: TextField(
+            controller: kodeCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Kode periode (YYYY-MM)',
+            ),
           ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, kodeCtrl.text.trim()),
+              child: const Text('Buka'),
+            ),
+          ],
         ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('Buka'),
-          ),
-        ],
       ),
     );
     if (kode == null || kode.isEmpty) return;
@@ -217,69 +227,92 @@ class _TutupBukuScreenState extends State<TutupBukuScreen> {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (_error != null) {
-      return Center(
+      return const Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Text(_error!, textAlign: TextAlign.center),
-            const SizedBox(height: 8),
-            OutlinedButton(onPressed: _muat, child: const Text('Coba lagi')),
+            CircularProgressIndicator(),
+            SizedBox(height: 12),
+            Text(
+              'Memuat periode akuntansi...',
+              style: TextStyle(color: AppTheme.textSecondary),
+            ),
           ],
         ),
       );
     }
-    return Column(
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-          child: Row(
+    if (_error != null) {
+      return ListView(
+        padding: keuanganPadding,
+        children: <Widget>[
+          StatusKeuangan(pesan: _error!, galat: true, onRetry: _muat),
+        ],
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _muat,
+      child: ListView(
+        key: const ValueKey('tutup-buku-scroll'),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: keuanganPadding,
+        children: <Widget>[
+          PanelKeuangan(
             children: <Widget>[
-              const Text('Bertindak sebagai:'),
-              const SizedBox(width: 8),
-              Expanded(
-                child: DropdownButton<String>(
-                  value: _aktorId,
-                  isExpanded: true,
-                  hint: const Text('Pilih apoteker'),
-                  items: <DropdownMenuItem<String>>[
-                    for (final p in _apotekerList)
-                      DropdownMenuItem<String>(
-                        value: p.id,
-                        child: Text('${p.nama} (${p.peran.label})'),
+              const Text(
+                'Bertindak sebagai',
+                style: TextStyle(color: AppTheme.textSecondary),
+              ),
+              const SizedBox(height: 4),
+              DropdownButtonFormField<String>(
+                initialValue: _aktorId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Apoteker'),
+                hint: const Text('Pilih apoteker'),
+                items: <DropdownMenuItem<String>>[
+                  for (final p in _apotekerList)
+                    DropdownMenuItem<String>(
+                      value: p.id,
+                      child: Text(
+                        '${p.nama} (${p.peran.label})',
+                        overflow: TextOverflow.ellipsis,
                       ),
-                  ],
-                  onChanged: (v) => setState(() => _aktorId = v),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _aktorId = v),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: _aktorApj ? _bukaPeriodeDialog : null,
+                  icon: const Icon(Icons.add_circle_outline),
+                  label: const Text('Buka periode baru'),
                 ),
               ),
-              IconButton(
-                tooltip: 'Buka periode baru',
-                onPressed: _apotekerList.isEmpty ? null : _bukaPeriodeDialog,
-                icon: const Icon(Icons.add_circle_outline),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: _periodeList.isEmpty
-              ? const _KosongPesan(
-                  pesan:
-                      'Belum ada periode akuntansi. Periode dibuat otomatis '
-                      'saat jurnal pertama di bulan itu, atau buka manual '
-                      'dengan tombol +.')
-              : RefreshIndicator(
-                  onRefresh: _muat,
-                  child: ListView.builder(
-                    padding: const EdgeInsets.all(16),
-                    itemCount: _periodeList.length,
-                    itemBuilder: (ctx, i) =>
-                        _kartuPeriode(context, _periodeList[i]),
+              if (!_aktorApj)
+                const Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Hanya APJ yang dapat meminta tutup dan membuka periode. '
+                    'Apoteker Pendamping hanya mengonfirmasi.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
                   ),
                 ),
-        ),
-      ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (_periodeList.isEmpty)
+            const StatusKeuangan(
+              pesan: 'Belum ada periode akuntansi. Periode dibuat otomatis '
+                  'saat jurnal pertama di bulan itu atau dibuka oleh APJ.',
+            )
+          else
+            for (final periode in _periodeList) _kartuPeriode(context, periode),
+        ],
+      ),
     );
   }
 
@@ -303,19 +336,13 @@ class _TutupBukuScreenState extends State<TutupBukuScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    'Periode ${periode.kode}',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                Chip(
-                  label: Text(labelStatus),
-                  backgroundColor: warna.withValues(alpha: 0.15),
-                ),
-              ],
+            Text(
+              'Periode ${periode.kode}',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            Chip(
+              label: Text(labelStatus),
+              backgroundColor: warna.withValues(alpha: 0.15),
             ),
             Text(
               '${periode.tanggalAwal} s.d. ${periode.tanggalAkhir}',
@@ -384,8 +411,10 @@ class _TutupBukuScreenState extends State<TutupBukuScreen> {
                 ),
               ),
             if (periode.status == 'menunggu_konfirmasi') ...<Widget>[
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
                 children: <Widget>[
                   OutlinedButton(
                     onPressed: _aktorId == null
@@ -393,7 +422,6 @@ class _TutupBukuScreenState extends State<TutupBukuScreen> {
                         : () => _konfirmasi(periode, false),
                     child: const Text('Tolak'),
                   ),
-                  const SizedBox(width: 8),
                   FilledButton.tonal(
                     onPressed: _aktorId == null
                         ? null
@@ -415,22 +443,6 @@ class _TutupBukuScreenState extends State<TutupBukuScreen> {
             ],
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _KosongPesan extends StatelessWidget {
-  const _KosongPesan({required this.pesan});
-
-  final String pesan;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Text(pesan, textAlign: TextAlign.center),
       ),
     );
   }

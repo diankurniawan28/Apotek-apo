@@ -138,6 +138,7 @@ class _JadwalShiftScreenState extends State<JadwalShiftScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
+          scrollable: true,
           title: const Text('Tambah jadwal'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -245,6 +246,7 @@ class _JadwalShiftScreenState extends State<JadwalShiftScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
+          scrollable: true,
           title: Text('Revisi jadwal ${_nama(row.petugasId)}'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -406,11 +408,12 @@ class _JadwalShiftScreenState extends State<JadwalShiftScreen> {
           const SizedBox(height: 12),
           Row(
             children: <Widget>[
-              const Text(
-                'Jadwal minggu ini',
-                style: TextStyle(fontWeight: FontWeight.w700),
+              const Expanded(
+                child: Text(
+                  'Jadwal minggu ini',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
               ),
-              const Spacer(),
               TextButton(
                 onPressed: () =>
                     setState(() => _tampilLaporan = !_tampilLaporan),

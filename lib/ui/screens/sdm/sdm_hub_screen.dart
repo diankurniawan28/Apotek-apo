@@ -59,9 +59,7 @@ class _SdmHubScreenState extends State<SdmHubScreen>
   void initState() {
     super.initState();
     _tabController = TabController(length: 5, vsync: this);
-    _tabController.addListener(() {
-      if (!_tabController.indexIsChanging) setState(() {});
-    });
+
   }
 
   @override
@@ -72,65 +70,63 @@ class _SdmHubScreenState extends State<SdmHubScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: <Widget>[
-        Material(
-          color: Theme.of(context).colorScheme.surface,
-          child: TabBar(
-            controller: _tabController,
-            isScrollable: true,
-            tabAlignment: TabAlignment.start,
-            tabs: const <Widget>[
-              Tab(text: 'Shift'),
-              Tab(text: 'Absensi'),
-              Tab(text: 'Jadwal'),
-              Tab(text: 'Target'),
-              Tab(text: 'Member'),
-            ],
-          ),
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('SDM'),
+        bottom: TabBar(
+          key: const ValueKey<String>('sdm_tabs'),
+          controller: _tabController,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          tabs: const <Tab>[
+            Tab(text: 'Shift'),
+            Tab(text: 'Absensi'),
+            Tab(text: 'Jadwal'),
+            Tab(text: 'Target'),
+            Tab(text: 'Member'),
+          ],
         ),
-        Expanded(
-          child: TabBarView(
-            controller: _tabController,
-            children: <Widget>[
-              ShiftHubScreen(
-                shiftRepository: widget.shiftRepository,
-                penggunaRepository: widget.penggunaRepository,
-                pengaturanRepository: widget.pengaturanRepository,
-                documentPrinterService: widget.documentPrinterService,
-                clock: widget.clock,
-                refreshSignal: widget.refreshSignal,
-                onDataMutated: widget.onDataMutated,
-              ),
-              AbsensiScreen(
-                absensiRepository: widget.absensiRepository,
-                penggunaRepository: widget.penggunaRepository,
-                exporter: widget.exporter,
-                clock: widget.clock,
-                onDataMutated: widget.onDataMutated,
-              ),
-              JadwalShiftScreen(
-                jadwalRepository: widget.jadwalShiftRepository,
-                penggunaRepository: widget.penggunaRepository,
-                clock: widget.clock,
-                onDataMutated: widget.onDataMutated,
-              ),
-              TargetPenjualanScreen(
-                targetRepository: widget.targetPenjualanRepository,
-                penggunaRepository: widget.penggunaRepository,
-                clock: widget.clock,
-                onDataMutated: widget.onDataMutated,
-              ),
-              MemberScreen(
-                memberRepository: widget.memberRepository,
-                penggunaRepository: widget.penggunaRepository,
-                clock: widget.clock,
-                onDataMutated: widget.onDataMutated,
-              ),
-            ],
+      ),
+      body: TabBarView(
+        controller: _tabController,
+        children: <Widget>[
+          ShiftHubScreen(
+            shiftRepository: widget.shiftRepository,
+            penggunaRepository: widget.penggunaRepository,
+            pengaturanRepository: widget.pengaturanRepository,
+            documentPrinterService: widget.documentPrinterService,
+            clock: widget.clock,
+            refreshSignal: widget.refreshSignal,
+            onDataMutated: widget.onDataMutated,
+            embedded: true,
           ),
-        ),
-      ],
+          AbsensiScreen(
+            absensiRepository: widget.absensiRepository,
+            penggunaRepository: widget.penggunaRepository,
+            exporter: widget.exporter,
+            clock: widget.clock,
+            onDataMutated: widget.onDataMutated,
+          ),
+          JadwalShiftScreen(
+            jadwalRepository: widget.jadwalShiftRepository,
+            penggunaRepository: widget.penggunaRepository,
+            clock: widget.clock,
+            onDataMutated: widget.onDataMutated,
+          ),
+          TargetPenjualanScreen(
+            targetRepository: widget.targetPenjualanRepository,
+            penggunaRepository: widget.penggunaRepository,
+            clock: widget.clock,
+            onDataMutated: widget.onDataMutated,
+          ),
+          MemberScreen(
+            memberRepository: widget.memberRepository,
+            penggunaRepository: widget.penggunaRepository,
+            clock: widget.clock,
+            onDataMutated: widget.onDataMutated,
+          ),
+        ],
+      ),
     );
   }
 }

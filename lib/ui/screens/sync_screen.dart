@@ -235,6 +235,7 @@ class _SyncScreenState extends State<SyncScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('Cabut Akses Perangkat?'),
         content: Text(
           'Perangkat "${device.deviceName}" (${device.deviceCode}) akan diblokir untuk push/pull sync.',
@@ -371,12 +372,34 @@ class _SyncScreenState extends State<SyncScreen> {
     widget.onDataSynced?.call();
   }
 
+  /// Dua aksi berdampingan hanya bila layar cukup lebar dan teks tidak
+  /// diperbesar; selain itu ditumpuk agar tidak meluap pada 360x640 teks 130%.
+  Widget _responsivePair(BuildContext context, Widget first, Widget second) {
+    final narrow = MediaQuery.sizeOf(context).width < 380 ||
+        MediaQuery.textScalerOf(context).scale(1) > 1.15;
+    if (narrow) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[first, const SizedBox(height: 10), second],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Expanded(child: first),
+        const SizedBox(width: 10),
+        Expanded(child: second),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = _state;
     return PopScope(
       canPop: !_isBusy,
       child: Scaffold(
+        backgroundColor: AppTheme.canvasBg,
         appBar: AppBar(
           title: const Text('Sinkronisasi 2 Perangkat'),
           leading: IconButton(
@@ -392,65 +415,98 @@ class _SyncScreenState extends State<SyncScreen> {
             ),
           ],
         ),
-      body: _isLoading && state == null
-          ? const Center(child: CircularProgressIndicator())
-          : _errorMessage != null && state == null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(_errorMessage!, textAlign: TextAlign.center),
-                  ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-                  children: <Widget>[
-                    if (_openConflicts > 0) ...<Widget>[
-                      Card(
-                        color: _openCriticalConflicts > 0
-                            ? const Color(0xFFFEE2E2)
-                            : AppTheme.warningBg,
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                '$_openConflicts Konflik Rekonsiliasi Terbuka'
-                                '${_openCriticalConflicts > 0 ? ' ($_openCriticalConflicts Obat Terkendali)' : ''}',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  color: _openCriticalConflicts > 0
-                                      ? AppTheme.criticalDarkRed
-                                      : AppTheme.warningText,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              ElevatedButton.icon(
-                                onPressed: _openReconciliation,
-                                icon: const Icon(Icons.rule_folder_outlined),
-                                label: const Text(
-                                  'Buka Layar Rekonsiliasi Sync',
-                                ),
-                              ),
-                            ],
+        body: _isLoading && state == null
+            ? const Center(child: CircularProgressIndicator())
+            : _errorMessage != null && state == null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          const Icon(
+                            Icons.cloud_off_outlined,
+                            size: 44,
+                            color: AppTheme.dangerRed,
                           ),
-                        ),
+                          const SizedBox(height: 12),
+                          Text(
+                            _errorMessage!,
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 16),
+                          ElevatedButton.icon(
+                            onPressed: _load,
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Coba Lagi'),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 12),
-                    ],
-                    _buildIdentityCard(state!),
-                    const SizedBox(height: 12),
-                    _buildServerCard(state),
-                    const SizedBox(height: 12),
-                    _buildSyncActionsCard(state),
-                    const SizedBox(height: 12),
-                    _buildPairingCard(state),
-                    const SizedBox(height: 12),
-                    _buildControlledLockCard(state),
-                    const SizedBox(height: 12),
-                    _buildAuditCard(),
-                  ],
-                ),
+                    ),
+                  )
+                : RefreshIndicator(
+                    onRefresh: () async {
+                      if (!_isBusy) await _load();
+                    },
+                    child: ListView(
+                      key: const Key('sync_scroll'),
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+                      children: <Widget>[
+                        if (_openConflicts > 0) ...<Widget>[
+                          Card(
+                            color: _openCriticalConflicts > 0
+                                ? const Color(0xFFFEE2E2)
+                                : AppTheme.warningBg,
+                            child: Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    '$_openConflicts Konflik Rekonsiliasi Terbuka'
+                                    '${_openCriticalConflicts > 0 ? ' ($_openCriticalConflicts Obat Terkendali)' : ''}',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      color: _openCriticalConflicts > 0
+                                          ? AppTheme.criticalDarkRed
+                                          : AppTheme.warningText,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: ElevatedButton.icon(
+                                      onPressed: _openReconciliation,
+                                      icon: const Icon(
+                                        Icons.rule_folder_outlined,
+                                      ),
+                                      label: const Text(
+                                        'Buka Layar Rekonsiliasi Sync',
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+                        _buildIdentityCard(state!),
+                        const SizedBox(height: 12),
+                        _buildServerCard(state),
+                        const SizedBox(height: 12),
+                        _buildSyncActionsCard(state),
+                        const SizedBox(height: 12),
+                        _buildPairingCard(state),
+                        const SizedBox(height: 12),
+                        _buildControlledLockCard(state),
+                        const SizedBox(height: 12),
+                        _buildAuditCard(),
+                      ],
+                    ),
+                  ),
       ),
     );
   }
@@ -549,11 +605,13 @@ class _SyncScreenState extends State<SyncScreen> {
             ),
             const SizedBox(height: 10),
             TextField(
+              key: const Key('sync_nama_perangkat'),
               controller: _deviceNameCtrl,
               decoration: const InputDecoration(labelText: 'Nama Perangkat'),
             ),
             const SizedBox(height: 10),
             TextField(
+              key: const Key('sync_url_server'),
               controller: _serverUrlCtrl,
               decoration: const InputDecoration(
                 labelText: 'URL Server Sync HTTPS',
@@ -571,24 +629,18 @@ class _SyncScreenState extends State<SyncScreen> {
               ),
             ],
             const SizedBox(height: 10),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _isBusy ? null : _testConnection,
-                    icon: const Icon(Icons.network_check),
-                    label: const Text('Tes Koneksi'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: _isBusy ? null : _saveServerAndName,
-                    icon: const Icon(Icons.save_outlined),
-                    label: const Text('Simpan URL'),
-                  ),
-                ),
-              ],
+            _responsivePair(
+              context,
+              OutlinedButton.icon(
+                onPressed: _isBusy ? null : _testConnection,
+                icon: const Icon(Icons.network_check),
+                label: const Text('Tes Koneksi', textAlign: TextAlign.center),
+              ),
+              ElevatedButton.icon(
+                onPressed: _isBusy ? null : _saveServerAndName,
+                icon: const Icon(Icons.save_outlined),
+                label: const Text('Simpan URL', textAlign: TextAlign.center),
+              ),
             ),
           ],
         ),
@@ -633,6 +685,7 @@ class _SyncScreenState extends State<SyncScreen> {
                   _isBusy
                       ? 'Menyinkronkan...'
                       : 'Sinkronkan Sekarang ($_pendingOutbox)',
+                  textAlign: TextAlign.center,
                 ),
               ),
             ),
@@ -644,12 +697,50 @@ class _SyncScreenState extends State<SyncScreen> {
                 icon: const Icon(Icons.fact_check_outlined),
                 label: Text(
                   'Lihat Daftar & Riwayat Rekonsiliasi ($_openConflicts terbuka)',
+                  textAlign: TextAlign.center,
                 ),
               ),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  /// Tiga aksi pairing ditumpuk penuh selebar kartu supaya label panjang tidak
+  /// terpotong pada layar 360 dp dengan teks 130%.
+  Widget _pairingActions(SyncState state) {
+    final canCreateCode = state.isPaired && state.deviceRole == DeviceRole.utama;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        OutlinedButton.icon(
+          onPressed: _isBusy ? null : _openBootstrapDialog,
+          icon: const Icon(Icons.admin_panel_settings_outlined),
+          label: const Text(
+            'Bootstrap Perangkat Utama',
+            textAlign: TextAlign.center,
+          ),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: _isBusy ? null : _openClaimDialog,
+          icon: const Icon(Icons.phonelink_setup),
+          label: const Text(
+            'Klaim Sebagai Pendamping',
+            textAlign: TextAlign.center,
+          ),
+        ),
+        if (canCreateCode) ...<Widget>[
+          const SizedBox(height: 8),
+          ElevatedButton.icon(
+            key: const Key('sync_buat_kode_pairing'),
+            onPressed: _isBusy ? null : _createPairingCode,
+            icon: const Icon(Icons.qr_code_2),
+            label: const Text('Buat Kode Pairing', textAlign: TextAlign.center),
+          ),
+        ],
+      ],
     );
   }
 
@@ -669,28 +760,7 @@ class _SyncScreenState extends State<SyncScreen> {
               ),
             ),
             const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: <Widget>[
-                OutlinedButton.icon(
-                  onPressed: _isBusy ? null : _openBootstrapDialog,
-                  icon: const Icon(Icons.admin_panel_settings_outlined),
-                  label: const Text('Bootstrap Perangkat Utama'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _isBusy ? null : _openClaimDialog,
-                  icon: const Icon(Icons.phonelink_setup),
-                  label: const Text('Klaim Sebagai Pendamping'),
-                ),
-                if (state.isPaired && state.deviceRole == DeviceRole.utama)
-                  ElevatedButton.icon(
-                    onPressed: _isBusy ? null : _createPairingCode,
-                    icon: const Icon(Icons.qr_code_2),
-                    label: const Text('Buat Kode Pairing'),
-                  ),
-              ],
-            ),
+            _pairingActions(state),
             if (_activePairingCode != null) ...<Widget>[
               const SizedBox(height: 10),
               InfoBannerBox(
@@ -923,65 +993,62 @@ class _BootstrapPrimaryDialogState extends State<_BootstrapPrimaryDialog> {
     return PopScope(
       canPop: !_isSaving,
       child: AlertDialog(
+        scrollable: true,
         title: const Text('Bootstrap Perangkat Utama'),
-      content: SizedBox(
-        width: 420,
-        child: Form(
+        content: Form(
           key: _formKey,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                TextFormField(
-                  controller: _urlCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'URL Server Sync HTTPS *',
-                  ),
-                  validator: (v) => (v ?? '').trim().isEmpty
-                      ? 'URL server wajib diisi.'
-                      : null,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              TextFormField(
+                controller: _urlCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'URL Server Sync HTTPS *',
                 ),
+                validator: (v) => (v ?? '').trim().isEmpty
+                    ? 'URL server wajib diisi.'
+                    : null,
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _secretCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Bootstrap Secret Server *',
+                ),
+                validator: (v) => (v ?? '').trim().isEmpty
+                    ? 'Bootstrap secret wajib diisi.'
+                    : null,
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Nama Perangkat Utama',
+                ),
+              ),
+              if (_error != null) ...<Widget>[
                 const SizedBox(height: 10),
-                TextFormField(
-                  controller: _secretCtrl,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Bootstrap Secret Server *',
-                  ),
-                  validator: (v) => (v ?? '').trim().isEmpty
-                      ? 'Bootstrap secret wajib diisi.'
-                      : null,
+                InfoBannerBox(
+                  isWarning: true,
+                  icon: Icons.error_outline,
+                  text: _error!,
                 ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  controller: _nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Nama Perangkat Utama',
-                  ),
-                ),
-                if (_error != null) ...<Widget>[
-                  const SizedBox(height: 10),
-                  InfoBannerBox(
-                    isWarning: true,
-                    icon: Icons.error_outline,
-                    text: _error!,
-                  ),
-                ],
               ],
-            ),
+            ],
           ),
         ),
-      ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Batal'),
-        ),
-        ElevatedButton(
-          onPressed: _isSaving ? null : _submit,
-          child: Text(_isSaving ? 'Memproses...' : 'Hubungkan'),
-        ),
-      ],
+        actions: <Widget>[
+          TextButton(
+            onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: _isSaving ? null : _submit,
+            child: Text(_isSaving ? 'Memproses...' : 'Hubungkan'),
+          ),
+        ],
       ),
     );
   }
@@ -1054,64 +1121,61 @@ class _ClaimPairingDialogState extends State<_ClaimPairingDialog> {
     return PopScope(
       canPop: !_isSaving,
       child: AlertDialog(
+        scrollable: true,
         title: const Text('Pairing Perangkat Pendamping'),
-      content: SizedBox(
-        width: 420,
-        child: Form(
+        content: Form(
           key: _formKey,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                TextFormField(
-                  controller: _urlCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'URL Server Sync HTTPS *',
-                  ),
-                  validator: (v) => (v ?? '').trim().isEmpty
-                      ? 'URL server wajib diisi.'
-                      : null,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              TextFormField(
+                controller: _urlCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'URL Server Sync HTTPS *',
                 ),
+                validator: (v) => (v ?? '').trim().isEmpty
+                    ? 'URL server wajib diisi.'
+                    : null,
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _codeCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Kode Pairing Sekali Pakai *',
+                ),
+                validator: (v) => (v ?? '').trim().isEmpty
+                    ? 'Kode pairing wajib diisi.'
+                    : null,
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Nama Perangkat Pendamping',
+                ),
+              ),
+              if (_error != null) ...<Widget>[
                 const SizedBox(height: 10),
-                TextFormField(
-                  controller: _codeCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Kode Pairing Sekali Pakai *',
-                  ),
-                  validator: (v) => (v ?? '').trim().isEmpty
-                      ? 'Kode pairing wajib diisi.'
-                      : null,
+                InfoBannerBox(
+                  isWarning: true,
+                  icon: Icons.error_outline,
+                  text: _error!,
                 ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  controller: _nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Nama Perangkat Pendamping',
-                  ),
-                ),
-                if (_error != null) ...<Widget>[
-                  const SizedBox(height: 10),
-                  InfoBannerBox(
-                    isWarning: true,
-                    icon: Icons.error_outline,
-                    text: _error!,
-                  ),
-                ],
               ],
-            ),
+            ],
           ),
         ),
-      ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Batal'),
-        ),
-        ElevatedButton(
-          onPressed: _isSaving ? null : _submit,
-          child: Text(_isSaving ? 'Mengklaim...' : 'Klaim Pairing'),
-        ),
-      ],
+        actions: <Widget>[
+          TextButton(
+            onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: _isSaving ? null : _submit,
+            child: Text(_isSaving ? 'Mengklaim...' : 'Klaim Pairing'),
+          ),
+        ],
       ),
     );
   }
@@ -1173,73 +1237,70 @@ class _ApjUnlockDialogState extends State<_ApjUnlockDialog> {
     return PopScope(
       canPop: !_isSaving,
       child: AlertDialog(
+        scrollable: true,
         title: const Text('Otorisasi Buka-Kunci APJ'),
-      content: SizedBox(
-        width: 420,
-        child: Form(
+        content: Form(
           key: _formKey,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                const InfoBannerBox(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const InfoBannerBox(
+                isWarning: true,
+                icon: Icons.security,
+                text:
+                    'Tindakan ini mengizinkan Perangkat Pendamping memproses obat terkendali (NPP/OOT/Prekursor), SP Terkendali, & finalisasi Stok Opname. Catatan SIPA akan masuk audit log permanen.',
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _apjCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Nama Apoteker (APJ) *',
+                ),
+                validator: (v) => (v ?? '').trim().isEmpty
+                    ? 'Nama Apoteker wajib diisi.'
+                    : null,
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _sipaCtrl,
+                decoration: const InputDecoration(labelText: 'Nomor SIPA *'),
+                validator: (v) => (v ?? '').trim().isEmpty
+                    ? 'Nomor SIPA wajib diisi.'
+                    : null,
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _alasanCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Alasan Operasional *',
+                ),
+                validator: (v) => (v ?? '').trim().isEmpty
+                    ? 'Alasan operasional wajib diisi.'
+                    : null,
+              ),
+              if (_error != null) ...<Widget>[
+                const SizedBox(height: 10),
+                InfoBannerBox(
                   isWarning: true,
-                  icon: Icons.security,
-                  text:
-                      'Tindakan ini mengizinkan Perangkat Pendamping memproses obat terkendali (NPP/OOT/Prekursor), SP Terkendali, & finalisasi Stok Opname. Catatan SIPA akan masuk audit log permanen.',
+                  icon: Icons.error_outline,
+                  text: _error!,
                 ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  controller: _apjCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Nama Apoteker (APJ) *',
-                  ),
-                  validator: (v) => (v ?? '').trim().isEmpty
-                      ? 'Nama Apoteker wajib diisi.'
-                      : null,
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  controller: _sipaCtrl,
-                  decoration: const InputDecoration(labelText: 'Nomor SIPA *'),
-                  validator: (v) => (v ?? '').trim().isEmpty
-                      ? 'Nomor SIPA wajib diisi.'
-                      : null,
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  controller: _alasanCtrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: 'Alasan Operasional *',
-                  ),
-                  validator: (v) => (v ?? '').trim().isEmpty
-                      ? 'Alasan operasional wajib diisi.'
-                      : null,
-                ),
-                if (_error != null) ...<Widget>[
-                  const SizedBox(height: 10),
-                  InfoBannerBox(
-                    isWarning: true,
-                    icon: Icons.error_outline,
-                    text: _error!,
-                  ),
-                ],
               ],
-            ),
+            ],
           ),
         ),
-      ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Batal'),
-        ),
-        ElevatedButton(
-          onPressed: _isSaving ? null : _submit,
-          child: Text(_isSaving ? 'Menyimpan...' : 'Buka Kunci'),
-        ),
-      ],
+        actions: <Widget>[
+          TextButton(
+            onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: _isSaving ? null : _submit,
+            child: Text(_isSaving ? 'Menyimpan...' : 'Buka Kunci'),
+          ),
+        ],
       ),
     );
   }

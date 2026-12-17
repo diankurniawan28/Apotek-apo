@@ -417,8 +417,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       onDataMutated: _notifyDataMutated,
       onSerahkanKeKasir: (resepId) {
         _pendingResepId.value = resepId;
-        // SEMENTARA: uji bukti negatif audit v0.14.0, akan dipulihkan.
-        // setState(() => _currentIndex = 0);
+        setState(() => _currentIndex = 0);
       },
     );
   }

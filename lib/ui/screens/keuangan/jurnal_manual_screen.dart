@@ -495,22 +495,34 @@ class _JurnalManualScreenState extends State<JurnalManualScreen> {
                         border: const OutlineInputBorder()),
                   ),
                   const SizedBox(height: 12),
-                  PanelKeuangan(
-                    judul: 'Pratinjau',
-                    children: [
-                      BarisNilaiKeuangan(
-                        label: 'Debit ${akunDebit?.kode ?? '?'}',
-                        nilai: formatRupiah(nominal),
-                      ),
-                      BarisNilaiKeuangan(
-                        label: 'Kredit ${akunKredit?.kode ?? '?'}',
-                        nilai: formatRupiah(nominal),
-                      ),
-                      const Text(
-                        'Draf masuk laporan setelah disetujui APJ kedua.',
-                        style: TextStyle(color: AppTheme.textSecondary),
-                      ),
-                    ],
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppTheme.fieldFill,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        const Text(
+                          'Pratinjau jurnal',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 4),
+                        BarisNilaiKeuangan(
+                          label: 'Debit ${akunDebit?.kode ?? '?'}',
+                          nilai: formatRupiah(nominal),
+                        ),
+                        BarisNilaiKeuangan(
+                          label: 'Kredit ${akunKredit?.kode ?? '?'}',
+                          nilai: formatRupiah(nominal),
+                        ),
+                        const Text(
+                          'Draf masuk laporan setelah disetujui APJ kedua.',
+                          style: TextStyle(color: AppTheme.textSecondary),
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Align(

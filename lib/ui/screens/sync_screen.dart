@@ -399,6 +399,7 @@ class _SyncScreenState extends State<SyncScreen> {
     return PopScope(
       canPop: !_isBusy,
       child: Scaffold(
+        backgroundColor: AppTheme.canvasBg,
         appBar: AppBar(
           title: const Text('Sinkronisasi 2 Perangkat'),
           leading: IconButton(
@@ -444,8 +445,11 @@ class _SyncScreenState extends State<SyncScreen> {
                     ),
                   )
                 : RefreshIndicator(
-                    onRefresh: _load,
+                    onRefresh: () async {
+                      if (!_isBusy) await _load();
+                    },
                     child: ListView(
+                      key: const Key('sync_scroll'),
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
                       children: <Widget>[
@@ -681,6 +685,7 @@ class _SyncScreenState extends State<SyncScreen> {
                   _isBusy
                       ? 'Menyinkronkan...'
                       : 'Sinkronkan Sekarang ($_pendingOutbox)',
+                  textAlign: TextAlign.center,
                 ),
               ),
             ),
@@ -690,8 +695,9 @@ class _SyncScreenState extends State<SyncScreen> {
               child: TextButton.icon(
                 onPressed: _openReconciliation,
                 icon: const Icon(Icons.fact_check_outlined),
-                label: Text(
-                  'Lihat Daftar & Riwayat Rekonsiliasi ($_openConflicts terbuka)',
+                label: const Text(
+                  'Lihat Daftar & Riwayat Rekonsiliasi',
+                  textAlign: TextAlign.center,
                 ),
               ),
             ),

@@ -538,7 +538,6 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
         key: const Key('pengaturan_form_scroll'),
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
         children: <Widget>[
-
           if (_errorMessage != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),

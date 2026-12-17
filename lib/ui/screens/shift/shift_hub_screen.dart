@@ -1021,66 +1021,100 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
           scrollable: true,
           title: const Text('Keputusan retur tunai'),
           content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('${item.nomorRetur} · Nota ${item.nomorNota}'),
-                Text(
-                  '${formatRupiah(item.nominal)} akan dicatat sesuai keputusan. '
-                  'Berita acara tetap memakai angka saat penutupan.',
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '${item.nomorRetur} · Nota ${item.nomorNota}',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${formatRupiah(item.nominal)} akan dicatat sesuai keputusan. '
+                'Berita acara tetap memakai angka saat penutupan.',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: AppTheme.textSecondary,
+                  height: 1.4,
                 ),
-                Text(_statusSengketa(item, nomorShift)),
-                if (!item.perluKeputusan && item.buktiLuarShift)
-                  const Text('Bukti sinkronisasi mencatat Luar Shift.'),
-                if (item.shiftBuktiSinkron case final String bukti when !item.perluKeputusan)
-                  Text('Shift pada bukti sinkronisasi: ${nomorShift[bukti] ?? bukti}'),
-                DropdownButtonFormField<({String? shiftId})>(
-                  decoration: const InputDecoration(labelText: 'Alokasi pembayaran'),
-                  isExpanded: true,
-                  items: [
-                    for (final id in item.shiftTerkait)
-                      DropdownMenuItem(
-                        value: (shiftId: id),
-                        child: Text(nomorShift[id] ?? id),
-                      ),
-                    if (item.buktiLuarShift)
-                      const DropdownMenuItem(
-                        value: (shiftId: null),
-                        child: Text('Luar Shift'),
-                      ),
-                  ],
-                  onChanged: menyimpan
-                      ? null
-                      : (pilihan) => setDialogState(() => alokasi = pilihan),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _statusSengketa(item, nomorShift),
+                style: const TextStyle(fontSize: 12.5, height: 1.4),
+              ),
+              if (!item.perluKeputusan && item.buktiLuarShift)
+                const Text('Bukti sinkronisasi mencatat Luar Shift.'),
+              if (item.shiftBuktiSinkron case final String bukti
+                  when !item.perluKeputusan)
+                Text('Shift pada bukti sinkronisasi: ${nomorShift[bukti] ?? bukti}'),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<({String? shiftId})>(
+                decoration: const InputDecoration(labelText: 'Alokasi pembayaran'),
+                isExpanded: true,
+                items: [
+                  for (final id in item.shiftTerkait)
+                    DropdownMenuItem(
+                      value: (shiftId: id),
+                      child: Text(nomorShift[id] ?? id),
+                    ),
+                  if (item.buktiLuarShift)
+                    const DropdownMenuItem(
+                      value: (shiftId: null),
+                      child: Text('Luar Shift'),
+                    ),
+                ],
+                onChanged: menyimpan
+                    ? null
+                    : (pilihan) => setDialogState(() => alokasi = pilihan),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                enabled: !menyimpan,
+                decoration: const InputDecoration(
+                  labelText: 'Referensi bukti kas keluar dan alasan',
                 ),
-                TextField(
-                  enabled: !menyimpan,
-                  decoration: const InputDecoration(labelText: 'Referensi bukti kas keluar dan alasan'),
-                  maxLines: 2,
-                  onChanged: (value) => alasan = value,
+                maxLines: 2,
+                onChanged: (value) => alasan = value,
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                decoration: const InputDecoration(labelText: 'APJ pemeriksa'),
+                isExpanded: true,
+                items: [
+                  for (final user in _apjAktif)
+                    DropdownMenuItem(value: user.id, child: Text(user.nama)),
+                ],
+                onChanged:
+                    menyimpan ? null : (id) => setDialogState(() => aktorId = id),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                enabled: !menyimpan,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                decoration: const InputDecoration(
+                  labelText: 'PIN APJ',
+                  counterText: '',
                 ),
-                DropdownButtonFormField<String>(
-                  decoration: const InputDecoration(labelText: 'APJ pemeriksa'),
-                  isExpanded: true,
-                  items: [
-                    for (final user in _apjAktif)
-                      DropdownMenuItem(value: user.id, child: Text(user.nama)),
-                  ],
-                  onChanged: menyimpan ? null : (id) => setDialogState(() => aktorId = id),
+                onChanged: (value) => pin = value,
+              ),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    error!,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppTheme.dangerRed,
+                      height: 1.4,
+                    ),
+                  ),
                 ),
-                TextField(
-                  enabled: !menyimpan,
-                  obscureText: true,
-                  keyboardType: TextInputType.number,
-                  maxLength: 6,
-                  decoration: const InputDecoration(labelText: 'PIN APJ'),
-                  onChanged: (value) => pin = value,
-                ),
-                if (error != null) Text(error!),
-              ],
-            ),
+            ],
           ),
-          actions: [
+          actions: <Widget>[
             TextButton(
               onPressed: menyimpan ? null : () => Navigator.pop(ctx),
               child: const Text('Batal'),
@@ -1142,7 +1176,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
         children: <Widget>[
           if (adaSengketa) ...<Widget>[
-            InfoBannerBox(
+            const InfoBannerBox(
               isWarning: true,
               icon: Icons.gavel_outlined,
               text: 'Ada sengketa retur tunai yang menunggu keputusan APJ. '

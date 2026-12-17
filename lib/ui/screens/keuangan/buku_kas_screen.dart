@@ -295,22 +295,21 @@ class _BukuKasScreenState extends State<BukuKasScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          SegmentedButton<bool>(
-            segments: const <ButtonSegment<bool>>[
-              ButtonSegment<bool>(
-                value: false,
-                label: Text('Buku Kas'),
-                icon: Icon(Icons.menu_book_outlined),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: <Widget>[
+              ChoiceChip(
+                label: const Text('Buku Kas'),
+                selected: !_shiftMode,
+                onSelected: (_) => setState(() => _shiftMode = false),
               ),
-              ButtonSegment<bool>(
-                value: true,
-                label: Text('Serah Terima Shift'),
-                icon: Icon(Icons.swap_horiz),
+              ChoiceChip(
+                label: const Text('Serah Terima Shift'),
+                selected: _shiftMode,
+                onSelected: (_) => setState(() => _shiftMode = true),
               ),
             ],
-            selected: <bool>{_shiftMode},
-            showSelectedIcon: false,
-            onSelectionChanged: (v) => setState(() => _shiftMode = v.first),
           ),
         ],
       );

@@ -319,8 +319,8 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
             const SizedBox(height: 6),
             Text(
               _showCompleted
-                  ? 'Berita Acara yang sudah selesai akan tampil di sini.'
-                  : 'Batch FEFO berjalan normal selama tidak ada konflik.',
+                  ? 'Hasil pemeriksaan yang sudah selesai akan tampil di sini.'
+                  : 'Gunakan Riwayat untuk melihat pemeriksaan yang sudah selesai.',
               textAlign: TextAlign.center,
               style: const TextStyle(
                 fontSize: 12.5,
@@ -619,172 +619,172 @@ class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-                Text(
-                  widget.konflik.ringkasan,
-                  style: const TextStyle(fontSize: 13),
-                ),
-                if (_currentBalances != null) ...<Widget>[
-                  const SizedBox(height: 8),
-                  InfoBannerBox(
-                    icon: Icons.inventory_2_outlined,
-                    text:
-                        'Saldo tercatat saat ini: Aktif ${_currentBalances!.saldoAktif}, Karantina ${_currentBalances!.saldoKarantina} satuan dasar.',
+            Text(
+              widget.konflik.ringkasan,
+              style: const TextStyle(fontSize: 13),
+            ),
+            if (_currentBalances != null) ...<Widget>[
+              const SizedBox(height: 8),
+              InfoBannerBox(
+                icon: Icons.inventory_2_outlined,
+                text:
+                    'Saldo tercatat saat ini: Aktif ${_currentBalances!.saldoAktif}, Karantina ${_currentBalances!.saldoKarantina} satuan dasar.',
+              ),
+            ],
+            const SizedBox(height: 12),
+            TextFormField(
+              key: const Key('reconcile_qty_aktif'),
+              controller: _qtyCtrl,
+              keyboardType: TextInputType.number,
+              onChanged: (_) => _qtyEditedByUser = true,
+              decoration: const InputDecoration(
+                labelText: 'Qty Fisik Aktual (Satuan Dasar) *',
+              ),
+              validator: (val) {
+                final parsed = int.tryParse((val ?? '').trim());
+                if (parsed == null || parsed < 0) {
+                  return 'Masukkan angka bulat >= 0.';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              key: const Key('reconcile_qty_karantina'),
+              controller: _qtyKarantinaCtrl,
+              keyboardType: TextInputType.number,
+              onChanged: (_) => _karantinaEditedByUser = true,
+              decoration: const InputDecoration(
+                labelText: 'Qty Karantina Aktual (opsional)',
+                helperText:
+                    'Isi bila saldo karantina batch ikut dikoreksi pada BA ini.',
+              ),
+              validator: (val) {
+                final raw = (val ?? '').trim();
+                if (raw.isEmpty) return null;
+                final parsed = int.tryParse(raw);
+                if (parsed == null || parsed < 0) {
+                  return 'Masukkan angka bulat >= 0 atau kosongkan.';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Kategori Temuan:',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: <Widget>[
+                ChoiceChip(
+                  label: const Text('Selisih Administratif Sync'),
+                  selected: _kategori ==
+                      KategoriTemuanSync.selisihAdministratifSync,
+                  onSelected: (_) => setState(
+                    () => _kategori =
+                        KategoriTemuanSync.selisihAdministratifSync,
                   ),
-                ],
-                const SizedBox(height: 12),
-                TextFormField(
-                  key: const Key('reconcile_qty_aktif'),
-                  controller: _qtyCtrl,
-                  keyboardType: TextInputType.number,
-                  onChanged: (_) => _qtyEditedByUser = true,
-                  decoration: const InputDecoration(
-                    labelText: 'Qty Fisik Aktual (Satuan Dasar) *',
+                ),
+                ChoiceChip(
+                  label: const Text('Kehilangan Fisik Terkonfirmasi'),
+                  selected: _kategori ==
+                      KategoriTemuanSync.kehilanganFisikTerkonfirmasi,
+                  onSelected: (_) => setState(
+                    () => _kategori =
+                        KategoriTemuanSync.kehilanganFisikTerkonfirmasi,
                   ),
-                  validator: (val) {
-                    final parsed = int.tryParse((val ?? '').trim());
-                    if (parsed == null || parsed < 0) {
-                      return 'Masukkan angka bulat >= 0.';
-                    }
-                    return null;
-                  },
                 ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  key: const Key('reconcile_qty_karantina'),
-                  controller: _qtyKarantinaCtrl,
-                  keyboardType: TextInputType.number,
-                  onChanged: (_) => _karantinaEditedByUser = true,
-                  decoration: const InputDecoration(
-                    labelText: 'Qty Karantina Aktual (opsional)',
-                    helperText:
-                        'Isi bila saldo karantina batch ikut dikoreksi pada BA ini.',
-                  ),
-                  validator: (val) {
-                    final raw = (val ?? '').trim();
-                    if (raw.isEmpty) return null;
-                    final parsed = int.tryParse(raw);
-                    if (parsed == null || parsed < 0) {
-                      return 'Masukkan angka bulat >= 0 atau kosongkan.';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Kategori Temuan:',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: <Widget>[
-                    ChoiceChip(
-                      label: const Text('Selisih Administratif Sync'),
-                      selected: _kategori ==
-                          KategoriTemuanSync.selisihAdministratifSync,
-                      onSelected: (_) => setState(
-                        () => _kategori =
-                            KategoriTemuanSync.selisihAdministratifSync,
-                      ),
-                    ),
-                    ChoiceChip(
-                      label: const Text('Kehilangan Fisik Terkonfirmasi'),
-                      selected: _kategori ==
-                          KategoriTemuanSync.kehilanganFisikTerkonfirmasi,
-                      onSelected: (_) => setState(
-                        () => _kategori =
-                            KategoriTemuanSync.kehilanganFisikTerkonfirmasi,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                if (showOfficialReportBanner)
-                  const InfoBannerBox(
-                    isWarning: true,
-                    icon: Icons.gavel_outlined,
-                    text:
-                        'Wajib Lapor Resmi: PerBPOM 12/2025 Pasal 10 mewajibkan laporan kehilangan OOT ke Kepala BPOM (bila pencurian/kejahatan maks. 5 hari kerja disertai BA & bukti laporan polisi; investigasi & CAPA maks. 1 bulan). Untuk NPP berlaku arsip & laporan bulanan SIPNAP sesuai Permenkes 5/2023 Pasal 86-88 paling lambat tanggal 10 bulan berikutnya.',
-                  )
-                else
-                  const InfoBannerBox(
-                    icon: Icons.fact_check_outlined,
-                    text:
-                        'Selisih hitung/batch karena sync offline dicatat ke Berita Acara internal tanpa memicu klaim pelaporan kehilangan fisik palsu.',
-                  ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  key: const Key('reconcile_alasan'),
-                  controller: _alasanCtrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: 'Alasan & Penjelasan Rekonsiliasi *',
-                  ),
-                  validator: (val) => (val ?? '').trim().isEmpty
-                      ? 'Alasan rekonsiliasi wajib diisi.'
-                      : null,
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  key: const Key('reconcile_investigasi'),
-                  controller: _investigasiCtrl,
-                  maxLines: 2,
-                  decoration: InputDecoration(
-                    labelText: isTerkendali
-                        ? 'Hasil Investigasi & CAPA *'
-                        : 'Hasil Investigasi (Opsional)',
-                  ),
-                  validator: isTerkendali
-                      ? (val) => (val ?? '').trim().isEmpty
-                          ? 'Hasil investigasi wajib diisi untuk obat terkendali.'
-                          : null
-                      : null,
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  key: const Key('reconcile_apj'),
-                  controller: _apjCtrl,
-                  decoration: InputDecoration(
-                    labelText: isTerkendali
-                        ? 'Nama Apoteker (APJ) *'
-                        : 'Nama Apoteker (Opsional)',
-                  ),
-                  validator: isTerkendali
-                      ? (val) => (val ?? '').trim().isEmpty
-                          ? 'Nama Apoteker wajib diisi untuk obat terkendali.'
-                          : null
-                      : null,
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  key: const Key('reconcile_sipa'),
-                  controller: _sipaCtrl,
-                  decoration: InputDecoration(
-                    labelText: isTerkendali
-                        ? 'Nomor SIPA *'
-                        : 'Nomor SIPA (Opsional)',
-                  ),
-                  validator: isTerkendali
-                      ? (val) => (val ?? '').trim().isEmpty
-                          ? 'Nomor SIPA wajib diisi untuk obat terkendali.'
-                          : null
-                      : null,
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  key: const Key('reconcile_petugas'),
-                  controller: _petugasCtrl,
-                  decoration: const InputDecoration(labelText: 'Petugas'),
-                ),
-                if (_error != null) ...<Widget>[
-                  const SizedBox(height: 10),
-                  InfoBannerBox(
-                    isWarning: true,
-                    icon: Icons.error_outline,
-                    text: _error!,
-                  ),
-                ],
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (showOfficialReportBanner)
+              const InfoBannerBox(
+                isWarning: true,
+                icon: Icons.gavel_outlined,
+                text:
+                    'Wajib Lapor Resmi: PerBPOM 12/2025 Pasal 10 mewajibkan laporan kehilangan OOT ke Kepala BPOM (bila pencurian/kejahatan maks. 5 hari kerja disertai BA & bukti laporan polisi; investigasi & CAPA maks. 1 bulan). Untuk NPP berlaku arsip & laporan bulanan SIPNAP sesuai Permenkes 5/2023 Pasal 86-88 paling lambat tanggal 10 bulan berikutnya.',
+              )
+            else
+              const InfoBannerBox(
+                icon: Icons.fact_check_outlined,
+                text:
+                    'Selisih hitung/batch karena sync offline dicatat ke Berita Acara internal tanpa memicu klaim pelaporan kehilangan fisik palsu.',
+              ),
+            const SizedBox(height: 10),
+            TextFormField(
+              key: const Key('reconcile_alasan'),
+              controller: _alasanCtrl,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Alasan & Penjelasan Rekonsiliasi *',
+              ),
+              validator: (val) => (val ?? '').trim().isEmpty
+                  ? 'Alasan rekonsiliasi wajib diisi.'
+                  : null,
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              key: const Key('reconcile_investigasi'),
+              controller: _investigasiCtrl,
+              maxLines: 2,
+              decoration: InputDecoration(
+                labelText: isTerkendali
+                    ? 'Hasil Investigasi & CAPA *'
+                    : 'Hasil Investigasi (Opsional)',
+              ),
+              validator: isTerkendali
+                  ? (val) => (val ?? '').trim().isEmpty
+                      ? 'Hasil investigasi wajib diisi untuk obat terkendali.'
+                      : null
+                  : null,
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              key: const Key('reconcile_apj'),
+              controller: _apjCtrl,
+              decoration: InputDecoration(
+                labelText: isTerkendali
+                    ? 'Nama Apoteker (APJ) *'
+                    : 'Nama Apoteker (Opsional)',
+              ),
+              validator: isTerkendali
+                  ? (val) => (val ?? '').trim().isEmpty
+                      ? 'Nama Apoteker wajib diisi untuk obat terkendali.'
+                      : null
+                  : null,
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              key: const Key('reconcile_sipa'),
+              controller: _sipaCtrl,
+              decoration: InputDecoration(
+                labelText: isTerkendali
+                    ? 'Nomor SIPA *'
+                    : 'Nomor SIPA (Opsional)',
+              ),
+              validator: isTerkendali
+                  ? (val) => (val ?? '').trim().isEmpty
+                      ? 'Nomor SIPA wajib diisi untuk obat terkendali.'
+                      : null
+                  : null,
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              key: const Key('reconcile_petugas'),
+              controller: _petugasCtrl,
+              decoration: const InputDecoration(labelText: 'Petugas'),
+            ),
+            if (_error != null) ...<Widget>[
+              const SizedBox(height: 10),
+              InfoBannerBox(
+                isWarning: true,
+                icon: Icons.error_outline,
+                text: _error!,
+              ),
+            ],
               ],
             ),
           ),
@@ -1253,10 +1253,7 @@ class _ReconcilePeriodeTertutupDialogState
       child: AlertDialog(
         scrollable: true,
         title: const Text('Repost Jurnal ke Periode Terbuka'),
-        content: SizedBox(
-          width: 380,
-          child: SingleChildScrollView(
-            child: Form(
+        content: Form(
               key: _formKey,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1278,6 +1275,7 @@ class _ReconcilePeriodeTertutupDialogState
                     DropdownButtonFormField<String>(
                       key: const Key('reconcile_periode_tujuan'),
                       initialValue: _periodeTujuanId,
+                      isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Periode Tujuan (terbuka) *',
                       ),
@@ -1326,8 +1324,6 @@ class _ReconcilePeriodeTertutupDialogState
                 ],
               ),
             ),
-          ),
-        ),
         actions: <Widget>[
           TextButton(
             onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),

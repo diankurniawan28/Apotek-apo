@@ -193,13 +193,16 @@ class _LaporanScreenState extends State<LaporanScreen>
   }
 
   Future<void> _drilldown(BarisLabaRugi baris) async {
-    final barisJurnal = await widget.laporanRepository.drilldownJurnal(
+    final laporan = _labaRugi;
+    if (laporan == null) return;
+    final awal = laporan.tanggalAwal;
+    final akhir = laporan.tanggalAkhir;
+    final future = widget.laporanRepository.drilldownJurnal(
       akunKode: baris.akunKode,
-      tanggalAwal: _tanggalAwalC.text.trim(),
-      tanggalAkhir: _tanggalAkhirC.text.trim(),
+      tanggalAwal: awal,
+      tanggalAkhir: akhir,
       aktorId: _aktorId,
     );
-    if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -207,69 +210,89 @@ class _LaporanScreenState extends State<LaporanScreen>
       builder: (ctx) => SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(ctx).height * 0.8,
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
             maxWidth: 640,
           ),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-            children: <Widget>[
-              Text(
-                '${baris.label} - ${formatRupiah(baris.nilai)}',
-                style: Theme.of(ctx)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w700),
-              ),
-              Text(
-                'Akun ${baris.akunKode} · '
-                '${_tanggalAwalC.text.trim()} s.d. ${_tanggalAkhirC.text.trim()}',
-                style: const TextStyle(color: AppTheme.textSecondary),
-              ),
-              const SizedBox(height: 8),
-              if (barisJurnal.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12),
-                  child: Text('Belum ada jurnal pada rentang ini.'),
-                )
-              else
-                for (final j in barisJurnal)
-                  PanelKeuangan(
-                    children: <Widget>[
-                      Text(
-                        '${j.tanggal} ${j.nomorJurnal}',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${j.tipeSumber} · ${j.kodeAkun} ${j.namaAkun}',
-                        style: const TextStyle(color: AppTheme.textSecondary),
-                      ),
-                      if (j.memo != null)
-                        Text(
-                          j.memo!,
-                          style: const TextStyle(color: AppTheme.textSecondary),
-                        ),
-                      if (j.noBukti != null)
-                        Text(
-                          'Bukti: ${j.noBukti}',
-                          style: const TextStyle(color: AppTheme.textSecondary),
-                        ),
-                      const SizedBox(height: 4),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: Text(
-                          j.debit > 0
-                              ? 'Debit ${formatRupiah(j.debit)}'
-                              : 'Kredit ${formatRupiah(j.kredit)}',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.brandBlueDark,
-                          ),
-                        ),
-                      ),
-                    ],
+          child: FutureBuilder<List<BarisDrilldownJurnal>>(
+            future: future,
+            builder: (ctx, snapshot) {
+              final rows = snapshot.data;
+              return ListView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                children: <Widget>[
+                  Text(
+                    '${baris.label} - ${formatRupiah(baris.nilai)}',
+                    style: Theme.of(ctx)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700),
                   ),
-            ],
+                  Text(
+                    'Akun ${baris.akunKode} · $awal s.d. $akhir',
+                    style: const TextStyle(color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 8),
+                  if (snapshot.hasError)
+                    StatusKeuangan(
+                      pesan: 'Drilldown gagal dimuat: ${snapshot.error}',
+                      galat: true,
+                    )
+                  else if (rows == null)
+                    const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else if (rows.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Text('Belum ada jurnal pada rentang ini.'),
+                    )
+                  else
+                    for (final j in rows)
+                      PanelKeuangan(
+                        children: <Widget>[
+                          Text(
+                            '${j.tanggal} ${j.nomorJurnal}',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${j.tipeSumber} · ${j.kodeAkun} ${j.namaAkun}',
+                            style:
+                                const TextStyle(color: AppTheme.textSecondary),
+                          ),
+                          if (j.memo != null)
+                            Text(
+                              j.memo!,
+                              style: const TextStyle(
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                          if (j.noBukti != null)
+                            Text(
+                              'Bukti: ${j.noBukti}',
+                              style: const TextStyle(
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                          const SizedBox(height: 4),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: Text(
+                              j.debit > 0
+                                  ? 'Debit ${formatRupiah(j.debit)}'
+                                  : 'Kredit ${formatRupiah(j.kredit)}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.brandBlueDark,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -303,6 +326,7 @@ class _LaporanScreenState extends State<LaporanScreen>
     final parsial = label?.parsial ?? false;
 
     return ListView(
+      key: const ValueKey('laporan-scroll'),
       padding: keuanganPadding,
       children: <Widget>[
         _periodeCard(),
@@ -334,6 +358,11 @@ class _LaporanScreenState extends State<LaporanScreen>
         const SizedBox(height: 12),
         TabBar(
           controller: _tabController,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          labelColor: AppTheme.brandBlueDark,
+          unselectedLabelColor: AppTheme.textSecondary,
+          indicatorColor: AppTheme.brandBlue,
           tabs: const <Tab>[
             Tab(text: 'Laba Rugi'),
             Tab(text: 'Arus Kas'),
@@ -521,23 +550,16 @@ class _LaporanScreenState extends State<LaporanScreen>
               onSelectionChanged: (v) => setState(() => _kasView = v.first),
             ),
             const SizedBox(height: 12),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: _KartuSaldo(
-                    label: 'Saldo awal',
-                    nilai: formatRupiah(saldoAwal),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _KartuSaldo(
-                    label: 'Saldo akhir',
-                    nilai: formatRupiah(saldoAkhir),
-                    utama: true,
-                  ),
-                ),
-              ],
+            PasanganKolomKeuangan(
+              kiri: _KartuSaldo(
+                label: 'Saldo awal',
+                nilai: formatRupiah(saldoAwal),
+              ),
+              kanan: _KartuSaldo(
+                label: 'Saldo akhir',
+                nilai: formatRupiah(saldoAkhir),
+                utama: true,
+              ),
             ),
             const SizedBox(height: 10),
             _tombolEkspor(
@@ -604,27 +626,18 @@ class _LaporanScreenState extends State<LaporanScreen>
               ),
             ),
             const SizedBox(height: 10),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _muat,
-                    icon: const Icon(Icons.refresh),
-                    label: const Text('Muat'),
-                  ),
+            PasanganKolomKeuangan(
+              kiri: OutlinedButton.icon(
+                onPressed: _muat,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Muat neraca'),
+              ),
+              kanan: _tombolEkspor(
+                onPressed: () => _ekspor(
+                  'neraca_${laporan.tanggal}.csv',
+                  buildNeracaCsv(laporan),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _ekspor(
-                      'neraca_${laporan.tanggal}.csv',
-                      buildNeracaCsv(laporan),
-                    ),
-                    icon: const Icon(Icons.download_outlined),
-                    label: const Text('Ekspor CSV'),
-                  ),
-                ),
-              ],
+              ),
             ),
             const SizedBox(height: 10),
             _RingkasanSeimbang(

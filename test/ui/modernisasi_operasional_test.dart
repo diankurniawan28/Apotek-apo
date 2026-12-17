@@ -1067,10 +1067,10 @@ void main() {
     final dari = find.widgetWithText(TextField, 'Dari (YYYY-MM-DD)');
     await _tunggu(tester, find.text('Saldo akhir'));
     await _keyboard(tester, dari);
-    await tester.enterText(dari, '2026-11-01');
+    await tester.enterText(dari, '2027-01-01');
     await tester.enterText(
       find.widgetWithText(TextField, 'Sampai (YYYY-MM-DD)'),
-      '2026-11-30',
+      '2027-01-31',
     );
     await tester.pumpAndSettle();
     final daftar = find.byKey(const ValueKey('buku-kas-scroll'));
@@ -1081,10 +1081,16 @@ void main() {
     await tester.tap(tampilkan);
     await tester.pumpAndSettle();
     final kosong = find.text('Tidak ada mutasi pada rentang ini.');
-    await _tunggu(tester, kosong);
+    final ekspor = find.text('Ekspor CSV');
+    final eksporAktif = find.ancestor(
+      of: ekspor,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is FilledButton && widget.onPressed != null,
+      ),
+    );
+    await _tunggu(tester, eksporAktif);
     await _gulirDi(tester, daftar, kosong);
     expect(kosong.hitTestable(), findsOneWidget);
-    final ekspor = find.text('Ekspor CSV');
     await _gulirDi(tester, daftar, ekspor);
     expect(ekspor.hitTestable(), findsOneWidget);
     expect(tester.view.viewInsets.bottom, 300);
@@ -1093,10 +1099,10 @@ void main() {
     expect(eksportir.hasil, hasLength(1));
     expect(
       eksportir.hasil.single.nama,
-      'buku-kas-KAS-01-2026-11-01-2026-11-30.csv',
+      'buku-kas-KAS-01-2027-01-01-2027-01-31.csv',
     );
-    expect(eksportir.hasil.single.isi, contains('2026-11-01,2026-11-30'));
-    expect(eksportir.hasil.single.isi, contains('Saldo awal,0'));
+    expect(eksportir.hasil.single.isi, contains('2027-01-01,2027-01-31'));
+    expect(eksportir.hasil.single.isi, contains('Saldo awal,100000'));
     expect(tester.takeException(), isNull);
     await _tutupKeyboard(tester);
   }, tags: ['pratinjau-android']);

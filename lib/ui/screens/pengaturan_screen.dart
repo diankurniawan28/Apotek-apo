@@ -1003,6 +1003,41 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 14),
+          const Card(
+            key: Key('pengaturan_data_lokal_card'),
+            child: Padding(
+              padding: EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    'Data Lokal & Cadangan',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.brandBlue,
+                    ),
+                  ),
+                  SizedBox(height: 8),
+                  InfoBannerBox(
+                    icon: Icons.storage_outlined,
+                    text:
+                        'Pengaturan tidak menyediakan tindakan cadangkan, pulihkan, atau reset data. Sinkronisasi antarperangkat bukan pengganti cadangan.',
+                  ),
+                  SizedBox(height: 8),
+                  Text(
+                    'Lihat nomor versi terpasang di Setelan Android > Aplikasi > Apotek Pribadi.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppTheme.textSecondary,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
           if (widget.syncRepository != null) ...<Widget>[
             const SizedBox(height: 14),
             _buildSyncCard(),

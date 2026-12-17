@@ -218,7 +218,7 @@ class _BukuKasScreenState extends State<BukuKasScreen> {
                 child: StatusKeuangan(
                   pesan: _error!,
                   galat: true,
-                  onRetry: _load,
+                  onRetry: _akunKasId == null ? _init : _load,
                 ),
               ),
             )

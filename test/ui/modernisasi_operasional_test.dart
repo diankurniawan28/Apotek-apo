@@ -137,6 +137,20 @@ Finder _daftar() => find
     )
     .first;
 
+Future<void> _gulirDi(WidgetTester tester, Finder area, Finder target) async {
+  if (target.hitTestable().evaluate().isNotEmpty) return;
+  for (var i = 0; i < 25; i++) {
+    if (target.evaluate().isNotEmpty) {
+      await tester.ensureVisible(target.first);
+      await tester.pumpAndSettle();
+      if (target.hitTestable().evaluate().isNotEmpty) return;
+    }
+    if (area.evaluate().isEmpty) return;
+    await tester.drag(area.first, const Offset(0, -220));
+    await tester.pumpAndSettle();
+  }
+}
+
 Future<void> _cari(WidgetTester tester, Finder field, String teks) async {
   await _gulir(tester, field);
   await _keyboard(tester, field);
@@ -717,8 +731,9 @@ void main() {
     await tester.pumpAndSettle();
     final dari = find.widgetWithText(TextField, 'Dari (YYYY-MM-DD)');
     await _keyboard(tester, dari);
+    final daftarLaporan = find.byKey(const ValueKey('laporan-scroll'));
     final muat = find.text('Muat laporan');
-    await _gulir(tester, muat);
+    await _gulirDi(tester, daftarLaporan, muat);
     expect(muat.hitTestable(), findsOneWidget);
     await _tutupKeyboard(tester);
     for (final (label, nama) in const [
@@ -727,12 +742,12 @@ void main() {
       ('Neraca', 'laporan-neraca'),
     ]) {
       final tab = find.widgetWithText(Tab, label);
-      await _gulir(tester, tab);
+      await _gulirDi(tester, daftarLaporan, tab);
       expect(tab.hitTestable(), findsOneWidget);
       await tester.tap(tab);
       await tester.pumpAndSettle();
       final csv = find.text('Ekspor CSV');
-      await _gulir(tester, csv);
+      await _gulirDi(tester, daftarLaporan, csv);
       expect(csv.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
       await _tangkap(tester, nama);
@@ -792,22 +807,27 @@ void main() {
       ),
     );
     await _tangkap(tester, 'pengaturan-apotek');
+    final daftarPengaturan = find.byKey(const Key('pengaturan_form_scroll'));
     final nama = find.widgetWithText(TextFormField, 'Nama Apotek *');
+    await _gulirDi(tester, daftarPengaturan, nama);
     await _keyboard(tester, nama);
     expect(find.text('Simpan Pengaturan').hitTestable(), findsOneWidget);
     await _tutupKeyboard(tester);
     final kelola = find.byKey(const Key('pengaturan_kelola_sync'));
-    await _gulir(tester, kelola);
+    await _gulirDi(tester, daftarPengaturan, kelola);
     expect(kelola.hitTestable(), findsOneWidget);
     await tester.tap(kelola);
     await tester.pumpAndSettle();
     expect(find.byType(SyncScreen), findsOneWidget);
     await _tangkap(tester, 'sinkronisasi-perangkat');
+    final daftarSync = find
+        .descendant(of: find.byType(SyncScreen), matching: find.byType(ListView))
+        .first;
     final perangkat = find.byKey(const Key('sync_nama_perangkat'));
-    await _gulir(tester, perangkat);
+    await _gulirDi(tester, daftarSync, perangkat);
     await _keyboard(tester, perangkat);
     final simpan = find.text('Simpan URL');
-    await _gulir(tester, simpan);
+    await _gulirDi(tester, daftarSync, simpan);
     expect(simpan.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
     await _tutupKeyboard(tester);

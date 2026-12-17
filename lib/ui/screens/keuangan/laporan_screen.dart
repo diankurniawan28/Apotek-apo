@@ -538,16 +538,21 @@ class _LaporanScreenState extends State<LaporanScreen>
       children: <Widget>[
         PanelKeuangan(
           children: <Widget>[
-            SegmentedButton<int>(
-              segments: const <ButtonSegment<int>>[
-                ButtonSegment<int>(value: 0, label: Text('Tunai')),
-                ButtonSegment<int>(value: 1, label: Text('Non-tunai')),
-                ButtonSegment<int>(value: 2, label: Text('Total')),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: <Widget>[
+                for (final (value, label) in const <(int, String)>[
+                  (0, 'Tunai'),
+                  (1, 'Non-tunai'),
+                  (2, 'Total'),
+                ])
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: _kasView == value,
+                    onSelected: (_) => setState(() => _kasView = value),
+                  ),
               ],
-              selected: <int>{_kasView},
-              showSelectedIcon: false,
-              expandedInsets: EdgeInsets.zero,
-              onSelectionChanged: (v) => setState(() => _kasView = v.first),
             ),
             const SizedBox(height: 12),
             PasanganKolomKeuangan(

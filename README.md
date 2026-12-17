@@ -51,7 +51,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch kode permintaan Swamedikasi** | `v0.11.1+42` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.11.1) | Kode nonklinis di konfirmasi kasir cocok dengan antrean farmasi di HP yang sama. |
 | **Modernisasi Android** | `v0.12.0+43` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.12.0) | Beranda operasional, pencarian dan total tetap di Kasir, serta layar Bayar. |
 | **Modernisasi Android Gelombang 2** | `v0.13.0+44` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.13.0) | Stok & Master Obat, Pembelian & Konsinyasi, Resep & Racikan, Swamedikasi, serta Riwayat & Detail Transaksi. |
-| **Modernisasi Android Gelombang 3** | `v0.14.0+45` | Kandidat QA | Keuangan & Laporan, SDM & Pengguna, Sinkronisasi & Pengaturan; perbaikan temuan audit `v0.13.0` (tombol inline, tangkapan tanpa pita DEBUG, uji serah resep ke keranjang). Skema SQLite tetap `v29`. |
+| **Modernisasi Android Gelombang 3** | `v0.14.0+45` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.14.0) | Keuangan & Laporan, SDM & Pengguna, Sinkronisasi & Pengaturan; perbaikan temuan audit `v0.13.0` (tombol inline, tangkapan tanpa pita DEBUG, uji serah resep ke keranjang). Skema SQLite tetap `v29`. |
 
 ## Beranda, Kasir, dan Bayar
 
@@ -63,7 +63,7 @@ GitHub Actions menjalankan alur sintetis pada layar Android 360 × 640 dp dengan
 
 ## Modernisasi Android Gelombang 3 (`v0.14.0+45`)
 
-Gelombang ini menata ulang layar back-office tanpa mengubah skema SQLite `v29`, aturan uang integer Rupiah, buku mutasi FEFO append-only, RBAC/PIN, maupun logika sinkronisasi. Status: kandidat QA.
+Gelombang ini menata ulang layar back-office tanpa mengubah skema SQLite `v29`, aturan uang integer Rupiah, buku mutasi FEFO append-only, RBAC/PIN, maupun logika sinkronisasi.
 
 - **Keuangan & Laporan:** hub Keuangan, Laba Rugi, Arus Kas, Neraca, Tutup Buku, jurnal manual, drilldown, ekspor CSV, dan Buku Kas/shift memakai kartu ringkasan dan bilah aksi yang sama dengan Gelombang 1–2. Filter tanggal dan pemilih tampilan arus kas tetap di atas daftar dan dapat digulir pada 360 × 640 dp teks 130%.
 - **SDM & Pengguna:** daftar, tambah, dan ubah pengguna, peran dan PIN, absensi, jadwal shift, target penjualan, member, serta berita acara shift/serah terima. Dialog PIN tetap memakai `lib/ui/widgets/akses_laporan_prompt.dart` yang dapat digulir.

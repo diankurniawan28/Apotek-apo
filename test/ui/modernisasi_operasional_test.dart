@@ -4,6 +4,11 @@ import 'dart:ui' as ui;
 
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/akuntansi_repository.dart';
+import 'package:apotek_app/data/repositories/buku_kas_repository.dart';
+import 'package:apotek_app/data/repositories/tutup_buku_repository.dart';
+import 'package:apotek_app/ui/screens/keuangan/buku_kas_screen.dart';
+import 'package:apotek_app/ui/screens/keuangan/jurnal_manual_screen.dart';
+import 'package:apotek_app/ui/screens/keuangan/tutup_buku_screen.dart';
 import 'package:apotek_app/domain/enums/sync_enums.dart';
 import 'package:apotek_app/services/register_npp_export_service.dart';
 import 'package:apotek_app/ui/screens/keuangan/laporan_screen.dart';
@@ -26,6 +31,7 @@ import 'package:apotek_app/data/repositories/stok_opname_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
 import 'package:apotek_app/data/repositories/supplier_repository.dart';
 import 'package:apotek_app/data/repositories/transaksi_repository.dart';
+import 'package:apotek_app/domain/enums/akuntansi_enums.dart';
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
 import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/enums/kasir_enums.dart';
@@ -909,6 +915,181 @@ void main() {
       'Selisih neraca,,,0',
     ]));
     expect(tester.takeException(), isNull);
+  }, tags: ['pratinjau-android']);
+
+  testWidgets('Tutup buku: buka dan tutup periode saat keyboard terbuka', (
+    tester,
+  ) async {
+    await _siapkan(tester);
+    final db = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    addTearDown(db.close);
+    final pengguna = await _siapkanAkuntansi(db);
+    final apj = (await pengguna.listPengguna(hanyaAktif: true)).single;
+    final repo = TutupBukuRepository(db, clock: () => _now);
+    await _tampilkan(
+      tester,
+      Scaffold(
+        body: TutupBukuScreen(
+          tutupBukuRepository: repo,
+          penggunaRepository: pengguna,
+          clock: () => _now,
+        ),
+      ),
+    );
+    final bukaPeriode = find.text('Buka periode baru');
+    await _tunggu(tester, bukaPeriode);
+    await tester.tap(bukaPeriode);
+    await tester.pumpAndSettle();
+    final kode = find.widgetWithText(TextField, 'Kode periode (YYYY-MM)');
+    await _keyboard(tester, kode);
+    await tester.enterText(kode, '2027-01');
+    final buka = find.widgetWithText(FilledButton, 'Buka');
+    expect(buka.hitTestable(), findsOneWidget);
+    expect(tester.view.viewInsets.bottom, 300);
+    await tester.tap(buka);
+    await tester.pumpAndSettle();
+    final periode = (await repo.listPeriode()).singleWhere(
+      (p) => p.kode == '2027-01',
+    );
+    expect(periode.status, 'terbuka');
+    await _tutupKeyboard(tester);
+
+    final daftar = find.byKey(const ValueKey('tutup-buku-scroll'));
+    await _tunggu(tester, daftar);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    Finder aksiPeriode(String label) => find.descendant(
+      of: find.widgetWithText(Card, 'Periode 2027-01'),
+      matching: find.text(label),
+    );
+    // Tidak ada server di fixture ini; kosongkan outbox seolah sudah terkirim.
+    for (final (label, hasil) in const [
+      ('Minta Tutup', 'Menunggu konfirmasi'),
+      ('Setuju', 'setuju, outbox kosong'),
+      ('Tutup Periode', 'Ditutup'),
+    ]) {
+      await db.db.delete('sync_outbox');
+      final aksi = aksiPeriode(label);
+      await _gulirDi(tester, daftar, aksi);
+      expect(aksi.hitTestable(), findsOneWidget);
+      expect(tester.view.viewInsets.bottom, 300);
+      await tester.tap(aksi);
+      await tester.pumpAndSettle();
+      await _tunggu(tester, daftar);
+      await _gulirDi(tester, daftar, aksiPeriode(hasil));
+      expect(aksiPeriode(hasil).hitTestable(), findsOneWidget);
+    }
+    final ditutup = (await repo.listPeriode()).singleWhere(
+      (p) => p.id == periode.id,
+    );
+    expect(ditutup.status, 'ditutup');
+    expect(ditutup.ditutupOleh, apj.id);
+    expect(tester.takeException(), isNull);
+    await _tutupKeyboard(tester);
+  }, tags: ['pratinjau-android']);
+
+  testWidgets('Jurnal manual: simpan draf saat keyboard terbuka', (tester) async {
+    await _siapkan(tester);
+    final db = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    addTearDown(db.close);
+    final pengguna = await _siapkanAkuntansi(db);
+    final repo = AkuntansiRepository(db, clock: () => _now);
+    await _tampilkan(
+      tester,
+      Scaffold(
+        body: JurnalManualScreen(
+          akuntansiRepository: repo,
+          penggunaRepository: pengguna,
+          clock: () => _now,
+        ),
+      ),
+    );
+    final daftar = find.byKey(const ValueKey('jurnal-manual-scroll'));
+    await _tunggu(tester, daftar);
+    final kredit = find.ancestor(
+      of: find.text('Akun kredit'),
+      matching: find.byType(DropdownButtonFormField<String>),
+    );
+    await _gulirDi(tester, daftar, kredit);
+    final menuKredit = find.descendant(
+      of: kredit,
+      matching: find.byType(DropdownButton<String>),
+    );
+    await tester.tap(menuKredit.hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1-1000 - Kas').hitTestable().last);
+    await tester.pumpAndSettle();
+    final nominal = find.widgetWithText(TextFormField, 'Nominal (Rupiah)');
+    await _gulirDi(tester, daftar, nominal);
+    await _keyboard(tester, nominal);
+    await tester.enterText(nominal, '25000');
+    await tester.pumpAndSettle();
+    final simpan = find.text('Simpan Draf');
+    await _gulirDi(tester, daftar, simpan);
+    expect(simpan.hitTestable(), findsOneWidget);
+    expect(tester.view.viewInsets.bottom, 300);
+    await tester.tap(simpan);
+    await tester.pumpAndSettle();
+    final draf = await repo.listJurnalManualDraf();
+    expect(draf, hasLength(1));
+    expect(draf.single.nominal, 25000);
+    expect(draf.single.status, StatusJurnalManualDraf.menungguOtorisasi);
+    expect(tester.takeException(), isNull);
+    await _tutupKeyboard(tester);
+  }, tags: ['pratinjau-android']);
+
+  testWidgets('Buku kas: tampilkan dan ekspor saat keyboard terbuka', (
+    tester,
+  ) async {
+    await _siapkan(tester);
+    final db = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    addTearDown(db.close);
+    final pengguna = await _siapkanAkuntansi(db);
+    final eksportir = _CsvTiruan();
+    await _tampilkan(
+      tester,
+      Scaffold(
+        body: BukuKasScreen(
+          bukuKasRepository: BukuKasRepository(db),
+          penggunaRepository: pengguna,
+          csvExporter: eksportir,
+          clock: () => _now,
+        ),
+      ),
+    );
+    final dari = find.widgetWithText(TextField, 'Dari (YYYY-MM-DD)');
+    await _tunggu(tester, find.text('Saldo akhir'));
+    await _keyboard(tester, dari);
+    await tester.enterText(dari, '2026-12-02');
+    final daftar = find.byKey(const ValueKey('buku-kas-scroll'));
+    final tampilkan = find.text('Tampilkan');
+    await _gulirDi(tester, daftar, tampilkan);
+    expect(tampilkan.hitTestable(), findsOneWidget);
+    expect(tester.view.viewInsets.bottom, 300);
+    await tester.tap(tampilkan);
+    await tester.pumpAndSettle();
+    final kosong = find.text('Tidak ada mutasi pada rentang ini.');
+    await _tunggu(tester, kosong);
+    await _gulirDi(tester, daftar, kosong);
+    expect(kosong.hitTestable(), findsOneWidget);
+    final ekspor = find.text('Ekspor CSV');
+    await _gulirDi(tester, daftar, ekspor);
+    expect(ekspor.hitTestable(), findsOneWidget);
+    expect(tester.view.viewInsets.bottom, 300);
+    await tester.tap(ekspor);
+    await tester.pumpAndSettle();
+    expect(eksportir.hasil, hasLength(1));
+    expect(eksportir.hasil.single.nama, 'buku-kas-KAS-01-2026-12-02-2026-12-16.csv');
+    expect(eksportir.hasil.single.isi, contains('2026-12-02,2026-12-16'));
+    expect(eksportir.hasil.single.isi, contains('Saldo awal,100000'));
+    expect(tester.takeException(), isNull);
+    await _tutupKeyboard(tester);
   }, tags: ['pratinjau-android']);
 
   testWidgets('Pengguna dan PIN dapat dijangkau di layar sempit', (tester) async {

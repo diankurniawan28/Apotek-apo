@@ -318,17 +318,24 @@ void main() {
       }
     }
 
-    final kodePertama = find.text('Kode $id');
-    final kodeKedua = find.text('Kode $idLama');
-    await Scrollable.ensureVisible(tester.element(kodePertama));
-    await tester.pumpAndSettle();
+    // Dua kode 36 karakter (awalan sama) harus utuh, tanpa elipsis, dan dapat
+    // dijangkau dengan gulir pada 360x640 dp teks 200%.
     final viewport = tester.getRect(find.byType(ListView));
-    for (final kode in [kodePertama, kodeKedua]) {
-      expect(kode.hitTestable(), findsOneWidget);
-      final batas = tester.getRect(kode);
+    for (final kode in ['Kode $id', 'Kode $idLama']) {
+      expect(kode.length, 41);
+      final teks = find.text(kode);
+      expect(teks, findsOneWidget);
+      await tester.ensureVisible(teks);
+      await tester.pumpAndSettle();
+      expect(teks.hitTestable(), findsOneWidget);
+      final batas = tester.getRect(teks);
+      expect(batas.left, greaterThanOrEqualTo(viewport.left));
+      expect(batas.right, lessThanOrEqualTo(viewport.right));
       expect(batas.top, greaterThanOrEqualTo(viewport.top));
       expect(batas.bottom, lessThanOrEqualTo(viewport.bottom));
-      expect(batas.right, lessThanOrEqualTo(viewport.right));
+      final widget = tester.widget<Text>(teks);
+      expect(widget.maxLines, isNull);
+      expect(widget.overflow, isNot(TextOverflow.ellipsis));
     }
     expect(tester.takeException(), isNull);
 

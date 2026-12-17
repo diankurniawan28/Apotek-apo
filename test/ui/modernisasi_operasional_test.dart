@@ -138,16 +138,32 @@ Finder _daftar() => find
     .first;
 
 Future<void> _gulirDi(WidgetTester tester, Finder area, Finder target) async {
-  if (target.hitTestable().evaluate().isNotEmpty) return;
-  for (var i = 0; i < 25; i++) {
-    if (target.evaluate().isNotEmpty) {
-      await tester.ensureVisible(target.first);
-      await tester.pumpAndSettle();
-      if (target.hitTestable().evaluate().isNotEmpty) return;
-    }
-    if (area.evaluate().isEmpty) return;
-    await tester.drag(area.first, const Offset(0, -220));
+  final viewport = find.descendant(
+    of: area,
+    matching: find.byWidgetPredicate(
+      (widget) => widget is Scrollable &&
+          widget.axisDirection == AxisDirection.down,
+    ),
+  ).first;
+  final position = tester.state<ScrollableState>(viewport).position;
+  if (target.evaluate().isEmpty) {
+    position.jumpTo(0);
     await tester.pumpAndSettle();
+  }
+  while (target.hitTestable().evaluate().isEmpty &&
+      position.pixels < position.maxScrollExtent) {
+    final next = (position.pixels + 160).clamp(0.0, position.maxScrollExtent);
+    position.jumpTo(next.toDouble());
+    await tester.pumpAndSettle();
+  }
+  await tester.ensureVisible(target.first);
+  await tester.pumpAndSettle();
+  if (target.hitTestable().evaluate().isEmpty) {
+    final bar = find.ancestor(of: target, matching: find.byType(TabBar));
+    if (bar.evaluate().isNotEmpty) {
+      await tester.drag(bar.first, const Offset(-120, 0));
+      await tester.pumpAndSettle();
+    }
   }
 }
 

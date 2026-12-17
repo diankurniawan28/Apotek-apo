@@ -287,7 +287,9 @@ class _BukuKasScreenState extends State<BukuKasScreen> {
               label: const Text('Tampilkan'),
             ),
             kanan: FilledButton.icon(
-              onPressed: (_shiftMode ? _rekapShift : _rekap) == null
+              onPressed: _loading ||
+                      _error != null ||
+                      (_shiftMode ? _rekapShift : _rekap) == null
                   ? null
                   : _export,
               icon: const Icon(Icons.download_outlined),

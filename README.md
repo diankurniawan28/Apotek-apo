@@ -52,7 +52,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Modernisasi Android** | `v0.12.0+43` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.12.0) | Beranda operasional, pencarian dan total tetap di Kasir, serta layar Bayar. |
 | **Modernisasi Android Gelombang 2** | `v0.13.0+44` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.13.0) | Stok & Master Obat, Pembelian & Konsinyasi, Resep & Racikan, Swamedikasi, serta Riwayat & Detail Transaksi. |
 | **Modernisasi Android Gelombang 3** | `v0.14.0+45` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.14.0) | Keuangan & Laporan, SDM & Pengguna, Sinkronisasi & Pengaturan; perbaikan temuan audit `v0.13.0` (tombol inline, tangkapan tanpa pita DEBUG, uji serah resep ke keranjang). Skema SQLite tetap `v29`. |
-| **Patch Audit Gelombang 3** | `v0.14.1+46` | Kandidat QA | Uji otomatis **Serahkan ke Kasir** kini membuktikan perpindahan ke tab Kasir tanpa ketukan manual, dan README mengoreksi riwayat dialog PIN yang dapat digulir sejak `v0.13.0`. Tanpa perubahan perilaku, skema `v29`, Rupiah integer, FEFO, atau izin. |
+| **Patch Audit Gelombang 3** | `v0.14.1+46` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.14.1) | Uji otomatis **Serahkan ke Kasir** kini membuktikan perpindahan ke tab Kasir tanpa ketukan manual, dan README mengoreksi riwayat dialog PIN yang dapat digulir sejak `v0.13.0`. Tanpa perubahan perilaku, skema `v29`, Rupiah integer, FEFO, atau izin. |
 
 ## Beranda, Kasir, dan Bayar
 

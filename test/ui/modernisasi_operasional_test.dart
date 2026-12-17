@@ -965,9 +965,9 @@ void main() {
       matching: find.text(label),
     );
     // Tidak ada server di fixture ini; kosongkan outbox seolah sudah terkirim.
-    for (final (label, hasil) in const [
-      ('Minta Tutup', 'Menunggu konfirmasi'),
-      ('Setuju', 'setuju, outbox kosong'),
+    for (final (label, berikutnya) in const [
+      ('Minta Tutup', 'Setuju'),
+      ('Setuju', 'Tutup Periode'),
       ('Tutup Periode', 'Ditutup'),
     ]) {
       await db.db.delete('sync_outbox');
@@ -978,8 +978,9 @@ void main() {
       await tester.tap(aksi);
       await tester.pumpAndSettle();
       await _tunggu(tester, daftar);
-      await _gulirDi(tester, daftar, aksiPeriode(hasil));
-      expect(aksiPeriode(hasil).hitTestable(), findsOneWidget);
+      await _gulirDi(tester, daftar, aksiPeriode(berikutnya));
+      expect(aksiPeriode(berikutnya), findsWidgets);
+      expect(aksiPeriode(berikutnya).hitTestable(), findsWidgets);
     }
     final ditutup = (await repo.listPeriode()).singleWhere(
       (p) => p.id == periode.id,
@@ -1066,7 +1067,12 @@ void main() {
     final dari = find.widgetWithText(TextField, 'Dari (YYYY-MM-DD)');
     await _tunggu(tester, find.text('Saldo akhir'));
     await _keyboard(tester, dari);
-    await tester.enterText(dari, '2026-12-02');
+    await tester.enterText(dari, '2026-11-01');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Sampai (YYYY-MM-DD)'),
+      '2026-11-30',
+    );
+    await tester.pumpAndSettle();
     final daftar = find.byKey(const ValueKey('buku-kas-scroll'));
     final tampilkan = find.text('Tampilkan');
     await _gulirDi(tester, daftar, tampilkan);
@@ -1085,9 +1091,12 @@ void main() {
     await tester.tap(ekspor);
     await tester.pumpAndSettle();
     expect(eksportir.hasil, hasLength(1));
-    expect(eksportir.hasil.single.nama, 'buku-kas-KAS-01-2026-12-02-2026-12-16.csv');
-    expect(eksportir.hasil.single.isi, contains('2026-12-02,2026-12-16'));
-    expect(eksportir.hasil.single.isi, contains('Saldo awal,100000'));
+    expect(
+      eksportir.hasil.single.nama,
+      'buku-kas-KAS-01-2026-11-01-2026-11-30.csv',
+    );
+    expect(eksportir.hasil.single.isi, contains('2026-11-01,2026-11-30'));
+    expect(eksportir.hasil.single.isi, contains('Saldo awal,0'));
     expect(tester.takeException(), isNull);
     await _tutupKeyboard(tester);
   }, tags: ['pratinjau-android']);

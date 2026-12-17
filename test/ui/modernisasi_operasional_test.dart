@@ -529,7 +529,9 @@ void main() {
 
     final cari = find.widgetWithText(TextField, 'Cari transaksi');
     await _cari(tester, cari, nota.transaksi.nomorNota);
-    final nomor = find.text(nota.transaksi.nomorNota).last;
+    final nomor = find.byWidgetPredicate(
+      (widget) => widget is Text && widget.data == nota.transaksi.nomorNota,
+    );
     await _gulir(tester, nomor);
     await tester.tap(nomor);
     await tester.pumpAndSettle();

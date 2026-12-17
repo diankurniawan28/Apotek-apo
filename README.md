@@ -50,7 +50,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Swamedikasi v1** | `v0.11.0+41` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.11.0) | Permintaan kasir, draf farmasi, putusan apoteker, catatan lokal, dan penyerahan tertaut ke nota. |
 | **Patch kode permintaan Swamedikasi** | `v0.11.1+42` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.11.1) | Kode nonklinis di konfirmasi kasir cocok dengan antrean farmasi di HP yang sama. |
 | **Modernisasi Android** | `v0.12.0+43` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.12.0) | Beranda operasional, pencarian dan total tetap di Kasir, serta layar Bayar. |
-| **Modernisasi Android Gelombang 2** | `v0.13.0+44` | Kandidat QA | Stok & Master Obat, Pembelian & Konsinyasi, Resep & Racikan, Swamedikasi, serta Riwayat & Detail Transaksi. |
+| **Modernisasi Android Gelombang 2** | `v0.13.0+44` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.13.0) | Stok & Master Obat, Pembelian & Konsinyasi, Resep & Racikan, Swamedikasi, serta Riwayat & Detail Transaksi. |
 
 ## Beranda, Kasir, dan Bayar
 
@@ -60,7 +60,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 
 GitHub Actions menjalankan alur sintetis pada layar Android 360 × 640 dp dengan teks 130%. Uji memeriksa subtotal, total, kembalian, dan tombol bayar di atas area keyboard setinggi 300 dp, lalu memeriksanya lagi setelah keyboard ditutup. Tangkapan Beranda, Kasir, dan Bayar tersedia sebagai artefak, termasuk Kasir dan Bayar saat keyboard disimulasikan. Uji memakai SQLite lokal, pemindai simulasi, dan printer tiruan. Kamera, APK terpasang, dan printer fisik masih perlu diuji.
 
-## Modernisasi Android Gelombang 2 (`v0.13.0+44`, Kandidat QA)
+## Modernisasi Android Gelombang 2 (`v0.13.0+44`)
 
 Gelombang ini menata ulang lima area operasional harian tanpa mengubah skema SQLite `v29`, aturan uang integer Rupiah, buku mutasi FEFO append-only, RBAC/PIN, maupun sinkronisasi.
 

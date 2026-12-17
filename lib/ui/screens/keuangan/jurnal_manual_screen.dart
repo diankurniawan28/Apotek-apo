@@ -8,6 +8,8 @@ import '../../../domain/models/akuntansi.dart';
 import '../../../domain/models/domain_exceptions.dart';
 import '../../../domain/models/pengguna.dart';
 import '../../../domain/utils/rupiah.dart';
+import '../../theme/app_theme.dart';
+import 'keuangan_widgets.dart';
 
 /// Layar Jurnal Manual bertemplate (Fase 5): beban, modal, prive, aset tetap,
 /// dan koreksi. Tidak ada jurnal umum bebas. Setelah simpan, draf berstatus
@@ -308,18 +310,26 @@ class _JurnalManualScreenState extends State<JurnalManualScreen> {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (_error != null) {
-      return Center(
+      return const Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Text(_error!, textAlign: TextAlign.center),
-            const SizedBox(height: 8),
-            OutlinedButton(onPressed: _muat, child: const Text('Coba lagi')),
+            CircularProgressIndicator(),
+            SizedBox(height: 12),
+            Text(
+              'Memuat bagan akun dan draf jurnal...',
+              style: TextStyle(color: AppTheme.textSecondary),
+            ),
           ],
         ),
+      );
+    }
+    if (_error != null) {
+      return ListView(
+        padding: keuanganPadding,
+        children: <Widget>[
+          StatusKeuangan(pesan: _error!, galat: true, onRetry: _muat),
+        ],
       );
     }
     final bisaBuat = _aktor != null;
@@ -328,39 +338,40 @@ class _JurnalManualScreenState extends State<JurnalManualScreen> {
     final nominal = int.tryParse(_nominalC.text.trim()) ?? 0;
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: keuanganPadding,
       children: <Widget>[
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Form(
+        PanelKeuangan(
+          judul: 'Buat Jurnal Manual',
+          children: <Widget>[
+            Form(
               key: _formKey,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Text('Buat Jurnal Manual',
-                      style: Theme.of(context).textTheme.titleMedium),
-                  const SizedBox(height: 8),
-                  Row(
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      const Text('Bertindak sebagai APJ:'),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: DropdownButton<String>(
-                          value: _aktorId,
-                          isExpanded: true,
-                          hint: const Text('Pilih APJ'),
-                          items: <DropdownMenuItem<String>>[
-                            for (final p in _apjList)
-                              DropdownMenuItem<String>(
-                                value: p.id,
-                                child: Text(p.nama),
+                      const Text(
+                        'Bertindak sebagai APJ',
+                        style: TextStyle(color: AppTheme.textSecondary),
+                      ),
+                      DropdownButton<String>(
+                        value: _aktorId,
+                        isExpanded: true,
+                        hint: const Text('Pilih APJ'),
+                        items: <DropdownMenuItem<String>>[
+                          for (final p in _apjList)
+                            DropdownMenuItem<String>(
+                              value: p.id,
+                              child: Text(
+                                p.nama,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                          ],
-                          onChanged: bisaBuat
-                              ? (v) => setState(() => _aktorId = v)
-                              : null,
-                        ),
+                            ),
+                        ],
+                        onChanged: bisaBuat
+                            ? (v) => setState(() => _aktorId = v)
+                            : null,
                       ),
                     ],
                   ),
@@ -385,83 +396,78 @@ class _JurnalManualScreenState extends State<JurnalManualScreen> {
                         : null,
                   ),
                   const SizedBox(height: 12),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          key: ValueKey<String>('debit-$_akunDebitId-$_template'),
-                          initialValue: _akunDebitId,
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                              labelText: 'Akun debit',
-                              border: OutlineInputBorder()),
-                          items: <DropdownMenuItem<String>>[
-                            for (final a in _akunList)
-                              DropdownMenuItem<String>(
-                                value: a.id,
-                                child: Text('${a.kode} - ${a.nama}'),
-                              ),
-                          ],
-                          onChanged: bisaBuat
-                              ? (v) => setState(() => _akunDebitId = v)
-                              : null,
-                        ),
+                  PasanganKolomKeuangan(
+                    kiri: DropdownButtonFormField<String>(
+                      key: ValueKey<String>('debit-$_akunDebitId-$_template'),
+                      initialValue: _akunDebitId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Akun debit',
+                        border: OutlineInputBorder(),
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          key: ValueKey<String>('kredit-$_akunKreditId-$_template'),
-                          initialValue: _akunKreditId,
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                              labelText: 'Akun kredit',
-                              border: OutlineInputBorder()),
-                          items: <DropdownMenuItem<String>>[
-                            for (final a in _akunList)
-                              DropdownMenuItem<String>(
-                                value: a.id,
-                                child: Text('${a.kode} - ${a.nama}'),
-                              ),
-                          ],
-                          onChanged: bisaBuat
-                              ? (v) => setState(() => _akunKreditId = v)
-                              : null,
-                        ),
+                      items: <DropdownMenuItem<String>>[
+                        for (final a in _akunList)
+                          DropdownMenuItem<String>(
+                            value: a.id,
+                            child: Text(
+                              '${a.kode} - ${a.nama}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: bisaBuat
+                          ? (v) => setState(() => _akunDebitId = v)
+                          : null,
+                    ),
+                    kanan: DropdownButtonFormField<String>(
+                      key: ValueKey<String>('kredit-$_akunKreditId-$_template'),
+                      initialValue: _akunKreditId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Akun kredit',
+                        border: OutlineInputBorder(),
                       ),
-                    ],
+                      items: <DropdownMenuItem<String>>[
+                        for (final a in _akunList)
+                          DropdownMenuItem<String>(
+                            value: a.id,
+                            child: Text(
+                              '${a.kode} - ${a.nama}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: bisaBuat
+                          ? (v) => setState(() => _akunKreditId = v)
+                          : null,
+                    ),
                   ),
                   const SizedBox(height: 12),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: TextFormField(
-                          controller: _nominalC,
-                          keyboardType: TextInputType.number,
-                          onChanged: (_) => setState(() {}),
-                          decoration: const InputDecoration(
-                              labelText: 'Nominal (Rupiah)',
-                              border: OutlineInputBorder()),
-                          validator: (v) =>
-                              (int.tryParse(v ?? '') == null ||
-                                      int.parse(v!) <= 0)
-                                  ? 'Nominal harus lebih dari 0'
-                                  : null,
-                        ),
+                  PasanganKolomKeuangan(
+                    kiri: TextFormField(
+                      controller: _nominalC,
+                      keyboardType: TextInputType.number,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        labelText: 'Nominal (Rupiah)',
+                        border: OutlineInputBorder(),
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextFormField(
-                          controller: _tanggalC,
-                          decoration: const InputDecoration(
-                              labelText: 'Tanggal (YYYY-MM-DD)',
-                              border: OutlineInputBorder()),
-                          validator: (v) =>
-                              ((v ?? '').trim().length != 10)
-                                  ? 'Format YYYY-MM-DD'
-                                  : null,
-                        ),
+                      validator: (v) =>
+                          (int.tryParse(v ?? '') == null || int.parse(v!) <= 0)
+                              ? 'Nominal harus lebih dari 0'
+                              : null,
+                    ),
+                    kanan: TextFormField(
+                      controller: _tanggalC,
+                      decoration: const InputDecoration(
+                        labelText: 'Tanggal (YYYY-MM-DD)',
+                        border: OutlineInputBorder(),
                       ),
-                    ],
+                      validator: (v) =>
+                          ((v ?? '').trim().length != 10)
+                              ? 'Format YYYY-MM-DD'
+                              : null,
+                    ),
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
@@ -489,12 +495,22 @@ class _JurnalManualScreenState extends State<JurnalManualScreen> {
                         border: const OutlineInputBorder()),
                   ),
                   const SizedBox(height: 12),
-                  Text(
-                    'Pratinjau: Debit ${akunDebit == null ? '?' : akunDebit.kode} '
-                    '${formatRupiah(nominal)} / '
-                    'Kredit ${akunKredit == null ? '?' : akunKredit.kode} '
-                    '${formatRupiah(nominal)}',
-                    style: Theme.of(context).textTheme.bodySmall,
+                  PanelKeuangan(
+                    judul: 'Pratinjau',
+                    children: [
+                      BarisNilaiKeuangan(
+                        label: 'Debit ${akunDebit?.kode ?? '?'}',
+                        nilai: formatRupiah(nominal),
+                      ),
+                      BarisNilaiKeuangan(
+                        label: 'Kredit ${akunKredit?.kode ?? '?'}',
+                        nilai: formatRupiah(nominal),
+                      ),
+                      const Text(
+                        'Draf masuk laporan setelah disetujui APJ kedua.',
+                        style: TextStyle(color: AppTheme.textSecondary),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   Align(
@@ -507,50 +523,70 @@ class _JurnalManualScreenState extends State<JurnalManualScreen> {
                 ],
               ),
             ),
-          ),
+          ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
         Text('Daftar Draf', style: Theme.of(context).textTheme.titleMedium),
         if (_drafList.isEmpty)
-          const Padding(
-            padding: EdgeInsets.all(16),
-            child: Text(
-              'Belum ada jurnal manual. Buat draf di form atas; jurnal baru '
-              'masuk laporan setelah disetujui APJ kedua.',
-            ),
+          const StatusKeuangan(
+            pesan: 'Belum ada jurnal manual. Buat draf di form atas; jurnal '
+                'baru masuk laporan setelah disetujui APJ kedua.',
           )
         else
           for (final draf in _drafList)
-            Card(
-              child: ListTile(
-                title: Text(
-                  '${draf.template.label} - ${formatRupiah(draf.nominal)}',
-                ),
-                subtitle: Text(
-                  '${draf.tanggal} | '
-                  '${_akunById(draf.akunDebitId)?.kode ?? '?'} / '
-                  '${_akunById(draf.akunKreditId)?.kode ?? '?'}\n'
-                  'Status: ${draf.status.label}'
-                  '${draf.keterangan == null ? '' : '\n${draf.keterangan}'}',
-                ),
-                isThreeLine: true,
-                trailing: draf.status == StatusJurnalManualDraf.menungguOtorisasi
-                    ? Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          IconButton(
-                            tooltip: 'Setujui',
-                            icon: const Icon(Icons.check),
-                            onPressed: () => _setujui(draf),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 8, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        '${draf.template.label} - ${formatRupiah(draf.nominal)}',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${draf.tanggal} · '
+                        '${_akunById(draf.akunDebitId)?.kode ?? '?'} / '
+                        '${_akunById(draf.akunKreditId)?.kode ?? '?'}',
+                        style: const TextStyle(
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                      Text(
+                        'Status: ${draf.status.label}',
+                        style: const TextStyle(color: AppTheme.textSecondary),
+                      ),
+                      if (draf.keterangan != null)
+                        Text(
+                          draf.keterangan!,
+                          style: const TextStyle(color: AppTheme.textSecondary),
+                        ),
+                      if (draf.status ==
+                          StatusJurnalManualDraf.menungguOtorisasi)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              IconButton(
+                                tooltip: 'Setujui',
+                                icon: const Icon(Icons.check),
+                                onPressed: () => _setujui(draf),
+                              ),
+                              IconButton(
+                                tooltip: 'Tolak',
+                                icon: const Icon(Icons.close),
+                                onPressed: () => _tolak(draf),
+                              ),
+                            ],
                           ),
-                          IconButton(
-                            tooltip: 'Tolak',
-                            icon: const Icon(Icons.close),
-                            onPressed: () => _tolak(draf),
-                          ),
-                        ],
-                      )
-                    : null,
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
       ],

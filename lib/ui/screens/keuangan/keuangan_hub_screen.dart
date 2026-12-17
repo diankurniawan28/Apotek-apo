@@ -28,6 +28,7 @@ import '../sync_reconciliation_screen.dart';
 import 'akun_kas_screen.dart';
 import 'buku_kas_screen.dart';
 import 'jurnal_manual_screen.dart';
+import 'keuangan_widgets.dart';
 import 'kpi_screen.dart';
 import 'laporan_screen.dart';
 import 'saldo_awal_screen.dart';
@@ -893,64 +894,88 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
           : null,
       body: Column(
         children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-            child: tabIdx == 0
-                ? SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Hanya faktur belum lunas'),
-                    value: _hanyaBelumLunas,
-                    onChanged: (v) {
-                      setState(() => _hanyaBelumLunas = v);
-                      _loadData();
-                    },
-                  )
-                : tabIdx == 1
-                ? DropdownButtonFormField<String>(
-                    key: ValueKey<String>(_statusPiutangValue),
-                    initialValue: _statusPiutangValue,
-                    decoration: const InputDecoration(
-                      labelText: 'Filter status piutang',
-                    ),
-                    items: <DropdownMenuItem<String>>[
-                      const DropdownMenuItem<String>(
-                        value: '',
-                        child: Text('Semua status'),
+          if (tabIdx <= 1)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: PanelKeuangan(
+                children: <Widget>[
+                  if (tabIdx == 0)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Hanya faktur belum lunas'),
+                      value: _hanyaBelumLunas,
+                      onChanged: (v) {
+                        setState(() => _hanyaBelumLunas = v);
+                        _loadData();
+                      },
+                    )
+                  else
+                    DropdownButtonFormField<String>(
+                      key: ValueKey<String>(_statusPiutangValue),
+                      initialValue: _statusPiutangValue,
+                      decoration: const InputDecoration(
+                        labelText: 'Filter status piutang',
                       ),
-                      ...StatusPiutang.values.map(
-                        (s) => DropdownMenuItem<String>(
-                          value: s.dbValue,
-                          child: Text(s.label),
+                      items: <DropdownMenuItem<String>>[
+                        const DropdownMenuItem<String>(
+                          value: '',
+                          child: Text('Semua status'),
+                        ),
+                        ...StatusPiutang.values.map(
+                          (s) => DropdownMenuItem<String>(
+                            value: s.dbValue,
+                            child: Text(s.label),
+                          ),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        setState(() {
+                          _statusPiutangValue = v ?? '';
+                          _statusPiutangFilter = v == null || v.isEmpty
+                              ? null
+                              : StatusPiutang.fromDb(v);
+                        });
+                        _loadData();
+                      },
+                    ),
+                  if (tabIdx == 0 && !_loading && _error == null)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '${_utang.where((u) => !u.isLunas).length} faktur '
+                        'belum lunas · total sisa '
+                        '${formatRupiah(_utang.fold<int>(0, (a, u) => a + u.sisaUtang))}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.textSecondary,
                         ),
                       ),
-                    ],
-                    onChanged: (v) {
-                      setState(() {
-                        _statusPiutangValue = v ?? '';
-                        _statusPiutangFilter = v == null || v.isEmpty
-                            ? null
-                            : StatusPiutang.fromDb(v);
-                      });
-                      _loadData();
-                    },
-                  )
-                : const SizedBox.shrink(),
-          ),
+                    ),
+                ],
+              ),
+            ),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator())
+                ? const Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        CircularProgressIndicator(),
+                        SizedBox(height: 12),
+                        Text(
+                          'Memuat buku besar keuangan...',
+                          style: TextStyle(color: AppTheme.textSecondary),
+                        ),
+                      ],
+                    ),
+                  )
                 : _error != null
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Text(_error!, textAlign: TextAlign.center),
-                            const SizedBox(height: 10),
-                            ElevatedButton(
-                              onPressed: _loadData,
-                              child: const Text('Coba Lagi'),
-                            ),
-                          ],
+                    ? SingleChildScrollView(
+                        padding: keuanganPadding,
+                        child: StatusKeuangan(
+                          pesan: _error!,
+                          galat: true,
+                          onRetry: _loadData,
                         ),
                       )
                     : TabBarView(
@@ -1077,55 +1102,79 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
 
   Widget _buildUtangTab() {
     if (_utang.isEmpty) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text(
-            'Tidak ada utang PBF tempo. Faktur tempo yang sudah diposting akan muncul di sini.',
-            textAlign: TextAlign.center,
+      return ListView(
+        padding: keuanganPadding,
+        children: const <Widget>[
+          StatusKeuangan(
+            pesan:
+                'Tidak ada utang PBF tempo. Faktur tempo yang sudah diposting akan muncul di sini.',
           ),
-        ),
+        ],
       );
     }
     return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
       itemCount: _utang.length,
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final u = _utang[index];
         final pb = u.pembelian;
         return Card(
-          child: ListTile(
-            title: Text('${pb.nomorFaktur} · ${u.namaSupplier}'),
-            subtitle: Text(
-              'Terima ${_formatWaktu(pb.tanggalTerima)} · '
-              'Jatuh tempo ${_formatWaktu(pb.tanggalJatuhTempo)}\n'
-              'Total ${formatRupiah(pb.totalFaktur)} · '
-              'Dibayar ${formatRupiah(u.totalDibayar)} · '
-              'Potongan ${formatRupiah(u.totalPotonganRetur)}',
-            ),
-            isThreeLine: true,
-            trailing: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                Text(
-                  formatRupiah(u.sisaUtang),
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 4),
-                Chip(
-                  label: Text(
-                    u.isLunas ? 'Lunas' : u.agingBucket.label,
-                  ),
-                  visualDensity: VisualDensity.compact,
-                  backgroundColor: u.agingBucket == AgingBucketUtang.lebihDari90Hari
-                      ? AppTheme.warningBg
-                      : null,
-                ),
-              ],
-            ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
             onTap: () => _openUtangDetail(u),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          '${pb.nomorFaktur} · ${u.namaSupplier}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Chip(
+                        label: Text(u.isLunas ? 'Lunas' : u.agingBucket.label),
+                        visualDensity: VisualDensity.compact,
+                        backgroundColor:
+                            u.agingBucket == AgingBucketUtang.lebihDari90Hari
+                                ? AppTheme.warningBg
+                                : null,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Sisa ${formatRupiah(u.sisaUtang)}',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.brandBlueDark,
+                        ),
+                  ),
+                  Text(
+                    'Terima ${_formatWaktu(pb.tanggalTerima)} · Jatuh tempo '
+                    '${_formatWaktu(pb.tanggalJatuhTempo)}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  Text(
+                    'Total ${formatRupiah(pb.totalFaktur)} · Dibayar '
+                    '${formatRupiah(u.totalDibayar)} · Potongan '
+                    '${formatRupiah(u.totalPotonganRetur)}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         );
       },
@@ -1134,54 +1183,74 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
 
   Widget _buildPiutangTab() {
     if (_piutang.isEmpty) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text(
-            'Belum ada piutang pelanggan. Piutang dibuat dari transaksi bermetode Tempo '
-            'oleh APJ/Apoteker Pendamping dengan identitas pasien yang lengkap.',
-            textAlign: TextAlign.center,
+      return ListView(
+        padding: keuanganPadding,
+        children: const <Widget>[
+          StatusKeuangan(
+            pesan:
+                'Belum ada piutang pelanggan. Piutang dibuat dari transaksi bermetode Tempo oleh APJ/Apoteker Pendamping dengan identitas pasien yang lengkap.',
           ),
-        ),
+        ],
       );
     }
     return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
       itemCount: _piutang.length,
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final d = _piutang[index];
         final p = d.piutang;
         return Card(
-          child: ListTile(
-            title: Text('${p.nomorPiutang} · ${p.namaDebitur}'),
-            subtitle: Text(
-              'Nota ${d.nomorNota} · Jatuh tempo ${_formatWaktu(p.jatuhTempo)}\n'
-              'Total ${formatRupiah(p.totalPiutang)} · '
-              'Dibayar ${formatRupiah(d.totalDibayar)} · '
-              'No. HP ${p.noHpDebitur}',
-            ),
-            isThreeLine: true,
-            trailing: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: <Widget>[
-                Text(
-                  p.status.label,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  formatRupiah(p.sisaPiutang),
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-              ],
-            ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
             onTap: () => _openPiutangDetail(d),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          '${p.nomorPiutang} · ${p.namaDebitur}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Chip(
+                        label: Text(p.status.label),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Sisa ${formatRupiah(p.sisaPiutang)}',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.brandBlueDark,
+                        ),
+                  ),
+                  Text(
+                    'Nota ${d.nomorNota} · Jatuh tempo '
+                    '${_formatWaktu(p.jatuhTempo)}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  Text(
+                    'Total ${formatRupiah(p.totalPiutang)} · Dibayar '
+                    '${formatRupiah(d.totalDibayar)} · No. HP ${p.noHpDebitur}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         );
       },

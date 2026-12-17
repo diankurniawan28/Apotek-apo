@@ -132,18 +132,15 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final openList = _conflicts
-        .where((c) => c.isTerbuka)
-        .toList();
-    final closedList = _conflicts
-        .where((c) => !c.isTerbuka)
-        .toList();
+    final openList = _conflicts.where((c) => c.isTerbuka).toList();
+    final closedList = _conflicts.where((c) => !c.isTerbuka).toList();
     final criticalOpenCount = openList
         .where((c) => c.tingkat == TingkatKonflikSync.kritisTerkendali)
         .length;
     final visible = _showCompleted ? closedList : openList;
 
     return Scaffold(
+      backgroundColor: AppTheme.canvasBg,
       appBar: AppBar(
         title: const Text('Rekonsiliasi Konflik Sync'),
         actions: <Widget>[
@@ -163,87 +160,176 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
-                        Text(_errorMessage!, textAlign: TextAlign.center),
+                        const Icon(
+                          Icons.error_outline,
+                          size: 44,
+                          color: AppTheme.dangerRed,
+                        ),
                         const SizedBox(height: 12),
-                        ElevatedButton(
+                        Text(_errorMessage!, textAlign: TextAlign.center),
+                        const SizedBox(height: 16),
+                        ElevatedButton.icon(
                           onPressed: _load,
-                          child: const Text('Coba Lagi'),
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Coba Lagi'),
                         ),
                       ],
                     ),
                   ),
                 )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-                  children: <Widget>[
-                    if (criticalOpenCount > 0) ...<Widget>[
-                      const InfoBannerBox(
-                        isWarning: true,
-                        icon: Icons.warning_amber_rounded,
-                        text:
-                            'Terdapat konflik pada obat terkendali (NPP / OOT / Prekursor). Pelaporan bulanan SIPNAP/BPOM tidak boleh difinalisasi sebelum rekonsiliasi oleh Apoteker selesai dan dicatat ke Berita Acara.',
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+                    children: <Widget>[
+                      if (criticalOpenCount > 0) ...<Widget>[
+                        const InfoBannerBox(
+                          isWarning: true,
+                          icon: Icons.warning_amber_rounded,
+                          text:
+                              'Terdapat konflik pada obat terkendali (NPP / OOT / Prekursor). Pelaporan bulanan SIPNAP/BPOM tidak boleh difinalisasi sebelum rekonsiliasi oleh Apoteker selesai dan dicatat ke Berita Acara.',
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      _buildCountsHeader(
+                        open: openList.length + _konflikSetoran,
+                        critical: criticalOpenCount,
+                        history: closedList.length,
                       ),
                       const SizedBox(height: 12),
-                    ],
-                    Wrap(
-                      spacing: 8,
-                      children: <Widget>[
-                        ChoiceChip(
-                          label: Text('Konflik Terbuka (${openList.length + _konflikSetoran})'),
-                          selected: !_showCompleted,
-                          onSelected: (_) =>
-                              setState(() => _showCompleted = false),
-                        ),
-                        ChoiceChip(
-                          label: Text(
-                            'Riwayat (${closedList.length})',
-                          ),
-                          selected: _showCompleted,
-                          onSelected: (_) =>
-                              setState(() => _showCompleted = true),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    if (!_showCompleted && _konflikSetoran > 0)
-                      Card(
-                        child: ListTile(
-                          title: const Text('Periksa Bukti Bank Konsinyasi'),
-                          subtitle: Text('$_konflikSetoran nomor bukti perlu diperiksa APJ.'),
-                          onTap: _bukaSetoran,
-                        ),
+                      _buildSegment(
+                        openCount: openList.length + _konflikSetoran,
+                        historyCount: closedList.length,
                       ),
-                    if (visible.isEmpty && (_showCompleted || _konflikSetoran == 0))
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Column(
-                            children: <Widget>[
-                              Icon(
-                                _showCompleted
-                                    ? Icons.history
-                                    : Icons.verified_outlined,
-                                size: 44,
-                                color: AppTheme.submitTeal,
-                              ),
-                              const SizedBox(height: 10),
-                              Text(
-                                _showCompleted
-                                    ? 'Belum ada riwayat rekonsiliasi.'
-                                    : 'Tidak ada konflik sync terbuka.',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 15,
-                                ),
-                              ),
-                            ],
+                      const SizedBox(height: 12),
+                      if (!_showCompleted && _konflikSetoran > 0) ...<Widget>[
+                        Card(
+                          child: ListTile(
+                            leading: const Icon(
+                              Icons.account_balance_outlined,
+                              color: AppTheme.brandBlue,
+                            ),
+                            title: const Text('Periksa Bukti Bank Konsinyasi'),
+                            subtitle: Text(
+                              '$_konflikSetoran nomor bukti perlu diperiksa APJ.',
+                            ),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: _bukaSetoran,
                           ),
                         ),
-                      )
-                    else
-                      ...visible.map(_buildConflictCard),
-                  ],
+                        const SizedBox(height: 12),
+                      ],
+                      if (visible.isEmpty && (_showCompleted || _konflikSetoran == 0))
+                        _buildEmptyState()
+                      else
+                        ...visible.map(_buildConflictCard),
+                    ],
+                  ),
                 ),
+    );
+  }
+
+  /// Ringkasan jumlah konflik dalam satu baris pil: terbuka, kritis, riwayat.
+  Widget _buildCountsHeader({
+    required int open,
+    required int critical,
+    required int history,
+  }) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const Text(
+              'Status Rekonsiliasi',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.brandBlue,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: <Widget>[
+                StatusPill(
+                  text: '$open terbuka',
+                  color: open > 0 ? AppTheme.dangerRed : AppTheme.submitTeal,
+                  filled: open > 0,
+                ),
+                if (critical > 0)
+                  StatusPill(
+                    text: '$critical kritis terkendali',
+                    color: AppTheme.criticalDarkRed,
+                    filled: true,
+                  ),
+                StatusPill(text: '$history riwayat', color: AppTheme.textSecondary),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSegment({
+    required int openCount,
+    required int historyCount,
+  }) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: <Widget>[
+        ChoiceChip(
+          label: Text('Konflik Terbuka ($openCount)'),
+          selected: !_showCompleted,
+          onSelected: (_) => setState(() => _showCompleted = false),
+        ),
+        ChoiceChip(
+          label: Text('Riwayat ($historyCount)'),
+          selected: _showCompleted,
+          onSelected: (_) => setState(() => _showCompleted = true),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEmptyState() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          children: <Widget>[
+            Icon(
+              _showCompleted ? Icons.history : Icons.verified_outlined,
+              size: 44,
+              color: AppTheme.submitTeal,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              _showCompleted
+                  ? 'Belum ada riwayat rekonsiliasi.'
+                  : 'Tidak ada konflik sync terbuka.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _showCompleted
+                  ? 'Berita Acara yang sudah selesai akan tampil di sini.'
+                  : 'Batch FEFO berjalan normal selama tidak ada konflik.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -525,16 +611,14 @@ class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
             isTerkendali;
 
     final dialog = AlertDialog(
+      scrollable: true,
       title: const Text('Berita Acara Rekonsiliasi Sync'),
-      content: SizedBox(
-        width: 460,
-        child: SingleChildScrollView(
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
+      content: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
                 Text(
                   widget.konflik.ringkasan,
                   style: const TextStyle(fontSize: 13),
@@ -704,8 +788,6 @@ class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
               ],
             ),
           ),
-        ),
-      ),
       actions: <Widget>[
         TextButton(
           onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
@@ -818,85 +900,84 @@ class _ReconcileKoreksiSaldoAwalDialogState
     return PopScope(
       canPop: !_isSaving,
       child: AlertDialog(
+        scrollable: true,
         title: const Text('Buat Jurnal Koreksi Saldo Awal'),
-        content: SizedBox(
-          width: 440,
-          child: SingleChildScrollView(
-            child: Form(
-              key: _formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  const Text(
-                    'Baris saldo awal yang sudah final tidak diubah. Selisih '
-                    'nilai lama dan nilai baru diposting sebagai jurnal '
-                    'koreksi seimbang, sehingga Neraca ikut berubah.',
-                    style: TextStyle(fontSize: 12.5),
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _nominalCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Nominal baru (Rupiah) *',
-                    ),
-                    validator: (v) {
-                      final n = int.tryParse((v ?? '').trim());
-                      if (n == null || n < 0) return 'Nominal berupa angka >= 0';
-                      return null;
-                    },
-                  ),
-                  TextFormField(
-                    controller: _alasanCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Alasan koreksi *',
-                    ),
-                    validator: (v) =>
-                        (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
-                  ),
-                  const SizedBox(height: 10),
-                  if (_memuatApj)
-                    const Padding(
-                      padding: EdgeInsets.all(8),
-                      child: CircularProgressIndicator(),
-                    )
-                  else if (_apjList.isEmpty)
-                    const Text(
-                      'Belum ada akun APJ aktif. Tambahkan APJ di Pengguna '
-                      'sebelum membuat jurnal koreksi.',
-                      style: TextStyle(fontSize: 12.5),
-                    )
-                  else
-                    DropdownButtonFormField<String>(
-                      initialValue: _aktorId,
-                      decoration: const InputDecoration(
-                        labelText: 'APJ pembuat jurnal *',
-                      ),
-                      items: _apjList
-                          .map(
-                            (a) => DropdownMenuItem<String>(
-                              value: a['id'] as String,
-                              child: Text(
-                                '${a['nama']} · SIPA ${a['nomor_sipa'] ?? '-'}',
-                              ),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (v) => setState(() => _aktorId = v),
-                      validator: (v) =>
-                          (v == null || v.isEmpty) ? 'Pilih APJ' : null,
-                    ),
-                  if (_error != null) ...<Widget>[
-                    const SizedBox(height: 10),
-                    InfoBannerBox(
-                      isWarning: true,
-                      icon: Icons.error_outline,
-                      text: _error!,
-                    ),
-                  ],
-                ],
+        content: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Text(
+                'Baris saldo awal yang sudah final tidak diubah. Selisih '
+                'nilai lama dan nilai baru diposting sebagai jurnal '
+                'koreksi seimbang, sehingga Neraca ikut berubah.',
+                style: TextStyle(fontSize: 12.5),
               ),
-            ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _nominalCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Nominal baru (Rupiah) *',
+                ),
+                validator: (v) {
+                  final n = int.tryParse((v ?? '').trim());
+                  if (n == null || n < 0) return 'Nominal berupa angka >= 0';
+                  return null;
+                },
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _alasanCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Alasan koreksi *',
+                ),
+                validator: (v) =>
+                    (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
+              ),
+              const SizedBox(height: 10),
+              if (_memuatApj)
+                const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: CircularProgressIndicator(),
+                )
+              else if (_apjList.isEmpty)
+                const Text(
+                  'Belum ada akun APJ aktif. Tambahkan APJ di Pengguna '
+                  'sebelum membuat jurnal koreksi.',
+                  style: TextStyle(fontSize: 12.5),
+                )
+              else
+                DropdownButtonFormField<String>(
+                  initialValue: _aktorId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'APJ pembuat jurnal *',
+                  ),
+                  items: _apjList
+                      .map(
+                        (a) => DropdownMenuItem<String>(
+                          value: a['id'] as String,
+                          child: Text(
+                            '${a['nama']} · SIPA ${a['nomor_sipa'] ?? '-'}',
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) => setState(() => _aktorId = v),
+                  validator: (v) =>
+                      (v == null || v.isEmpty) ? 'Pilih APJ' : null,
+                ),
+              if (_error != null) ...<Widget>[
+                const SizedBox(height: 10),
+                InfoBannerBox(
+                  isWarning: true,
+                  icon: Icons.error_outline,
+                  text: _error!,
+                ),
+              ],
+            ],
           ),
         ),
         actions: <Widget>[
@@ -984,6 +1065,7 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
     return PopScope(
       canPop: !_isSaving,
       child: AlertDialog(
+        scrollable: true,
         title: Text(
           widget.konflik.isKelebihanRefundRetur ||
                   widget.konflik.isBuktiRefundReturTidakKonsisten
@@ -996,8 +1078,7 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
         ),
       content: SizedBox(
         width: 440,
-        child: SingleChildScrollView(
-          child: Form(
+        child: Form(
             key: _formKey,
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1065,7 +1146,6 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
               ],
             ),
           ),
-        ),
       ),
       actions: <Widget>[
         TextButton(
@@ -1171,6 +1251,7 @@ class _ReconcilePeriodeTertutupDialogState
     return PopScope(
       canPop: !_isSaving,
       child: AlertDialog(
+        scrollable: true,
         title: const Text('Repost Jurnal ke Periode Terbuka'),
         content: SizedBox(
           width: 380,

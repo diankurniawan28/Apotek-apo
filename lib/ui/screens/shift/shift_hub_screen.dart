@@ -26,6 +26,7 @@ class ShiftHubScreen extends StatefulWidget {
     this.clock,
     this.refreshSignal,
     this.onDataMutated,
+    this.embedded = false,
   });
 
   final ShiftRepository shiftRepository;
@@ -35,6 +36,7 @@ class ShiftHubScreen extends StatefulWidget {
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
   final VoidCallback? onDataMutated;
+  final bool embedded;
 
   @override
   State<ShiftHubScreen> createState() => _ShiftHubScreenState();
@@ -66,9 +68,6 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
-    _tabController.addListener(() {
-      if (!_tabController.indexIsChanging) setState(() {});
-    });
     widget.refreshSignal?.addListener(_loadData);
     _loadData();
   }
@@ -190,13 +189,15 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
         builder: (ctx, setDlgState) => PopScope<bool>(
           canPop: !submitting,
           child: AlertDialog(
+            insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             title: const Text('Buka Shift Kasir'),
-            content: SingleChildScrollView(
-              child: Column(
+            scrollable: true,
+            content: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   DropdownButtonFormField<String>(
+                    isExpanded: true,
                     initialValue: selectedUserId,
                     decoration: const InputDecoration(
                       labelText: 'Kasir penanggung jawab shift',
@@ -218,6 +219,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
+                    isExpanded: true,
                     initialValue: apotekerJagaId,
                     decoration: const InputDecoration(
                       labelText: 'Apoteker jaga (opsional)',
@@ -266,7 +268,6 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                   ),
                 ],
               ),
-            ),
             actions: <Widget>[
               TextButton(
                 onPressed: submitting ? null : () => Navigator.of(ctx).pop(false),
@@ -352,9 +353,10 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
         builder: (ctx, setDlgState) => PopScope<ShiftRingkasan>(
           canPop: !submitting,
           child: AlertDialog(
+            insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            scrollable: true,
             title: const Text('Tutup Shift & Berita Acara'),
-            content: SingleChildScrollView(
-              child: Column(
+            content: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
@@ -459,7 +461,6 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                   ],
                 ],
               ),
-            ),
             actions: <Widget>[
               TextButton(
                 onPressed: submitting ? null : () => Navigator.of(ctx).pop(),
@@ -585,9 +586,10 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
         builder: (ctx, setDlgState) => PopScope<bool>(
           canPop: !submitting,
           child: AlertDialog(
+            insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            scrollable: true,
             title: Text(existing == null ? 'Tambah Pengguna' : 'Ubah Pengguna'),
-            content: SingleChildScrollView(
-              child: Column(
+            content: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
@@ -597,6 +599,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<PeranPengguna>(
+                    isExpanded: true,
                     initialValue: peran,
                     decoration: const InputDecoration(labelText: 'Peran'),
                     items: PeranPengguna.values
@@ -712,7 +715,6 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
                   ),
                 ],
               ),
-            ),
             actions: <Widget>[
               TextButton(
                 onPressed: submitting ? null : () => Navigator.of(ctx).pop(false),
@@ -794,67 +796,107 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
 
   @override
   Widget build(BuildContext context) {
-    final tabIdx = _tabController.index;
-    final fab = tabIdx == 0
-        ? (_activeShift == null ? 'Buka Shift' : 'Tutup Shift')
-        : (tabIdx == 1 ? 'Tambah Pengguna' : null);
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Shift & Pengguna'),
-        actions: <Widget>[
-          IconButton(
-            tooltip: 'Muat ulang',
-            onPressed: _loadData,
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-        bottom: TabBar(
-          controller: _tabController,
-          tabs: const <Tab>[
-            Tab(text: 'Shift'),
-            Tab(text: 'Pengguna'),
-            Tab(text: 'Jejak Otorisasi'),
-          ],
-        ),
-      ),
-      floatingActionButton: fab == null
-          ? null
-          : FloatingActionButton.extended(
-              heroTag: 'fab_shift_hub',
-              onPressed: tabIdx == 0
-                  ? (_activeShift == null
-                      ? _openBukaShift
-                      : () => _openTutupShift(_activeRingkasan!))
-                  : () => _openPenggunaForm(),
-              icon: const Icon(Icons.add),
-              label: Text(fab),
+    final body = Column(
+      children: <Widget>[
+        Material(
+          color: AppTheme.surfaceWhite,
+          child: DecoratedBox(
+            decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: AppTheme.borderSubtle)),
             ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(_error!, textAlign: TextAlign.center),
-                      const SizedBox(height: 10),
-                      ElevatedButton(
-                        onPressed: _loadData,
-                        child: const Text('Coba Lagi'),
-                      ),
-                    ],
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (!widget.embedded)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 4, 0),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            'Shift & Pengguna',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Muat ulang',
+                          onPressed: _loadData,
+                          icon: const Icon(Icons.refresh),
+                        ),
+                      ],
+                    ),
                   ),
-                )
-              : TabBarView(
-                  controller: _tabController,
+                Row(
                   children: <Widget>[
-                    _buildShiftTab(),
-                    _buildPenggunaTab(),
-                    _buildAuditTab(),
+                    Expanded(
+                      child: TabBar(
+                        key: const ValueKey<String>('shift_tabs'),
+                        controller: _tabController,
+                        isScrollable: true,
+                        tabAlignment: TabAlignment.start,
+                        labelColor: AppTheme.brandBlue,
+                        unselectedLabelColor: AppTheme.textSecondary,
+                        indicatorColor: AppTheme.brandBlue,
+                        indicatorSize: TabBarIndicatorSize.tab,
+                        dividerColor: Colors.transparent,
+                        labelPadding:
+                            const EdgeInsets.symmetric(horizontal: 12),
+                        tabs: const <Tab>[
+                          Tab(text: 'Shift'),
+                          Tab(text: 'Pengguna'),
+                          Tab(text: 'Jejak Otorisasi'),
+                        ],
+                      ),
+                    ),
+                    if (widget.embedded)
+                      IconButton(
+                        tooltip: 'Muat ulang',
+                        onPressed: _loadData,
+                        icon: const Icon(Icons.refresh),
+                      ),
                   ],
                 ),
+              ],
+            ),
+          ),
+        ),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _error != null
+                  ? Center(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text(_error!, textAlign: TextAlign.center),
+                            const SizedBox(height: 10),
+                            FilledButton(
+                              onPressed: _loadData,
+                              child: const Text('Coba Lagi'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : TabBarView(
+                      controller: _tabController,
+                      children: <Widget>[
+                        _buildShiftTab(),
+                        _buildPenggunaTab(),
+                        _buildAuditTab(),
+                      ],
+                    ),
+        ),
+      ],
     );
+    return widget.embedded ? body : Scaffold(body: SafeArea(child: body));
   }
 
   Future<void> _lihatSengketaRetur([
@@ -874,32 +916,57 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
     final pilihan = await showDialog<SengketaReturTunaiTransisi?>(
       context: context,
       builder: (ctx) => AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        scrollable: true,
         title: const Text('Sengketa retur tunai'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (penutupanTertunda != null)
-                const Text('Selesaikan sengketa retur sebelum menutup shift ini.'),
-              for (final item in daftar)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('${item.nomorRetur} · ${formatRupiah(item.nominal)}'),
-                  subtitle: Text(
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (penutupanTertunda != null)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: InfoBannerBox(
+                  isWarning: true,
+                  icon: Icons.gavel_outlined,
+                  text:
+                      'Selesaikan sengketa retur sebelum menutup shift ini.',
+                ),
+              ),
+            for (final item in daftar)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  '${item.nomorRetur} · ${formatRupiah(item.nominal)}',
+                ),
+                subtitle: Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
                     'Nota ${item.nomorNota}\n'
                     'Shift terkait: ${item.shiftTerkait.map((id) => nomorShift[id] ?? id).join(', ')}\n'
                     '${_statusSengketa(item, nomorShift)}',
-                  ),
-                  trailing: _apjAktif.isEmpty ? null : TextButton(
-                    onPressed: () => Navigator.pop(ctx, item),
-                    child: Text(item.perluKeputusan ? 'Putuskan' : 'Tinjau'),
+                    style: const TextStyle(height: 1.4),
                   ),
                 ),
-              if (daftar.isNotEmpty)
-                const Text('Keputusan memerlukan PIN APJ.'),
-            ],
-          ),
+                trailing: _apjAktif.isEmpty
+                    ? null
+                    : TextButton(
+                        onPressed: () => Navigator.pop(ctx, item),
+                        child: Text(item.perluKeputusan ? 'Putuskan' : 'Tinjau'),
+                      ),
+              ),
+            if (daftar.isNotEmpty)
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text(
+                  'Keputusan memerlukan PIN APJ.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+              ),
+          ],
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Tutup')),
@@ -950,9 +1017,10 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
+          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          scrollable: true,
           title: const Text('Keputusan retur tunai'),
-          content: SingleChildScrollView(
-            child: Column(
+          content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1065,204 +1133,392 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
   }
 
   Widget _buildShiftTab() {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-      children: <Widget>[
-        if (_sengketaRetur.isNotEmpty)
-          OutlinedButton(
-            onPressed: _lihatSengketaRetur,
-            child: const Text('Periksa sengketa retur tunai'),
-          ),
-        if (_activeShift != null && _activeRingkasan != null) ...<Widget>[
-          Card(
-            color: AppTheme.infoBg,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      const Icon(Icons.lock_clock, color: AppTheme.infoText),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Shift aktif ${_activeShift!.nomorShift}',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.infoText,
+    final adaSengketa =
+        _sengketaRetur.any((item) => item.perluKeputusan);
+    return RefreshIndicator(
+      onRefresh: _loadData,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        children: <Widget>[
+          if (adaSengketa) ...<Widget>[
+            InfoBannerBox(
+              isWarning: true,
+              icon: Icons.gavel_outlined,
+              text: 'Ada sengketa retur tunai yang menunggu keputusan APJ. '
+                  'Putusan diperlukan sebelum shift terkait ditutup.',
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: _lihatSengketaRetur,
+                icon: const Icon(Icons.receipt_long_outlined, size: 18),
+                label: const Text('Periksa sengketa retur tunai'),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (_activeShift != null && _activeRingkasan != null) ...<Widget>[
+            Card(
+              color: AppTheme.infoBg,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        const Icon(Icons.lock_clock, color: AppTheme.infoText),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              const Text(
+                                'Shift berjalan',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.infoText,
+                                ),
+                              ),
+                              Text(
+                                _activeShift!.nomorShift,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.infoText,
+                                ),
+                              ),
+                            ],
                           ),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 20),
+                    _RingkasanShiftView(ringkasan: _activeRingkasan!),
+                    if (_sengketaUntukShift(_activeShift!.id)
+                        .any((item) => item.perluKeputusan)) ...<Widget>[
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Ada sengketa retur pada shift ini.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.dangerRed,
                         ),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 10),
-                  _RingkasanShiftView(ringkasan: _activeRingkasan!),
-                  if (_sengketaUntukShift(_activeShift!.id).any((item) => item.perluKeputusan))
-                    const Text('Ada sengketa retur pada shift ini.'),
-                ],
+                  ],
+                ),
               ),
             ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                key: const ValueKey<String>('shift_tutup_btn'),
+                onPressed: () => _openTutupShift(_activeRingkasan!),
+                icon: const Icon(Icons.lock_outline),
+                label: const Text('Tutup Shift & Cetak Berita Acara'),
+              ),
+            ),
+          ] else ...<Widget>[
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      'Belum ada shift berjalan',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Buka shift sebelum transaksi di Kasir. Setiap perangkat hanya '
+                      'boleh memiliki satu shift berstatus buka.',
+                      style: TextStyle(color: AppTheme.textSecondary),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        key: const ValueKey<String>('shift_buka_btn'),
+                        onPressed: _openBukaShift,
+                        icon: const Icon(Icons.lock_open),
+                        label: const Text('Buka Shift'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 20),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  'Riwayat Shift',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+              ),
+              Text(
+                '${_shifts.length} shift',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: () => _openTutupShift(_activeRingkasan!),
-            icon: const Icon(Icons.lock_outline),
-            label: const Text('Tutup Shift & Cetak Berita Acara'),
+          const SizedBox(height: 8),
+          if (_shifts.isEmpty)
+            const InfoBannerBox(text: 'Belum ada riwayat shift.')
+          else
+            ..._shifts.map(_kartuShift),
+        ],
+      ),
+    );
+  }
+
+  Widget _kartuShift(ShiftKasir shift) {
+    final buka = shift.status == StatusShift.buka;
+    final sengketa = _sengketaUntukShift(shift.id);
+    final detail = <String>[
+      'Buka ${_formatWaktu(shift.waktuBuka)}',
+      if (shift.waktuTutup != null) 'Tutup ${_formatWaktu(shift.waktuTutup)}',
+      'Modal ${formatRupiah(shift.modalAwal)}',
+      if (shift.selisihKas != null) 'Selisih ${formatRupiah(shift.selisihKas!)}',
+    ];
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: buka
+            ? () async {
+                final ringkasan =
+                    await widget.shiftRepository.hitungRingkasanShift(shift.id);
+                if (!mounted) return;
+                await _openTutupShift(ringkasan);
+              }
+            : null,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Icon(
+                buka ? Icons.lock_open : Icons.check_circle_outline,
+                color: buka ? AppTheme.brandBlue : AppTheme.submitTeal,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      '${shift.nomorShift} · ${_namaPengguna(shift.penggunaId)}',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      detail.join(' · '),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppTheme.textSecondary,
+                        height: 1.35,
+                      ),
+                    ),
+                    if (sengketa.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Sengketa retur tunai',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: sengketa.any((item) => item.perluKeputusan)
+                              ? AppTheme.dangerRed
+                              : AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 6),
+                    StatusPill(
+                      text: shift.status.label,
+                      color: buka ? AppTheme.brandBlue : AppTheme.submitTeal,
+                      filled: buka,
+                    ),
+                  ],
+                ),
+              ),
+              if (!buka)
+                IconButton(
+                  tooltip: 'Cetak berita acara',
+                  onPressed:
+                      _printing ? null : () => _cetakBeritaAcara(shift.id),
+                  icon: const Icon(Icons.print_outlined),
+                ),
+            ],
           ),
-        ] else ...<Widget>[
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPenggunaTab() {
+    if (_users.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: <Widget>[
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Text(
-                    'Belum ada shift berjalan',
-                    style: Theme.of(context).textTheme.titleMedium,
+                    'Belum ada pengguna',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
                   ),
                   const SizedBox(height: 6),
                   const Text(
-                    'Buka shift sebelum transaksi di Kasir. Setiap perangkat hanya '
-                    'boleh memiliki satu shift berstatus buka.',
+                    'Tambahkan APJ terlebih dahulu sebagai pemilik otorisasi, '
+                    'lalu apoteker pendamping, TTK, dan kasir.',
                     style: TextStyle(color: AppTheme.textSecondary),
                   ),
                   const SizedBox(height: 12),
-                  FilledButton.icon(
-                    onPressed: _openBukaShift,
-                    icon: const Icon(Icons.lock_open),
-                    label: const Text('Buka Shift'),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      key: const ValueKey<String>('pengguna_tambah_btn'),
+                      onPressed: () => _openPenggunaForm(),
+                      icon: const Icon(Icons.person_add_alt_1_outlined),
+                      label: const Text('Tambah Pengguna Pertama'),
+                    ),
                   ),
                 ],
               ),
             ),
           ),
         ],
-        const SizedBox(height: 20),
+      );
+    }
+    final aktif = _users.where((u) => u.isAktif).length;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      children: <Widget>[
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.tonalIcon(
+            key: const ValueKey<String>('pengguna_tambah_btn'),
+            onPressed: () => _openPenggunaForm(),
+            icon: const Icon(Icons.person_add_alt_1_outlined),
+            label: const Text('Tambah Pengguna'),
+          ),
+        ),
+        const SizedBox(height: 12),
         Text(
-          'Riwayat Shift',
-          style: Theme.of(context).textTheme.titleMedium,
+          '$aktif aktif dari ${_users.length} pengguna',
+          style: const TextStyle(
+            fontSize: 12.5,
+            color: AppTheme.textSecondary,
+          ),
         ),
         const SizedBox(height: 8),
-        if (_shifts.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 24),
-            child: Text('Belum ada riwayat shift.'),
-          )
-        else
-          ..._shifts.map(
-            (s) => Card(
-              child: ListTile(
-                leading: Icon(
-                  s.status == StatusShift.buka
-                      ? Icons.lock_open
-                      : Icons.check_circle_outline,
-                  color: s.status == StatusShift.buka
-                      ? AppTheme.brandBlue
-                      : AppTheme.submitTeal,
-                ),
-                title: Text(
-                  '${s.nomorShift} · ${_namaPengguna(s.penggunaId)}',
-                ),
-                subtitle: Text(
-                  'Buka ${_formatWaktu(s.waktuBuka)}'
-                  '${s.waktuTutup == null ? '' : ' · Tutup ${_formatWaktu(s.waktuTutup)}'}'
-                  ' · Modal ${formatRupiah(s.modalAwal)}'
-                  '${s.selisihKas == null ? '' : ' · Selisih ${formatRupiah(s.selisihKas!)}'}'
-                  '${_sengketaUntukShift(s.id).isNotEmpty ? '\nSengketa retur tunai' : ''}',
-                ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Chip(
-                      label: Text(s.status.label),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    if (s.status == StatusShift.ditutup)
-                      IconButton(
-                        tooltip: 'Cetak berita acara',
-                        onPressed: _printing ? null : () => _cetakBeritaAcara(s.id),
-                        icon: const Icon(Icons.print_outlined),
-                      ),
-                  ],
-                ),
-                onTap: s.status == StatusShift.buka
-                    ? () async {
-                        final ringkasan =
-                            await widget.shiftRepository.hitungRingkasanShift(s.id);
-                        if (!mounted) return;
-                        await _openTutupShift(ringkasan);
-                      }
-                    : null,
-              ),
-            ),
-          ),
+        ..._users.map(_kartuPengguna),
       ],
     );
   }
 
-  Widget _buildPenggunaTab() {
-    if (_users.isEmpty) {
-      return Center(
+  Widget _kartuPengguna(Pengguna u) {
+    final sipaKosong = (u.nomorSipa ?? '').trim().isEmpty;
+    final masaBerlaku = (u.sipaKadaluarsa ?? '').trim();
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _openPenggunaForm(u),
         child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              const Text(
-                'Belum ada pengguna. Tambahkan APJ terlebih dahulu sebagai pemilik '
-                'otorisasi, lalu apoteker pendamping, TTK, dan kasir.',
-                textAlign: TextAlign.center,
+              CircleAvatar(
+                backgroundColor:
+                    u.isAktif ? AppTheme.brandBlue : AppTheme.borderSubtle,
+                child: Text(
+                  u.nama.trim().isEmpty ? '?' : u.nama.trim()[0].toUpperCase(),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
-              const SizedBox(height: 12),
-              FilledButton(
-                onPressed: () => _openPenggunaForm(),
-                child: const Text('Tambah Pengguna Pertama'),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      u.nama,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${u.peran.label} · '
+                      '${sipaKosong ? 'SIPA belum diisi' : 'SIPA ${u.nomorSipa}'}'
+                      '${masaBerlaku.isEmpty ? '' : ' s.d. $masaBerlaku'}',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppTheme.textSecondary,
+                        height: 1.35,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        StatusPill(
+                          text: u.isAktif ? 'Aktif' : 'Nonaktif',
+                          color:
+                              u.isAktif ? AppTheme.submitTeal : AppTheme.textSecondary,
+                          filled: u.isAktif,
+                        ),
+                        if (u.peran == PeranPengguna.apotekerPendamping &&
+                            u.delegasiTerimaNpp)
+                          const StatusPill(
+                            text: 'Delegasi NPP',
+                            color: AppTheme.brandBlue,
+                          ),
+                        Text(
+                          'PIN ${u.pinIterations} iterasi',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
+              const Icon(Icons.chevron_right, color: AppTheme.textSecondary),
             ],
           ),
         ),
-      );
-    }
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-      itemCount: _users.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        final u = _users[index];
-        final sipaInfo = (u.nomorSipa ?? '').trim().isEmpty
-            ? 'SIPA belum diisi'
-            : 'SIPA ${u.nomorSipa}'
-                '${(u.sipaKadaluarsa ?? '').trim().isEmpty ? '' : ' (s.d. ${u.sipaKadaluarsa})'}';
-        return Card(
-          child: ListTile(
-            leading: CircleAvatar(
-              backgroundColor:
-                  u.isAktif ? AppTheme.brandBlue : AppTheme.borderSubtle,
-              child: Text(
-                u.nama.trim().isEmpty ? '?' : u.nama.trim()[0].toUpperCase(),
-                style: const TextStyle(color: Colors.white),
-              ),
-            ),
-            title: Text('${u.nama} · ${u.peran.label}'),
-            subtitle: Text('$sipaInfo\nPIN PBKDF2 (${u.pinIterations} iterasi)'),
-            isThreeLine: true,
-            trailing: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                Chip(
-                  label: Text(u.isAktif ? 'Aktif' : 'Nonaktif'),
-                  visualDensity: VisualDensity.compact,
-                ),
-                if (u.peran == PeranPengguna.apotekerPendamping &&
-                    u.delegasiTerimaNpp)
-                  const Text('Delegasi NPP', style: TextStyle(fontSize: 10)),
-              ],
-            ),
-            onTap: () => _openPenggunaForm(u),
-          ),
-        );
-      },
+      ),
     );
   }
 

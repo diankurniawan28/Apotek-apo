@@ -7,7 +7,9 @@ import '../../../domain/models/pengguna.dart';
 import '../../../domain/utils/laporan_csv.dart';
 import '../../../domain/utils/rupiah.dart';
 import '../../../services/register_npp_export_service.dart';
+import '../../theme/app_theme.dart';
 import '../../widgets/farmasi_badges.dart';
+import 'keuangan_widgets.dart';
 
 /// Layar Laporan Fase 5: Laba Rugi (akrual), Arus Kas (basis kas), dan
 /// Neraca (posisi), dengan drilldown ke jurnal sumber, ekspor CSV, label
@@ -61,7 +63,10 @@ class _LaporanScreenState extends State<LaporanScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 3, vsync: this)
+      ..addListener(() {
+        if (!_tabController.indexIsChanging) setState(() {});
+      });
     final now = _now();
     String two(int n) => n.toString().padLeft(2, '0');
     _tanggalAwalC = TextEditingController(
@@ -197,34 +202,75 @@ class _LaporanScreenState extends State<LaporanScreen>
     if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
       builder: (ctx) => SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: <Widget>[
-            Text('${baris.label} - ${formatRupiah(baris.nilai)}',
-                style: Theme.of(ctx).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            if (barisJurnal.isEmpty)
-              const Text('Belum ada jurnal pada rentang ini.')
-            else
-              for (final j in barisJurnal)
-                ListTile(
-                  dense: true,
-                  title: Text(
-                    '${j.tanggal} ${j.nomorJurnal} - ${j.tipeSumber}',
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.8,
+            maxWidth: 640,
+          ),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            children: <Widget>[
+              Text(
+                '${baris.label} - ${formatRupiah(baris.nilai)}',
+                style: Theme.of(ctx)
+                    .textTheme
+                    .titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              Text(
+                'Akun ${baris.akunKode} · '
+                '${_tanggalAwalC.text.trim()} s.d. ${_tanggalAkhirC.text.trim()}',
+                style: const TextStyle(color: AppTheme.textSecondary),
+              ),
+              const SizedBox(height: 8),
+              if (barisJurnal.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Text('Belum ada jurnal pada rentang ini.'),
+                )
+              else
+                for (final j in barisJurnal)
+                  PanelKeuangan(
+                    children: <Widget>[
+                      Text(
+                        '${j.tanggal} ${j.nomorJurnal}',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${j.tipeSumber} · ${j.kodeAkun} ${j.namaAkun}',
+                        style: const TextStyle(color: AppTheme.textSecondary),
+                      ),
+                      if (j.memo != null)
+                        Text(
+                          j.memo!,
+                          style: const TextStyle(color: AppTheme.textSecondary),
+                        ),
+                      if (j.noBukti != null)
+                        Text(
+                          'Bukti: ${j.noBukti}',
+                          style: const TextStyle(color: AppTheme.textSecondary),
+                        ),
+                      const SizedBox(height: 4),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          j.debit > 0
+                              ? 'Debit ${formatRupiah(j.debit)}'
+                              : 'Kredit ${formatRupiah(j.kredit)}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.brandBlueDark,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  subtitle: Text(
-                    '${j.kodeAkun} ${j.namaAkun}'
-                    '${j.memo == null ? '' : ' | ${j.memo}'}'
-                    '${j.noBukti == null ? '' : ' | Bukti: ${j.noBukti}'}',
-                  ),
-                  trailing: Text(
-                    j.debit > 0
-                        ? 'D ${formatRupiah(j.debit)}'
-                        : 'K ${formatRupiah(j.kredit)}',
-                  ),
-                ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -233,84 +279,59 @@ class _LaporanScreenState extends State<LaporanScreen>
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (_error != null) {
-      return Center(
+      return const Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Text(_error!, textAlign: TextAlign.center),
-            const SizedBox(height: 8),
-            OutlinedButton(onPressed: _muat, child: const Text('Coba lagi')),
+            CircularProgressIndicator(),
+            SizedBox(height: 12),
+            Text(
+              'Menyusun laporan dari jurnal...',
+              style: TextStyle(color: AppTheme.textSecondary),
+            ),
           ],
         ),
+      );
+    }
+    if (_error != null) {
+      return SingleChildScrollView(
+        padding: keuanganPadding,
+        child: StatusKeuangan(pesan: _error!, galat: true, onRetry: _muat),
       );
     }
     final label = _label;
     final parsial = label?.parsial ?? false;
 
-    return Column(
+    return ListView(
+      padding: keuanganPadding,
       children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-          child: Column(
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: TextField(
-                      controller: _tanggalAwalC,
-                      decoration: const InputDecoration(
-                        labelText: 'Dari (YYYY-MM-DD)',
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                      ),
-                    ),
+        _periodeCard(),
+        const SizedBox(height: 8),
+        PanelKeuangan(
+          children: <Widget>[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Icon(
+                  parsial ? Icons.info_outline : Icons.verified_outlined,
+                  size: 20,
+                  color: parsial ? AppTheme.warningText : AppTheme.submitTeal,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    parsial
+                        ? 'Parsial: ${label!.alasan.join('; ')}'
+                        : 'Final: semua data lengkap dan dalam ambang '
+                            'materialitas ($_ambangPersen%)',
+                    style: Theme.of(context).textTheme.bodySmall,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: _tanggalAkhirC,
-                      decoration: const InputDecoration(
-                        labelText: 'Sampai (YYYY-MM-DD)',
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Muat laporan',
-                    onPressed: _muat,
-                    icon: const Icon(Icons.refresh),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Row(
-                children: <Widget>[
-                  Icon(
-                    parsial ? Icons.info_outline : Icons.verified_outlined,
-                    size: 18,
-                    color: parsial
-                        ? Theme.of(context).colorScheme.error
-                        : Theme.of(context).colorScheme.primary,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      parsial
-                          ? 'Parsial: ${label!.alasan.join('; ')}'
-                          : 'Final: semua data lengkap dan dalam ambang '
-                              'materialitas ($_ambangPersen%)',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+                ),
+              ],
+            ),
+          ],
         ),
+        const SizedBox(height: 12),
         TabBar(
           controller: _tabController,
           tabs: const <Tab>[
@@ -319,14 +340,57 @@ class _LaporanScreenState extends State<LaporanScreen>
             Tab(text: 'Neraca'),
           ],
         ),
-        Expanded(
-          child: TabBarView(
-            controller: _tabController,
-            children: <Widget>[
-              _buildLabaRugiTab(),
-              _buildArusKasTab(),
-              _buildNeracaTab(),
-            ],
+        const SizedBox(height: 12),
+        switch (_tabController.index) {
+          0 => _labaRugiContent(),
+          1 => _arusKasContent(),
+          _ => _neracaContent(),
+        },
+      ],
+    );
+  }
+
+  Widget _periodeCard() {
+    return PanelKeuangan(
+      judul: 'Periode',
+      children: <Widget>[
+        LayoutBuilder(
+          builder: (context, c) {
+            final dari = TextField(
+              controller: _tanggalAwalC,
+              decoration: const InputDecoration(
+                labelText: 'Dari (YYYY-MM-DD)',
+                isDense: true,
+              ),
+            );
+            final sampai = TextField(
+              controller: _tanggalAkhirC,
+              decoration: const InputDecoration(
+                labelText: 'Sampai (YYYY-MM-DD)',
+                isDense: true,
+              ),
+            );
+            if (c.maxWidth < 400) {
+              return Column(
+                children: <Widget>[dari, const SizedBox(height: 8), sampai],
+              );
+            }
+            return Row(
+              children: <Widget>[
+                Expanded(child: dari),
+                const SizedBox(width: 8),
+                Expanded(child: sampai),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            onPressed: _muat,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Muat laporan'),
           ),
         ),
       ],
@@ -337,70 +401,85 @@ class _LaporanScreenState extends State<LaporanScreen>
   // Laba Rugi
   // ---------------------------------------------------------------------------
 
-  Widget _buildLabaRugiTab() {
+  Widget _labaRugiContent() {
     final laporan = _labaRugi;
     if (laporan == null || laporan.baris.isEmpty) {
-      return const _KosongPesan(
-        pesan:
-            'Belum ada jurnal pada rentang ini. Isi saldo awal atau catat '
+      return const StatusKeuangan(
+        pesan: 'Belum ada jurnal pada rentang ini. Isi saldo awal atau catat '
             'transaksi terlebih dahulu.',
       );
     }
+    final labaBersih = laporan.labaBersih;
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: OutlinedButton.icon(
+        PanelKeuangan(
+          children: <Widget>[
+            const Text(
+              'Laba bersih periode',
+              style: TextStyle(color: AppTheme.textSecondary),
+            ),
+            Text(
+              formatRupiah(labaBersih),
+              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.brandBlueDark,
+                  ),
+            ),
+            const SizedBox(height: 10),
+            _tombolEkspor(
               onPressed: () => _ekspor(
                 'laba_rugi_${laporan.tanggalAwal}_${laporan.tanggalAkhir}.csv',
                 buildLabaRugiCsv(laporan),
               ),
-              icon: const Icon(Icons.download, size: 18),
-              label: const Text('Ekspor CSV'),
             ),
-          ),
+          ],
         ),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.all(16),
-            itemCount: laporan.baris.length,
-            itemBuilder: (ctx, i) {
-              final b = laporan.baris[i];
-              return ListTile(
-                dense: true,
-                title: Text(
-                  b.label,
-                  style: b.penanda
-                      ? const TextStyle(fontWeight: FontWeight.w700)
-                      : null,
-                ),
-                trailing: Text(
-                  formatRupiah(b.nilai),
-                  style: b.penanda
-                      ? const TextStyle(fontWeight: FontWeight.w700)
-                      : null,
-                ),
+        const SizedBox(height: 8),
+        PanelKeuangan(
+          judul: 'Rincian',
+          children: <Widget>[
+            for (final b in laporan.baris)
+              BarisNilaiKeuangan(
+                label: b.label,
+                nilai: formatRupiah(b.nilai),
+                utama: b.penanda,
                 onTap: b.akunKode.isEmpty ? null : () => _drilldown(b),
-              );
-            },
-          ),
+              ),
+            if (laporan.baris.any((b) => b.akunKode.isNotEmpty))
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text(
+                  'Ketuk baris untuk melihat jurnal sumber.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+              ),
+          ],
         ),
       ],
     );
   }
 
+  Widget _tombolEkspor({required VoidCallback onPressed}) => SizedBox(
+        width: double.infinity,
+        child: OutlinedButton.icon(
+          onPressed: onPressed,
+          icon: const Icon(Icons.download_outlined, size: 18),
+          label: const Text('Ekspor CSV'),
+        ),
+      );
+
   // ---------------------------------------------------------------------------
   // Arus Kas
   // ---------------------------------------------------------------------------
 
-  Widget _buildArusKasTab() {
+  Widget _arusKasContent() {
     final laporan = _arusKas;
     if (laporan == null) {
-      return const _KosongPesan(
-        pesan: 'Belum ada arus kas pada rentang ini.',
-      );
+      return const StatusKeuangan(pesan: 'Belum ada arus kas pada rentang ini.');
     }
     final tampilkanKas = _kasView != 1;
     final tampilkanBank = _kasView != 0;
@@ -419,94 +498,83 @@ class _LaporanScreenState extends State<LaporanScreen>
         )
         .where((b) => b.total != 0)
         .toList(growable: false);
+    final namaKategori = <String, String>{
+      'operasi': 'Operasi',
+      'investasi': 'Investasi',
+      'pendanaan': 'Pendanaan',
+    };
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(
-            children: <Widget>[
-              SegmentedButton<int>(
-                segments: const <ButtonSegment<int>>[
-                  ButtonSegment<int>(value: 0, label: Text('Tunai')),
-                  ButtonSegment<int>(value: 1, label: Text('Non-tunai')),
-                  ButtonSegment<int>(value: 2, label: Text('Total')),
-                ],
-                selected: {_kasView},
-                onSelectionChanged: (v) =>
-                    setState(() => _kasView = v.first),
-              ),
-              const Spacer(),
-              OutlinedButton.icon(
-                onPressed: () => _ekspor(
-                  'arus_kas_${laporan.tanggalAwal}_${laporan.tanggalAkhir}.csv',
-                  buildArusKasCsv(laporan),
-                ),
-                icon: const Icon(Icons.download, size: 18),
-                label: const Text('Ekspor CSV'),
-              ),
-            ],
-          ),
-        ),
-        if (tampilkanBank && laporan.setoranBankDitahan > 0)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: InfoBannerBox(
-              isWarning: true,
-              text: 'Menunggu rekonsiliasi. Setoran konsinyasi '
-                  '${formatRupiah(laporan.setoranBankDitahan)} masih ditahan '
-                  'di luar pengeluaran dan saldo bank periode ini.',
+        PanelKeuangan(
+          children: <Widget>[
+            SegmentedButton<int>(
+              segments: const <ButtonSegment<int>>[
+                ButtonSegment<int>(value: 0, label: Text('Tunai')),
+                ButtonSegment<int>(value: 1, label: Text('Non-tunai')),
+                ButtonSegment<int>(value: 2, label: Text('Total')),
+              ],
+              selected: <int>{_kasView},
+              showSelectedIcon: false,
+              expandedInsets: EdgeInsets.zero,
+              onSelectionChanged: (v) => setState(() => _kasView = v.first),
             ),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: _KartuSaldo(
+                    label: 'Saldo awal',
+                    nilai: formatRupiah(saldoAwal),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _KartuSaldo(
+                    label: 'Saldo akhir',
+                    nilai: formatRupiah(saldoAkhir),
+                    utama: true,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            _tombolEkspor(
+              onPressed: () => _ekspor(
+                'arus_kas_${laporan.tanggalAwal}_${laporan.tanggalAkhir}.csv',
+                buildArusKasCsv(laporan),
+              ),
+            ),
+          ],
+        ),
+        if (tampilkanBank && laporan.setoranBankDitahan > 0) ...[
+          const SizedBox(height: 8),
+          InfoBannerBox(
+            isWarning: true,
+            text: 'Menunggu rekonsiliasi. Setoran konsinyasi '
+                '${formatRupiah(laporan.setoranBankDitahan)} masih ditahan '
+                'di luar pengeluaran dan saldo bank periode ini.',
           ),
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
+        ],
+        const SizedBox(height: 8),
+        if (barisTampil.isEmpty)
+          const StatusKeuangan(
+            pesan: 'Belum ada arus kas pada rentang ini. Arus kas terbentuk '
+                'dari jurnal yang menyentuh kas atau bank.',
+          )
+        else
+          PanelKeuangan(
+            judul: 'Arus per kategori',
             children: <Widget>[
-              Expanded(
-                child: _KartuNilai(
-                  label: 'Saldo awal',
-                  nilai: formatRupiah(saldoAwal),
+              for (final b in barisTampil)
+                BarisNilaiKeuangan(
+                  label: '${b.masuk ? 'Arus masuk' : 'Arus keluar'} '
+                      '${namaKategori[b.kategori] ?? b.kategori}',
+                  nilai: '${b.masuk ? '+' : '-'}${formatRupiah(b.total)}',
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _KartuNilai(
-                  label: 'Saldo akhir',
-                  nilai: formatRupiah(saldoAkhir),
-                ),
-              ),
             ],
           ),
-        ),
-        Expanded(
-          child: barisTampil.isEmpty
-              ? const _KosongPesan(
-                  pesan:
-                      'Belum ada arus kas pada rentang ini. Arus kas terbentuk '
-                      'dari jurnal yang menyentuh kas atau bank.',
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  itemCount: barisTampil.length,
-                  itemBuilder: (ctx, i) {
-                    final b = barisTampil[i];
-                    final nama = switch (b.kategori) {
-                      'operasi' => 'Operasi',
-                      'investasi' => 'Investasi',
-                      _ => 'Pendanaan',
-                    };
-                    return ListTile(
-                      dense: true,
-                      title: Text(
-                        '${b.masuk ? 'Arus masuk' : 'Arus keluar'} $nama',
-                      ),
-                      trailing: Text(
-                        '${b.masuk ? '+' : '-'}${formatRupiah(b.total)}',
-                      ),
-                    );
-                  },
-                ),
-        ),
       ],
     );
   }
@@ -515,145 +583,233 @@ class _LaporanScreenState extends State<LaporanScreen>
   // Neraca
   // ---------------------------------------------------------------------------
 
-  Widget _buildNeracaTab() {
+  Widget _neracaContent() {
     final laporan = _neraca;
     final diag = _diagnostik;
     if (laporan == null) {
-      return const _KosongPesan(pesan: 'Neraca belum tersedia.');
+      return const StatusKeuangan(pesan: 'Neraca belum tersedia.');
     }
     final seimbang = laporan.selisih == 0;
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: TextField(
-                  controller: _tanggalNeracaC,
-                  decoration: const InputDecoration(
-                    labelText: 'Posisi per tanggal (YYYY-MM-DD)',
-                    border: OutlineInputBorder(),
-                    isDense: true,
+        PanelKeuangan(
+          children: <Widget>[
+            TextField(
+              controller: _tanggalNeracaC,
+              decoration: const InputDecoration(
+                labelText: 'Posisi per tanggal (YYYY-MM-DD)',
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _muat,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Muat'),
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Muat neraca',
-                onPressed: _muat,
-                icon: const Icon(Icons.refresh),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => _ekspor(
-                  'neraca_${laporan.tanggal}.csv',
-                  buildNeracaCsv(laporan),
-                ),
-                icon: const Icon(Icons.download, size: 18),
-                label: const Text('Ekspor CSV'),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: <Widget>[
-              _BagianNeraca(
-                judul: 'Aset',
-                baris: laporan.aset,
-                total: laporan.totalAset,
-              ),
-              _BagianNeraca(
-                judul: 'Kewajiban',
-                baris: laporan.kewajiban,
-                total: laporan.totalKewajiban,
-              ),
-              _BagianNeraca(
-                judul: 'Ekuitas',
-                baris: laporan.ekuitas,
-                total: laporan.totalEkuitas,
-              ),
-              Card(
-                color: seimbang
-                    ? Theme.of(context).colorScheme.primaryContainer
-                    : Theme.of(context).colorScheme.errorContainer,
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Text(
-                    seimbang
-                        ? 'Seimbang: aset = kewajiban + ekuitas'
-                        : 'Selisih neraca: ${formatRupiah(laporan.selisih)}. '
-                            'Ada jurnal tidak seimbang atau data rusak; '
-                            'ekspor final diblokir.',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
-              if (diag != null) ...<Widget>[
-                const SizedBox(height: 8),
-                Text('Diagnostik subledger',
-                    style: Theme.of(context).textTheme.titleSmall),
-                Text(
-                  diag.perluRekonsiliasi
-                      ? 'Perlu rekonsiliasi subledger (selisih di atas ambang '
-                          'materialitas ${formatRupiah(diag.ambangMaterialitas)})'
-                      : 'Semua selisih dalam ambang materialitas '
-                          '(${formatRupiah(diag.ambangMaterialitas)})',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                for (final b in diag.baris)
-                  ListTile(
-                    dense: true,
-                    title: Text(b.nama),
-                    subtitle: Text(
-                      'Jurnal ${formatRupiah(b.nilaiJurnal)} vs subledger '
-                      '${formatRupiah(b.nilaiSubledger)} | selisih '
-                      '${formatRupiah(b.selisih)}',
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _ekspor(
+                      'neraca_${laporan.tanggal}.csv',
+                      buildNeracaCsv(laporan),
                     ),
-                    trailing: Icon(
-                      b.dalamAmbang ? Icons.check_circle : Icons.warning,
-                      size: 18,
-                      color: b.dalamAmbang
-                          ? Theme.of(context).colorScheme.primary
-                          : Theme.of(context).colorScheme.error,
-                    ),
+                    icon: const Icon(Icons.download_outlined),
+                    label: const Text('Ekspor CSV'),
                   ),
-                if (diag.batchTanpaBiaya.jumlahBatch > 0)
-                  ListTile(
-                    dense: true,
-                    title: Text(
-                      'HPP belum tersedia: ${diag.batchTanpaBiaya.jumlahBatch} '
-                      'batch, qty ${diag.batchTanpaBiaya.totalQty}',
-                    ),
-                  ),
+                ),
               ],
+            ),
+            const SizedBox(height: 10),
+            _RingkasanSeimbang(
+              seimbang: seimbang,
+              selisih: laporan.selisih,
+              totalAset: laporan.totalAset,
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        _BagianNeraca(
+          judul: 'Aset',
+          baris: laporan.aset,
+          total: laporan.totalAset,
+        ),
+        const SizedBox(height: 8),
+        _BagianNeraca(
+          judul: 'Kewajiban',
+          baris: laporan.kewajiban,
+          total: laporan.totalKewajiban,
+        ),
+        const SizedBox(height: 8),
+        _BagianNeraca(
+          judul: 'Ekuitas',
+          baris: laporan.ekuitas,
+          total: laporan.totalEkuitas,
+        ),
+        if (diag != null) ...[
+          const SizedBox(height: 8),
+          PanelKeuangan(
+            judul: 'Diagnostik subledger',
+            children: <Widget>[
+              Text(
+                diag.perluRekonsiliasi
+                    ? 'Perlu rekonsiliasi subledger (selisih di atas ambang '
+                        'materialitas ${formatRupiah(diag.ambangMaterialitas)})'
+                    : 'Semua selisih dalam ambang materialitas '
+                        '(${formatRupiah(diag.ambangMaterialitas)})',
+                style: TextStyle(
+                  color: diag.perluRekonsiliasi
+                      ? AppTheme.dangerRed
+                      : AppTheme.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 4),
+              for (final b in diag.baris)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Icon(
+                        b.dalamAmbang ? Icons.check_circle : Icons.warning,
+                        size: 18,
+                        color: b.dalamAmbang
+                            ? AppTheme.submitTeal
+                            : AppTheme.dangerRed,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(b.nama),
+                            Text(
+                              'Jurnal ${formatRupiah(b.nilaiJurnal)} vs '
+                              'subledger ${formatRupiah(b.nilaiSubledger)} | '
+                              'selisih ${formatRupiah(b.selisih)}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (diag.batchTanpaBiaya.jumlahBatch > 0)
+                Text(
+                  'HPP belum tersedia: ${diag.batchTanpaBiaya.jumlahBatch} '
+                  'batch, qty ${diag.batchTanpaBiaya.totalQty}',
+                  style: const TextStyle(color: AppTheme.warningText),
+                ),
             ],
           ),
-        ),
+        ],
       ],
     );
   }
 }
 
-class _KartuNilai extends StatelessWidget {
-  const _KartuNilai({required this.label, required this.nilai});
+class _KartuSaldo extends StatelessWidget {
+  const _KartuSaldo({
+    required this.label,
+    required this.nilai,
+    this.utama = false,
+  });
 
   final String label;
   final String nilai;
+  final bool utama;
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(label, style: Theme.of(context).textTheme.bodySmall),
-            Text(nilai, style: Theme.of(context).textTheme.titleMedium),
-          ],
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: utama ? AppTheme.infoBg : AppTheme.fieldFill,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(label, style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 2),
+          Text(
+            nilai,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: utama ? AppTheme.infoText : AppTheme.textPrimary,
+                ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RingkasanSeimbang extends StatelessWidget {
+  const _RingkasanSeimbang({
+    required this.seimbang,
+    required this.selisih,
+    required this.totalAset,
+  });
+
+  final bool seimbang;
+  final int selisih;
+  final int totalAset;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: seimbang ? AppTheme.infoBg : AppTheme.warningBg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: seimbang ? AppTheme.borderSubtle : AppTheme.warningBorder,
         ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(
+                seimbang ? Icons.balance : Icons.warning_amber_rounded,
+                size: 18,
+                color: seimbang ? AppTheme.infoText : AppTheme.warningText,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  seimbang ? 'Neraca seimbang' : 'Selisih neraca',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: seimbang ? AppTheme.infoText : AppTheme.warningText,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            seimbang
+                ? 'Total aset ${formatRupiah(totalAset)} = kewajiban + ekuitas.'
+                : '${formatRupiah(selisih)}. Ada jurnal tidak seimbang atau '
+                    'data rusak; ekspor final diblokir.',
+            style: TextStyle(
+              color: seimbang ? AppTheme.infoText : AppTheme.warningText,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -672,61 +828,30 @@ class _BagianNeraca extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return PanelKeuangan(
+      judul: judul,
       children: <Widget>[
-        Text(judul, style: Theme.of(context).textTheme.titleSmall),
         if (baris.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 4),
-            child: Text('Belum ada saldo.'),
+            child: Text(
+              'Belum ada saldo.',
+              style: TextStyle(color: AppTheme.textSecondary),
+            ),
           )
         else
           for (final b in baris)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              child: Row(
-                children: <Widget>[
-                  Expanded(child: Text('${b.kode} - ${b.nama}')),
-                  Text(formatRupiah(b.saldo)),
-                ],
-              ),
+            BarisNilaiKeuangan(
+              label: '${b.kode} - ${b.nama}',
+              nilai: formatRupiah(b.saldo),
             ),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  'Total $judul',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-              ),
-              Text(
-                formatRupiah(total),
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-            ],
-          ),
+        const Divider(height: 16),
+        BarisNilaiKeuangan(
+          label: 'Total $judul',
+          nilai: formatRupiah(total),
+          utama: true,
         ),
-        const SizedBox(height: 12),
       ],
-    );
-  }
-}
-
-class _KosongPesan extends StatelessWidget {
-  const _KosongPesan({required this.pesan});
-
-  final String pesan;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Text(pesan, textAlign: TextAlign.center),
-      ),
     );
   }
 }

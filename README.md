@@ -51,6 +51,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch kode permintaan Swamedikasi** | `v0.11.1+42` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.11.1) | Kode nonklinis di konfirmasi kasir cocok dengan antrean farmasi di HP yang sama. |
 | **Modernisasi Android** | `v0.12.0+43` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.12.0) | Beranda operasional, pencarian dan total tetap di Kasir, serta layar Bayar. |
 | **Modernisasi Android Gelombang 2** | `v0.13.0+44` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.13.0) | Stok & Master Obat, Pembelian & Konsinyasi, Resep & Racikan, Swamedikasi, serta Riwayat & Detail Transaksi. |
+| **Modernisasi Android Gelombang 3** | `v0.14.0+45` | Kandidat QA | Keuangan & Laporan, SDM & Pengguna, Sinkronisasi & Pengaturan; perbaikan temuan audit `v0.13.0` (tombol inline, tangkapan tanpa pita DEBUG, uji serah resep ke keranjang). Skema SQLite tetap `v29`. |
 
 ## Beranda, Kasir, dan Bayar
 
@@ -60,11 +61,22 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 
 GitHub Actions menjalankan alur sintetis pada layar Android 360 × 640 dp dengan teks 130%. Uji memeriksa subtotal, total, kembalian, dan tombol bayar di atas area keyboard setinggi 300 dp, lalu memeriksanya lagi setelah keyboard ditutup. Tangkapan Beranda, Kasir, dan Bayar tersedia sebagai artefak, termasuk Kasir dan Bayar saat keyboard disimulasikan. Uji memakai SQLite lokal, pemindai simulasi, dan printer tiruan. Kamera, APK terpasang, dan printer fisik masih perlu diuji.
 
+## Modernisasi Android Gelombang 3 (`v0.14.0+45`)
+
+Gelombang ini menata ulang layar back-office tanpa mengubah skema SQLite `v29`, aturan uang integer Rupiah, buku mutasi FEFO append-only, RBAC/PIN, maupun logika sinkronisasi. Status: kandidat QA.
+
+- **Keuangan & Laporan:** hub Keuangan, Laba Rugi, Arus Kas, Neraca, Tutup Buku, jurnal manual, drilldown, ekspor CSV, dan Buku Kas/shift memakai kartu ringkasan dan bilah aksi yang sama dengan Gelombang 1–2. Filter tanggal dan pemilih tampilan arus kas tetap di atas daftar dan dapat digulir pada 360 × 640 dp teks 130%.
+- **SDM & Pengguna:** daftar, tambah, dan ubah pengguna, peran dan PIN, absensi, jadwal shift, target penjualan, member, serta berita acara shift/serah terima. Dialog PIN tetap memakai `lib/ui/widgets/akses_laporan_prompt.dart` yang dapat digulir.
+- **Sinkronisasi & Pengaturan:** pengaturan perangkat, status sync, rekonsiliasi, backup/restore, dan info aplikasi; konfirmasi tindakan berisiko (restore dan reset) tidak berubah.
+- **Temuan audit `v0.13.0` yang diperbaiki:** tombol **Tambah Obat** dan **Resep Baru** kini berupa tombol inline di awal daftar sehingga tidak lagi menutupi kontrol teratas pada 360 × 640 dp teks 130%; tangkapan pratinjau tidak lagi memuat pita DEBUG karena helper uji memakai `debugShowCheckedModeBanner: false`; uji ketuk end-to-end baru menekan **Serahkan ke Kasir**, berpindah ke tab Kasir, lalu memastikan item resep masuk keranjang tanpa membocorkan catatan klinis.
+
+CI menjalankan alur sintetis 360 × 640 dp teks 130% (termasuk area keyboard 300 dp), memverifikasi Swamedikasi dan PIN pada teks 200%, serta mengunggah minimal enam tangkapan artefak: Keuangan, Laba Rugi, Arus Kas/Neraca, SDM, Pengaturan/Sync, Stok, dan Resep. Pengujian perangkat fisik, printer, dan kamera masih terbuka.
+
 ## Modernisasi Android Gelombang 2 (`v0.13.0+44`)
 
 Gelombang ini menata ulang lima area operasional harian tanpa mengubah skema SQLite `v29`, aturan uang integer Rupiah, buku mutasi FEFO append-only, RBAC/PIN, maupun sinkronisasi.
 
-- **Stok & Master Obat:** judul **Stok & Obat** saat dibuka dari Beranda, ringkasan stok dan ED yang mudah dibaca, pencarian dan **Scan** yang dapat dijangkau, filter golongan/SP/arsip, tombol **Tambah Obat** yang tidak menutupi daftar, serta pintasan **Stok Opname**, **Master Rak**, dan **Register NPP**.
+- **Stok & Master Obat:** judul **Stok & Obat** saat dibuka dari Beranda, ringkasan stok dan ED yang mudah dibaca, pencarian dan **Scan** yang dapat dijangkau, filter golongan/SP/arsip, serta pintasan **Stok Opname**, **Master Rak**, dan **Register NPP**. Pada `v0.13.0`, tombol mengambang **Tambah Obat** masih dapat menutupi kontrol pada 360 × 640 dp dengan teks 130%. Gelombang 3 memindahkannya ke awal daftar.
 - **Pembelian & Konsinyasi:** kartu seragam untuk Faktur, SP, Supplier, Konsinyasi, Defecta, Usul Belanja, dan Analitik; status Faktur/SP/Konsinyasi/APJ-hold tampil jelas. PIN APJ, bukti pembanding bank, serta aturan akuntansi dan mutasi stok tetap berjalan sama.
 - **Resep & Racikan:** filter tanggal/status/arsip yang rapi, skrining tiga aspek yang lebih mudah dipindai, BUD otomatis, etiket, dan bilah **Serahkan ke Kasir**.
 - **Swamedikasi:** antrean, konfirmasi kode nonklinis, draf TTK, verifikasi APJ, tombol **Periksa total**, dan rujukan. `kode_tampil` dan perilaku `v0.11.1` dipertahankan, kasir tidak melihat catatan klinis, dan dialog PIN pada `lib/ui/widgets/akses_laporan_prompt.dart` dibuat dapat digulir (*scrollable*) sebagai perbaikan bonus Gelombang 3 agar muat di layar 360 × 640 dp dengan teks 200% tanpa memotong tombol **Verifikasi**.
@@ -320,7 +332,7 @@ Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanj
 - `lib/services/`: layanan scanner barcode, printer thermal Bluetooth, layanan cetak dokumen PDF Android System Print (`document_printer_service.dart`, `receipt_pdf_layout.dart`), ekspor CSV Register NPP via Android `ACTION_CREATE_DOCUMENT` (`register_npp_export_service.dart`), dan `HttpSyncClient` (`dart:io`).
 - `docs/`: panduan pengujian fisik perangkat & printer (`docs/qa-fisik-v041.md`, `docs/qa-fisik-v050.md`, `docs/qa-fisik-v060.md`).
 - `lib/ui/theme/` dan `lib/ui/widgets/`: `AppTheme`, indikator kepatuhan farmasi, dan bilah aksi Kasir serta formulir.
-- `lib/ui/screens/`: Beranda operasional dan shell navigasi (modul tambahan di **Lainnya** pada layar sempit), Kasir dan Bayar, Stok & Obat dengan Master Rak dan Stok Opname, Pembelian dengan Konsinyasi, Resep & Racikan, Swamedikasi, Riwayat dan Detail Transaksi. Keuangan/Laporan, SDM, dan Pengaturan/Sync berada di luar Gelombang 2.
+- `lib/ui/screens/`: Beranda operasional dan shell navigasi (modul tambahan di **Lainnya** pada layar sempit), Kasir dan Bayar, Stok & Obat dengan Master Rak dan Stok Opname, Pembelian dengan Konsinyasi, Resep & Racikan, Swamedikasi, Riwayat dan Detail Transaksi, serta sejak Gelombang 3: `keuangan/` (hub, laporan, buku kas, tutup buku, jurnal manual, akun kas, saldo awal, KPI, dan `keuangan_widgets.dart`), `sdm/` (hub, absensi, jadwal shift, target penjualan, member), `shift/`, `pengaturan_screen.dart`, `sync_screen.dart`, dan `sync_reconciliation_screen.dart`.
 - `sync_server/`: server REST/JSON Python 3.12 stdlib murni (`server.py`, `storage.py`, `backup.py`), template deployment (`deploy/`), dan suite uji (`tests/test_sync_server.py`, `tests/test_backup.py`).
 - `test/`: uji aturan bisnis (`test/domain/`), integrasi SQLite dan sinkronisasi dua perangkat (`test/data/`), serta antarmuka (`test/ui/`). Regresi pemulihan Piutang ada di `test/data/sync_two_device_e2e_test.dart`.
 

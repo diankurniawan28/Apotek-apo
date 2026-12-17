@@ -4,6 +4,13 @@ import 'dart:ui' as ui;
 
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/keuangan_repository.dart';
+import 'package:apotek_app/data/repositories/laporan_repository.dart';
+import 'package:apotek_app/data/repositories/shift_repository.dart';
+import 'package:apotek_app/data/repositories/sync_repository.dart';
+import 'package:apotek_app/ui/screens/keuangan/keuangan_hub_screen.dart';
+import 'package:apotek_app/ui/screens/pengaturan_screen.dart';
+import 'package:apotek_app/ui/screens/shift/shift_hub_screen.dart';
+import 'package:apotek_app/ui/screens/sync_screen.dart';
 import 'package:apotek_app/data/repositories/konsinyasi_repository.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/pembelian_repository.dart';
@@ -656,6 +663,145 @@ void main() {
     expect(find.text('Retur Pelanggan (Karantina)'), findsOneWidget);
     expect(await db.db.query('transaksi'), hasLength(1));
     expect(tester.takeException(), isNull);
+  }, tags: ['pratinjau-android']);
+
+  testWidgets('Keuangan dan tiga laporan pada 360 dp', (tester) async {
+    await _siapkan(tester);
+    final db = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    addTearDown(db.close);
+    final obat = await _obat(db);
+    final transaksi = TransaksiRepository(db, clock: () => _now);
+    await transaksi.simpanPenjualan(
+      items: <CartItemRequest>[
+        CartItemRequest(
+          obat: obat.obat,
+          satuan: obat.satuanList.single,
+          qtyInput: 2,
+        ),
+      ],
+      infoFarmasi: const InfoFarmasiInput(),
+      metodeBayar: MetodeBayar.tunai,
+      nominalDiterima: 10000,
+    );
+    await _tampilkan(
+      tester,
+      KeuanganHubScreen(
+        keuanganRepository: KeuanganRepository(db, clock: () => _now),
+        transaksiRepository: transaksi,
+        laporanRepository: LaporanRepository(db),
+        clock: () => _now,
+      ),
+    );
+    expect(find.text('Keuangan'), findsOneWidget);
+    await _tangkap(tester, 'keuangan-hub');
+    final tabLaporan = find.widgetWithText(Tab, 'Laporan');
+    if (tabLaporan.hitTestable().evaluate().isEmpty) {
+      await tester.drag(find.byType(TabBar).first, const Offset(-300, 0));
+      await tester.pumpAndSettle();
+    }
+    await tester.ensureVisible(tabLaporan);
+    await tester.pumpAndSettle();
+    expect(tabLaporan.hitTestable(), findsOneWidget);
+    await tester.tap(tabLaporan);
+    await tester.pumpAndSettle();
+    final dari = find.widgetWithText(TextField, 'Dari (YYYY-MM-DD)');
+    await _keyboard(tester, dari);
+    final muat = find.text('Muat laporan');
+    await _gulir(tester, muat);
+    expect(muat.hitTestable(), findsOneWidget);
+    await _tutupKeyboard(tester);
+    for (final (label, nama) in const [
+      ('Laba Rugi', 'laporan-laba-rugi'),
+      ('Arus Kas', 'laporan-arus-kas'),
+      ('Neraca', 'laporan-neraca'),
+    ]) {
+      final tab = find.widgetWithText(Tab, label);
+      await _gulir(tester, tab);
+      expect(tab.hitTestable(), findsOneWidget);
+      await tester.tap(tab);
+      await tester.pumpAndSettle();
+      final csv = find.text('Ekspor CSV');
+      await _gulir(tester, csv);
+      expect(csv.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await _tangkap(tester, nama);
+    }
+  }, tags: ['pratinjau-android']);
+
+  testWidgets('Pengguna dan PIN dapat dijangkau di layar sempit', (tester) async {
+    await _siapkan(tester);
+    final db = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    addTearDown(db.close);
+    final pengguna = PenggunaRepository(db, clock: () => _now);
+    await _tampilkan(
+      tester,
+      ShiftHubScreen(
+        shiftRepository: ShiftRepository(db, penggunaRepository: pengguna),
+        penggunaRepository: pengguna,
+        pengaturanRepository: PengaturanRepository(db),
+        documentPrinterService: FakeDocumentPrinterService(),
+        clock: () => _now,
+      ),
+    );
+    final tab = find.widgetWithText(Tab, 'Pengguna');
+    await tester.tap(tab);
+    await tester.pumpAndSettle();
+    final tambah = find.byKey(const Key('pengguna_tambah_btn'));
+    await _gulir(tester, tambah);
+    expect(tambah.hitTestable(), findsOneWidget);
+    await _tangkap(tester, 'sdm-pengguna');
+    await tester.tap(tambah);
+    await tester.pumpAndSettle();
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    await tester.pumpAndSettle();
+    final pin = find.widgetWithText(TextField, 'PIN 6 digit');
+    await _gulir(tester, pin);
+    expect(pin.hitTestable(), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Simpan'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, tags: ['pratinjau-android']);
+
+  testWidgets('Pengaturan perangkat dan status Sync tanpa jaringan', (
+    tester,
+  ) async {
+    await _siapkan(tester);
+    final db = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    addTearDown(db.close);
+    final sync = SyncRepository(db, clock: () => _now);
+    await _tampilkan(
+      tester,
+      PengaturanScreen(
+        pengaturanRepository: PengaturanRepository(db, clock: () => _now),
+        syncRepository: sync,
+        thermalPrinterService: FakeThermalPrinterService(),
+      ),
+    );
+    await _tangkap(tester, 'pengaturan-apotek');
+    final nama = find.widgetWithText(TextFormField, 'Nama Apotek *');
+    await _keyboard(tester, nama);
+    expect(find.text('Simpan Pengaturan').hitTestable(), findsOneWidget);
+    await _tutupKeyboard(tester);
+    final kelola = find.text('Kelola Sinkronisasi');
+    await _gulir(tester, kelola);
+    expect(kelola.hitTestable(), findsOneWidget);
+    await tester.tap(kelola);
+    await tester.pumpAndSettle();
+    expect(find.byType(SyncScreen), findsOneWidget);
+    await _tangkap(tester, 'sinkronisasi-perangkat');
+    final perangkat = find.byKey(const Key('sync_nama_perangkat'));
+    await _gulir(tester, perangkat);
+    await _keyboard(tester, perangkat);
+    final simpan = find.text('Simpan URL');
+    await _gulir(tester, simpan);
+    expect(simpan.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _tutupKeyboard(tester);
   }, tags: ['pratinjau-android']);
 
   testWidgets('navigasi adaptif pada 360, 384, 450, dan 800 dp', (

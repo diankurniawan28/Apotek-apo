@@ -252,6 +252,16 @@ void main() {
       akses, await transaksi.swamedikasi.ambilUntukDitinjau(akses, id),
       const CatatanSwamedikasi(keluhan: 'Catatan uji APJ', durasi: 'Durasi uji'),
     );
+    const idLama = 'a4a74c59-6991-42b9-9d69-be22cb63c9b8';
+    final waktu = now.toUtc().toIso8601String();
+    await db.db.insert('swamedikasi_lokal', {
+      'id': idLama,
+      'status': StatusSwamedikasi.draf.name,
+      'waktu_buka': waktu,
+      'waktu_ubah': waktu,
+      'pembuka_id': apj.id,
+      'keluhan': 'Catatan sintetis kedua',
+    });
     await tester.pumpWidget(MaterialApp(home: SwamedikasiScreen(
       repository: transaksi.swamedikasi, penggunaRepository: pengguna,
       transaksiRepository: transaksi, obatRepository: ObatRepository(db),
@@ -308,7 +318,21 @@ void main() {
       }
     }
 
-    final draf = find.text('Draf layanan');
+    final kodePertama = find.text('Kode $id');
+    final kodeKedua = find.text('Kode $idLama');
+    await Scrollable.ensureVisible(tester.element(kodePertama));
+    await tester.pumpAndSettle();
+    final viewport = tester.getRect(find.byType(ListView));
+    for (final kode in [kodePertama, kodeKedua]) {
+      expect(kode.hitTestable(), findsOneWidget);
+      final batas = tester.getRect(kode);
+      expect(batas.top, greaterThanOrEqualTo(viewport.top));
+      expect(batas.bottom, lessThanOrEqualTo(viewport.bottom));
+      expect(batas.right, lessThanOrEqualTo(viewport.right));
+    }
+    expect(tester.takeException(), isNull);
+
+    final draf = find.widgetWithText(ListTile, 'Kode $id');
     await tester.ensureVisible(draf);
     await tester.pumpAndSettle();
     expect(draf.hitTestable(), findsOneWidget);

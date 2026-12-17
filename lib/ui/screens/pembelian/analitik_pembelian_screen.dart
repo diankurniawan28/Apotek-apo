@@ -120,31 +120,40 @@ class _AnalitikPembelianScreenState extends State<AnalitikPembelianScreen> {
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Expanded(
-                  child: TextField(
-                    controller: _awalCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Tanggal awal',
-                      hintText: 'YYYY-MM-DD',
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: TextField(
+                        controller: _awalCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Tanggal awal',
+                          hintText: 'YYYY-MM-DD',
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _akhirCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Tanggal akhir',
-                      hintText: 'YYYY-MM-DD',
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _akhirCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Tanggal akhir',
+                          hintText: 'YYYY-MM-DD',
+                        ),
+                      ),
                     ),
-                  ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: _loading ? null : _muat,
-                  child: const Text('Hitung'),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _loading ? null : _muat,
+                    icon: const Icon(Icons.calculate_outlined),
+                    label: const Text('Hitung'),
+                  ),
                 ),
               ],
             ),
@@ -156,17 +165,82 @@ class _AnalitikPembelianScreenState extends State<AnalitikPembelianScreen> {
   }
 
   Widget _buildBody() {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            CircularProgressIndicator(),
+            SizedBox(height: 12),
+            Text(
+              'Menghitung analitik pembelian...',
+              style: TextStyle(color: AppTheme.textSecondary),
+            ),
+          ],
+        ),
+      );
+    }
     if (_error != null) {
       return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(_error!, textAlign: TextAlign.center),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Icon(Icons.error_outline, color: AppTheme.dangerRed),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Analitik gagal dimuat',
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _error!,
+                    style: const TextStyle(color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton(onPressed: _muat, child: const Text('Coba Lagi')),
+                ],
+              ),
+            ),
+          ),
         ),
       );
     }
     final data = _data;
-    if (data == null) return const SizedBox.shrink();
+    if (data == null) {
+      return const Center(
+        child: Card(
+          child: Padding(
+            padding: EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Icon(Icons.insights_outlined, color: AppTheme.textSecondary),
+                SizedBox(height: 8),
+                Text(
+                  'Belum ada periode dihitung',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                SizedBox(height: 4),
+                Text(
+                  'Isi tanggal awal dan akhir, lalu tekan Hitung.',
+                  style: TextStyle(color: AppTheme.textSecondary),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     final ringkasan = data.ringkasan;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -288,38 +362,26 @@ class _AnalitikPembelianScreenState extends State<AnalitikPembelianScreen> {
             color: b.dalamKelompok80
                 ? AppTheme.brandBlue.withValues(alpha: 0.06)
                 : null,
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    b.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(b.label, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    children: <Widget>[
+                      Text(formatRupiah(b.nilai)),
+                      Text('Porsi ${(b.persenPermil / 10).toStringAsFixed(1)}%'),
+                      Text(
+                        'Kumulatif ${(b.kumulatifPermil / 10).toStringAsFixed(1)}%',
+                        style: const TextStyle(color: AppTheme.textSecondary),
+                      ),
+                    ],
                   ),
-                ),
-                SizedBox(
-                  width: 42,
-                  child: Text(
-                    '${(b.persenPermil / 10).toStringAsFixed(1)}%',
-                    textAlign: TextAlign.end,
-                  ),
-                ),
-                SizedBox(
-                  width: 58,
-                  child: Text(
-                    '${(b.kumulatifPermil / 10).toStringAsFixed(1)}%',
-                    textAlign: TextAlign.end,
-                    style: const TextStyle(color: AppTheme.textSecondary),
-                  ),
-                ),
-                SizedBox(
-                  width: 96,
-                  child: Text(
-                    formatRupiah(b.nilai),
-                    textAlign: TextAlign.end,
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         if (satuan != null)

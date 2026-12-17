@@ -222,4 +222,100 @@ void main() {
     expect(find.text('Kembalian Rp 500'), findsOneWidget);
     expect((await db.db.query('transaksi')).single['total_bayar'], 5500);
   });
+
+  testWidgets('PIN tetap dapat diverifikasi pada 360×640 dp dan teks 200 persen', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetViewInsets);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    final db = await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate);
+    addTearDown(db.close);
+    final now = DateTime(2026, 12, 16, 12);
+    final pengguna = PenggunaRepository(db, clock: () => now);
+    final transaksi = TransaksiRepository(db, clock: () => now);
+    final apj = await pengguna.buatPengguna(
+      nama: 'APJ Uji', peran: PeranPengguna.apj, pin: '123456',
+      nomorSipa: 'SIPA Uji', pinIterationsOverride: PinHasher.minIterations,
+    );
+    await pengguna.buatPengguna(
+      nama: 'Kasir Uji', peran: PeranPengguna.kasir, pin: '123456',
+      pinIterationsOverride: PinHasher.minIterations,
+    );
+    final akses = await pengguna.verifikasiAksesLaporan(penggunaId: apj.id, pin: '123456');
+    const id = 'a4a74c59-68e9-4544-a755-71429144427f';
+    await transaksi.swamedikasi.bukaPermintaan(akses, id);
+    await transaksi.swamedikasi.simpanDraf(
+      akses, await transaksi.swamedikasi.ambilUntukDitinjau(akses, id),
+      const CatatanSwamedikasi(keluhan: 'Catatan uji APJ', durasi: 'Durasi uji'),
+    );
+    await tester.pumpWidget(MaterialApp(home: SwamedikasiScreen(
+      repository: transaksi.swamedikasi, penggunaRepository: pengguna,
+      transaksiRepository: transaksi, obatRepository: ObatRepository(db),
+      onPenjualan: () => fail('Verifikasi tidak boleh mencatat penjualan'),
+    )));
+
+    final dialog = find.byType(AlertDialog);
+    final verifikasi = find.widgetWithText(FilledButton, 'Verifikasi');
+    for (final nama in ['Kasir Uji', 'APJ Uji']) {
+      await tester.tap(find.text('Buka Swamedikasi'));
+      await tester.pumpAndSettle();
+      final petugas = find.descendant(of: dialog, matching: find.byType(DropdownButton<String>));
+      expect(tester.widget<FilledButton>(verifikasi).onPressed, isNull);
+      await tester.tap(petugas);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(nama).last);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final pin = find.descendant(of: dialog, matching: find.byType(TextField));
+      await tester.showKeyboard(pin);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(pin);
+      await tester.pumpAndSettle();
+      expect(pin.hitTestable(), findsOneWidget);
+      expect(tester.widget<TextField>(pin).obscureText, isTrue);
+      expect(verifikasi.hitTestable(), findsOneWidget);
+      expect(tester.getRect(verifikasi).bottom, lessThanOrEqualTo(340));
+      expect(tester.takeException(), isNull);
+
+      await tester.enterText(pin, '123');
+      await tester.tap(verifikasi);
+      await tester.pumpAndSettle();
+      expect(find.text('Masukkan PIN 6 digit.'), findsOneWidget);
+      expect(dialog, findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.ensureVisible(pin);
+      await tester.enterText(pin, '123456');
+      await tester.tap(verifikasi);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(dialog, findsNothing);
+      expect(find.text('Petugas: $nama'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      if (nama == 'Kasir Uji') {
+        expect(find.byType(TextField), findsNothing);
+        expect(find.text('Draf layanan'), findsNothing);
+        expect(find.text('Catatan uji APJ'), findsNothing);
+        await tester.tap(find.byTooltip('Kunci catatan'));
+        await tester.pumpAndSettle();
+      }
+    }
+
+    final draf = find.text('Draf layanan');
+    await tester.ensureVisible(draf);
+    await tester.pumpAndSettle();
+    expect(draf.hitTestable(), findsOneWidget);
+    await tester.tap(draf);
+    await tester.pumpAndSettle();
+    final keluhan = find.widgetWithText(TextField, 'Keluhan');
+    expect(tester.widget<TextField>(keluhan).controller!.text, 'Catatan uji APJ');
+    expect(tester.takeException(), isNull);
+  });
 }

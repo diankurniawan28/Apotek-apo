@@ -120,8 +120,9 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
       if (shiftRepo != null) {
         final shift = await shiftRepo.getShiftAktif();
         if (shift != null) {
-          shiftUser =
-              await widget.penggunaRepository.getPenggunaById(shift.penggunaId);
+          shiftUser = await widget.penggunaRepository.getPenggunaById(
+            shift.penggunaId,
+          );
         }
       }
       if (!mounted) return;
@@ -144,8 +145,9 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
         _activeShiftUser = shiftUser;
         if (_selectedApotekerId == null ||
             !apotekers.any((u) => u.id == _selectedApotekerId)) {
-          _selectedApotekerId =
-              apotekers.isNotEmpty ? apotekers.first.id : null;
+          _selectedApotekerId = apotekers.isNotEmpty
+              ? apotekers.first.id
+              : null;
         }
         _loading = false;
       });
@@ -319,8 +321,9 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
               ),
               actions: <Widget>[
                 TextButton(
-                  onPressed:
-                      isSubmitting ? null : () => Navigator.of(ctx).pop(false),
+                  onPressed: isSubmitting
+                      ? null
+                      : () => Navigator.of(ctx).pop(false),
                   child: const Text('Batal'),
                 ),
                 ElevatedButton(
@@ -422,8 +425,9 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                 bentuk: bentuk,
                 subtipeCairan: bentuk.isCair ? subtipe : null,
                 tanggalRacik: _now(),
-                batasProduksiAwalHari:
-                    batasProd != null && batasProd > 0 ? batasProd : null,
+                batasProduksiAwalHari: batasProd != null && batasProd > 0
+                    ? batasProd
+                    : null,
                 isObatLuarAtauSuntik: isObatLuar,
               );
             } on DomainValidationException catch (e) {
@@ -497,8 +501,8 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                         const SizedBox(height: 8),
                         DropdownButtonFormField<SubtipeCairanRacikan>(
                           key: ValueKey<SubtipeCairanRacikan?>(subtipe),
-                          initialValue: subtipe ??
-                              SubtipeCairanRacikan.airTanpaPengawet,
+                          initialValue:
+                              subtipe ?? SubtipeCairanRacikan.airTanpaPengawet,
                           isExpanded: true,
                           decoration: const InputDecoration(
                             labelText: 'Subtipe Sediaan Cair *',
@@ -594,8 +598,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                         value: isObatLuar,
                         onChanged: isSubmitting
                             ? null
-                            : (v) =>
-                                setDlgState(() => isObatLuar = v ?? false),
+                            : (v) => setDlgState(() => isObatLuar = v ?? false),
                         title: const Text(
                           'Obat luar / suntik (Etiket Biru)',
                           style: TextStyle(fontSize: 13),
@@ -607,7 +610,8 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                         onChanged: isSubmitting
                             ? null
                             : (v) => setDlgState(
-                                () => edukasiHabiskan = v ?? false),
+                                () => edukasiHabiskan = v ?? false,
+                              ),
                         title: const Text(
                           'Tambahkan edukasi "Habiskan" (opsional, bukan syarat wajib)',
                           style: TextStyle(fontSize: 12.5),
@@ -649,8 +653,9 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                             final satuan = satuanCtrl.text;
                             final bobot = int.tryParse(bobotCtrl.text.trim());
                             final aturan = aturanCtrl.text;
-                            final batasProd =
-                                int.tryParse(batasProdCtrl.text.trim());
+                            final batasProd = int.tryParse(
+                              batasProdCtrl.text.trim(),
+                            );
                             final caraSimpan = caraSimpanCtrl.text;
                             setDlgState(() {
                               isSubmitting = true;
@@ -753,8 +758,9 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
               ),
               actions: <Widget>[
                 TextButton(
-                  onPressed:
-                      isSubmitting ? null : () => Navigator.of(ctx).pop(false),
+                  onPressed: isSubmitting
+                      ? null
+                      : () => Navigator.of(ctx).pop(false),
                   child: const Text('Tutup'),
                 ),
                 ElevatedButton(
@@ -873,7 +879,8 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
           OutlinedButton.icon(
             onPressed: () async {
               try {
-                final svc = widget.documentPrinterService ??
+                final svc =
+                    widget.documentPrinterService ??
                     MethodChannelDocumentPrinterService();
                 await svc.printDocument(
                   jobName: 'Etiket ${detail.resep.nomorResep}',
@@ -919,7 +926,8 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                   etiket: etiket,
                   pengaturan: pengaturan,
                 );
-                final svc = widget.thermalPrinterService ??
+                final svc =
+                    widget.thermalPrinterService ??
                     MethodChannelThermalPrinterService();
                 await svc.printBytes(address: mac, bytes: bytes);
                 if (mounted) {
@@ -932,9 +940,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
               } catch (e) {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Gagal cetak Bluetooth etiket: $e'),
-                    ),
+                    SnackBar(content: Text('Gagal cetak Bluetooth etiket: $e')),
                   );
                 }
               }
@@ -1073,8 +1079,9 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
               ),
               actions: <Widget>[
                 TextButton(
-                  onPressed:
-                      isSubmitting ? null : () => Navigator.of(ctx).pop(false),
+                  onPressed: isSubmitting
+                      ? null
+                      : () => Navigator.of(ctx).pop(false),
                   child: const Text('Batal'),
                 ),
                 ElevatedButton(
@@ -1134,8 +1141,9 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
     final detail = _detail;
     final pengaturan = _pengaturan;
     if (detail == null || pengaturan == null) return;
-    final pembuat =
-        await widget.penggunaRepository.getPenggunaById(salinan.apotekerId);
+    final pembuat = await widget.penggunaRepository.getPenggunaById(
+      salinan.apotekerId,
+    );
     final lines = EtiketAndDocsPdfLayout.salinanResepA4Lines(
       detail: detail,
       salinan: salinan,
@@ -1144,7 +1152,8 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
       sipaApotekerPembuat: pembuat?.nomorSipa ?? pengaturan.nomorSipa,
     );
     try {
-      final svc = widget.documentPrinterService ??
+      final svc =
+          widget.documentPrinterService ??
           MethodChannelDocumentPrinterService();
       await svc.printDocument(
         jobName: 'Salinan Resep ${salinan.nomorSalinan}',
@@ -1200,7 +1209,8 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
   Widget build(BuildContext context) {
     final detail = _detail;
     final r = detail?.resep;
-    final canHandoff = r != null &&
+    final canHandoff =
+        r != null &&
         r.status == StatusResep.terskrin &&
         widget.onSerahkanKeKasir != null;
     return PopScope(
@@ -1214,33 +1224,129 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
           leading: IconButton(
             tooltip: 'Back',
             icon: const Icon(Icons.arrow_back),
-            onPressed:
-                _submitting ? null : () => Navigator.of(context).pop(_mutated),
+            onPressed: _submitting
+                ? null
+                : () => Navigator.of(context).pop(_mutated),
           ),
         ),
-        bottomNavigationBar: !canHandoff
+        bottomNavigationBar: !canHandoff || _loading || _error != null
             ? null
-            : SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-                  child: ElevatedButton.icon(
-                    key: const Key('resep_serahkan_kasir_btn'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.submitTeal,
-                      minimumSize: const Size.fromHeight(48),
+            : _buildHandoffBar(r),
+        body: _loading
+            ? const Center(
+                child: CircularProgressIndicator(
+                  semanticsLabel: 'Memuat detail resep',
+                ),
+              )
+            : _error != null || detail == null
+            ? _buildLoadError()
+            : _buildBody(detail),
+      ),
+    );
+  }
+
+  Widget _buildLoadError() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const Icon(
+              Icons.error_outline,
+              size: 44,
+              color: AppTheme.dangerRed,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _error ?? 'Resep tidak ditemukan.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 14),
+            ElevatedButton.icon(
+              onPressed: _loadData,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Coba Lagi'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHandoffBar(Resep resep) {
+    return Material(
+      color: AppTheme.surfaceWhite,
+      child: SafeArea(
+        top: false,
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            border: Border(top: BorderSide(color: AppTheme.borderSubtle)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    const Icon(
+                      Icons.verified_outlined,
+                      size: 18,
+                      color: AppTheme.submitTeal,
                     ),
-                    onPressed: _submitting ? null : _serahkanKeKasir,
-                    icon: const Icon(Icons.point_of_sale),
-                    label: const Text('Serahkan ke Kasir'),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Resep terskrin',
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(
+                              color: AppTheme.submitTeal,
+                              fontWeight: FontWeight.w700,
+                            ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${resep.nomorResep} · Pasien ${resep.namaPasien}',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: AppTheme.textSecondary,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  key: const Key('resep_serahkan_kasir_btn'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.submitTeal,
+                    minimumSize: const Size.fromHeight(56),
+                  ),
+                  onPressed: _submitting ? null : _serahkanKeKasir,
+                  icon: _submitting
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              Colors.white,
+                            ),
+                          ),
+                        )
+                      : const Icon(Icons.point_of_sale),
+                  label: Text(
+                    _submitting ? 'Menyerahkan...' : 'Serahkan ke Kasir',
                   ),
                 ),
-              ),
-        body: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null || detail == null
-                ? Center(child: Text(_error ?? 'Resep tidak ditemukan.'))
-                : _buildBody(detail),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1249,7 +1355,8 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
     final r = detail.resep;
     final isKasirOnly = _activeShiftUser?.peran == PeranPengguna.kasir;
     final apotekers = _licensedApotekerList;
-    final adaTidakSesuai = _skrAdmin == StatusSkrining.tidakSesuai ||
+    final adaTidakSesuai =
+        _skrAdmin == StatusSkrining.tidakSesuai ||
         _skrFarm == StatusSkrining.tidakSesuai ||
         _skrKlin == StatusSkrining.tidakSesuai;
 
@@ -1274,23 +1381,39 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Expanded(
-                      child: Text(
-                        r.nomorResep,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            r.nomorResep,
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Tanggal resep: ${formatTanggalId(r.tanggalResep)}',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                    const SizedBox(width: 8),
                     StatusPill(
                       text: r.status.label,
                       color: AppTheme.brandBlue,
+                      filled: r.status == StatusResep.terskrin,
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 8),
                 Wrap(
                   spacing: 6,
                   runSpacing: 4,
@@ -1310,145 +1433,50 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                       ),
                   ],
                 ),
-                const Divider(height: 16),
-                Text('Tanggal Resep: ${formatTanggalId(r.tanggalResep)}'),
-                Text(
-                  'Pasien: ${r.namaPasien}'
-                  '${r.usiaTahun != null ? ' | ${r.usiaTahun} thn' : ''}'
-                  '${(r.jenisKelamin ?? '').isNotEmpty ? ' | ${r.jenisKelamin}' : ''}'
-                  '${r.beratBadanGram != null ? ' | ${r.beratBadanGram} g' : ''}',
+                const Divider(height: 18),
+                _buildInfoLine(
+                  Icons.person_outline,
+                  'Pasien',
+                  '${r.namaPasien}'
+                      '${r.usiaTahun != null ? ' | ${r.usiaTahun} thn' : ''}'
+                      '${(r.jenisKelamin ?? '').isNotEmpty ? ' | ${r.jenisKelamin}' : ''}'
+                      '${r.beratBadanGram != null ? ' | ${r.beratBadanGram} g' : ''}',
                 ),
                 if ((r.alamatPasien ?? '').isNotEmpty)
-                  Text('Alamat: ${r.alamatPasien}'),
-                Text(
-                  'Dokter: ${r.namaDokter}'
-                  '${(r.sipDokter ?? '').isNotEmpty ? ' (SIP: ${r.sipDokter})' : ''}',
+                  _buildInfoLine(
+                    Icons.location_on_outlined,
+                    'Alamat',
+                    r.alamatPasien!,
+                  ),
+                _buildInfoLine(
+                  Icons.medical_services_outlined,
+                  'Dokter',
+                  '${r.namaDokter}'
+                      '${(r.sipDokter ?? '').isNotEmpty ? ' (SIP: ${r.sipDokter})' : ''}',
                 ),
-                Text(
-                  'Iter Dokter: ${r.jumlahIterDokter}x | Resep Asli: ${r.resepAsliTersimpan ? 'Tersimpan' : 'Tidak'}',
+                _buildInfoLine(
+                  Icons.repeat,
+                  'Iter / arsip',
+                  '${r.jumlahIterDokter}x iter | Resep asli '
+                      '${r.resepAsliTersimpan ? 'tersimpan' : 'tidak tersimpan'}',
                 ),
                 if ((detail.namaApotekerSkrining ?? '').isNotEmpty)
-                  Text(
-                    'Diskrining oleh: ${detail.namaApotekerSkrining} (SIPA: ${detail.sipaApotekerSkrining ?? '-'})',
-                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  _buildInfoLine(
+                    Icons.verified_user_outlined,
+                    'Diskrining oleh',
+                    '${detail.namaApotekerSkrining} (SIPA: ${detail.sipaApotekerSkrining ?? '-'})',
+                    boldValue: true,
                   ),
               ],
             ),
           ),
         ),
         const SizedBox(height: 12),
-        // Skrining 3 Aspek Card
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Text(
-                  'Skrining Resep 3 Aspek (PMK 73/2016 & PerBPOM 5/2026)',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.brandBlue,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                if (isKasirOnly)
-                  const InfoBannerBox(
-                    isWarning: true,
-                    text:
-                        'Peran Kasir tidak berwenang melakukan skrining resep. Wewenang ada pada APJ atau Apoteker Pendamping ber-SIPA aktif.',
-                  )
-                else ...<Widget>[
-                  if (apotekers.isNotEmpty) ...<Widget>[
-                    DropdownButtonFormField<String>(
-                      key: ValueKey<String?>(_selectedApotekerId),
-                      initialValue: _selectedApotekerId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Apoteker Penanggung Skrining *',
-                      ),
-                      items: apotekers
-                          .map(
-                            (u) => DropdownMenuItem<String>(
-                              value: u.id,
-                              child: Text(
-                                '${u.nama} (${u.peran.label} | SIPA ${u.nomorSipa ?? '-'})',
-                              ),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (v) =>
-                          setState(() => _selectedApotekerId = v),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                  _buildSkriningRow(
-                    keyPrefix: 'admin',
-                    label: '1. Aspek Administratif',
-                    value: _skrAdmin,
-                    controller: _catAdminCtrl,
-                    onChanged: (v) => setState(() => _skrAdmin = v),
-                  ),
-                  const SizedBox(height: 8),
-                  _buildSkriningRow(
-                    keyPrefix: 'farm',
-                    label: '2. Aspek Farmasetik',
-                    value: _skrFarm,
-                    controller: _catFarmCtrl,
-                    onChanged: (v) => setState(() => _skrFarm = v),
-                  ),
-                  const SizedBox(height: 8),
-                  _buildSkriningRow(
-                    keyPrefix: 'klin',
-                    label: '3. Aspek Klinis',
-                    value: _skrKlin,
-                    controller: _catKlinCtrl,
-                    onChanged: (v) => setState(() => _skrKlin = v),
-                  ),
-                  if (adaTidakSesuai && detail.komunikasiList.isEmpty) ...<Widget>[
-                    const SizedBox(height: 8),
-                    const InfoBannerBox(
-                      isWarning: true,
-                      icon: Icons.phone_in_talk_outlined,
-                      text:
-                          'Ada aspek Tidak Sesuai: Apoteker wajib menghubungi dokter dan mencatat Log Komunikasi Dokter di bawah sebelum status boleh menjadi Terskrin.',
-                    ),
-                  ],
-                  if (r.status != StatusResep.diserahkan &&
-                      r.status != StatusResep.dibatalkan) ...<Widget>[
-                    const SizedBox(height: 10),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: _submitting
-                                ? null
-                                : () =>
-                                    _simpanSkrining(StatusResep.ditangguhkan),
-                            child: const Text('Tangguhkan'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: ElevatedButton(
-                            key: const Key('resep_simpan_terskrin_btn'),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppTheme.submitTeal,
-                            ),
-                            onPressed: _submitting
-                                ? null
-                                : () => _simpanSkrining(StatusResep.terskrin),
-                            child: const Text('Simpan Terskrin'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ],
-              ],
-            ),
-          ),
+        _buildSkriningCard(
+          detail,
+          isKasirOnly: isKasirOnly,
+          apotekers: apotekers,
+          adaTidakSesuai: adaTidakSesuai,
         ),
         const SizedBox(height: 12),
         // Log Komunikasi Dokter Card
@@ -1536,9 +1564,8 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                 ...detail.items.map((itemDetail) {
                   final item = itemDetail.item;
                   final rac = itemDetail.racikan;
-                  final budExpired = rac != null &&
-                      rac.isAktif &&
-                      rac.isBudExpiredOn(_now());
+                  final budExpired =
+                      rac != null && rac.isAktif && rac.isBudExpiredOn(_now());
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: Container(
@@ -1572,16 +1599,17 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                                 fontSize: 13,
                               ),
                             ),
-                            Text(
-                              'BUD: ${rac.budTanggal} (${rac.budHari} hari)${budExpired ? ' [LEWAT BUD - TIDAK BOLEH DISERAHKAN]' : ''}',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12.5,
-                                color: budExpired
-                                    ? AppTheme.dangerRed
-                                    : AppTheme.submitTeal,
-                              ),
+                            const SizedBox(height: 8),
+                            InfoBannerBox(
+                              isWarning: budExpired,
+                              icon: budExpired
+                                  ? Icons.warning_amber
+                                  : Icons.schedule_outlined,
+                              text:
+                                  'BUD: ${rac.budTanggal} (${rac.budHari} hari)'
+                                  '${budExpired ? '\nLewat BUD. Racikan tidak boleh diserahkan.' : ''}',
                             ),
+                            const SizedBox(height: 8),
                             Text(
                               'Dasar BUD: ${rac.dasarBud}',
                               style: const TextStyle(
@@ -1711,6 +1739,176 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
     );
   }
 
+  Widget _buildInfoLine(
+    IconData icon,
+    String label,
+    String value, {
+    bool boldValue = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(icon, size: 18, color: AppTheme.textSecondary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                children: <TextSpan>[
+                  TextSpan(
+                    text: '$label: ',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  TextSpan(
+                    text: value,
+                    style: boldValue
+                        ? const TextStyle(fontWeight: FontWeight.w600)
+                        : null,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSkriningCard(
+    ResepDetail detail, {
+    required bool isKasirOnly,
+    required List<Pengguna> apotekers,
+    required bool adaTidakSesuai,
+  }) {
+    final r = detail.resep;
+    final selesai = [
+      _skrAdmin,
+      _skrFarm,
+      _skrKlin,
+    ].where((status) => status != StatusSkrining.belum).length;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              'Skrining Resep 3 Aspek',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                color: AppTheme.textPrimary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const Text(
+              'PMK 73/2016 & PerBPOM 5/2026',
+              style: TextStyle(color: AppTheme.textSecondary),
+            ),
+            const SizedBox(height: 10),
+            if (isKasirOnly)
+              const InfoBannerBox(
+                isWarning: true,
+                text:
+                    'Peran Kasir tidak berwenang melakukan skrining resep. Wewenang ada pada APJ atau Apoteker Pendamping ber-SIPA aktif.',
+              )
+            else ...<Widget>[
+              Text(
+                '$selesai dari 3 aspek sudah dinilai',
+                style: const TextStyle(
+                  color: AppTheme.textSecondary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 10),
+              if (apotekers.isNotEmpty) ...<Widget>[
+                DropdownButtonFormField<String>(
+                  key: ValueKey<String?>(_selectedApotekerId),
+                  initialValue: _selectedApotekerId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Apoteker Penanggung Skrining *',
+                  ),
+                  items: apotekers
+                      .map(
+                        (u) => DropdownMenuItem<String>(
+                          value: u.id,
+                          child: Text(
+                            '${u.nama} (${u.peran.label} | SIPA ${u.nomorSipa ?? '-'})',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) => setState(() => _selectedApotekerId = v),
+                ),
+                const SizedBox(height: 12),
+              ],
+              _buildSkriningRow(
+                keyPrefix: 'admin',
+                label: '1. Aspek Administratif',
+                value: _skrAdmin,
+                controller: _catAdminCtrl,
+                onChanged: (v) => setState(() => _skrAdmin = v),
+              ),
+              const SizedBox(height: 8),
+              _buildSkriningRow(
+                keyPrefix: 'farm',
+                label: '2. Aspek Farmasetik',
+                value: _skrFarm,
+                controller: _catFarmCtrl,
+                onChanged: (v) => setState(() => _skrFarm = v),
+              ),
+              const SizedBox(height: 8),
+              _buildSkriningRow(
+                keyPrefix: 'klin',
+                label: '3. Aspek Klinis',
+                value: _skrKlin,
+                controller: _catKlinCtrl,
+                onChanged: (v) => setState(() => _skrKlin = v),
+              ),
+              if (adaTidakSesuai && detail.komunikasiList.isEmpty) ...<Widget>[
+                const SizedBox(height: 10),
+                const InfoBannerBox(
+                  isWarning: true,
+                  icon: Icons.phone_in_talk_outlined,
+                  text:
+                      'Ada aspek Tidak Sesuai: Apoteker wajib menghubungi dokter dan mencatat Log Komunikasi Dokter di bawah sebelum status boleh menjadi Terskrin.',
+                ),
+              ],
+              if (r.status != StatusResep.diserahkan &&
+                  r.status != StatusResep.dibatalkan) ...<Widget>[
+                const SizedBox(height: 12),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: <Widget>[
+                    OutlinedButton(
+                      onPressed: _submitting
+                          ? null
+                          : () => _simpanSkrining(StatusResep.ditangguhkan),
+                      child: const Text('Tangguhkan'),
+                    ),
+                    ElevatedButton(
+                      key: const Key('resep_simpan_terskrin_btn'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.submitTeal,
+                      ),
+                      onPressed: _submitting
+                          ? null
+                          : () => _simpanSkrining(StatusResep.terskrin),
+                      child: const Text('Simpan Terskrin'),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildSkriningRow({
     required String keyPrefix,
     required String label,
@@ -1718,37 +1916,76 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
     required TextEditingController controller,
     required ValueChanged<StatusSkrining> onChanged,
   }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        DropdownButtonFormField<StatusSkrining>(
-          key: ValueKey<String>('skr_${keyPrefix}_${value.dbValue}'),
-          initialValue: value,
-          isExpanded: true,
-          decoration: InputDecoration(labelText: label),
-          items: StatusSkrining.values
-              .map(
-                (st) => DropdownMenuItem<StatusSkrining>(
-                  value: st,
-                  child: Text(st.label),
+    final (indicator, color) = switch (value) {
+      StatusSkrining.belum => (Icons.pending_outlined, AppTheme.textSecondary),
+      StatusSkrining.sesuai => (
+        Icons.check_circle_outline,
+        AppTheme.submitTeal,
+      ),
+      StatusSkrining.tidakSesuai => (Icons.warning_amber, AppTheme.warningText),
+      StatusSkrining.tidakBerlaku => (
+        Icons.remove_circle_outline,
+        AppTheme.textSecondary,
+      ),
+    };
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: AppTheme.canvasBg,
+        border: Border.all(color: AppTheme.borderSubtle),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(indicator, size: 20, color: color),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
                 ),
-              )
-              .toList(),
-          onChanged: (v) {
-            if (v != null) onChanged(v);
-          },
+              ],
+            ),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<StatusSkrining>(
+              key: ValueKey<String>('skr_${keyPrefix}_${value.dbValue}'),
+              initialValue: value,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Status aspek'),
+              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                color: color,
+                fontWeight: FontWeight.w600,
+              ),
+              items: StatusSkrining.values
+                  .map(
+                    (st) => DropdownMenuItem<StatusSkrining>(
+                      value: st,
+                      child: Text(st.label),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (v) {
+                if (v != null) onChanged(v);
+              },
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: Key('skr_${keyPrefix}_catatan'),
+              controller: controller,
+              decoration: InputDecoration(
+                labelText: value == StatusSkrining.tidakSesuai
+                    ? 'Catatan Ketidaksesuaian $label *'
+                    : 'Catatan $label (Opsional)',
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 6),
-        TextField(
-          key: Key('skr_${keyPrefix}_catatan'),
-          controller: controller,
-          decoration: InputDecoration(
-            labelText: value == StatusSkrining.tidakSesuai
-                ? 'Catatan Ketidaksesuaian $label *'
-                : 'Catatan $label (Opsional)',
-          ),
-        ),
-      ],
+      ),
     );
   }
 }

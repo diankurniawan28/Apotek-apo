@@ -21,13 +21,16 @@ class AksesLaporanPrompt extends StatelessWidget {
   Widget build(BuildContext context) {
     final repo = repository;
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(error ?? 'Verifikasi PIN petugas untuk membuka $namaLaporan.'),
-            const SizedBox(height: 8),
+            Text(
+              error ?? 'Verifikasi PIN petugas untuk membuka $namaLaporan.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
             FilledButton(
               onPressed: repo == null
                   ? null
@@ -108,6 +111,8 @@ class _DialogPinLaporanState extends State<_DialogPinLaporan> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+      scrollable: true,
       title: Text('PIN untuk ${widget.namaLaporan}'),
       content: FutureBuilder<List<Pengguna>>(
         future: _pengguna,

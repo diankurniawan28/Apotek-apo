@@ -362,7 +362,10 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
             ),
           ],
         ),
-        floatingActionButton: _companionLocked
+        floatingActionButton: _companionLocked ||
+                _loading ||
+                _error != null ||
+                _items.isEmpty
             ? null
             : FloatingActionButton.extended(
                 heroTag: 'fab_stok_opname_mulai',
@@ -379,52 +382,103 @@ class _StokOpnameListScreenState extends State<StokOpnameListScreen> {
     if (_loading) return const Center(child: CircularProgressIndicator());
     if (_error != null) {
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(_error!, textAlign: TextAlign.center),
-            const SizedBox(height: 10),
-            ElevatedButton(
-              onPressed: _loadData,
-              child: const Text('Coba Lagi'),
-            ),
-          ],
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const Icon(
+                Icons.error_outline,
+                size: 44,
+                color: AppTheme.dangerRed,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: AppTheme.textPrimary),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                onPressed: _loadData,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Coba Lagi'),
+              ),
+            ],
+          ),
         ),
       );
     }
 
     if (_items.isEmpty) {
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-        children: <Widget>[
-          if (_companionLocked) ...<Widget>[
-            const InfoBannerBox(
-              key: ValueKey<String>('so_companion_lock_banner'),
-              isWarning: true,
-              icon: Icons.lock_outline,
-              text:
-                  'Kunci Perangkat Pendamping aktif: pembuatan dan finalisasi Stok Opname diblokir di perangkat ini untuk mencegah hitung SO draft lokal yang tidak dapat disinkronkan. Jalankan Stok Opname di Perangkat Utama atau minta APJ membuka kunci sementara di menu Sinkronisasi.',
+      return RefreshIndicator(
+        onRefresh: _loadData,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+          children: <Widget>[
+            if (_companionLocked) ...<Widget>[
+              const InfoBannerBox(
+                key: ValueKey<String>('so_companion_lock_banner'),
+                isWarning: true,
+                icon: Icons.lock_outline,
+                text:
+                    'Kunci Perangkat Pendamping aktif: pembuatan dan finalisasi Stok Opname diblokir di perangkat ini untuk mencegah hitung SO draft lokal yang tidak dapat disinkronkan. Jalankan Stok Opname di Perangkat Utama atau minta APJ membuka kunci sementara di menu Sinkronisasi.',
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (_heldOrNegativeBatchCount > 0) ...<Widget>[
+              InfoBannerBox(
+                isWarning: true,
+                icon: Icons.warning_amber_rounded,
+                text:
+                    'Ada $_heldOrNegativeBatchCount batch bertanda tahan sync atau bersaldo negatif. Batch tersebut dikecualikan dari draft Stok Opname sampai direkonsiliasi oleh APJ di menu Sinkronisasi.',
+              ),
+              const SizedBox(height: 16),
+            ],
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+              child: Column(
+                children: <Widget>[
+                  Icon(
+                    Icons.fact_check_outlined,
+                    size: 46,
+                    color: AppTheme.textSecondary,
+                  ),
+                  SizedBox(height: 12),
+                  Text(
+                    'Belum ada sesi Stok Opname.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                  SizedBox(height: 6),
+                  Text(
+                    'Tekan "Mulai Opname" untuk SO Bulanan NPP, OOT/Prekursor, '
+                    'SO Penuh, Per Rak, Pilih Obat, atau Cek Karantina.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
+            if (!_companionLocked)
+              Center(
+                child: ElevatedButton.icon(
+                  onPressed: _openMulaiOpnameDialog,
+                  icon: const Icon(Icons.playlist_add_check),
+                  label: const Text('Mulai Opname'),
+                ),
+              ),
           ],
-          if (_heldOrNegativeBatchCount > 0) ...<Widget>[
-            InfoBannerBox(
-              isWarning: true,
-              icon: Icons.warning_amber_rounded,
-              text:
-                  'Ada $_heldOrNegativeBatchCount batch bertanda tahan sync atau bersaldo negatif. Batch tersebut dikecualikan dari draft Stok Opname sampai direkonsiliasi oleh APJ di menu Sinkronisasi.',
-            ),
-            const SizedBox(height: 16),
-          ],
-          const Padding(
-            padding: EdgeInsets.all(24),
-            child: Text(
-              'Belum ada sesi Stok Opname.\nTekan "Mulai Opname" untuk SO Bulanan NPP, OOT/Prekursor, SO Penuh, Per Rak, Pilih Obat, atau Cek Karantina.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: AppTheme.textSecondary),
-            ),
-          ),
-        ],
+        ),
       );
     }
 

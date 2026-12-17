@@ -66,6 +66,8 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
+  int get _jumlahItemRacikan => _items.where((i) => i.isRacikan).length;
+
   @override
   void initState() {
     super.initState();
@@ -77,8 +79,9 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
       _namaPasienCtrl.text = ex.namaPasien;
       _usiaCtrl.text = ex.usiaTahun != null ? '${ex.usiaTahun}' : '';
       _jenisKelamin = ex.jenisKelamin;
-      _beratBadanCtrl.text =
-          ex.beratBadanGram != null ? '${ex.beratBadanGram}' : '';
+      _beratBadanCtrl.text = ex.beratBadanGram != null
+          ? '${ex.beratBadanGram}'
+          : '';
       _alamatPasienCtrl.text = ex.alamatPasien ?? '';
       _noHpPasienCtrl.text = ex.noHpPasien ?? '';
       _namaDokterCtrl.text = ex.namaDokter;
@@ -102,8 +105,9 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
       final users = await widget.penggunaRepository.listPengguna(
         hanyaAktif: true,
       );
-      final kefarmasian =
-          users.where((u) => u.peran.isTenagaKefarmasian).toList();
+      final kefarmasian = users
+          .where((u) => u.peran.isTenagaKefarmasian)
+          .toList();
       if (widget.existing != null) {
         for (final itemDetail in widget.existing!.items) {
           final ob = await widget.obatRepository.getObatWithSatuan(
@@ -166,9 +170,11 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
 
   Future<void> _pickTanggalResep() async {
     final now = _now();
+    final parsed = DateTime.tryParse(_tanggalResepCtrl.text.trim());
+    final initialDate = parsed != null && !parsed.isAfter(now) ? parsed : now;
     final picked = await showDatePicker(
       context: context,
-      initialDate: now,
+      initialDate: initialDate,
       firstDate: DateTime(2020),
       lastDate: DateTime(now.year, now.month, now.day),
     );
@@ -263,8 +269,9 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
                     onChanged: (sid) {
                       if (sid == null) return;
                       setDlgState(() {
-                        selectedSatuan = selectedSummary.satuanList
-                            .firstWhere((s) => s.id == sid);
+                        selectedSatuan = selectedSummary.satuanList.firstWhere(
+                          (s) => s.id == sid,
+                        );
                       });
                     },
                   ),
@@ -288,15 +295,15 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
                     key: const Key('resep_item_aturan_field'),
                     controller: aturanCtrl,
                     decoration: const InputDecoration(
-                      labelText: 'Aturan Pakai (misal: 3x sehari sesudah makan)',
+                      labelText:
+                          'Aturan Pakai (misal: 3x sehari sesudah makan)',
                     ),
                   ),
                   const SizedBox(height: 6),
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     value: isRacikan,
-                    onChanged: (v) =>
-                        setDlgState(() => isRacikan = v ?? false),
+                    onChanged: (v) => setDlgState(() => isRacikan = v ?? false),
                     title: const Text(
                       'Tandai sebagai item racikan',
                       style: TextStyle(fontSize: 13.5),
@@ -441,7 +448,6 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
-        backgroundColor: Colors.white,
         appBar: AppBar(
           title: Text(
             widget.existing != null ? 'Ubah Draft Resep' : 'Resep Baru',
@@ -452,340 +458,458 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
             onPressed: _saving ? null : () => Navigator.of(context).maybePop(),
           ),
         ),
-        bottomNavigationBar: _loading
-            ? null
-            : StickySaveBar(
-                label: 'Simpan Draft Resep',
-                isSaving: _saving,
-                onPressed: _simpan,
-              ),
         body: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : ListView(
-                controller: _scrollController,
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+            ? const Center(
+                child: CircularProgressIndicator(
+                  semanticsLabel: 'Memuat master obat',
+                ),
+              )
+            : Column(
                 children: <Widget>[
-                  if (_error != null) ...<Widget>[
-                    InfoBannerBox(
-                      key: const ValueKey<String>('resep_form_error_banner'),
-                      isWarning: true,
-                      icon: Icons.error_outline,
-                      text: _error!,
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  const InfoBannerBox(
-                    icon: Icons.edit_calendar_outlined,
-                    text:
-                        'Tanggal resep wajib diisi manual sesuai tulisan pada resep dokter (tidak diisi otomatis dengan hari ini dan tidak boleh tanggal masa depan).',
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: TextField(
-                          key: const Key('resep_tanggal_field'),
-                          controller: _tanggalResepCtrl,
-                          decoration: InputDecoration(
-                            labelText: 'Tanggal Resep (YYYY-MM-DD) *',
-                            hintText: 'Contoh: 2026-12-06',
-                            suffixIcon: IconButton(
-                              tooltip: 'Pilih tanggal resep',
-                              onPressed: _pickTanggalResep,
-                              icon: const Icon(Icons.calendar_today_outlined),
+                  Expanded(
+                    child: ListView(
+                      controller: _scrollController,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+                      children: <Widget>[
+                        if (_error != null) ...<Widget>[
+                          InfoBannerBox(
+                            key: const ValueKey<String>(
+                              'resep_form_error_banner',
                             ),
+                            isWarning: true,
+                            icon: Icons.error_outline,
+                            text: _error!,
                           ),
+                          const SizedBox(height: 12),
+                        ],
+                        const InfoBannerBox(
+                          icon: Icons.edit_calendar_outlined,
+                          text:
+                              'Tanggal resep wajib diisi manual sesuai tulisan pada resep dokter (tidak diisi otomatis dengan hari ini dan tidak boleh tanggal masa depan).',
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: DropdownButtonFormField<JenisResep>(
-                          key: ValueKey<JenisResep>(_jenisResep),
-                          initialValue: _jenisResep,
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Jenis Resep *',
-                          ),
-                          items: JenisResep.values
-                              .map(
-                                (j) => DropdownMenuItem<JenisResep>(
-                                  value: j,
-                                  child: Text(j.label),
+                        const SizedBox(height: 10),
+                        const InfoBannerBox(
+                          icon: Icons.vaccines_outlined,
+                          text:
+                              'BUD racikan dihitung otomatis saat peracikan di halaman detail, mengikuti bentuk sediaan dan batas produksi awal. Etiket dicetak dari halaman detail.',
+                        ),
+                        const SizedBox(height: 14),
+                        const _SectionHeader(
+                          icon: Icons.receipt_long_outlined,
+                          title: 'Identitas Resep',
+                        ),
+                        const SizedBox(height: 8),
+                        _ResponsiveFieldRow(
+                          children: <Widget>[
+                            TextField(
+                              key: const Key('resep_tanggal_field'),
+                              controller: _tanggalResepCtrl,
+                              decoration: InputDecoration(
+                                labelText: 'Tanggal Resep (YYYY-MM-DD) *',
+                                hintText: 'Contoh: 2026-12-06',
+                                suffixIcon: IconButton(
+                                  tooltip: 'Pilih tanggal resep',
+                                  onPressed: _pickTanggalResep,
+                                  icon: const Icon(
+                                    Icons.calendar_today_outlined,
+                                  ),
                                 ),
-                              )
-                              .toList(),
-                          onChanged: (v) {
-                            if (v != null) setState(() => _jenisResep = v);
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (_kefarmasianUsers.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 10),
-                    DropdownButtonFormField<String>(
-                      key: ValueKey<String?>(_selectedAktorId),
-                      initialValue: _selectedAktorId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Petugas Penerima (Tenaga Kefarmasian) *',
-                      ),
-                      items: _kefarmasianUsers
-                          .map(
-                            (u) => DropdownMenuItem<String>(
-                              value: u.id,
-                              child: Text('${u.nama} (${u.peran.label})'),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (v) => setState(() => _selectedAktorId = v),
-                    ),
-                  ],
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Data Pasien',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.brandBlue,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    key: const Key('resep_nama_pasien_field'),
-                    controller: _namaPasienCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Nama Pasien *',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: TextField(
-                          controller: _usiaCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Usia (tahun)',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: DropdownButtonFormField<String?>(
-                          key: ValueKey<String?>(_jenisKelamin),
-                          initialValue: _jenisKelamin,
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Jenis Kelamin',
-                          ),
-                          items: const <DropdownMenuItem<String?>>[
-                            DropdownMenuItem<String?>(
-                              value: null,
-                              child: Text('-'),
-                            ),
-                            DropdownMenuItem<String?>(
-                              value: 'L',
-                              child: Text('Laki-laki (L)'),
-                            ),
-                            DropdownMenuItem<String?>(
-                              value: 'P',
-                              child: Text('Perempuan (P)'),
-                            ),
-                          ],
-                          onChanged: (v) => setState(() => _jenisKelamin = v),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: _beratBadanCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'BB (gram)',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _alamatPasienCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Alamat Pasien',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _noHpPasienCtrl,
-                    keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(
-                      labelText: 'No. HP Pasien',
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Data Dokter Penulis Resep',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.brandBlue,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    key: const Key('resep_nama_dokter_field'),
-                    controller: _namaDokterCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Nama Dokter *',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: TextField(
-                          key: const Key('resep_sip_dokter_field'),
-                          controller: _sipDokterCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'SIP Dokter',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: _telpDokterCtrl,
-                          keyboardType: TextInputType.phone,
-                          decoration: const InputDecoration(
-                            labelText: 'Telepon Dokter',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _alamatDokterCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Alamat Praktik Dokter',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: TextField(
-                          controller: _iterDokterCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Jumlah Iter Dokter',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: _tuslahCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Tuslah / Embalase (Rp)',
-                            prefixText: 'Rp ',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: _parafDokterAda,
-                    onChanged: (v) =>
-                        setState(() => _parafDokterAda = v ?? false),
-                    title: const Text(
-                      'Paraf / tanda tangan dokter tertera pada resep',
-                      style: TextStyle(fontSize: 13.5),
-                    ),
-                  ),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: _resepAsliTersimpan,
-                    onChanged: (v) =>
-                        setState(() => _resepAsliTersimpan = v ?? true),
-                    title: const Text(
-                      'Resep asli diterima dan diarsipkan di apotek',
-                      style: TextStyle(fontSize: 13.5),
-                    ),
-                  ),
-                  TextField(
-                    controller: _catatanCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Catatan Resep (Opsional)',
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: <Widget>[
-                      const Expanded(
-                        child: Text(
-                          'Daftar Obat Resep',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.brandBlue,
-                          ),
-                        ),
-                      ),
-                      OutlinedButton.icon(
-                        key: const Key('resep_tambah_item_btn'),
-                        onPressed: _openTambahItemDialog,
-                        icon: const Icon(Icons.add),
-                        label: const Text('Tambah Obat'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  if (_items.isEmpty)
-                    const Card(
-                      child: Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Text(
-                          'Belum ada obat di resep ini. Ketuk "Tambah Obat" untuk memilih obat dari master.',
-                          style: TextStyle(color: AppTheme.textSecondary),
-                        ),
-                      ),
-                    )
-                  else
-                    ...List<Widget>.generate(_items.length, (idx) {
-                      final it = _items[idx];
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Card(
-                          child: ListTile(
-                            title: Text(
-                              '${it.obat.namaObat}${it.isRacikan ? ' [Racikan]' : ''}',
-                              style: const TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                            subtitle: Text(
-                              '${it.qtyInput} ${it.satuan.namaSatuan} (${it.qtyInput * it.satuan.faktorKeDasar} ${it.obat.satuanDasar})'
-                              '${it.signa.isNotEmpty ? '\nSigna: ${it.signa}' : ''}'
-                              '${it.aturanPakai.isNotEmpty ? '\nAturan: ${it.aturanPakai}' : ''}',
-                            ),
-                            trailing: IconButton(
-                              tooltip: 'Hapus item',
-                              onPressed: () =>
-                                  setState(() => _items.removeAt(idx)),
-                              icon: const Icon(
-                                Icons.delete_outline,
-                                color: AppTheme.dangerRed,
                               ),
                             ),
+                            DropdownButtonFormField<JenisResep>(
+                              key: ValueKey<JenisResep>(_jenisResep),
+                              initialValue: _jenisResep,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Jenis Resep *',
+                              ),
+                              items: JenisResep.values
+                                  .map(
+                                    (j) => DropdownMenuItem<JenisResep>(
+                                      value: j,
+                                      child: Text(j.label),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _jenisResep = v);
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+                        if (_kefarmasianUsers.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 8),
+                          DropdownButtonFormField<String>(
+                            key: ValueKey<String?>(_selectedAktorId),
+                            initialValue: _selectedAktorId,
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                              labelText:
+                                  'Petugas Penerima (Tenaga Kefarmasian) *',
+                            ),
+                            items: _kefarmasianUsers
+                                .map(
+                                  (u) => DropdownMenuItem<String>(
+                                    value: u.id,
+                                    child: Text('${u.nama} (${u.peran.label})'),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: (v) =>
+                                setState(() => _selectedAktorId = v),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        const _SectionHeader(
+                          icon: Icons.person_outline,
+                          title: 'Data Pasien',
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          key: const Key('resep_nama_pasien_field'),
+                          controller: _namaPasienCtrl,
+                          textCapitalization: TextCapitalization.words,
+                          decoration: const InputDecoration(
+                            labelText: 'Nama Pasien *',
                           ),
                         ),
-                      );
-                    }),
+                        const SizedBox(height: 8),
+                        _ResponsiveFieldRow(
+                          children: <Widget>[
+                            TextField(
+                              controller: _usiaCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: 'Usia (tahun)',
+                              ),
+                            ),
+                            DropdownButtonFormField<String?>(
+                              key: ValueKey<String?>(_jenisKelamin),
+                              initialValue: _jenisKelamin,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Jenis Kelamin',
+                              ),
+                              items: const <DropdownMenuItem<String?>>[
+                                DropdownMenuItem<String?>(
+                                  value: null,
+                                  child: Text('-'),
+                                ),
+                                DropdownMenuItem<String?>(
+                                  value: 'L',
+                                  child: Text('Laki-laki (L)'),
+                                ),
+                                DropdownMenuItem<String?>(
+                                  value: 'P',
+                                  child: Text('Perempuan (P)'),
+                                ),
+                              ],
+                              onChanged: (v) =>
+                                  setState(() => _jenisKelamin = v),
+                            ),
+                            TextField(
+                              controller: _beratBadanCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: 'BB (gram)',
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _alamatPasienCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Alamat Pasien',
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _noHpPasienCtrl,
+                          keyboardType: TextInputType.phone,
+                          decoration: const InputDecoration(
+                            labelText: 'No. HP Pasien',
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        const _SectionHeader(
+                          icon: Icons.medical_services_outlined,
+                          title: 'Data Dokter Penulis Resep',
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          key: const Key('resep_nama_dokter_field'),
+                          controller: _namaDokterCtrl,
+                          textCapitalization: TextCapitalization.words,
+                          decoration: const InputDecoration(
+                            labelText: 'Nama Dokter *',
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        _ResponsiveFieldRow(
+                          children: <Widget>[
+                            TextField(
+                              key: const Key('resep_sip_dokter_field'),
+                              controller: _sipDokterCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'SIP Dokter',
+                              ),
+                            ),
+                            TextField(
+                              controller: _telpDokterCtrl,
+                              keyboardType: TextInputType.phone,
+                              decoration: const InputDecoration(
+                                labelText: 'Telepon Dokter',
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _alamatDokterCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Alamat Praktik Dokter',
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        _ResponsiveFieldRow(
+                          children: <Widget>[
+                            TextField(
+                              controller: _iterDokterCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: 'Jumlah Iter Dokter',
+                              ),
+                            ),
+                            TextField(
+                              controller: _tuslahCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: 'Tuslah / Embalase (Rp)',
+                                prefixText: 'Rp ',
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: _parafDokterAda,
+                          onChanged: (v) =>
+                              setState(() => _parafDokterAda = v ?? false),
+                          title: const Text(
+                            'Paraf / tanda tangan dokter tertera pada resep',
+                            style: TextStyle(fontSize: 13.5),
+                          ),
+                        ),
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: _resepAsliTersimpan,
+                          onChanged: (v) =>
+                              setState(() => _resepAsliTersimpan = v ?? true),
+                          title: const Text(
+                            'Resep asli diterima dan diarsipkan di apotek',
+                            style: TextStyle(fontSize: 13.5),
+                          ),
+                        ),
+                        TextField(
+                          controller: _catatanCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Catatan Resep (Opsional)',
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Row(
+                          children: <Widget>[
+                            const Expanded(
+                              child: _SectionHeader(
+                                icon: Icons.medication_liquid_outlined,
+                                title: 'Daftar Obat Resep',
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            OutlinedButton.icon(
+                              key: const Key('resep_tambah_item_btn'),
+                              onPressed: _openTambahItemDialog,
+                              icon: const Icon(Icons.add),
+                              label: const Text('Tambah Obat'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        if (_items.isEmpty)
+                          const Card(
+                            child: Padding(
+                              padding: EdgeInsets.all(16),
+                              child: Text(
+                                'Belum ada obat di resep ini. Ketuk "Tambah Obat" untuk memilih obat dari master.',
+                                style: TextStyle(color: AppTheme.textSecondary),
+                              ),
+                            ),
+                          )
+                        else
+                          ...List<Widget>.generate(_items.length, (idx) {
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: _buildItemCard(idx),
+                            );
+                          }),
+                        if (_jumlahItemRacikan > 0) ...<Widget>[
+                          const SizedBox(height: 4),
+                          InfoBannerBox(
+                            icon: Icons.schedule_outlined,
+                            text:
+                                '$_jumlahItemRacikan item racikan. BUD dan etiket dihitung otomatis pada halaman detail resep setelah skrining.',
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  StickySaveBar(
+                    label: 'Simpan Draft Resep',
+                    isSaving: _saving,
+                    onPressed: _simpan,
+                  ),
                 ],
               ),
       ),
+    );
+  }
+
+  Widget _buildItemCard(int idx) {
+    final it = _items[idx];
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          it.obat.namaObat,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                      ),
+                      if (it.isRacikan)
+                        const StatusPill(
+                          text: 'Racikan',
+                          color: Color(0xFF6A1B9A),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${it.qtyInput} ${it.satuan.namaSatuan} (${it.qtyInput * it.satuan.faktorKeDasar} ${it.obat.satuanDasar})',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  if (it.signa.isNotEmpty)
+                    Text(
+                      'Signa: ${it.signa}',
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                  if (it.aturanPakai.isNotEmpty)
+                    Text(
+                      'Aturan: ${it.aturanPakai}',
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                  if (it.isRacikan)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text(
+                        'BUD dihitung otomatis saat peracikan',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.submitTeal,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Hapus item',
+              onPressed: () => setState(() => _items.removeAt(idx)),
+              icon: const Icon(Icons.delete_outline, color: AppTheme.dangerRed),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader({required this.icon, required this.title});
+
+  final IconData icon;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: <Widget>[
+        Icon(icon, size: 19, color: AppTheme.brandBlue),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            title,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: AppTheme.brandBlue,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ResponsiveFieldRow extends StatelessWidget {
+  const _ResponsiveFieldRow({required this.children});
+
+  final List<Widget> children;
+
+  static const double _gap = 8;
+
+  @override
+  Widget build(BuildContext context) {
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final available = constraints.maxWidth;
+        final singleColumn = available < 340 || textScale > 1.25;
+        final columns = singleColumn ? 1 : 2;
+        final itemWidth = columns == 1
+            ? available
+            : (available - _gap) / columns;
+        return Wrap(
+          spacing: _gap,
+          runSpacing: _gap,
+          children: [
+            for (final child in children)
+              SizedBox(width: itemWidth, child: child),
+          ],
+        );
+      },
     );
   }
 }

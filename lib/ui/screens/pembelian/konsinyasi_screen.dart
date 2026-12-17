@@ -9,7 +9,10 @@ import '../../../domain/models/domain_exceptions.dart';
 import '../../../domain/models/obat.dart';
 import '../../../domain/models/supplier.dart';
 import '../../../domain/utils/rupiah.dart';
+import '../../theme/app_theme.dart';
 import '../../widgets/akses_laporan_prompt.dart';
+import '../../widgets/farmasi_badges.dart';
+import '../../widgets/sticky_save_bar.dart';
 import 'supplier_form_screen.dart';
 
 class KonsinyasiScreen extends StatefulWidget {
@@ -120,9 +123,52 @@ class _KonsinyasiScreenState extends State<KonsinyasiScreen> {
           : FutureBuilder<List<Supplier>>(
               future: _supplier,
               builder: (context, snapshot) {
-                if (snapshot.hasError) return Center(child: Text('${snapshot.error}'));
+                if (snapshot.hasError) {
+                  return Center(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              InfoBannerBox(
+                                isWarning: true,
+                                icon: Icons.error_outline,
+                                text: 'Daftar penitip gagal dimuat: ${snapshot.error}',
+                              ),
+                              const SizedBox(height: 8),
+                              OutlinedButton(
+                                onPressed: () => setState(() {
+                                  _supplier = widget.supplierRepository
+                                      .listSuppliers(includeArchived: true);
+                                }),
+                                child: const Text('Coba Lagi'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }
                 final suppliers = snapshot.data;
-                if (suppliers == null) return const Center(child: CircularProgressIndicator());
+                if (suppliers == null) {
+                  return const Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CircularProgressIndicator(),
+                        SizedBox(height: 12),
+                        Text(
+                          'Memuat daftar penitip...',
+                          style: TextStyle(color: AppTheme.textSecondary),
+                        ),
+                      ],
+                    ),
+                  );
+                }
                 final pilihan = suppliers.where((s) => s.id == penitip?.id).firstOrNull;
                 return ListView(
                   padding: const EdgeInsets.all(16),
@@ -141,20 +187,59 @@ class _KonsinyasiScreenState extends State<KonsinyasiScreen> {
                       ],
                       onChanged: _pilihPenitip,
                     ),
-                    TextButton(onPressed: _tambahPenitip, child: const Text('Tambah Penitip')),
-                    if (pilihan != null) ...[
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: _tambahPenitip,
+                        icon: const Icon(Icons.person_add_alt_1),
+                        label: const Text('Tambah Penitip'),
+                      ),
+                    ),
+                    if (pilihan == null)
+                      const _KonsinyasiEmptyCard(
+                        icon: Icons.storefront_outlined,
+                        title: 'Pilih penitip',
+                        body:
+                            'Pilih supplier titipan untuk melihat saldo, batch, dan bukti setoran.',
+                      )
+                    else ...[
                       if (pilihan.isAktif)
-                        FilledButton.icon(
-                          onPressed: () => _terima(pilihan, akses),
-                          icon: const Icon(Icons.add),
-                          label: const Text('Terima Titipan'),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: FilledButton.icon(
+                              onPressed: () => _terima(pilihan, akses),
+                              icon: const Icon(Icons.add),
+                              label: const Text('Terima Titipan'),
+                            ),
+                          ),
+                        )
+                      else
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 8),
+                          child: InfoBannerBox(
+                            isWarning: true,
+                            icon: Icons.archive_outlined,
+                            text:
+                                'Penitip ini diarsipkan. Penerimaan titipan baru tidak dapat dicatat.',
+                          ),
                         ),
                       FutureBuilder<KonsinyasiRingkasan>(
                         future: _ringkasan,
                         builder: (context, result) {
-                          if (result.hasError) return Text('${result.error}');
+                          if (result.hasError) {
+                            return InfoBannerBox(
+                              isWarning: true,
+                              icon: Icons.error_outline,
+                              text: 'Ringkasan gagal dimuat: ${result.error}',
+                            );
+                          }
                           if (result.connectionState != ConnectionState.done) {
-                            return const LinearProgressIndicator();
+                            return const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 16),
+                              child: LinearProgressIndicator(),
+                            );
                           }
                           final ringkasan = result.data;
                           return ringkasan == null
@@ -175,81 +260,143 @@ class _KonsinyasiScreenState extends State<KonsinyasiScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (data.bolehSetor) ...[
+        if (data.bolehSetor)
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Saldo titipan',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      StatusPill(
+                        text: data.buktiDitahan > 0 ? 'Perlu rekonsiliasi' : 'Tercatat',
+                        color: data.buktiDitahan > 0
+                            ? const Color(0xFFB45309)
+                            : const Color(0xFF1B7F3A),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
                   Text('Nilai titipan terjual ${formatRupiah(data.nilaiTerjual)}'),
                   Text('Sudah disetor ${formatRupiah(data.totalSetor)}'),
-                  Text(saldo >= 0
-                      ? 'Sisa setoran ${formatRupiah(saldo)}'
-                      : 'Kelebihan setoran ${formatRupiah(-saldo)}. Periksa bukti dengan APJ.'),
-                  if (data.buktiDitahan > 0)
-                    Text(
-                      'Menunggu rekonsiliasi. Bukti bank bernomor sama senilai '
-                      '${formatRupiah(data.nominalDitahan)} masih ditahan di luar saldo setoran '
-                      'dan pengeluaran bank. Periksa di Sinkronisasi → Rekonsiliasi Sync.',
+                  Text(
+                    saldo >= 0
+                        ? 'Sisa setoran ${formatRupiah(saldo)}'
+                        : 'Kelebihan setoran ${formatRupiah(-saldo)}. Periksa bukti dengan APJ.',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  if (data.buktiDitahan > 0) ...[
+                    const SizedBox(height: 8),
+                    InfoBannerBox(
+                      isWarning: true,
+                      text:
+                          'Menunggu rekonsiliasi. Bukti bank bernomor sama senilai '
+                          '${formatRupiah(data.nominalDitahan)} masih ditahan di luar saldo setoran '
+                          'dan pengeluaran bank. Periksa di Sinkronisasi → Rekonsiliasi Sync.',
                     ),
-                  if (saldo > 0)
-                    TextButton(
-                      onPressed: () => _aksiBukti(
-                        judul: 'Catat Setoran', labelJumlah: 'Nominal Rupiah',
-                        labelPilihan: 'Bayar dari bank (kas mengikuti shift perangkat ini)',
-                        simpan: (nominal, bukti, bank, menungguApj) async {
-                          await widget.repository.setor(
-                            akses: akses, supplierId: supplier.id,
-                            nominal: nominal, bukti: bukti, lewatBank: bank,
-                            simpanMenungguApj: menungguApj,
-                          );
-                        },
+                  ],
+                  if (saldo > 0) ...[
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: () => _aksiBukti(
+                          judul: 'Catat Setoran', labelJumlah: 'Nominal Rupiah',
+                          labelPilihan: 'Bayar dari bank (kas mengikuti shift perangkat ini)',
+                          simpan: (nominal, bukti, bank, menungguApj) async {
+                            await widget.repository.setor(
+                              akses: akses, supplierId: supplier.id,
+                              nominal: nominal, bukti: bukti, lewatBank: bank,
+                              simpanMenungguApj: menungguApj,
+                            );
+                          },
+                        ),
+                        icon: const Icon(Icons.payments_outlined),
+                        label: const Text('Catat Setoran'),
                       ),
-                      child: const Text('Catat Setoran'),
                     ),
+                  ],
                 ],
               ),
             ),
           ),
-        ],
-        const ListTile(title: Text('Batch Titipan')),
-        if (data.batch.isEmpty) const ListTile(title: Text('Belum ada titipan.')),
-        for (final batch in data.batch)
-          ListTile(
-            title: Text('${batch['nama_obat']} · ${batch['nomor_batch']}'),
-            subtitle: Text(
-              'ED ${batch['tanggal_ed']} · Aktif ${batch['aktif']} · '
-              'Karantina ${batch['karantina']} · Terjual ${batch['terjual']} '
-              '${batch['satuan_dasar']}'
-              '${batch['ditahan'] == true ? '\nDitahan · Periksa Rekonsiliasi Sync' : ''}',
-            ),
-            trailing: (batch['aktif'] as int) > 0 || (batch['karantina'] as int) > 0
-                ? TextButton(
-                    onPressed: () => _aksiBukti(
-                      judul: 'Kembalikan ke Penitip',
-                      labelJumlah: 'Jumlah (${batch['satuan_dasar']})',
-                      labelPilihan: 'Ambil dari karantina',
-                      simpan: (qty, bukti, karantina, _) => widget.repository.returKePenitip(
-                        akses: akses, batchId: batch['id'] as String,
-                        qtyDasar: qty, bukti: bukti, dariKarantina: karantina,
-                      ),
-                    ),
-                    child: const Text('Retur'),
-                  )
-                : null,
+        const SizedBox(height: 12),
+        _sectionTitle('Batch Titipan'),
+        if (data.batch.isEmpty)
+          const _KonsinyasiEmptyCard(
+            icon: Icons.inventory_2_outlined,
+            title: 'Belum ada titipan',
+            body: 'Batch titipan muncul setelah penerimaan titipan dicatat.',
           ),
-        const ListTile(title: Text('Riwayat dan Bukti')),
-        if (data.riwayat.isEmpty) const ListTile(title: Text('Belum ada bukti.')),
+        for (final batch in data.batch)
+          Card(
+            margin: const EdgeInsets.only(bottom: 8),
+            child: ListTile(
+              title: Text('${batch['nama_obat']} · ${batch['nomor_batch']}'),
+              subtitle: Text(
+                'ED ${batch['tanggal_ed']} · Aktif ${batch['aktif']} · '
+                'Karantina ${batch['karantina']} · Terjual ${batch['terjual']} '
+                '${batch['satuan_dasar']}'
+                '${batch['ditahan'] == true ? '\nDitahan · Periksa Rekonsiliasi Sync' : ''}',
+              ),
+              trailing: (batch['aktif'] as int) > 0 || (batch['karantina'] as int) > 0
+                  ? TextButton(
+                      onPressed: () => _aksiBukti(
+                        judul: 'Kembalikan ke Penitip',
+                        labelJumlah: 'Jumlah (${batch['satuan_dasar']})',
+                        labelPilihan: 'Ambil dari karantina',
+                        simpan: (qty, bukti, karantina, _) => widget.repository.returKePenitip(
+                          akses: akses, batchId: batch['id'] as String,
+                          qtyDasar: qty, bukti: bukti, dariKarantina: karantina,
+                        ),
+                      ),
+                      child: const Text('Retur'),
+                    )
+                  : null,
+            ),
+          ),
+        const SizedBox(height: 4),
+        _sectionTitle('Riwayat dan Bukti'),
+        if (data.riwayat.isEmpty)
+          const _KonsinyasiEmptyCard(
+            icon: Icons.receipt_long_outlined,
+            title: 'Belum ada bukti',
+            body: 'Setoran dan retur yang dicatat akan muncul di sini.',
+          ),
         for (final row in data.riwayat)
-          ListTile(
-            title: Text(row['jenis'] == 'setoran'
-                ? 'Setoran ${formatRupiah(row['nominal'] as int)}'
-                : '${JenisMutasi.fromDb(row['jenis'] as String).label} · '
-                  '${row['nama']} (${row['nomor_batch']}) · ${row['qty']} unit'),
-            subtitle: Text(_rincianRiwayat(row)),
+          Card(
+            margin: const EdgeInsets.only(bottom: 8),
+            child: ListTile(
+              title: Text(row['jenis'] == 'setoran'
+                  ? 'Setoran ${formatRupiah(row['nominal'] as int)}'
+                  : '${JenisMutasi.fromDb(row['jenis'] as String).label} · '
+                    '${row['nama']} (${row['nomor_batch']}) · ${row['qty']} unit'),
+              subtitle: Text(_rincianRiwayat(row)),
+              trailing: row['status_setoran'] == 'ditahan'
+                  ? const StatusPill(text: 'Ditahan', color: Color(0xFFB45309))
+                  : (row['status_setoran'] == 'menunggu_jurnal'
+                      ? const StatusPill(text: 'Menunggu jurnal', color: Color(0xFF155EEF))
+                      : null),
+            ),
           ),
       ],
+    );
+  }
+
+  Widget _sectionTitle(String text) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Text(
+        text,
+        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+      ),
     );
   }
   String _rincianRiwayat(Map<String, Object?> row) {
@@ -269,6 +416,35 @@ class _KonsinyasiScreenState extends State<KonsinyasiScreen> {
     ].join('\n');
   }
 
+}
+
+class _KonsinyasiEmptyCard extends StatelessWidget {
+  const _KonsinyasiEmptyCard({
+    required this.icon,
+    required this.title,
+    required this.body,
+  });
+
+  final IconData icon;
+  final String title;
+  final String body;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: AppTheme.textSecondary),
+          const SizedBox(height: 8),
+          Text(title, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Text(body, style: const TextStyle(color: AppTheme.textSecondary)),
+        ],
+      ),
+    ),
+  );
 }
 
 class _PenerimaanTitipanScreen extends StatefulWidget {
@@ -335,16 +511,62 @@ class _PenerimaanTitipanScreenState extends State<_PenerimaanTitipanScreen> {
     final satuanDasar = _pilihan?.obat.satuanDasar ?? 'satuan dasar';
     return Scaffold(
       appBar: AppBar(title: const Text('Terima Titipan')),
+      bottomNavigationBar: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: StickySaveBar(
+          label: 'Simpan Penerimaan',
+          isSaving: _simpanAktif,
+          enabled: _satuan != null,
+          onPressed: _simpan,
+        ),
+      ),
       body: FutureBuilder<BerandaLoadResult>(
         future: _obat,
         builder: (context, snapshot) {
-          if (snapshot.hasError) return Center(child: Text('${snapshot.error}'));
+          if (snapshot.hasError) {
+            return Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: InfoBannerBox(
+                  isWarning: true,
+                  icon: Icons.error_outline,
+                  text: 'Daftar obat gagal dimuat: ${snapshot.error}',
+                ),
+              ),
+            );
+          }
           final obat = snapshot.data?.items;
-          if (obat == null) return const Center(child: CircularProgressIndicator());
+          if (obat == null) {
+            return const Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(),
+                  SizedBox(height: 12),
+                  Text(
+                    'Memuat daftar obat...',
+                    style: TextStyle(color: AppTheme.textSecondary),
+                  ),
+                ],
+              ),
+            );
+          }
           return ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
             children: [
-              Text(widget.supplier.namaSupplier),
+              Text(
+                widget.supplier.namaSupplier,
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+              ),
+              const SizedBox(height: 12),
+              if (_error != null) ...[
+                InfoBannerBox(
+                  isWarning: true,
+                  icon: Icons.error_outline,
+                  text: _error!,
+                ),
+                const SizedBox(height: 12),
+              ],
               DropdownButtonFormField<ObatSummary>(
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Obat'),
@@ -353,38 +575,68 @@ class _PenerimaanTitipanScreenState extends State<_PenerimaanTitipanScreen> {
                     if (item.obat.isAktif && item.obat.statusDijual)
                       DropdownMenuItem(value: item, child: Text(item.obat.namaObat)),
                 ],
-                onChanged: (item) => setState(() {
-                  _pilihan = item;
-                  _satuan = item?.satuanList.firstOrNull;
-                }),
+                onChanged: _simpanAktif
+                    ? null
+                    : (item) => setState(() {
+                          _pilihan = item;
+                          _satuan = item?.satuanList.firstOrNull;
+                        }),
               ),
+              const SizedBox(height: 12),
               DropdownButtonFormField<SatuanObat>(
                 key: ValueKey(_pilihan?.obat.id),
                 initialValue: _satuan,
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Satuan penerimaan'),
                 items: [
                   for (final satuan in _pilihan?.satuanList ?? const <SatuanObat>[])
                     DropdownMenuItem(value: satuan, child: Text(satuan.namaSatuan)),
                 ],
-                onChanged: (item) => setState(() => _satuan = item),
-              ),
-              TextField(controller: _jumlah, keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Jumlah')),
-              TextField(controller: _batch,
-                  decoration: const InputDecoration(labelText: 'Nomor batch')),
-              TextField(controller: _ed,
-                  decoration: const InputDecoration(labelText: 'ED (MM/YYYY atau YYYY-MM-DD)')),
-              TextField(controller: _tarif, keyboardType: TextInputType.number,
-                  decoration: InputDecoration(labelText: 'Setoran Rp per $satuanDasar')),
-              TextField(controller: _bukti,
-                  decoration: const InputDecoration(labelText: 'Nomor bukti penitipan')),
-              if (_error != null) Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8), child: Text(_error!),
+                onChanged: _simpanAktif
+                    ? null
+                    : (item) => setState(() => _satuan = item),
               ),
               const SizedBox(height: 12),
-              FilledButton(
-                onPressed: _simpanAktif || _satuan == null ? null : _simpan,
-                child: const Text('Simpan Penerimaan'),
+              TextField(
+                controller: _jumlah,
+                enabled: !_simpanAktif,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Jumlah',
+                  helperText: 'Dalam satuan penerimaan yang dipilih',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _batch,
+                enabled: !_simpanAktif,
+                decoration: const InputDecoration(labelText: 'Nomor batch'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _ed,
+                enabled: !_simpanAktif,
+                decoration: const InputDecoration(
+                  labelText: 'ED (MM/YYYY atau YYYY-MM-DD)',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _tarif,
+                enabled: !_simpanAktif,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: 'Setoran Rp per $satuanDasar',
+                  helperText: 'Nilai setoran ke penitip per unit dasar',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _bukti,
+                enabled: !_simpanAktif,
+                decoration: const InputDecoration(
+                  labelText: 'Nomor bukti penitipan',
+                ),
               ),
             ],
           );
@@ -454,6 +706,8 @@ class _BuktiTitipanDialogState extends State<_BuktiTitipanDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
       title: Text(widget.judul),
       content: SingleChildScrollView(
         child: Column(

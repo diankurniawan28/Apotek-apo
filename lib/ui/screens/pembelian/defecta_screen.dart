@@ -105,34 +105,37 @@ class _DefectaScreenState extends State<DefectaScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
           title: const Text('Jadikan Surat Pesanan'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                '${items.length} item · ${jenisList.length} SP draft '
-                '(${jenisList.map((j) => j.label).join(', ')}). '
-                'SP dibuat berstatus Draft; tekan ulang tidak menduplikasi.',
-                style: const TextStyle(color: AppTheme.textSecondary),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<Supplier>(
-                initialValue: supplier,
-                decoration:
-                    const InputDecoration(labelText: 'Supplier tujuan'),
-                items: suppliers
-                    .map(
-                      (s) => DropdownMenuItem<Supplier>(
-                        value: s,
-                        child: Text(s.namaSupplier),
-                      ),
-                    )
-                    .toList(growable: false),
-                onChanged: submitting
-                    ? null
-                    : (v) => setDlg(() => supplier = v),
-              ),
-            ],
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  '${items.length} item · ${jenisList.length} SP draft '
+                  '(${jenisList.map((j) => j.label).join(', ')}). '
+                  'SP dibuat berstatus Draft; tekan ulang tidak menduplikasi.',
+                  style: const TextStyle(color: AppTheme.textSecondary),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<Supplier>(
+                  initialValue: supplier,
+                  isExpanded: true,
+                  decoration:
+                      const InputDecoration(labelText: 'Supplier tujuan'),
+                  items: suppliers
+                      .map(
+                        (s) => DropdownMenuItem<Supplier>(
+                          value: s,
+                          child: Text(s.namaSupplier),
+                        ),
+                      )
+                      .toList(growable: false),
+                  onChanged: submitting
+                      ? null
+                      : (v) => setDlg(() => supplier = v),
+                ),
+              ],
+            ),
           ),
           actions: <Widget>[
             TextButton(
@@ -189,21 +192,26 @@ class _DefectaScreenState extends State<DefectaScreen> {
     final totalQty =
         filtered.fold<int>(0, (sum, e) => sum + e.qtyUsul);
     return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'fab_jadikan_sp',
-        onPressed: filtered.isEmpty ? null : _jadikanSp,
-        icon: const Icon(Icons.shopping_cart_checkout_outlined),
-        label: const Text('Jadikan SP'),
+      appBar: AppBar(
+        title: const Text('Defecta'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'Muat Ulang',
+            onPressed: _load,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
       ),
       body: Column(
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Expanded(
-                  child: Wrap(
-                    spacing: 6,
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
                     children: <Widget>[
                       ChoiceChip(
                         label: const Text('Semua'),
@@ -211,69 +219,163 @@ class _DefectaScreenState extends State<DefectaScreen> {
                         onSelected: (_) => setState(() => _filterJenis = null),
                       ),
                       for (final j in JenisSp.values)
-                        ChoiceChip(
-                          label: Text(j.label),
-                          selected: _filterJenis == j,
-                          onSelected: (_) => setState(() => _filterJenis = j),
+                        Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: ChoiceChip(
+                            label: Text(j.label),
+                            selected: _filterJenis == j,
+                            onSelected: (_) => setState(() => _filterJenis = j),
+                          ),
                         ),
                     ],
                   ),
                 ),
+                const SizedBox(height: 8),
+                Text(
+                  '${filtered.length} item · kebutuhan $totalQty unit',
+                  style: const TextStyle(color: AppTheme.textSecondary),
+                ),
+                if (!_loading && _error == null && filtered.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: _jadikanSp,
+                      icon: const Icon(Icons.shopping_cart_checkout_outlined),
+                      label: const Text('Jadikan SP'),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                '${filtered.length} item · kebutuhan $totalQty unit',
-                style: const TextStyle(color: AppTheme.textSecondary),
-              ),
-            ),
-          ),
-          const Divider(),
+          const Divider(height: 16),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator())
+                ? const Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        CircularProgressIndicator(),
+                        SizedBox(height: 12),
+                        Text(
+                          'Menghitung defecta...',
+                          style: TextStyle(color: AppTheme.textSecondary),
+                        ),
+                      ],
+                    ),
+                  )
                 : _error != null
                     ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Text(_error!, textAlign: TextAlign.center),
-                            const SizedBox(height: 8),
-                            ElevatedButton(
-                              onPressed: _load,
-                              child: const Text('Coba Lagi'),
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(16),
+                          child: Card(
+                            child: Padding(
+                              padding: const EdgeInsets.all(20),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  const Icon(Icons.error_outline,
+                                      color: AppTheme.dangerRed),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    'Defecta gagal dimuat',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleMedium
+                                        ?.copyWith(fontWeight: FontWeight.w700),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    _error!,
+                                    style: const TextStyle(
+                                        color: AppTheme.textSecondary),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  FilledButton(
+                                    onPressed: _load,
+                                    child: const Text('Coba Lagi'),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ],
+                          ),
                         ),
                       )
                     : filtered.isEmpty
                         ? const Center(
-                            child: Text('Defecta kosong: stok semua obat cukup.'),
+                            child: Card(
+                              child: Padding(
+                                padding: EdgeInsets.all(20),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Icon(Icons.task_alt,
+                                        color: Color(0xFF1B7F3A)),
+                                    SizedBox(height: 8),
+                                    Text(
+                                      'Defecta kosong',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w700),
+                                    ),
+                                    SizedBox(height: 4),
+                                    Text(
+                                      'Stok semua obat masih di atas stok minimal untuk filter ini.',
+                                      style: TextStyle(
+                                          color: AppTheme.textSecondary),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
                           )
                         : ListView.separated(
                             padding:
-                                const EdgeInsets.fromLTRB(16, 8, 16, 90),
+                                const EdgeInsets.fromLTRB(16, 4, 16, 24),
                             itemCount: filtered.length,
                             separatorBuilder: (_, _) =>
                                 const SizedBox(height: 6),
                             itemBuilder: (context, i) {
                               final e = filtered[i];
                               return Card(
-                                child: ListTile(
-                                  title: Text(e.obat.namaObat),
-                                  subtitle: Text(
-                                    'Stok ${e.stokLayakJual} / minimal '
-                                    '${e.stokMinimal} ${e.satuanDasar}'
-                                    ' · ${e.obat.jenisSp.label}'
-                                    '${e.rakTerkunci ? '' : '\n⚠ Perlu dirapikan: ${e.namaRak == null ? 'rak belum ditentukan' : 'rak ${e.namaRak} bukan lemari terkunci'}'}',
-                                  ),
-                                  trailing: StatusPill(
-                                    text: '+${e.qtyUsul} ${e.satuanDasar}',
-                                    color: AppTheme.brandBlue,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Text(
+                                        e.obat.namaObat,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      StatusPill(
+                                        text: '+${e.qtyUsul} ${e.satuanDasar}',
+                                        color: AppTheme.brandBlueDark,
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        'Stok ${e.stokLayakJual} / minimal '
+                                        '${e.stokMinimal} ${e.satuanDasar} · '
+                                        '${e.obat.jenisSp.label}',
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          color: AppTheme.textSecondary,
+                                        ),
+                                      ),
+                                      if (!e.rakTerkunci)
+                                        Text(
+                                          '⚠ Perlu dirapikan: ${e.namaRak == null ? 'rak belum ditentukan' : 'rak ${e.namaRak} bukan lemari terkunci'}',
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            color: Color(0xFFB45309),
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
                               );

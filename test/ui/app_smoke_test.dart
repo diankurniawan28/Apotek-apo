@@ -125,7 +125,11 @@ void main() {
       await tester.pumpAndSettle();
 
       // 2. Tab Pembelian (3 sub-tab: Faktur PBF, Surat Pesanan, Supplier).
-      await tester.tap(find.text('Pembelian'));
+      // Pada lebar ini bilah bawah memakai mode ringkas, jadi tab dibuka
+      // lewat lembar "Lainnya".
+      await tester.tap(find.text('Lainnya'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pembelian').last);
       await tester.pumpAndSettle();
       expect(find.text('Pembelian PBF'), findsOneWidget);
       expect(find.text('Faktur PBF'), findsOneWidget);
@@ -141,7 +145,9 @@ void main() {
       expect(find.text('Tambah Supplier'), findsOneWidget);
 
       // 3. Tab Pengaturan: tanpa saklar PKP, cari & simpan printer paired.
-      await tester.tap(find.text('Pengaturan'));
+      await tester.tap(find.text('Lainnya'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pengaturan').last);
       await tester.pumpAndSettle();
       expect(find.text('Pengaturan Apotek & Struk'), findsOneWidget);
       expect(find.text('Mode Pengusaha Kena Pajak (PKP)'), findsNothing);

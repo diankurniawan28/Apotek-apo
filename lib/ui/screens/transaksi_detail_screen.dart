@@ -125,7 +125,8 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
       setState(() {
         _isPrinting = false;
         _printFailed = false;
-        _printBanner = 'Cetak ulang berhasil dikirim ke ${pengaturan.printerNama ?? mac}.';
+        _printBanner =
+            'Cetak ulang berhasil dikirim ke ${pengaturan.printerNama ?? mac}.';
       });
     } on PrinterException catch (e) {
       if (!mounted) return;
@@ -221,6 +222,19 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
     }
   }
 
+  Color _statusColor(StatusTransaksi status) {
+    switch (status) {
+      case StatusTransaksi.selesai:
+        return const Color(0xFF1B7F3A);
+      case StatusTransaksi.returSebagian:
+        return const Color(0xFFB45309);
+      case StatusTransaksi.returPenuh:
+        return const Color(0xFF9A3412);
+      case StatusTransaksi.dibatalkan:
+        return AppTheme.dangerRed;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -246,7 +260,11 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
 
   Widget _buildBody() {
     if (_isLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: CircularProgressIndicator(
+          semanticsLabel: 'Memuat detail transaksi',
+        ),
+      );
     }
     if (_errorMessage != null || _detail == null || _pengaturan == null) {
       return Center(
@@ -255,11 +273,21 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Text(_errorMessage ?? 'Data tidak tersedia'),
+              const Icon(
+                Icons.error_outline,
+                size: 44,
+                color: AppTheme.dangerRed,
+              ),
               const SizedBox(height: 12),
-              ElevatedButton(
+              Text(
+                _errorMessage ?? 'Data tidak tersedia',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 14),
+              ElevatedButton.icon(
                 onPressed: _loadData,
-                child: const Text('Muat Ulang'),
+                icon: const Icon(Icons.refresh),
+                label: const Text('Muat Ulang'),
               ),
             ],
           ),
@@ -277,331 +305,39 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
         trx.statusTransaksi == StatusTransaksi.returSebagian;
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: <Widget>[
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        trx.nomorNota,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                    StatusPill(
-                      text: trx.statusTransaksi.label,
-                      color: trx.statusTransaksi == StatusTransaksi.dibatalkan
-                          ? AppTheme.dangerRed
-                          : (trx.statusTransaksi == StatusTransaksi.selesai
-                              ? const Color(0xFF1B7F3A)
-                              : const Color(0xFFB45309)),
-                      filled: trx.statusTransaksi == StatusTransaksi.dibatalkan,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Waktu: ${trx.waktuTransaksi} | Kasir: ${trx.namaKasir}',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: AppTheme.textSecondary,
-                  ),
-                ),
-                if (detail.hasKonflikVoidVsRetur) ...<Widget>[
-                  const SizedBox(height: 10),
-                  const InfoBannerBox(
-                    isWarning: true,
-                    icon: Icons.gpp_maybe_outlined,
-                    text:
-                        'Konflik Void vs Retur, menunggu rekonsiliasi APJ. Pastikan status fisik obat dan refund diverifikasi melalui layar Rekonsiliasi Sync.',
-                  ),
-                ],
-                if (trx.statusTransaksi == StatusTransaksi.dibatalkan) ...<Widget>[
-                  const SizedBox(height: 10),
-                  InfoBannerBox(
-                    isWarning: true,
-                    icon: Icons.cancel_outlined,
-                    text:
-                        'Dibatalkan pada ${trx.dibatalkanPada ?? '-'} (${trx.dibatalkanOleh ?? '-'})\nAlasan: ${trx.alasanBatal ?? '-'}',
-                  ),
-                ],
-                const Divider(height: 18),
-                _RowVal('Subtotal', formatRupiah(trx.subtotal)),
-                if (trx.diskonNota > 0)
-                  _RowVal('Diskon Nota', '-${formatRupiah(trx.diskonNota)}'),
-                if (trx.tuslahEmbalase > 0)
-                  _RowVal('Tuslah/Embalase', formatRupiah(trx.tuslahEmbalase)),
-                if (trx.pembulatanNominal != 0)
-                  _RowVal(
-                    'Pembulatan Tunai',
-                    '${trx.pembulatanNominal > 0 ? '+' : '-'}${formatRupiah(trx.pembulatanNominal.abs())}',
-                  ),
-                _RowVal(
-                  'Total Bayar (${trx.metodeBayar.label})',
-                  formatRupiah(trx.totalBayar),
-                  bold: true,
-                ),
-                if (trx.metodeBayar == MetodeBayar.tempo) ...<Widget>[
-                  _RowVal('Status Bayar', trx.statusBayarEfektif.label),
-                  _RowVal('Sisa Piutang', formatRupiah(trx.sisaPiutangEfektif)),
-                ] else if (trx.metodeBayar == MetodeBayar.tunai) ...<Widget>[
-                  _RowVal('Diterima', formatRupiah(trx.nominalDiterima)),
-                  _RowVal('Kembalian', formatRupiah(trx.kembalian)),
-                ] else if ((trx.referensiPembayaran ?? '').isNotEmpty)
-                  _RowVal('Referensi', trx.referensiPembayaran!),
-              ],
-            ),
-          ),
-        ),
-        if (_printBanner != null) ...<Widget>[
-          const SizedBox(height: 10),
-          InfoBannerBox(
-            text: _printBanner!,
-            isWarning: _printFailed,
-            icon: _printFailed
-                ? Icons.print_disabled_outlined
-                : Icons.print_outlined,
-          ),
-        ],
-        if (_documentError != null) ...<Widget>[
-          const SizedBox(height: 8),
-          InfoBannerBox(text: _documentError!, isWarning: true, icon: Icons.print_disabled_outlined),
-          TextButton(onPressed: _isDocumentPrinting ? null : _cetakDokumen, child: const Text('Coba lagi')),
-        ],
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: <Widget>[
-            ChoiceChip(
-              label: const Text('Nota 80 mm'),
-              selected: _documentWidth == 80,
-              onSelected: _isDocumentPrinting
-                  ? null
-                  : (_) => setState(() => _documentWidth = 80),
-            ),
-            ChoiceChip(
-              label: const Text('A4'),
-              selected: _documentWidth == 210,
-              onSelected: _isDocumentPrinting
-                  ? null
-                  : (_) => setState(() => _documentWidth = 210),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        OutlinedButton.icon(
-          onPressed: _isDocumentPrinting ? null : _cetakDokumen,
-          icon: const Icon(Icons.description_outlined),
-          label: Text(_isDocumentPrinting ? 'Membuka dialog cetak...' : 'Cetak Dokumen ${_documentWidth == 80 ? 'Nota 80 mm' : 'A4'}'),
-        ),
-        const SizedBox(height: 10),
-        ElevatedButton.icon(
-          onPressed: _isPrinting ? null : _cetakUlang,
-          icon: const Icon(Icons.print_outlined),
-          label: const Text('Cetak Struk Bluetooth'),
-        ),
+        _buildHeaderCard(detail, trx),
+        const SizedBox(height: 12),
+        _buildPrintSection(),
         if (canVoid || canRetur) ...<Widget>[
-          const SizedBox(height: 10),
-          Row(
-            children: <Widget>[
-              if (canVoid)
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppTheme.dangerRed,
-                      side: const BorderSide(color: AppTheme.dangerRed),
-                    ),
-                    onPressed: _openVoidDialog,
-                    icon: const Icon(Icons.cancel_outlined),
-                    label: const Text('Void (Belum Keluar)'),
-                  ),
-                ),
-              if (canVoid && canRetur) const SizedBox(width: 10),
-              if (canRetur)
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _openReturDialog,
-                    icon: const Icon(Icons.assignment_return_outlined),
-                    label: const Text('Retur (Karantina)'),
-                  ),
-                ),
-            ],
-          ),
+          const SizedBox(height: 12),
+          _buildAdjustmentActions(canVoid: canVoid, canRetur: canRetur),
         ],
         const SizedBox(height: 14),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Text(
-                  'Informasi Kepatuhan Farmasi',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 15,
-                    color: AppTheme.brandBlue,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                _RowVal('Kategori', info.kategoriKepatuhan.label),
-                if ((info.namaPasien ?? '').isNotEmpty)
-                  _RowVal('Pasien / Pembeli', info.namaPasien!),
-                if ((info.pasienIdentitasRingkas ?? '').isNotEmpty)
-                  _RowVal('Identitas Pasien', info.pasienIdentitasRingkas!),
-                if ((info.alamatPasien ?? '').isNotEmpty)
-                  _RowVal('Alamat', info.alamatPasien!),
-                if ((info.noResep ?? '').isNotEmpty)
-                  _RowVal('No. Resep', info.noResep!),
-                if ((info.tanggalResep ?? '').isNotEmpty)
-                  _RowVal('Tanggal Resep', info.tanggalResep!),
-                if ((info.namaDokter ?? '').isNotEmpty)
-                  _RowVal('Dokter', info.namaDokter!),
-                if ((info.sipDokter ?? '').isNotEmpty)
-                  _RowVal('SIP Dokter', info.sipDokter!),
-                if ((info.dokterKontak ?? '').isNotEmpty)
-                  _RowVal('Kontak Dokter', info.dokterKontak!),
-                if ((info.verifikasiIdentitas18 ?? '').isNotEmpty)
-                  _RowVal(
-                    'Verifikasi Identitas >=18 th',
-                    info.verifikasiIdentitas18!,
-                  ),
-                if ((info.noIdentitasPembeli ?? '').isNotEmpty)
-                  _RowVal('No. Identitas', info.noIdentitasPembeli!),
-                if ((info.catatanPenyerahan ?? '').isNotEmpty)
-                  _RowVal('Catatan KIE', info.catatanPenyerahan!),
-              ],
-            ),
-          ),
-        ),
+        _buildComplianceCard(info),
         const SizedBox(height: 14),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Text(
-                  'Item & Alokasi Batch FEFO',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 15,
-                    color: AppTheme.brandBlue,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                ...detail.items.map((itemDetail) {
-                  final item = itemDetail.item;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: Text(
-                                item.namaObatSnapshot,
-                                style: const TextStyle(fontWeight: FontWeight.w700),
-                              ),
-                            ),
-                            Text(
-                              formatRupiah(item.subtotalItem),
-                              style: const TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                          ],
-                        ),
-                        Text(
-                          '${item.qtyInput} ${item.satuanNamaSnapshot} (${item.qtyDasar} unit dasar) x ${formatRupiah(item.hargaSatuan)}${item.diskonItem > 0 ? ' | Diskon -${formatRupiah(item.diskonItem)}' : ''}',
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            color: AppTheme.textSecondary,
-                          ),
-                        ),
-                        for (final b in itemDetail.batches)
-                          Text(
-                            '  Batch ${b.nomorBatchSnapshot} (ED ${b.tanggalEdSnapshot}): ${b.qtyDasar} terjual${(itemDetail.qtyDireturPerBatch[b.batchId] ?? 0) > 0 ? ', ${itemDetail.qtyDireturPerBatch[b.batchId]} diretur' : ''}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppTheme.textSecondary,
-                            ),
-                          ),
-                      ],
-                    ),
-                  );
-                }),
-              ],
-            ),
-          ),
-        ),
+        _buildItemsCard(detail),
         if (detail.returList.isNotEmpty) ...<Widget>[
           const SizedBox(height: 14),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  const Text(
-                    'Riwayat Retur Pelanggan (Karantina)',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 15,
-                      color: Color(0xFFB45309),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  ...detail.returList.map((r) {
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(
-                            '${r.retur.nomorRetur} | ${r.retur.waktuRetur}',
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                          Text(
-                            'Nilai retur: ${formatRupiah(r.retur.totalNilaiRetur)} (${(r.retur.metodeRefund ?? trx.metodeBayar).label}) | Alasan: ${r.retur.alasanRetur}',
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              color: AppTheme.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-                ],
-              ),
-            ),
-          ),
+          _buildReturHistoryCard(detail, trx),
         ],
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         const Text(
           'Pratinjau Struk',
           style: TextStyle(
             fontWeight: FontWeight.w700,
-            fontSize: 14.5,
+            fontSize: 15,
             color: AppTheme.brandBlue,
           ),
         ),
         const SizedBox(height: 8),
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(10),
+            color: AppTheme.surfaceWhite,
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(color: AppTheme.borderSubtle),
           ),
           child: SelectableText(
@@ -610,10 +346,449 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
               fontFamily: 'monospace',
               fontSize: 12,
               height: 1.35,
+              color: AppTheme.textPrimary,
             ),
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildHeaderCard(TransaksiDetail detail, Transaksi trx) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        trx.nomorNota,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Waktu: ${trx.waktuTransaksi} | Kasir: ${trx.namaKasir}',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                StatusPill(
+                  text: trx.statusTransaksi.label,
+                  color: _statusColor(trx.statusTransaksi),
+                  filled: trx.statusTransaksi == StatusTransaksi.dibatalkan,
+                ),
+              ],
+            ),
+            if (detail.hasKonflikVoidVsRetur) ...<Widget>[
+              const SizedBox(height: 12),
+              const InfoBannerBox(
+                isWarning: true,
+                icon: Icons.gpp_maybe_outlined,
+                text:
+                    'Konflik Void vs Retur, menunggu rekonsiliasi APJ. Pastikan status fisik obat dan refund diverifikasi melalui layar Rekonsiliasi Sync.',
+              ),
+            ],
+            if (trx.statusTransaksi == StatusTransaksi.dibatalkan) ...<Widget>[
+              const SizedBox(height: 12),
+              InfoBannerBox(
+                isWarning: true,
+                icon: Icons.cancel_outlined,
+                text:
+                    'Dibatalkan pada ${trx.dibatalkanPada ?? '-'} (${trx.dibatalkanOleh ?? '-'})\nAlasan: ${trx.alasanBatal ?? '-'}',
+              ),
+            ],
+            const Divider(height: 22),
+            _RowVal('Subtotal', formatRupiah(trx.subtotal)),
+            if (trx.diskonNota > 0)
+              _RowVal('Diskon Nota', '-${formatRupiah(trx.diskonNota)}'),
+            if (trx.tuslahEmbalase > 0)
+              _RowVal('Tuslah/Embalase', formatRupiah(trx.tuslahEmbalase)),
+            if (trx.pembulatanNominal != 0)
+              _RowVal(
+                'Pembulatan Tunai',
+                '${trx.pembulatanNominal > 0 ? '+' : '-'}${formatRupiah(trx.pembulatanNominal.abs())}',
+              ),
+            _RowVal(
+              'Total Bayar (${trx.metodeBayar.label})',
+              formatRupiah(trx.totalBayar),
+              bold: true,
+            ),
+            if (trx.metodeBayar == MetodeBayar.tempo) ...<Widget>[
+              _RowVal('Status Bayar', trx.statusBayarEfektif.label),
+              _RowVal('Sisa Piutang', formatRupiah(trx.sisaPiutangEfektif)),
+            ] else if (trx.metodeBayar == MetodeBayar.tunai) ...<Widget>[
+              _RowVal('Diterima', formatRupiah(trx.nominalDiterima)),
+              _RowVal('Kembalian', formatRupiah(trx.kembalian)),
+            ] else if ((trx.referensiPembayaran ?? '').isNotEmpty)
+              _RowVal('Referensi', trx.referensiPembayaran!),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPrintSection() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const Text(
+              'Cetak Nota & Struk',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
+                color: AppTheme.brandBlue,
+              ),
+            ),
+            if (_printBanner != null) ...<Widget>[
+              const SizedBox(height: 10),
+              InfoBannerBox(
+                text: _printBanner!,
+                isWarning: _printFailed,
+                icon: _printFailed
+                    ? Icons.print_disabled_outlined
+                    : Icons.print_outlined,
+              ),
+            ],
+            if (_documentError != null) ...<Widget>[
+              const SizedBox(height: 10),
+              InfoBannerBox(
+                text: _documentError!,
+                isWarning: true,
+                icon: Icons.print_disabled_outlined,
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: _isDocumentPrinting ? null : _cetakDokumen,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('Coba lagi'),
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            ElevatedButton.icon(
+              onPressed: _isPrinting ? null : _cetakUlang,
+              icon: _isPrinting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                    )
+                  : const Icon(Icons.print_outlined),
+              label: const Text('Cetak Struk Bluetooth'),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Format Dokumen Cetak',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                ChoiceChip(
+                  avatar: const Icon(Icons.receipt_outlined, size: 18),
+                  label: const Text('Nota 80 mm'),
+                  selected: _documentWidth == 80,
+                  onSelected: _isDocumentPrinting
+                      ? null
+                      : (_) => setState(() => _documentWidth = 80),
+                ),
+                ChoiceChip(
+                  avatar: const Icon(Icons.description_outlined, size: 18),
+                  label: const Text('A4'),
+                  selected: _documentWidth == 210,
+                  onSelected: _isDocumentPrinting
+                      ? null
+                      : (_) => setState(() => _documentWidth = 210),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: _isDocumentPrinting ? null : _cetakDokumen,
+              icon: _isDocumentPrinting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.description_outlined),
+              label: Text(
+                _isDocumentPrinting
+                    ? 'Membuka dialog cetak...'
+                    : 'Cetak Dokumen ${_documentWidth == 80 ? 'Nota 80 mm' : 'A4'}',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAdjustmentActions({
+    required bool canVoid,
+    required bool canRetur,
+  }) {
+    final voidButton = OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: AppTheme.dangerRed,
+        side: const BorderSide(color: AppTheme.dangerRed),
+      ),
+      onPressed: _openVoidDialog,
+      icon: const Icon(Icons.cancel_outlined),
+      label: const Text('Void (Belum Keluar)'),
+    );
+    final returButton = OutlinedButton.icon(
+      onPressed: _openReturDialog,
+      icon: const Icon(Icons.assignment_return_outlined),
+      label: const Text('Retur (Karantina)'),
+    );
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const Text(
+              'Koreksi Transaksi',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 10),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final textScale = MediaQuery.textScalerOf(context).scale(1);
+                final sideBySide =
+                    canVoid && canRetur && constraints.maxWidth >= 380 && textScale <= 1.15;
+                if (sideBySide) {
+                  return Row(
+                    children: <Widget>[
+                      Expanded(child: voidButton),
+                      const SizedBox(width: 10),
+                      Expanded(child: returButton),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    if (canRetur) returButton,
+                    if (canRetur && canVoid) const SizedBox(height: 8),
+                    if (canVoid) voidButton,
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildComplianceCard(TransaksiInfoFarmasi info) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const Text(
+              'Informasi Kepatuhan Farmasi',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
+                color: AppTheme.brandBlue,
+              ),
+            ),
+            const SizedBox(height: 8),
+            _RowVal('Kategori', info.kategoriKepatuhan.label),
+            if ((info.namaPasien ?? '').isNotEmpty)
+              _RowVal('Pasien / Pembeli', info.namaPasien!),
+            if ((info.pasienIdentitasRingkas ?? '').isNotEmpty)
+              _RowVal('Identitas Pasien', info.pasienIdentitasRingkas!),
+            if ((info.alamatPasien ?? '').isNotEmpty)
+              _RowVal('Alamat', info.alamatPasien!),
+            if ((info.noResep ?? '').isNotEmpty)
+              _RowVal('No. Resep', info.noResep!),
+            if ((info.tanggalResep ?? '').isNotEmpty)
+              _RowVal('Tanggal Resep', info.tanggalResep!),
+            if ((info.namaDokter ?? '').isNotEmpty)
+              _RowVal('Dokter', info.namaDokter!),
+            if ((info.sipDokter ?? '').isNotEmpty)
+              _RowVal('SIP Dokter', info.sipDokter!),
+            if ((info.dokterKontak ?? '').isNotEmpty)
+              _RowVal('Kontak Dokter', info.dokterKontak!),
+            if ((info.verifikasiIdentitas18 ?? '').isNotEmpty)
+              _RowVal(
+                'Verifikasi Identitas >=18 th',
+                info.verifikasiIdentitas18!,
+              ),
+            if ((info.noIdentitasPembeli ?? '').isNotEmpty)
+              _RowVal('No. Identitas', info.noIdentitasPembeli!),
+            if ((info.catatanPenyerahan ?? '').isNotEmpty)
+              _RowVal('Catatan KIE', info.catatanPenyerahan!),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildItemsCard(TransaksiDetail detail) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const Text(
+              'Item & Alokasi Batch FEFO',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
+                color: AppTheme.brandBlue,
+              ),
+            ),
+            const SizedBox(height: 10),
+            for (var index = 0; index < detail.items.length; index++) ...[
+              if (index > 0) const Divider(height: 18),
+              _buildItemRow(detail.items[index]),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildItemRow(TransaksiItemDetail itemDetail) {
+    final item = itemDetail.item;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                item.namaObatSnapshot,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              formatRupiah(item.subtotalItem),
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                color: AppTheme.textPrimary,
+                fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 3),
+        Text(
+          '${item.qtyInput} ${item.satuanNamaSnapshot} (${item.qtyDasar} unit dasar) x ${formatRupiah(item.hargaSatuan)}${item.diskonItem > 0 ? ' | Diskon -${formatRupiah(item.diskonItem)}' : ''}',
+          style: const TextStyle(
+            fontSize: 12.5,
+            color: AppTheme.textSecondary,
+          ),
+        ),
+        for (final b in itemDetail.batches)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              '  Batch ${b.nomorBatchSnapshot} (ED ${b.tanggalEdSnapshot}): ${b.qtyDasar} terjual${(itemDetail.qtyDireturPerBatch[b.batchId] ?? 0) > 0 ? ', ${itemDetail.qtyDireturPerBatch[b.batchId]} diretur' : ''}',
+              style: const TextStyle(
+                fontSize: 12,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildReturHistoryCard(TransaksiDetail detail, Transaksi trx) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const Text(
+              'Riwayat Retur Pelanggan (Karantina)',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
+                color: Color(0xFFB45309),
+              ),
+            ),
+            const SizedBox(height: 10),
+            for (var index = 0; index < detail.returList.length; index++) ...[
+              if (index > 0) const Divider(height: 16),
+              Builder(
+                builder: (_) {
+                  final r = detail.returList[index];
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        '${r.retur.nomorRetur} | ${r.retur.waktuRetur}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Nilai retur: ${formatRupiah(r.retur.totalNilaiRetur)} (${(r.retur.metodeRefund ?? trx.metodeBayar).label}) | Alasan: ${r.retur.alasanRetur}',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -682,6 +857,7 @@ class _VoidTransaksiDialogState extends State<_VoidTransaksiDialog> {
     final isDifferentDay = trxDate != widget.todayIso;
 
     final dialog = AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       title: const Text('Void Transaksi (Belum Keluar)'),
       content: SingleChildScrollView(
         child: Column(
@@ -723,6 +899,7 @@ class _VoidTransaksiDialogState extends State<_VoidTransaksiDialog> {
               controller: _alasanController,
               enabled: !_submitting,
               maxLines: 2,
+              scrollPadding: const EdgeInsets.only(bottom: 120),
               decoration: const InputDecoration(
                 labelText: 'Alasan Pembatalan (Void) *',
                 hintText: 'Misal: salah input item di konter',
@@ -742,14 +919,16 @@ class _VoidTransaksiDialogState extends State<_VoidTransaksiDialog> {
               ),
             ),
             if (widget.detail.transaksi.metodeBayar == MetodeBayar.tempo) ...<Widget>[
-              const SizedBox(height: 4),
+              const SizedBox(height: 6),
               DropdownButtonFormField<TujuanRefundVoid>(
+                isExpanded: true,
                 initialValue: _tujuanRefund,
                 enabled: !_submitting,
                 decoration: const InputDecoration(
                   labelText: 'Tujuan pengembalian pembayaran piutang',
                   helperText:
                       'Pembayaran piutang yang sudah masuk dikembalikan sesuai pilihan ini.',
+                  helperMaxLines: 2,
                 ),
                 items: <DropdownMenuItem<TujuanRefundVoid>>[
                   for (final t in TujuanRefundVoid.values)
@@ -957,6 +1136,7 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
     }
 
     final dialog = AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       title: const Text('Retur Pelanggan (Karantina)'),
       content: SingleChildScrollView(
         child: Column(
@@ -989,6 +1169,7 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
               return Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Expanded(
                       child: Column(
@@ -1001,6 +1182,7 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
                               fontSize: 13.5,
                             ),
                           ),
+                          const SizedBox(height: 2),
                           Text(
                             'Batch ${t.batch.nomorBatchSnapshot}'
                             '${t.batch.setoranSatuanDasar == null ? '' : ' · Titipan'}'
@@ -1020,6 +1202,7 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
                         controller: _qtyControllers[t.key],
                         enabled: !_submitting,
                         keyboardType: TextInputType.number,
+                        scrollPadding: const EdgeInsets.only(bottom: 120),
                         onChanged: (_) => setState(() {}),
                         decoration: const InputDecoration(
                           labelText: 'Qty',
@@ -1046,6 +1229,7 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       const Expanded(
                         child: Text(
@@ -1056,6 +1240,7 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
                           ),
                         ),
                       ),
+                      const SizedBox(width: 8),
                       Text(
                         formatRupiah(preview.hasil.totalNilaiRetur),
                         key: const Key('retur_estimasi_refund_value'),
@@ -1063,6 +1248,9 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
                           fontSize: 15,
                           fontWeight: FontWeight.w800,
                           color: AppTheme.brandBlue,
+                          fontFeatures: <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
                         ),
                       ),
                     ],
@@ -1114,6 +1302,7 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
               controller: _alasanController,
               enabled: !_submitting,
               maxLines: 2,
+              scrollPadding: const EdgeInsets.only(bottom: 120),
               decoration: const InputDecoration(
                 labelText: 'Alasan Retur *',
                 hintText: 'Misal: pasien alergi / kemasan rusak',
@@ -1142,6 +1331,7 @@ class _ReturPelangganDialogState extends State<_ReturPelangganDialog> {
             TextField(
               controller: _catatanController,
               enabled: !_submitting,
+              scrollPadding: const EdgeInsets.only(bottom: 120),
               decoration: const InputDecoration(
                 labelText: 'Catatan (Opsional)',
               ),
@@ -1191,12 +1381,12 @@ class _RowVal extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          SizedBox(
-            width: 140,
+          Expanded(
+            flex: 4,
             child: Text(
               label,
               style: const TextStyle(
@@ -1205,12 +1395,17 @@ class _RowVal extends StatelessWidget {
               ),
             ),
           ),
+          const SizedBox(width: 8),
           Expanded(
+            flex: 5,
             child: Text(
               value,
+              textAlign: TextAlign.right,
               style: TextStyle(
                 fontSize: 13.5,
                 fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+                color: AppTheme.textPrimary,
+                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
               ),
             ),
           ),

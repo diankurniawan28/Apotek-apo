@@ -260,16 +260,27 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
     }
     if (_errorMessage != null || _obatWithSatuan == null) {
       return Center(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Text(_errorMessage ?? 'Data tidak tersedia'),
+              const Icon(
+                Icons.error_outline,
+                size: 44,
+                color: AppTheme.dangerRed,
+              ),
               const SizedBox(height: 12),
-              ElevatedButton(
+              Text(
+                _errorMessage ?? 'Data obat tidak tersedia',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: AppTheme.textPrimary),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
                 onPressed: _loadAll,
-                child: const Text('Muat Ulang'),
+                icon: const Icon(Icons.refresh),
+                label: const Text('Muat Ulang'),
               ),
             ],
           ),
@@ -363,24 +374,38 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
                   ],
                 ),
                 const SizedBox(height: 14),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: _MetricTile(
-                        label: 'Stok Layak Jual',
-                        value:
-                            '${summary?.totalStokLayakJual ?? 0} ${obat.satuanDasar}',
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _MetricTile(
-                        label: 'Karantina / ED Aktif',
-                        value:
-                            '${summary?.totalStokKarantina ?? 0} / ${summary?.totalStokEdAktif ?? 0}',
-                      ),
-                    ),
-                  ],
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final narrow = constraints.maxWidth < 300 ||
+                        MediaQuery.textScalerOf(context).scale(1) > 1.25;
+                    final layakTile = _MetricTile(
+                      label: 'Stok Layak Jual',
+                      value:
+                          '${summary?.totalStokLayakJual ?? 0} ${obat.satuanDasar}',
+                    );
+                    final karantinaTile = _MetricTile(
+                      label: 'Karantina / ED Aktif',
+                      value:
+                          '${summary?.totalStokKarantina ?? 0} / ${summary?.totalStokEdAktif ?? 0}',
+                    );
+                    if (narrow) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          layakTile,
+                          const SizedBox(height: 8),
+                          karantinaTile,
+                        ],
+                      );
+                    }
+                    return Row(
+                      children: <Widget>[
+                        Expanded(child: layakTile),
+                        const SizedBox(width: 10),
+                        Expanded(child: karantinaTile),
+                      ],
+                    );
+                  },
                 ),
               ],
             ),
@@ -396,49 +421,69 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
           ),
         ],
         const SizedBox(height: 12),
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: ElevatedButton.icon(
-                onPressed: obat.isAktif ? _openStokMasuk : null,
-                icon: const Icon(Icons.add),
-                label: const Text('Stok Masuk'),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final narrow = constraints.maxWidth < 320 ||
+                MediaQuery.textScalerOf(context).scale(1) > 1.25;
+            final masukBtn = ElevatedButton.icon(
+              onPressed: obat.isAktif ? _openStokMasuk : null,
+              icon: const Icon(Icons.add),
+              label: const Text('Stok Masuk'),
+            );
+            final keluarBtn = ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.submitTeal,
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.submitTeal,
+              onPressed: obat.isAktif ? _openKeluarFefo : null,
+              icon: const Icon(Icons.remove),
+              label: const Text('Keluar FEFO'),
+            );
+            final editBtn = OutlinedButton.icon(
+              onPressed: _openEdit,
+              icon: const Icon(Icons.edit_outlined),
+              label: const Text('Edit Obat'),
+            );
+            final arsipBtn = OutlinedButton.icon(
+              onPressed: _archiving ? null : _toggleArsip,
+              icon: Icon(
+                obat.isAktif ? Icons.archive_outlined : Icons.unarchive_outlined,
+              ),
+              label: Text(obat.isAktif ? 'Arsipkan' : 'Aktifkan'),
+            );
+            if (narrow) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  masukBtn,
+                  const SizedBox(height: 8),
+                  keluarBtn,
+                  const SizedBox(height: 8),
+                  editBtn,
+                  const SizedBox(height: 8),
+                  arsipBtn,
+                ],
+              );
+            }
+            return Column(
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(child: masukBtn),
+                    const SizedBox(width: 10),
+                    Expanded(child: keluarBtn),
+                  ],
                 ),
-                onPressed: obat.isAktif ? _openKeluarFefo : null,
-                icon: const Icon(Icons.remove),
-                label: const Text('Keluar FEFO'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _openEdit,
-                icon: const Icon(Icons.edit_outlined),
-                label: const Text('Edit Obat'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _archiving ? null : _toggleArsip,
-                icon: Icon(
-                  obat.isAktif ? Icons.archive_outlined : Icons.unarchive_outlined,
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    Expanded(child: editBtn),
+                    const SizedBox(width: 10),
+                    Expanded(child: arsipBtn),
+                  ],
                 ),
-                label: Text(obat.isAktif ? 'Arsipkan' : 'Aktifkan'),
-              ),
-            ),
-          ],
+              ],
+            );
+          },
         ),
         const SizedBox(height: 16),
         Card(
@@ -722,11 +767,15 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
                               ),
                             ),
                           ),
-                          Text(
-                            m.waktuMutasi,
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              color: AppTheme.textSecondary,
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              m.waktuMutasi,
+                              textAlign: TextAlign.end,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: AppTheme.textSecondary,
+                              ),
                             ),
                           ),
                         ],
@@ -740,19 +789,22 @@ class _ObatDetailScreenState extends State<ObatDetailScreen> {
                         ),
                       ),
                       const SizedBox(height: 6),
-                      Row(
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 4,
                         children: <Widget>[
-                          Expanded(
-                            child: Text(
-                              'Masuk: ${m.qtyMasuk} | Keluar: ${m.qtyKeluar} | Karantina: ${m.efekStokKarantina >= 0 ? '+${m.efekStokKarantina}' : '${m.efekStokKarantina}'}',
-                              style: const TextStyle(fontSize: 13),
-                            ),
+                          Text(
+                            'Masuk: ${m.qtyMasuk} | Keluar: ${m.qtyKeluar} | Karantina: ${m.efekStokKarantina >= 0 ? '+${m.efekStokKarantina}' : '${m.efekStokKarantina}'}',
+                            style: const TextStyle(fontSize: 13),
                           ),
                           Text(
                             'Saldo: ${m.saldoAkhirBatch} / ${m.saldoAkhirObat} ${obat.satuanDasar}',
                             style: const TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w700,
+                              fontFeatures: <FontFeature>[
+                                FontFeature.tabularFigures(),
+                              ],
                             ),
                           ),
                         ],
@@ -1055,33 +1107,46 @@ class _DetailRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          SizedBox(
-            width: 140,
-            child: Text(
-              label,
-              style: const TextStyle(
-                fontSize: 13,
-                color: AppTheme.textSecondary,
-              ),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.textPrimary,
-              ),
-            ),
-          ),
-        ],
+    final valueText = Text(
+      value,
+      style: const TextStyle(
+        fontSize: 13.5,
+        fontWeight: FontWeight.w600,
+        color: AppTheme.textPrimary,
       ),
+    );
+    final labelText = Text(
+      label,
+      style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final narrow = constraints.maxWidth < 300 ||
+            MediaQuery.textScalerOf(context).scale(1) > 1.2;
+        if (narrow) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                labelText,
+                const SizedBox(height: 2),
+                valueText,
+              ],
+            ),
+          );
+        }
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              SizedBox(width: 140, child: labelText),
+              Expanded(child: valueText),
+            ],
+          ),
+        );
+      },
     );
   }
 }

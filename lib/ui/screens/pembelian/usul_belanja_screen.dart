@@ -8,6 +8,7 @@ import '../../../domain/utils/rupiah.dart';
 import '../../../domain/utils/usul_belanja_calculator.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/akses_laporan_prompt.dart';
+import '../../widgets/farmasi_badges.dart';
 
 /// Usul belanja berbasis pemakaian. Rumus dan dasar hitungan ditampilkan per
 /// obat supaya apoteker bisa menilai, bukan angka misterius.
@@ -101,22 +102,33 @@ class _UsulBelanjaScreenState extends State<UsulBelanjaScreen> {
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                const Text('Periode acuan:'),
-                const SizedBox(width: 12),
-                for (final hari in kPeriodeAcuanHari)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      label: Text('$hari hari'),
-                      selected: _periodeHari == hari,
-                      onSelected: (_) {
-                        setState(() => _periodeHari = hari);
-                        _muat();
-                      },
-                    ),
+                const Text(
+                  'Periode acuan:',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: <Widget>[
+                      for (final hari in kPeriodeAcuanHari)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text('$hari hari'),
+                            selected: _periodeHari == hari,
+                            onSelected: (_) {
+                              setState(() => _periodeHari = hari);
+                              _muat();
+                            },
+                          ),
+                        ),
+                    ],
                   ),
+                ),
               ],
             ),
           ),
@@ -127,12 +139,52 @@ class _UsulBelanjaScreenState extends State<UsulBelanjaScreen> {
   }
 
   Widget _buildBody() {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            CircularProgressIndicator(),
+            SizedBox(height: 12),
+            Text(
+              'Menyusun usul belanja...',
+              style: TextStyle(color: AppTheme.textSecondary),
+            ),
+          ],
+        ),
+      );
+    }
     if (_error != null) {
       return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(_error!, textAlign: TextAlign.center),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Icon(Icons.error_outline, color: AppTheme.dangerRed),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Usul belanja gagal dimuat',
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _error!,
+                    style: const TextStyle(color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton(onPressed: _muat, child: const Text('Coba Lagi')),
+                ],
+              ),
+            ),
+          ),
         ),
       );
     }
@@ -140,13 +192,26 @@ class _UsulBelanjaScreenState extends State<UsulBelanjaScreen> {
     if (data == null) return const SizedBox.shrink();
     if (data.items.isEmpty) {
       return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text(
-            'Tidak ada obat yang perlu dipesan. Stok layak jual dan on order '
-            'masih cukup untuk periode acuan ini.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: AppTheme.textSecondary),
+        child: Card(
+          child: Padding(
+            padding: EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Icon(Icons.task_alt, color: Color(0xFF1B7F3A)),
+                SizedBox(height: 8),
+                Text(
+                  'Tidak ada obat yang perlu dipesan',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                SizedBox(height: 4),
+                Text(
+                  'Stok layak jual dan on order masih cukup untuk periode acuan ini.',
+                  style: TextStyle(color: AppTheme.textSecondary),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -168,22 +233,17 @@ class _UsulBelanjaScreenState extends State<UsulBelanjaScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          item.obat.namaObat,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      Text(
-                        'Usul ${item.usul} ${item.satuanDasar.namaSatuan}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.brandBlue,
-                        ),
-                      ),
-                    ],
+                  Text(
+                    item.obat.namaObat,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: StatusPill(
+                      text: 'Usul ${item.usul} ${item.satuanDasar.namaSatuan}',
+                      color: AppTheme.brandBlue,
+                    ),
                   ),
                   const SizedBox(height: 6),
                   Text(

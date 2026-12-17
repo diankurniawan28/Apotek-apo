@@ -50,6 +50,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Swamedikasi v1** | `v0.11.0+41` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.11.0) | Permintaan kasir, draf farmasi, putusan apoteker, catatan lokal, dan penyerahan tertaut ke nota. |
 | **Patch kode permintaan Swamedikasi** | `v0.11.1+42` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.11.1) | Kode nonklinis di konfirmasi kasir cocok dengan antrean farmasi di HP yang sama. |
 | **Modernisasi Android** | `v0.12.0+43` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.12.0) | Beranda operasional, pencarian dan total tetap di Kasir, serta layar Bayar. |
+| **Modernisasi Android Gelombang 2** | `v0.13.0+44` | Kandidat QA | Stok & Master Obat, Pembelian & Konsinyasi, Resep & Racikan, Swamedikasi, serta Riwayat & Detail Transaksi. |
 
 ## Beranda, Kasir, dan Bayar
 
@@ -58,6 +59,19 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 - **Bayar** menampilkan cara bayar, uang diterima dan kembalian. Total setelah pembulatan dan kembalian tetap dekat tombol **Bayar & Simpan**. Diskon, pembulatan dan catatan tersedia di **Rincian dan catatan nota**. Pemeriksaan resep, hak pengguna dan alokasi FEFO mengikuti alur penjualan biasa.
 
 GitHub Actions menjalankan alur sintetis pada layar Android 360 × 640 dp dengan teks 130%. Uji memeriksa subtotal, total, kembalian, dan tombol bayar di atas area keyboard setinggi 300 dp, lalu memeriksanya lagi setelah keyboard ditutup. Tangkapan Beranda, Kasir, dan Bayar tersedia sebagai artefak, termasuk Kasir dan Bayar saat keyboard disimulasikan. Uji memakai SQLite lokal, pemindai simulasi, dan printer tiruan. Kamera, APK terpasang, dan printer fisik masih perlu diuji.
+
+## Modernisasi Android Gelombang 2 (`v0.13.0+44`, Kandidat QA)
+
+Gelombang ini menata ulang lima area operasional harian tanpa mengubah skema SQLite `v29`, aturan uang integer Rupiah, buku mutasi FEFO append-only, RBAC/PIN, maupun sinkronisasi.
+
+- **Stok & Master Obat:** judul **Stok & Obat** saat dibuka dari Beranda, ringkasan stok dan ED yang mudah dibaca, pencarian dan **Scan** yang dapat dijangkau, filter golongan/SP/arsip, tombol **Tambah Obat** yang tidak menutupi daftar, serta pintasan **Stok Opname**, **Master Rak**, dan **Register NPP**.
+- **Pembelian & Konsinyasi:** kartu seragam untuk Faktur, SP, Supplier, Konsinyasi, Defecta, Usul Belanja, dan Analitik; status Faktur/SP/Konsinyasi/APJ-hold tampil jelas. PIN APJ, bukti pembanding bank, serta aturan akuntansi dan mutasi stok tetap berjalan sama.
+- **Resep & Racikan:** filter tanggal/status/arsip yang rapi, skrining tiga aspek yang lebih mudah dipindai, BUD otomatis, etiket, dan bilah **Kirim ke Kasir**.
+- **Swamedikasi:** antrean, konfirmasi kode nonklinis, draf TTK, verifikasi APJ, tombol **Periksa total**, dan rujukan. `kode_tampil` dan perilaku `v0.11.1` dipertahankan, kasir tidak melihat catatan klinis, dan dialog PIN pada `lib/ui/widgets/akses_laporan_prompt.dart` dibuat dapat digulir (*scrollable*) sebagai perbaikan bonus Gelombang 3 agar muat di layar 360 × 640 dp dengan teks 200% tanpa memotong tombol **Verifikasi**.
+- **Riwayat & Detail Transaksi:** ringkasan omzet/retur hari ini, filter tanggal/status, kartu nota dan detail, cetak Bluetooth/Nota 80 mm/A4, retur, dan void.
+- **Navigasi adaptif:** bilah bawah memakai 8 menu hanya bila lebar layar cukup untuk lebar label terpanjang pada skala teks aktif (dibatasi 1,3 seperti `NavigationBar`). Pada layar sempit atau teks besar, tampil **Beranda, Kasir, Riwayat, Lainnya**, dan **Lainnya** membuka Resep, Pembelian, Keuangan, SDM, serta Pengaturan, sehingga tidak ada tujuan yang hilang.
+
+CI menjalankan alur sintetis pada layar 360 × 640 dp dengan teks 130% (termasuk area keyboard 300 dp pada pencarian dan formulir utama), mengunggah tangkapan kelima area sebagai artefak, serta memverifikasi dialog PIN pada teks 200%. Uji navigasi memeriksa ambang 360, 384, 450, dan 800 dp pada teks normal, 130%, dan 200%: mode ringkas tetap membuka semua modul lewat **Lainnya**, target sentuh tidak menyusut di bawah 48 dp, dan label tidak terpotong. Perbaikan dialog PIN tersebut berasal dari Gelombang 3 dan perlu diuji QA terpisah dari perubahan visual Gelombang 2. Pengujian perangkat fisik dan printer masih terbuka.
 
 ## Retur tunai dan shift kasir
 
@@ -299,13 +313,14 @@ Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanj
 - `lib/data/db/`: skema SQLite `v1–v29`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
 - `lib/data/repositories/shift_repository.dart` dan `buku_kas_repository.dart`: pemeriksaan waktu pada potret kandidat migrasi dan retur yang diterima lewat sinkronisasi, serta alokasi retur tunai dari bukti dan keputusan petugas untuk Ringkasan Shift dan Buku Kas.
 - `lib/data/repositories/konsinyasi_repository.dart`: mutasi titipan, saldo per penitip, bukti setoran bank, keputusan APJ, dan tautan bukti pembanding.
-- `lib/data/db/app_database.dart`: migrasi v16–v21 untuk keputusan setoran, jurnal efektif, posting ulang, dan penahanan berdasarkan bukti pembanding. Migrasi v22 menambah tautan retur tunai ke shift pembayar. Migrasi v23 menandai catatan retur yang perlu diperiksa ulang saat sinkronisasi. Migrasi v24 mencatat kandidat bukti retur yang sudah ada. Migrasi v25 mencatat shift lokal yang masih terbuka saat pembaruan, termasuk saat belum ada retur yang dapat ditinjau. Migrasi v26 menambah penanda retur Luar Shift tanpa mengisi asal catatan lama dari perkiraan. Migrasi v27 memeriksa ulang bukti sinkronisasi yang pernah diterima dan meneruskan penanda melalui audit.
+- `lib/data/db/app_database.dart`: migrasi v16–v21 untuk keputusan setoran, jurnal efektif, posting ulang, dan penahanan berdasarkan bukti pembanding. Migrasi v22 menambah tautan retur tunai ke shift pembayar. Migrasi v23 menandai catatan retur yang perlu diperiksa ulang saat sinkronisasi. Migrasi v24 mencatat kandidat bukti retur yang sudah ada. Migrasi v25 mencatat shift lokal yang masih terbuka saat pembaruan, termasuk saat belum ada retur yang dapat ditinjau. Migrasi v26 menambah penanda retur Luar Shift tanpa mengisi asal catatan lama dari perkiraan. Migrasi v27 memeriksa ulang bukti sinkronisasi yang pernah diterima dan meneruskan penanda melalui audit. Migrasi v28–v29 menegakkan putusan APJ pada sengketa retur tunai serta kolom `kode_tampil` pada swamedikasi lokal.
 - `lib/ui/screens/sync_reconciliation_screen.dart`: pemeriksaan bukti bank serta konflik sinkronisasi.
 - `lib/ui/screens/pembelian/konsinyasi_screen.dart`: ringkasan penitip, formulir dan Riwayat.
 - `lib/data/repositories/`: akses data obat, stok, pembelian, kasir, resep, SDM, dan keuangan. `sync_repository.dart` menangani kiriman antarperangkat dan Rekonsiliasi, termasuk hitungan sisa atau kelebihan pengembalian untuk retur Tempo biasa dan gabungan, serta pencocokan bukti pembayaran, retur, dan jurnal koreksi. `retur_tempo_refund.dart` membaca bukti jurnal tertaut untuk Rekonsiliasi dan peringatan persetujuan jurnal manual. `keuangan_repository.dart` menyediakan buku Piutang dan Utang PBF. `analitik_db_helper.dart` memuat perhitungan pemakaian bersih dan dasar biaya persediaan yang dipakai oleh laporan terkait.
 - `lib/services/`: layanan scanner barcode, printer thermal Bluetooth, layanan cetak dokumen PDF Android System Print (`document_printer_service.dart`, `receipt_pdf_layout.dart`), ekspor CSV Register NPP via Android `ACTION_CREATE_DOCUMENT` (`register_npp_export_service.dart`), dan `HttpSyncClient` (`dart:io`).
 - `docs/`: panduan pengujian fisik perangkat & printer (`docs/qa-fisik-v041.md`, `docs/qa-fisik-v050.md`, `docs/qa-fisik-v060.md`).
-- `lib/ui/`: tema aplikasi, widget kepatuhan farmasi, shell 8 tab (`Kasir`, `Resep`, `Stok`, `Pembelian`, `Keuangan`, `SDM`, `Riwayat`, `Pengaturan`), hub Resep/Racikan, hub SDM (Shift, Absensi, Jadwal, Target, Member) dengan Pengguna dan Jejak Otorisasi di tab Shift, hub Keuangan (Utang PBF, Piutang Pelanggan, Saldo Awal, Jurnal Manual, Laporan, Tutup Buku, Akun Kas, Buku Kas, KPI), layar Defecta, Master Rak, Analitik Pembelian, Usul Belanja, layar Register NPP baca-saja (`register_npp_screen.dart`), layar `SyncScreen`, `SyncReconciliationScreen`, serta banner peringatan konflik sync.
+- `lib/ui/theme/` dan `lib/ui/widgets/`: `AppTheme`, indikator kepatuhan farmasi, dan bilah aksi Kasir serta formulir.
+- `lib/ui/screens/`: Beranda operasional dan shell navigasi (modul tambahan di **Lainnya** pada layar sempit), Kasir dan Bayar, Stok & Obat dengan Master Rak dan Stok Opname, Pembelian dengan Konsinyasi, Resep & Racikan, Swamedikasi, Riwayat dan Detail Transaksi. Keuangan/Laporan, SDM, dan Pengaturan/Sync berada di luar Gelombang 2.
 - `sync_server/`: server REST/JSON Python 3.12 stdlib murni (`server.py`, `storage.py`, `backup.py`), template deployment (`deploy/`), dan suite uji (`tests/test_sync_server.py`, `tests/test_backup.py`).
 - `test/`: uji aturan bisnis (`test/domain/`), integrasi SQLite dan sinkronisasi dua perangkat (`test/data/`), serta antarmuka (`test/ui/`). Regresi pemulihan Piutang ada di `test/data/sync_two_device_e2e_test.dart`.
 
@@ -314,7 +329,8 @@ Workflow `.github/workflows/ci.yml` berjalan otomatis pada `push`, `pull_request
 1. **Job `analyze_and_test`:**
    - `flutter pub get`
    - `flutter analyze --fatal-infos --fatal-warnings` di UTC
-   - `flutter test` di `UTC` dan `Asia/Jakarta` (seluruh tes unit, integrasi SQLite, migrasi sampai v28, sinkronisasi dua basis data, dan tes antarmuka)
+   - Uji tata letak Android sintetis (`test/ui/modernisasi_kasir_test.dart`, `test/ui/modernisasi_operasional_test.dart`) dengan pengunggahan artefak PNG `apotek-modernisasi-layar` di UTC
+   - `flutter test` di `UTC` dan `Asia/Jakarta` (seluruh tes unit, integrasi SQLite, migrasi sampai v29, sinkronisasi dua basis data, dan tes antarmuka)
    - `python3 -m unittest discover -s sync_server/tests -v` di UTC (server sync, pairing, push/pull idempoten, revoke, backup, dan uji pemulihan)
 2. **Job `build_android_apk`:**
    - Membangun APK rilis Android (`flutter build apk --release`) dan memverifikasi tanda tangan APK.

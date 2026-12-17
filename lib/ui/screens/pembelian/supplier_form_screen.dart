@@ -213,10 +213,13 @@ class _SupplierFormScreenState extends State<SupplierFormScreen> {
       appBar: AppBar(
         title: Text(isEdit ? 'Ubah Supplier' : 'Tambah Supplier'),
       ),
-      bottomNavigationBar: StickySaveBar(
-        label: isEdit ? 'Simpan Perubahan' : 'Simpan Supplier',
-        isSaving: _isSaving,
-        onPressed: _save,
+      bottomNavigationBar: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: StickySaveBar(
+          label: isEdit ? 'Simpan Perubahan' : 'Simpan Supplier',
+          isSaving: _isSaving,
+          onPressed: _save,
+        ),
       ),
       body: Form(
         key: _formKey,

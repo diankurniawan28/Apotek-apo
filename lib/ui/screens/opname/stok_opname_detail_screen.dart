@@ -154,7 +154,33 @@ class _StokOpnameDetailScreenState extends State<StokOpnameDetailScreen> {
   Widget _buildBody() {
     if (_loading) return const Center(child: CircularProgressIndicator());
     if (_error != null || _detail == null) {
-      return Center(child: Text(_error ?? 'Data Stok Opname tidak ditemukan.'));
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const Icon(
+                Icons.error_outline,
+                size: 44,
+                color: AppTheme.dangerRed,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _error ?? 'Data Stok Opname tidak ditemukan.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: AppTheme.textPrimary),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                onPressed: _loadData,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Coba Lagi'),
+              ),
+            ],
+          ),
+        ),
+      );
     }
 
     final d = _detail!;

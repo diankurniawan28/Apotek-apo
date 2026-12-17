@@ -257,10 +257,10 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
   @override
   Widget build(BuildContext context) {
     final tabIdx = _tabController.index;
-    final fabLabel = tabIdx == 0
+    final createLabel = tabIdx == 0
         ? 'Buat Faktur'
         : (tabIdx == 1 ? 'Buat SP' : 'Tambah Supplier');
-    final fabAction = tabIdx == 0
+    final createAction = tabIdx == 0
         ? _openCreateFaktur
         : (tabIdx == 1 ? _openCreateSp : () => _openSupplierForm());
 
@@ -300,6 +300,8 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
         ],
         bottom: TabBar(
           controller: _tabController,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
           tabs: const <Tab>[
             Tab(text: 'Faktur PBF'),
             Tab(text: 'Surat Pesanan'),
@@ -309,18 +311,10 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
           ],
         ),
       ),
-      floatingActionButton: tabIdx <= 2
-          ? FloatingActionButton.extended(
-              heroTag: 'fab_pembelian_hub',
-              onPressed: fabAction,
-              icon: const Icon(Icons.add),
-              label: Text(fabLabel),
-            )
-          : null,
       body: Column(
         children: <Widget>[
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
             child: TextField(
               controller: _searchCtrl,
               onChanged: (_) => _onSearchChanged(),
@@ -340,76 +334,188 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
               ),
             ),
           ),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Text(_error!, textAlign: TextAlign.center),
-                            const SizedBox(height: 10),
-                            ElevatedButton(
-                              onPressed: _loadData,
-                              child: const Text('Coba Lagi'),
-                            ),
-                          ],
-                        ),
-                      )
-                    : TabBarView(
-                        controller: _tabController,
-                        children: <Widget>[
-                          _buildFakturTab(),
-                          _buildSpTab(),
-                          _buildSupplierTab(),
-                          _buildAnalitikTab(),
-                          _buildUsulBelanjaTab(),
-                        ],
-                      ),
-          ),
+          if (tabIdx <= 2)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton.tonalIcon(
+                  onPressed: createAction,
+                  icon: const Icon(Icons.add),
+                  label: Text(createLabel),
+                ),
+              ),
+            ),
+          Expanded(child: _buildBody()),
         ],
       ),
     );
   }
 
-  Widget _buildFakturTab() {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
-      children: <Widget>[
-        Wrap(
-          spacing: 6,
+  Widget _buildBody() {
+    if (_loading) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            ChoiceChip(
-              label: const Text('Semua'),
-              selected: _fakturStatusFilter == null,
-              onSelected: (_) {
-                setState(() => _fakturStatusFilter = null);
-                _loadData();
-              },
-            ),
-            ...StatusFaktur.values.map(
-              (st) => ChoiceChip(
-                label: Text(st.label),
-                selected: _fakturStatusFilter == st,
-                onSelected: (_) {
-                  setState(() => _fakturStatusFilter = st);
-                  _loadData();
-                },
-              ),
+            CircularProgressIndicator(),
+            SizedBox(height: 12),
+            Text(
+              'Memuat data pembelian...',
+              style: TextStyle(color: AppTheme.textSecondary),
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        if (_fakturList.isEmpty)
-          const Card(
+      );
+    }
+    if (_error != null) {
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Card(
             child: Padding(
-              padding: EdgeInsets.all(20),
-              child: Text(
-                'Belum ada faktur pembelian. Tekan "Buat Faktur" untuk mencatat penerimaan PBF.',
-                style: TextStyle(color: AppTheme.textSecondary),
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Icon(Icons.error_outline, color: AppTheme.dangerRed),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Data pembelian gagal dimuat',
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _error!,
+                    style: const TextStyle(color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: _loadData,
+                    child: const Text('Coba Lagi'),
+                  ),
+                ],
               ),
             ),
+          ),
+        ),
+      );
+    }
+    return TabBarView(
+      controller: _tabController,
+      children: <Widget>[
+        _buildFakturTab(),
+        _buildSpTab(),
+        _buildSupplierTab(),
+        _buildAnalitikTab(),
+        _buildUsulBelanjaTab(),
+      ],
+    );
+  }
+
+  Widget _emptyState({
+    required IconData icon,
+    required String title,
+    required String body,
+  }) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Icon(icon, color: AppTheme.textSecondary),
+            const SizedBox(height: 8),
+            Text(
+              title,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              body,
+              style: const TextStyle(color: AppTheme.textSecondary),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _filterRow(List<Widget> chips) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: <Widget>[
+          for (final chip in chips)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: chip,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Color _fakturStatusColor(StatusFaktur status) {
+    switch (status) {
+      case StatusFaktur.diposting:
+        return const Color(0xFF1B7F3A);
+      case StatusFaktur.dibatalkan:
+        return AppTheme.dangerRed;
+      case StatusFaktur.draft:
+        return const Color(0xFFB45309);
+    }
+  }
+
+  Color _spStatusColor(StatusSp status) {
+    switch (status) {
+      case StatusSp.selesai:
+        return const Color(0xFF1B7F3A);
+      case StatusSp.dibatalkan:
+        return AppTheme.dangerRed;
+      case StatusSp.draft:
+        return const Color(0xFFB45309);
+      case StatusSp.dikirim:
+      case StatusSp.parsial:
+        return AppTheme.brandBlue;
+    }
+  }
+
+  Widget _buildFakturTab() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      children: <Widget>[
+        _filterRow(<Widget>[
+          ChoiceChip(
+            label: const Text('Semua'),
+            selected: _fakturStatusFilter == null,
+            onSelected: (_) {
+              setState(() => _fakturStatusFilter = null);
+              _loadData();
+            },
+          ),
+          ...StatusFaktur.values.map(
+            (st) => ChoiceChip(
+              label: Text(st.label),
+              selected: _fakturStatusFilter == st,
+              onSelected: (_) {
+                setState(() => _fakturStatusFilter = st);
+                _loadData();
+              },
+            ),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        if (_fakturList.isEmpty)
+          _emptyState(
+            icon: Icons.receipt_long_outlined,
+            title: 'Belum ada faktur pembelian',
+            body:
+                'Tekan "Buat Faktur" untuk mencatat penerimaan PBF. Faktur tersimpan sebagai draft sampai diposting ke stok.',
           )
         else
           ..._fakturList.map((s) {
@@ -446,11 +552,7 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
                   ),
                   trailing: StatusPill(
                     text: p.statusFaktur.label,
-                    color: p.statusFaktur == StatusFaktur.diposting
-                        ? const Color(0xFF1B7F3A)
-                        : (p.statusFaktur == StatusFaktur.dibatalkan
-                            ? AppTheme.dangerRed
-                            : AppTheme.textSecondary),
+                    color: _fakturStatusColor(p.statusFaktur),
                   ),
                 ),
               ),
@@ -462,7 +564,7 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
 
   Widget _buildSpTab() {
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: <Widget>[
         if (_companionLocked) ...<Widget>[
           const InfoBannerBox(
@@ -474,65 +576,54 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
           ),
           const SizedBox(height: 8),
         ],
-        Wrap(
-          spacing: 6,
-          runSpacing: 4,
-          children: <Widget>[
-            ChoiceChip(
-              label: const Text('Semua Jenis'),
-              selected: _spJenisFilter == null,
+        _filterRow(<Widget>[
+          ChoiceChip(
+            label: const Text('Semua Jenis'),
+            selected: _spJenisFilter == null,
+            onSelected: (_) {
+              setState(() => _spJenisFilter = null);
+              _loadData();
+            },
+          ),
+          ...JenisSp.values.map(
+            (j) => ChoiceChip(
+              label: Text(j.label),
+              selected: _spJenisFilter == j,
               onSelected: (_) {
-                setState(() => _spJenisFilter = null);
+                setState(() => _spJenisFilter = j);
                 _loadData();
               },
             ),
-            ...JenisSp.values.map(
-              (j) => ChoiceChip(
-                label: Text(j.label),
-                selected: _spJenisFilter == j,
-                onSelected: (_) {
-                  setState(() => _spJenisFilter = j);
-                  _loadData();
-                },
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 6,
-          runSpacing: 4,
-          children: <Widget>[
-            ChoiceChip(
-              label: const Text('Semua Status'),
-              selected: _spStatusFilter == null,
+          ),
+        ]),
+        const SizedBox(height: 4),
+        _filterRow(<Widget>[
+          ChoiceChip(
+            label: const Text('Semua Status'),
+            selected: _spStatusFilter == null,
+            onSelected: (_) {
+              setState(() => _spStatusFilter = null);
+              _loadData();
+            },
+          ),
+          ...StatusSp.values.map(
+            (st) => ChoiceChip(
+              label: Text(st.label),
+              selected: _spStatusFilter == st,
               onSelected: (_) {
-                setState(() => _spStatusFilter = null);
+                setState(() => _spStatusFilter = st);
                 _loadData();
               },
             ),
-            ...StatusSp.values.map(
-              (st) => ChoiceChip(
-                label: Text(st.label),
-                selected: _spStatusFilter == st,
-                onSelected: (_) {
-                  setState(() => _spStatusFilter = st);
-                  _loadData();
-                },
-              ),
-            ),
-          ],
-        ),
+          ),
+        ]),
         const SizedBox(height: 8),
         if (_spList.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(20),
-              child: Text(
-                'Belum ada Surat Pesanan. Tekan "Buat SP" untuk menyusun pesanan ke PBF.',
-                style: TextStyle(color: AppTheme.textSecondary),
-              ),
-            ),
+          _emptyState(
+            icon: Icons.description_outlined,
+            title: 'Belum ada Surat Pesanan',
+            body:
+                'Tekan "Buat SP" untuk menyusun pesanan ke PBF. SP berstatus draft belum mengunci pesanan.',
           )
         else
           ..._spList.map((s) {
@@ -571,11 +662,7 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
                   ),
                   trailing: StatusPill(
                     text: sp.statusSp.label,
-                    color: sp.statusSp == StatusSp.selesai
-                        ? const Color(0xFF1B7F3A)
-                        : (sp.statusSp == StatusSp.dibatalkan
-                            ? AppTheme.dangerRed
-                            : AppTheme.brandBlue),
+                    color: _spStatusColor(sp.statusSp),
                   ),
                 ),
               ),
@@ -617,7 +704,7 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
 
   Widget _buildSupplierTab() {
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: <Widget>[
         FilterChip(
           label: const Text('Tampilkan Arsip'),
@@ -629,14 +716,11 @@ class _PembelianHubScreenState extends State<PembelianHubScreen>
         ),
         const SizedBox(height: 8),
         if (_supplierList.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(20),
-              child: Text(
-                'Belum ada data supplier. Tekan "Tambah Supplier" untuk mendaftarkan PBF resmi.',
-                style: TextStyle(color: AppTheme.textSecondary),
-              ),
-            ),
+          _emptyState(
+            icon: Icons.storefront_outlined,
+            title: 'Belum ada data supplier',
+            body:
+                'Tekan "Tambah Supplier" untuk mendaftarkan PBF resmi. Nomor izin PBF wajib diisi untuk supplier PBF.',
           )
         else
           ..._supplierList.map((s) {

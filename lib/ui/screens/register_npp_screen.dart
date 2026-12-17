@@ -49,6 +49,7 @@ class _RegisterNppScreenState extends State<RegisterNppScreen> {
   late DateTime _dari;
   late DateTime _sampai;
 
+  int _registerRequest = 0;
   bool _loadingRegister = false;
   String? _registerError;
   RegisterNppResult? _result;
@@ -70,6 +71,10 @@ class _RegisterNppScreenState extends State<RegisterNppScreen> {
   }
 
   Future<void> _loadUsers() async {
+    setState(() {
+      _loadingUsers = true;
+      _unlockError = null;
+    });
     try {
       final users = await widget.penggunaRepository.listPengguna(
         hanyaAktif: true,
@@ -92,6 +97,7 @@ class _RegisterNppScreenState extends State<RegisterNppScreen> {
   }
 
   Future<void> _unlock() async {
+    if (_unlocking) return;
     final userId = _selectedUserId;
     if (userId == null) {
       setState(() => _unlockError = 'Belum ada akun APJ/Apoteker aktif.');
@@ -140,6 +146,7 @@ class _RegisterNppScreenState extends State<RegisterNppScreen> {
 
   Future<void> _loadRegister() async {
     if (_aktor == null) return;
+    final request = ++_registerRequest;
     setState(() {
       _loadingRegister = true;
       _registerError = null;
@@ -150,13 +157,13 @@ class _RegisterNppScreenState extends State<RegisterNppScreen> {
         dari: _dari,
         sampai: _sampai,
       );
-      if (!mounted) return;
+      if (!mounted || request != _registerRequest) return;
       setState(() {
         _result = result;
         _loadingRegister = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || request != _registerRequest) return;
       setState(() {
         _registerError = e.toString();
         _loadingRegister = false;
@@ -297,15 +304,21 @@ class _RegisterNppScreenState extends State<RegisterNppScreen> {
                     ),
                   ),
                   const SizedBox(height: 16),
-                  if (_apoteker.isEmpty)
-                    const Text(
-                      'Belum ada akun APJ/Apoteker Pendamping aktif. '
-                      'Tambahkan pengguna di menu Shift & Pengguna.',
-                      style: TextStyle(color: AppTheme.dangerRed),
-                    )
-                  else ...<Widget>[
+                  if (_apoteker.isEmpty) ...<Widget>[
+                    if (_unlockError == null)
+                      const Text(
+                        'Belum ada akun APJ/Apoteker Pendamping aktif. '
+                        'Tambahkan pengguna di menu Shift & Pengguna.',
+                        style: TextStyle(color: AppTheme.textSecondary),
+                      ),
+                    OutlinedButton(
+                      onPressed: _loadUsers,
+                      child: const Text('Muat Ulang Daftar Apoteker'),
+                    ),
+                  ] else ...<Widget>[
                     DropdownButtonFormField<String>(
                       initialValue: _selectedUserId,
+                      isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Akun apoteker',
                       ),
@@ -364,11 +377,13 @@ class _RegisterNppScreenState extends State<RegisterNppScreen> {
     return RefreshIndicator(
       onRefresh: _loadRegister,
       child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
         children: <Widget>[
           _buildFilterCard(),
           const SizedBox(height: 12),
-          if (result != null) _buildSummary(result),
+          if (!_loadingRegister && _registerError == null && result != null)
+            _buildSummary(result),
           const SizedBox(height: 12),
           if (_loadingRegister)
             const Padding(
@@ -379,9 +394,20 @@ class _RegisterNppScreenState extends State<RegisterNppScreen> {
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
-                child: Text(
-                  _registerError!,
-                  style: const TextStyle(color: AppTheme.dangerRed),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      _registerError!,
+                      style: const TextStyle(color: AppTheme.dangerRed),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: _loadRegister,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Coba Lagi'),
+                    ),
+                  ],
                 ),
               ),
             )
@@ -389,10 +415,25 @@ class _RegisterNppScreenState extends State<RegisterNppScreen> {
             const Card(
               child: Padding(
                 padding: EdgeInsets.all(20),
-                child: Text(
-                  'Tidak ada mutasi NPP pada periode ini.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: AppTheme.textSecondary),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      'Tidak ada mutasi NPP pada periode ini.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppTheme.textSecondary),
+                    ),
+                    SizedBox(height: 6),
+                    Text(
+                      'Ubah golongan atau rentang tanggal untuk melihat '
+                      'periode lain.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             )
@@ -410,50 +451,35 @@ class _RegisterNppScreenState extends State<RegisterNppScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: DropdownButtonFormField<RegisterNppKategori>(
-                    initialValue: _kategori,
-                    decoration: const InputDecoration(labelText: 'Golongan'),
-                    items: RegisterNppKategori.values
-                        .map(
-                          (k) => DropdownMenuItem<RegisterNppKategori>(
-                            value: k,
-                            child: Text(k.label),
-                          ),
-                        )
-                        .toList(growable: false),
-                    onChanged: (v) {
-                      if (v == null) return;
-                      setState(() => _kategori = v);
-                      _loadRegister();
-                    },
-                  ),
-                ),
-              ],
+            DropdownButtonFormField<RegisterNppKategori>(
+              initialValue: _kategori,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Golongan'),
+              items: RegisterNppKategori.values
+                  .map(
+                    (k) => DropdownMenuItem<RegisterNppKategori>(
+                      value: k,
+                      child: Text(k.label),
+                    ),
+                  )
+                  .toList(growable: false),
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() => _kategori = v);
+                _loadRegister();
+              },
             ),
             const SizedBox(height: 10),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _pilihTanggal(awal: true),
-                    icon: const Icon(Icons.event, size: 18),
-                    label: Text('Dari ${formatTanggalId(formatIsoDate(_dari))}'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _pilihTanggal(awal: false),
-                    icon: const Icon(Icons.event_available, size: 18),
-                    label: Text(
-                      'Sampai ${formatTanggalId(formatIsoDate(_sampai))}',
-                    ),
-                  ),
-                ),
-              ],
+            OutlinedButton.icon(
+              onPressed: () => _pilihTanggal(awal: true),
+              icon: const Icon(Icons.event, size: 18),
+              label: Text('Dari ${formatTanggalId(formatIsoDate(_dari))}'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => _pilihTanggal(awal: false),
+              icon: const Icon(Icons.event_available, size: 18),
+              label: Text('Sampai ${formatTanggalId(formatIsoDate(_sampai))}'),
             ),
             const SizedBox(height: 10),
             SizedBox(

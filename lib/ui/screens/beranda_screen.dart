@@ -356,7 +356,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
     return Scaffold(
       appBar: widget.showAppBar
           ? AppBar(
-              title: const Text('Apotek Pribadi'),
+              title: const Text('Stok & Obat'),
               actions: <Widget>[
                 IconButton(
                   tooltip: 'Muat Contoh Data Dummy',
@@ -381,12 +381,14 @@ class _BerandaScreenState extends State<BerandaScreen> {
               ],
             )
           : null,
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'fab_beranda_tambah_obat',
-        onPressed: _openTambahObat,
-        icon: const Icon(Icons.add),
-        label: const Text('Tambah Obat'),
-      ),
+      floatingActionButton: MediaQuery.viewInsetsOf(context).bottom > 0
+          ? null
+          : FloatingActionButton.extended(
+              heroTag: 'fab_beranda_tambah_obat',
+              onPressed: _openTambahObat,
+              icon: const Icon(Icons.add),
+              label: const Text('Tambah Obat'),
+            ),
       body: _buildBody(ringkasan, items, hasAnyFilter),
     );
   }
@@ -520,31 +522,67 @@ class _BerandaScreenState extends State<BerandaScreen> {
     return RefreshIndicator(
       onRefresh: _loadData,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),
         children: <Widget>[
           if (_openSyncConflicts > 0) _buildSyncConflictBanner(),
-          if (widget.stokOpnameRepository != null) ...<Widget>[
-            OutlinedButton.icon(
-              onPressed: _openStokOpname,
-              icon: const Icon(Icons.fact_check_outlined),
-              label: const Text('Stok Opname'),
+          if (_errorMessage != null) ...<Widget>[
+            Card(
+              child: ListTile(
+                leading: const Icon(
+                  Icons.error_outline,
+                  color: AppTheme.dangerRed,
+                ),
+                title: Text(_errorMessage!),
+                trailing: TextButton(
+                  onPressed: _loadData,
+                  child: const Text('Coba Lagi'),
+                ),
+              ),
             ),
             const SizedBox(height: 12),
           ],
-          if (widget.rakRepository != null) ...<Widget>[
-            OutlinedButton.icon(
-              onPressed: _openMasterRak,
-              icon: const Icon(Icons.shelves),
-              label: const Text('Master Rak'),
+          if (widget.stokOpnameRepository != null ||
+              widget.rakRepository != null ||
+              (widget.registerNppRepository != null &&
+                  widget.penggunaRepository != null)) ...<Widget>[
+            Semantics(
+              header: true,
+              child: const Text(
+                'Akses Cepat',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.textSecondary,
+                  letterSpacing: 0.4,
+                ),
+              ),
             ),
-            const SizedBox(height: 12),
-          ],
-          if (widget.registerNppRepository != null &&
-              widget.penggunaRepository != null) ...<Widget>[
-            OutlinedButton.icon(
-              onPressed: _openRegisterNpp,
-              icon: const Icon(Icons.menu_book_outlined),
-              label: const Text('Register NPP'),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                if (widget.stokOpnameRepository != null)
+                  OutlinedButton.icon(
+                    onPressed: _openStokOpname,
+                    icon: const Icon(Icons.fact_check_outlined),
+                    label: const Text('Stok Opname'),
+                  ),
+                if (widget.rakRepository != null)
+                  OutlinedButton.icon(
+                    onPressed: _openMasterRak,
+                    icon: const Icon(Icons.shelves),
+                    label: const Text('Master Rak'),
+                  ),
+                if (widget.registerNppRepository != null &&
+                    widget.penggunaRepository != null)
+                  OutlinedButton.icon(
+                    onPressed: _openRegisterNpp,
+                    icon: const Icon(Icons.menu_book_outlined),
+                    label: const Text('Register NPP'),
+                  ),
+              ],
             ),
             const SizedBox(height: 12),
           ],
@@ -633,90 +671,106 @@ class _BerandaScreenState extends State<BerandaScreen> {
               controller: _searchController,
               onChanged: (_) => _onSearchChanged(),
               decoration: InputDecoration(
-                hintText: 'Cari nama obat, zat aktif, SKU, atau barcode',
+                labelText: 'Cari obat',
+                hintText: 'Nama, zat aktif, SKU, atau barcode',
                 prefixIcon: const Icon(Icons.search),
-                suffixIcon: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    if (_searchController.text.isNotEmpty)
-                      IconButton(
+                suffixIcon: _searchController.text.isNotEmpty
+                    ? IconButton(
                         tooltip: 'Hapus pencarian',
                         onPressed: () {
+                          _searchDebounce?.cancel();
                           _searchController.clear();
                           _loadData();
                         },
                         icon: const Icon(Icons.close),
-                      ),
-                    IconButton(
-                      tooltip: 'Scan Barcode',
-                      onPressed: _scanCariObat,
-                      icon: const Icon(Icons.qr_code_scanner),
-                    ),
-                  ],
-                ),
+                      )
+                    : null,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Tooltip(
+              message: 'Scan Barcode',
+              excludeFromSemantics: true,
+              child: OutlinedButton.icon(
+                onPressed: _scanCariObat,
+                icon: const Icon(Icons.qr_code_scanner),
+                label: const Text('Scan Barcode'),
               ),
             ),
             const SizedBox(height: 10),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: DropdownButtonFormField<GolonganObat?>(
-                    key: ValueKey<GolonganObat?>(_selectedGolongan),
-                    initialValue: _selectedGolongan,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Golongan',
-                      contentPadding:
-                          EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    ),
-                    items: <DropdownMenuItem<GolonganObat?>>[
-                      const DropdownMenuItem<GolonganObat?>(
-                        value: null,
-                        child: Text('Semua Golongan'),
-                      ),
-                      ...GolonganObat.values.map(
-                        (g) => DropdownMenuItem<GolonganObat?>(
-                          value: g,
-                          child: Text(g.shortLabel),
-                        ),
-                      ),
-                    ],
-                    onChanged: (val) {
-                      setState(() => _selectedGolongan = val);
-                      _loadData();
-                    },
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final narrow = constraints.maxWidth < 360 ||
+                    MediaQuery.textScalerOf(context).scale(1) > 1.15;
+                final golonganField = DropdownButtonFormField<GolonganObat?>(
+                  key: ValueKey<GolonganObat?>(_selectedGolongan),
+                  initialValue: _selectedGolongan,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Golongan',
+                    contentPadding:
+                        EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: DropdownButtonFormField<JenisSp?>(
-                    key: ValueKey<JenisSp?>(_selectedJenisSp),
-                    initialValue: _selectedJenisSp,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Jenis SP',
-                      contentPadding:
-                          EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  items: <DropdownMenuItem<GolonganObat?>>[
+                    const DropdownMenuItem<GolonganObat?>(
+                      value: null,
+                      child: Text('Semua Golongan'),
                     ),
-                    items: <DropdownMenuItem<JenisSp?>>[
-                      const DropdownMenuItem<JenisSp?>(
-                        value: null,
-                        child: Text('Semua SP'),
+                    ...GolonganObat.values.map(
+                      (g) => DropdownMenuItem<GolonganObat?>(
+                        value: g,
+                        child: Text(g.shortLabel),
                       ),
-                      ...JenisSp.values.map(
-                        (sp) => DropdownMenuItem<JenisSp?>(
-                          value: sp,
-                          child: Text(sp.label),
-                        ),
-                      ),
-                    ],
-                    onChanged: (val) {
-                      setState(() => _selectedJenisSp = val);
-                      _loadData();
-                    },
+                    ),
+                  ],
+                  onChanged: (val) {
+                    setState(() => _selectedGolongan = val);
+                    _loadData();
+                  },
+                );
+                final spField = DropdownButtonFormField<JenisSp?>(
+                  key: ValueKey<JenisSp?>(_selectedJenisSp),
+                  initialValue: _selectedJenisSp,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Jenis SP',
+                    contentPadding:
+                        EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   ),
-                ),
-              ],
+                  items: <DropdownMenuItem<JenisSp?>>[
+                    const DropdownMenuItem<JenisSp?>(
+                      value: null,
+                      child: Text('Semua SP'),
+                    ),
+                    ...JenisSp.values.map(
+                      (sp) => DropdownMenuItem<JenisSp?>(
+                        value: sp,
+                        child: Text(sp.label),
+                      ),
+                    ),
+                  ],
+                  onChanged: (val) {
+                    setState(() => _selectedJenisSp = val);
+                    _loadData();
+                  },
+                );
+                if (narrow) {
+                  return Column(
+                    children: <Widget>[
+                      golonganField,
+                      const SizedBox(height: 10),
+                      spField,
+                    ],
+                  );
+                }
+                return Row(
+                  children: <Widget>[
+                    Expanded(child: golonganField),
+                    const SizedBox(width: 10),
+                    Expanded(child: spField),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: 10),
             Wrap(
@@ -941,65 +995,54 @@ class _BerandaScreenState extends State<BerandaScreen> {
                 const SizedBox(height: 10),
                 const Divider(height: 1, color: AppTheme.borderSubtle),
                 const SizedBox(height: 10),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: <Widget>[
-                    Expanded(
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: <Widget>[
-                          Text(
-                            'Layak jual: ${summary.totalStokLayakJual} ${obat.satuanDasar}',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: summary.isStokMenipis
-                                  ? AppTheme.dangerRed
-                                  : AppTheme.textPrimary,
-                              fontFeatures: const <FontFeature>[
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                          if (summary.isStokMenipis)
-                            const StatusPill(
-                              text: 'Stok Menipis',
-                              color: AppTheme.dangerRed,
-                            ),
-                          if (summary.totalStokEdAktif > 0)
-                            StatusPill(
-                              text: 'ED Aktif: ${summary.totalStokEdAktif}',
-                              color: AppTheme.criticalDarkRed,
-                              filled: true,
-                            ),
-                          if (summary.totalStokKarantina > 0)
-                            StatusPill(
-                              text: 'Karantina: ${summary.totalStokKarantina}',
-                              color: const Color(0xFF64748B),
-                            ),
+                    Text(
+                      'Layak jual: ${summary.totalStokLayakJual} ${obat.satuanDasar}',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: summary.isStokMenipis
+                            ? AppTheme.dangerRed
+                            : AppTheme.textPrimary,
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
                         ],
                       ),
                     ),
-                    if (summary.edTerdekatIso != null &&
-                        summary.statusEdTerdekat != null)
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: <Widget>[
-                          Text(
-                            'ED ${formatTanggalId(summary.edTerdekatIso!)}',
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              color: AppTheme.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          StatusEdBadge(
-                            status: summary.statusEdTerdekat!,
-                            sisaHari: sisaHari,
-                          ),
-                        ],
+                    if (summary.isStokMenipis)
+                      const StatusPill(
+                        text: 'Stok Menipis',
+                        color: AppTheme.dangerRed,
                       ),
+                    if (summary.totalStokEdAktif > 0)
+                      StatusPill(
+                        text: 'ED Aktif: ${summary.totalStokEdAktif}',
+                        color: AppTheme.criticalDarkRed,
+                        filled: true,
+                      ),
+                    if (summary.totalStokKarantina > 0)
+                      StatusPill(
+                        text: 'Karantina: ${summary.totalStokKarantina}',
+                        color: const Color(0xFF64748B),
+                      ),
+                    if (summary.edTerdekatIso != null &&
+                        summary.statusEdTerdekat != null) ...<Widget>[
+                      Text(
+                        'ED ${formatTanggalId(summary.edTerdekatIso!)}',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                      StatusEdBadge(
+                        status: summary.statusEdTerdekat!,
+                        sisaHari: sisaHari,
+                      ),
+                    ],
                   ],
                 ),
               ],
@@ -1029,47 +1072,56 @@ class _SummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: selected ? accentColor.withValues(alpha: 0.1) : Colors.white,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        onTap: onTap,
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: selected ? accentColor.withValues(alpha: 0.1) : Colors.white,
         borderRadius: BorderRadius.circular(12),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: selected ? accentColor : AppTheme.borderSubtle,
-              width: selected ? 1.8 : 1,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 76),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: selected ? accentColor : AppTheme.borderSubtle,
+                width: selected ? 1.8 : 1,
+              ),
             ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                '$count',
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  color: accentColor,
-                  fontFeatures: const <FontFeature>[
-                    FontFeature.tabularFigures(),
-                  ],
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '$count',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: accentColor,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary,
+                const SizedBox(height: 2),
+                Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textPrimary,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

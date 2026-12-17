@@ -913,6 +913,44 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
     }
   }
 
+  Widget _bottomActions(BuildContext context) {
+    return Material(
+      color: AppTheme.surfaceWhite,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: SafeArea(
+          top: false,
+          child: DecoratedBox(
+            decoration: const BoxDecoration(
+              border: Border(top: BorderSide(color: AppTheme.borderSubtle)),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _saving ? null : () => _submit(postNow: false),
+                      child: const Text('Simpan Draft', textAlign: TextAlign.center),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(backgroundColor: AppTheme.submitTeal),
+                      onPressed: _saving ? null : () => _submit(postNow: true),
+                      child: const Text('Posting ke Stok', textAlign: TextAlign.center),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final supplierWarnings = _selectedSupplier == null
@@ -952,38 +990,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
       ),
       bottomNavigationBar: _loading
           ? null
-          : Container(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                border: Border(top: BorderSide(color: AppTheme.borderSubtle)),
-              ),
-              child: SafeArea(
-                top: false,
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed:
-                            _saving ? null : () => _submit(postNow: false),
-                        child: const Text('Simpan Draft'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.submitTeal,
-                        ),
-                        onPressed:
-                            _saving ? null : () => _submit(postNow: true),
-                        child: const Text('Posting ke Stok'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          : _bottomActions(context),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(

@@ -245,6 +245,8 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
         onDispose: reasonCtrl.dispose,
         child: StatefulBuilder(
           builder: (ctx, setDlgState) => AlertDialog(
+            scrollable: true,
+            insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
             title: Text(
               isTutupManual ? 'Tutup Manual SP' : 'Batalkan Surat Pesanan',
             ),
@@ -322,7 +324,7 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
   Color _statusColor(StatusSp status) {
     switch (status) {
       case StatusSp.draft:
-        return AppTheme.textSecondary;
+        return const Color(0xFFB45309);
       case StatusSp.dikirim:
         return AppTheme.brandBlue;
       case StatusSp.parsial:
@@ -357,10 +359,46 @@ class _SuratPesananDetailScreenState extends State<SuratPesananDetailScreen> {
 
   Widget _buildBody() {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            CircularProgressIndicator(),
+            SizedBox(height: 12),
+            Text(
+              'Memuat rincian Surat Pesanan...',
+              style: TextStyle(color: AppTheme.textSecondary),
+            ),
+          ],
+        ),
+      );
     }
     if (_error != null || _detail == null) {
-      return Center(child: Text(_error ?? 'Surat Pesanan tidak ditemukan.'));
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  InfoBannerBox(
+                    isWarning: true,
+                    icon: Icons.error_outline,
+                    text: _error ?? 'Surat Pesanan tidak ditemukan.',
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: _loadData,
+                    child: const Text('Coba Lagi'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
     }
 
     final d = _detail!;

@@ -46,7 +46,7 @@ jobs:
         if: matrix.timezone == 'UTC'
         run: flutter analyze --fatal-infos --fatal-warnings
 
-      - name: Run Android layout and offline cashier test
+      - name: Run Android layout and offline operational tests
         env:
           APOTEK_TANGKAP_LAYAR: ${{ matrix.timezone == 'UTC' && 'ui-preview' || '' }}
         run: |
@@ -54,7 +54,7 @@ jobs:
           export APOTEK_FONT_IKON="$(dirname "$(realpath "$(command -v flutter)")")/cache/artifacts/material_fonts/MaterialIcons-Regular.otf"
           test -s "${APOTEK_FONT_UI}"
           test -s "${APOTEK_FONT_IKON}"
-          flutter test test/ui/modernisasi_kasir_test.dart --reporter expanded
+          flutter test test/ui/modernisasi_kasir_test.dart test/ui/modernisasi_operasional_test.dart --reporter expanded
 
       - name: Upload synthetic Android layout screenshots
         if: matrix.timezone == 'UTC'

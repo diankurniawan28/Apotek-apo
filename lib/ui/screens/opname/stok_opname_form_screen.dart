@@ -599,7 +599,7 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: AppTheme.canvasBg,
         appBar: AppBar(
           title: Text(d?.opname.nomorBa ?? 'Draft Stok Opname'),
           leading: IconButton(
@@ -616,43 +616,68 @@ class _StokOpnameFormScreenState extends State<StokOpnameFormScreen> {
               ),
           ],
         ),
-      bottomNavigationBar: _loading || d == null
-          ? null
-          : Container(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                border: Border(top: BorderSide(color: AppTheme.borderSubtle)),
-              ),
-              child: SafeArea(
-                top: false,
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _saving ? null : _simpanDraft,
-                        child: const Text('Simpan Draft'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.submitTeal,
+        bottomNavigationBar: _loading || d == null
+            ? null
+            : Container(
+                padding: EdgeInsets.fromLTRB(
+                  16, 10, 16, 16 + MediaQuery.viewInsetsOf(context).bottom,
+                ),
+                decoration: const BoxDecoration(
+                  color: AppTheme.surfaceWhite,
+                  border: Border(top: BorderSide(color: AppTheme.borderSubtle)),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: _saving ? null : _simpanDraft,
+                          child: const Text('Simpan Draft'),
                         ),
-                        onPressed:
-                            (_saving || _companionLocked) ? null : _finalisasi,
-                        child: const Text('Finalisasi Berita Acara'),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.submitTeal,
+                          ),
+                          onPressed: (_saving || _companionLocked)
+                              ? null
+                              : _finalisasi,
+                          child: const Text(
+                            'Finalisasi Berita Acara',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : d == null
-              ? const Center(child: Text('Sesi Stok Opname tidak ditemukan.'))
+              ? Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          _error ?? 'Sesi Stok Opname tidak ditemukan.',
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 12),
+                        ElevatedButton.icon(
+                          onPressed: _loadData,
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Coba Lagi'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
               : ListView(
                   controller: _scrollController,
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),

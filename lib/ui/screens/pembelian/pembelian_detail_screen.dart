@@ -201,28 +201,30 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
         child: StatefulBuilder(
           builder: (ctx, setDlgState) => AlertDialog(
             title: const Text('Tandai Faktur Tempo Lunas'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                if (dlgErr != null) ...<Widget>[
-                  InfoBannerBox(isWarning: true, text: dlgErr!),
-                  const SizedBox(height: 8),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (dlgErr != null) ...<Widget>[
+                    InfoBannerBox(isWarning: true, text: dlgErr!),
+                    const SizedBox(height: 8),
+                  ],
+                  TextField(
+                    controller: tglCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Tanggal Pelunasan (YYYY-MM-DD) *',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: catatanCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Catatan / Referensi Transfer (Opsional)',
+                    ),
+                  ),
                 ],
-                TextField(
-                  controller: tglCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Tanggal Pelunasan (YYYY-MM-DD) *',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: catatanCtrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: 'Catatan / Referensi Transfer (Opsional)',
-                  ),
-                ),
-              ],
+              ),
             ),
             actions: <Widget>[
               TextButton(
@@ -288,27 +290,29 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
         child: StatefulBuilder(
           builder: (ctx, setDlgState) => AlertDialog(
             title: const Text('Batal / Reversal Faktur PBF'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                const InfoBannerBox(
-                  isWarning: true,
-                  text:
-                      'Reversal akan mencatat mutasi balik append-only dan memulihkan progres Surat Pesanan terkait.',
-                ),
-                if (dlgErr != null) ...<Widget>[
-                  const SizedBox(height: 8),
-                  InfoBannerBox(isWarning: true, text: dlgErr!),
-                ],
-                const SizedBox(height: 10),
-                TextField(
-                  controller: reasonCtrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: 'Alasan Pembatalan *',
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const InfoBannerBox(
+                    isWarning: true,
+                    text:
+                        'Reversal akan mencatat mutasi balik append-only dan memulihkan progres Surat Pesanan terkait.',
                   ),
-                ),
-              ],
+                  if (dlgErr != null) ...<Widget>[
+                    const SizedBox(height: 8),
+                    InfoBannerBox(isWarning: true, text: dlgErr!),
+                  ],
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: reasonCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Alasan Pembatalan *',
+                    ),
+                  ),
+                ],
+              ),
             ),
             actions: <Widget>[
               TextButton(
@@ -366,7 +370,7 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
   Color _statusColor(StatusFaktur status) {
     switch (status) {
       case StatusFaktur.draft:
-        return AppTheme.textSecondary;
+        return const Color(0xFFB45309);
       case StatusFaktur.diposting:
         return const Color(0xFF1B7F3A);
       case StatusFaktur.dibatalkan:
@@ -396,9 +400,57 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
   }
 
   Widget _buildBody() {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            CircularProgressIndicator(),
+            SizedBox(height: 12),
+            Text(
+              'Memuat rincian faktur...',
+              style: TextStyle(color: AppTheme.textSecondary),
+            ),
+          ],
+        ),
+      );
+    }
     if (_error != null || _detail == null) {
-      return Center(child: Text(_error ?? 'Faktur tidak ditemukan.'));
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Icon(Icons.error_outline, color: AppTheme.dangerRed),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Faktur tidak dapat ditampilkan',
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _error ?? 'Faktur tidak ditemukan.',
+                    style: const TextStyle(color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: _loadData,
+                    child: const Text('Coba Lagi'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
     }
 
     final d = _detail!;

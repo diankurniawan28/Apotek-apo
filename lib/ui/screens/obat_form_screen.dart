@@ -538,6 +538,25 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
     return false;
   }
 
+  Widget _twoColOrStack(BuildContext context, Widget first, Widget second) {
+    final narrow = MediaQuery.sizeOf(context).width < 380 ||
+        MediaQuery.textScalerOf(context).scale(1) > 1.15;
+    if (narrow) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[first, const SizedBox(height: 12), second],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Expanded(child: first),
+        const SizedBox(width: 10),
+        Expanded(child: second),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final showKerasOotWarning =
@@ -564,7 +583,7 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
     return PopScope(
       canPop: !_isSaving,
       child: Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: AppTheme.canvasBg,
         appBar: AppBar(
           title: Text(_isEdit ? 'Edit Obat' : 'Tambah Obat'),
           leading: IconButton(
@@ -573,10 +592,15 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
             onPressed: _isSaving ? null : () => Navigator.of(context).maybePop(),
           ),
         ),
-        bottomNavigationBar: StickySaveBar(
-          label: 'Simpan',
-          isSaving: _isSaving,
-          onPressed: _simpan,
+        bottomNavigationBar: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: StickySaveBar(
+            label: 'Simpan',
+            isSaving: _isSaving,
+            onPressed: _simpan,
+          ),
         ),
       body: Form(
         key: _formKey,
@@ -609,57 +633,51 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
                   (val ?? '').trim().isEmpty ? 'Nama obat wajib diisi.' : null,
             ),
             const SizedBox(height: 12),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: TextFormField(
-                    controller: _skuController,
-                    decoration: InputDecoration(
-                      labelText: 'Kode SKU *',
-                      suffixIcon: _loadingSku
-                          ? const Padding(
-                              padding: EdgeInsets.all(12),
-                              child: SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              ),
-                            )
-                          : null,
-                    ),
-                    validator: (val) => (val ?? '').trim().isEmpty
-                        ? 'Kode SKU wajib diisi.'
-                        : null,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    key: ValueKey<String>(_satuanDasar),
-                    initialValue: _satuanDasar,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: 'Satuan Dasar *',
-                      helperText: _lockSatuanDasar
-                          ? 'Terkunci: obat sudah memiliki mutasi stok.'
-                          : null,
-                    ),
-                    items: satuanDasarItems
-                        .map(
-                          (s) => DropdownMenuItem<String>(
-                            value: s,
-                            child: Text(s),
+            _twoColOrStack(
+              context,
+              TextFormField(
+                controller: _skuController,
+                decoration: InputDecoration(
+                  labelText: 'Kode SKU *',
+                  suffixIcon: _loadingSku
+                      ? const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
                           ),
                         )
-                        .toList(),
-                    onChanged: _lockSatuanDasar
-                        ? null
-                        : (val) {
-                            if (val != null) _onSatuanDasarChanged(val);
-                          },
-                  ),
+                      : null,
                 ),
-              ],
+                validator: (val) => (val ?? '').trim().isEmpty
+                    ? 'Kode SKU wajib diisi.'
+                    : null,
+              ),
+              DropdownButtonFormField<String>(
+                key: ValueKey<String>(_satuanDasar),
+                initialValue: _satuanDasar,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: 'Satuan Dasar *',
+                  helperText: _lockSatuanDasar
+                      ? 'Terkunci: obat sudah memiliki mutasi stok.'
+                      : null,
+                ),
+                items: satuanDasarItems
+                    .map(
+                      (s) => DropdownMenuItem<String>(
+                        value: s,
+                        child: Text(s),
+                      ),
+                    )
+                    .toList(),
+                onChanged: _lockSatuanDasar
+                    ? null
+                    : (val) {
+                        if (val != null) _onSatuanDasarChanged(val);
+                      },
+              ),
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<GolonganObat>(
@@ -783,29 +801,23 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
               ],
             ],
             const SizedBox(height: 12),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: SegmentedToggle(
-                    label: 'Status LASA',
-                    leftLabel: 'LASA',
-                    rightLabel: 'Biasa',
-                    isLeftSelected: _isLasa,
-                    onChanged: (val) => setState(() => _isLasa = val),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: SegmentedToggle(
-                    label: 'Lemari Khusus NPP',
-                    leftLabel: 'Ya',
-                    rightLabel: 'Tidak',
-                    isLeftSelected: _lemariKhususNpp,
-                    locked: _golonganObat.isNpp,
-                    onChanged: (val) => setState(() => _lemariKhususNpp = val),
-                  ),
-                ),
-              ],
+            _twoColOrStack(
+              context,
+              SegmentedToggle(
+                label: 'Status LASA',
+                leftLabel: 'LASA',
+                rightLabel: 'Biasa',
+                isLeftSelected: _isLasa,
+                onChanged: (val) => setState(() => _isLasa = val),
+              ),
+              SegmentedToggle(
+                label: 'Lemari Khusus NPP',
+                leftLabel: 'Ya',
+                rightLabel: 'Tidak',
+                isLeftSelected: _lemariKhususNpp,
+                locked: _golonganObat.isNpp,
+                onChanged: (val) => setState(() => _lemariKhususNpp = val),
+              ),
             ),
             const SizedBox(height: 12),
             Row(
@@ -839,57 +851,51 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
             ..._satuanRows.map(_buildSatuanCard),
             SizedBox(
               width: double.infinity,
-              child: ElevatedButton.icon(
+              child: OutlinedButton.icon(
                 onPressed: _tambahSatuanBertingkat,
                 icon: const Icon(Icons.add),
-                label: const Text('+ TAMBAH SATUAN BERTINGKAT'),
+                label: const Text('Tambah Satuan Bertingkat'),
               ),
             ),
             const SizedBox(height: 12),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: TextFormField(
-                    controller: _hargaBeliRefController,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: 'Harga Beli Referensi',
-                      prefixText: 'Rp ',
-                      suffixText: '/$_satuanDasar',
-                    ),
-                    validator: (val) {
-                      try {
-                        parseRupiahInput(
-                          val ?? '',
-                          fieldName: 'Harga beli referensi',
-                        );
-                        return null;
-                      } on DomainValidationException catch (e) {
-                        return e.message;
-                      }
-                    },
-                  ),
+            _twoColOrStack(
+              context,
+              TextFormField(
+                controller: _hargaBeliRefController,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: 'Harga Beli Referensi',
+                  prefixText: 'Rp ',
+                  suffixText: '/$_satuanDasar',
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextFormField(
-                    controller: _stokMinimalController,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: 'Stok Minimal',
-                      suffixText: _satuanDasar,
-                    ),
-                    validator: (val) {
-                      final clean = (val ?? '').trim();
-                      if (clean.isEmpty) return null;
-                      final n = int.tryParse(clean);
-                      return (n == null || n < 0)
-                          ? 'Harus angka >= 0'
-                          : null;
-                    },
-                  ),
+                validator: (val) {
+                  try {
+                    parseRupiahInput(
+                      val ?? '',
+                      fieldName: 'Harga beli referensi',
+                    );
+                    return null;
+                  } on DomainValidationException catch (e) {
+                    return e.message;
+                  }
+                },
+              ),
+              TextFormField(
+                controller: _stokMinimalController,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: 'Stok Minimal',
+                  suffixText: _satuanDasar,
                 ),
-              ],
+                validator: (val) {
+                  final clean = (val ?? '').trim();
+                  if (clean.isEmpty) return null;
+                  final n = int.tryParse(clean);
+                  return (n == null || n < 0)
+                      ? 'Harus angka >= 0'
+                      : null;
+                },
+              ),
             ),
             const SizedBox(height: 22),
             const _SectionHeading(title: 'Informasi Tambahan'),
@@ -902,42 +908,36 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: DropdownButtonFormField<String?>(
-                    key: ValueKey<String?>(_bentukSediaan),
-                    initialValue: _bentukSediaan,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Bentuk Sediaan',
-                    ),
-                    items: <DropdownMenuItem<String?>>[
-                      const DropdownMenuItem<String?>(
-                        value: null,
-                        child: Text('Pilih bentuk'),
-                      ),
-                      ...bentukItems.map(
-                        (b) => DropdownMenuItem<String?>(
-                          value: b,
-                          child: Text(b),
-                        ),
-                      ),
-                    ],
-                    onChanged: (val) => setState(() => _bentukSediaan = val),
-                  ),
+            _twoColOrStack(
+              context,
+              DropdownButtonFormField<String?>(
+                key: ValueKey<String?>(_bentukSediaan),
+                initialValue: _bentukSediaan,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Bentuk Sediaan',
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextFormField(
-                    controller: _kekuatanController,
-                    decoration: const InputDecoration(
-                      labelText: 'Kekuatan',
-                      hintText: 'Misal: 500 mg',
+                items: <DropdownMenuItem<String?>>[
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text('Pilih bentuk'),
+                  ),
+                  ...bentukItems.map(
+                    (b) => DropdownMenuItem<String?>(
+                      value: b,
+                      child: Text(b),
                     ),
                   ),
+                ],
+                onChanged: (val) => setState(() => _bentukSediaan = val),
+              ),
+              TextFormField(
+                controller: _kekuatanController,
+                decoration: const InputDecoration(
+                  labelText: 'Kekuatan',
+                  hintText: 'Misal: 500 mg',
                 ),
-              ],
+              ),
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<StatusReturPbf>(
@@ -1044,26 +1044,20 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: TextFormField(
-                    controller: _nieBpomController,
-                    decoration: const InputDecoration(
-                      labelText: 'Nomor Izin Edar (NIE BPOM)',
-                    ),
-                  ),
+            _twoColOrStack(
+              context,
+              TextFormField(
+                controller: _nieBpomController,
+                decoration: const InputDecoration(
+                  labelText: 'Nomor Izin Edar (NIE BPOM)',
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextFormField(
-                    controller: _pabrikController,
-                    decoration: const InputDecoration(
-                      labelText: 'Pabrik / Prinsipal',
-                    ),
-                  ),
+              ),
+              TextFormField(
+                controller: _pabrikController,
+                decoration: const InputDecoration(
+                  labelText: 'Pabrik / Prinsipal',
                 ),
-              ],
+              ),
             ),
             const SizedBox(height: 12),
             TextFormField(
@@ -1139,75 +1133,62 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
                 ],
               ),
               const SizedBox(height: 8),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    flex: 2,
-                    child: TextFormField(
-                      controller: row.namaController,
-                      readOnly: row.isSatuanDasar,
-                      decoration: const InputDecoration(
-                        labelText: 'Nama Satuan *',
-                      ),
-                      validator: (val) => (val ?? '').trim().isEmpty
-                          ? 'Nama satuan wajib'
-                          : null,
-                    ),
+              _twoColOrStack(
+                context,
+                TextFormField(
+                  controller: row.namaController,
+                  readOnly: row.isSatuanDasar,
+                  decoration: const InputDecoration(
+                    labelText: 'Nama Satuan *',
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextFormField(
-                      controller: row.faktorController,
-                      readOnly: row.isSatuanDasar,
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(
-                        labelText: 'Isi ($_satuanDasar) *',
-                      ),
-                      validator: (val) {
-                        if (row.isSatuanDasar) return null;
-                        final n = int.tryParse((val ?? '').trim());
-                        return (n == null || n < 1) ? 'Min 1' : null;
-                      },
-                    ),
+                  validator: (val) => (val ?? '').trim().isEmpty
+                      ? 'Nama satuan wajib'
+                      : null,
+                ),
+                TextFormField(
+                  controller: row.faktorController,
+                  readOnly: row.isSatuanDasar,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: 'Isi ($_satuanDasar) *',
                   ),
-                ],
+                  validator: (val) {
+                    if (row.isSatuanDasar) return null;
+                    final n = int.tryParse((val ?? '').trim());
+                    return (n == null || n < 1) ? 'Min 1' : null;
+                  },
+                ),
               ),
               const SizedBox(height: 10),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: TextFormField(
-                      controller: row.hargaController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Harga Jual',
-                        prefixText: 'Rp ',
-                      ),
-                      validator: (val) {
-                        try {
-                          parseRupiahInput(val ?? '', fieldName: 'Harga jual');
-                          return null;
-                        } on DomainValidationException catch (e) {
-                          return e.message;
-                        }
-                      },
+              _twoColOrStack(
+                context,
+                TextFormField(
+                  controller: row.hargaController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Harga Jual',
+                    prefixText: 'Rp ',
+                  ),
+                  validator: (val) {
+                    try {
+                      parseRupiahInput(val ?? '', fieldName: 'Harga jual');
+                      return null;
+                    } on DomainValidationException catch (e) {
+                      return e.message;
+                    }
+                  },
+                ),
+                TextFormField(
+                  controller: row.barcodeController,
+                  decoration: InputDecoration(
+                    labelText: 'Barcode (Opsional)',
+                    suffixIcon: IconButton(
+                      tooltip: 'Scan Barcode',
+                      onPressed: () => _scanBarcodeForRow(row),
+                      icon: const Icon(Icons.qr_code_scanner),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextFormField(
-                      controller: row.barcodeController,
-                      decoration: InputDecoration(
-                        labelText: 'Barcode (Opsional)',
-                        suffixIcon: IconButton(
-                          tooltip: 'Scan Barcode',
-                          onPressed: () => _scanBarcodeForRow(row),
-                          icon: const Icon(Icons.qr_code_scanner),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
               const SizedBox(height: 8),
               Wrap(

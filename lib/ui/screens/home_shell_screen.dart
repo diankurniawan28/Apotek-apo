@@ -223,7 +223,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       ),
       bottomNavigationBar: LayoutBuilder(
         builder: (context, constraints) {
-          if (constraints.maxWidth >= _destinasi.length * 48) {
+          final muatPenuh = _muatDelapanMenu(
+            context,
+            constraints.maxWidth,
+          );
+          if (muatPenuh) {
             return NavigationBar(
               selectedIndex: _currentIndex,
               onDestinationSelected: _pilihTab,
@@ -298,6 +302,40 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   ];
 
   void _pilihTab(int index) => setState(() => _currentIndex = index);
+
+  /// `NavigationBar` membagi lebar rata per tujuan, sehingga label terpotong
+  /// saat lebar per tujuan lebih kecil dari teks label pada skala teks aktif.
+  /// Ambang dihitung dari lebar label terpanjang, bukan asumsi 48 dp.
+  bool _muatDelapanMenu(BuildContext context, double lebar) {
+    final temaNavigation = NavigationBarTheme.of(context);
+    final tema = Theme.of(context);
+    final gayaDasar = tema.useMaterial3
+        ? tema.textTheme.labelMedium
+        : tema.textTheme.labelSmall;
+    final skala = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3);
+    final arah = Directionality.of(context);
+    var terlebar = 0.0;
+    for (final tujuan in _destinasi) {
+      for (final state in [<WidgetState>{}, <WidgetState>{WidgetState.selected}]) {
+        final gaya = temaNavigation.labelTextStyle?.resolve(state) ?? gayaDasar;
+        final pengukur = TextPainter(
+          text: TextSpan(text: tujuan.label, style: gaya),
+          textScaler: skala,
+          textDirection: arah,
+          maxLines: 1,
+        )..layout();
+        if (pengukur.width > terlebar) terlebar = pengukur.width;
+        pengukur.dispose();
+      }
+    }
+    final paddingLabel =
+        temaNavigation.labelPadding?.resolve(arah).horizontal ?? 0.0;
+    const ruangMinimum = 48.0;
+    const ruangSamping = 12.0;
+    final lebarTujuan = terlebar + paddingLabel + ruangSamping;
+    return lebar / _destinasi.length >=
+        (lebarTujuan < ruangMinimum ? ruangMinimum : lebarTujuan);
+  }
 
   Future<void> _bukaMenuLain() async {
     final index = await showModalBottomSheet<int>(

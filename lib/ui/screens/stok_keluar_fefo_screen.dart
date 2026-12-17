@@ -198,6 +198,25 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
     }
   }
 
+  Widget _responsivePair(BuildContext context, Widget first, Widget second) {
+    final narrow = MediaQuery.sizeOf(context).width < 380 ||
+        MediaQuery.textScalerOf(context).scale(1) > 1.15;
+    if (narrow) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[first, const SizedBox(height: 12), second],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Expanded(child: first),
+        const SizedBox(width: 10),
+        Expanded(child: second),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final qty = int.tryParse(_qtyController.text.trim()) ?? 0;
@@ -211,201 +230,225 @@ class _StokKeluarFefoScreenState extends State<StokKeluarFefoScreen> {
         .where((j) => j.isManualFefoAllowed)
         .toList();
 
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(title: const Text('Keluar Stok (FEFO)')),
-      bottomNavigationBar: StickySaveBar(
-        label: 'Konfirmasi Keluar FEFO',
-        isSaving: _isSaving,
-        enabled: !_loadingPreview &&
-            !_previewPending &&
-            _previewError == null &&
-            (_preview?.cukup ?? false),
-        onPressed: _simpan,
-      ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-          children: <Widget>[
-            Text(
-              _obat.namaObat,
-              style: const TextStyle(
-                fontSize: 16.5,
-                fontWeight: FontWeight.w700,
-                color: AppTheme.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 12),
-            if (!_obat.statusDijual) ...<Widget>[
-              const InfoBannerBox(
-                isWarning: true,
-                icon: Icons.block,
-                text:
-                    'Obat ini berstatus Tidak Dijual. Jalur keluar FEFO manual hanya untuk pemakaian racikan/internal; penjualan tetap melalui modul Kasir.',
-              ),
-              const SizedBox(height: 12),
-            ] else ...<Widget>[
-              const InfoBannerBox(
-                icon: Icons.info_outline,
-                text:
-                    'Jalur keluar FEFO manual hanya untuk pemakaian racikan / internal. Penjualan ke pasien wajib melalui modul Kasir.',
-              ),
-              const SizedBox(height: 12),
-            ],
-            if (_obat.golonganObat.isNpp && !_rakTerkunci) ...<Widget>[
-              InfoBannerBox(
-                isWarning: true,
-                icon: Icons.lock_open_outlined,
-                text: _namaRak == null
-                    ? 'Obat NPP ini belum ditempatkan di rak lemari terkunci. '
-                        'Segera rapikan penyimpanan sebelum keluar stok.'
-                    : 'Obat NPP ini berada di rak $_namaRak yang bukan lemari '
-                        'terkunci. Segera pindahkan ke lemari terkunci.',
+    return PopScope(
+      canPop: !_isSaving,
+      child: Scaffold(
+        backgroundColor: AppTheme.canvasBg,
+        appBar: AppBar(
+          title: const Text('Keluar Stok (FEFO)'),
+          leading: IconButton(
+            tooltip: 'Back',
+            icon: const Icon(Icons.arrow_back),
+            onPressed: _isSaving ? null : () => Navigator.of(context).maybePop(),
+          ),
+        ),
+        bottomNavigationBar: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: StickySaveBar(
+            label: 'Konfirmasi Keluar FEFO',
+            isSaving: _isSaving,
+            enabled: !_loadingPreview &&
+                !_previewPending &&
+                _previewError == null &&
+                (_preview?.cukup ?? false),
+            onPressed: _simpan,
+          ),
+        ),
+        body: Form(
+          key: _formKey,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+            children: <Widget>[
+              Text(
+                _obat.namaObat,
+                style: const TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.textPrimary,
+                ),
               ),
               const SizedBox(height: 12),
-            ],
-            if (_errorMessage != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: InfoBannerBox(
-                  text: _errorMessage!,
+              if (!_obat.statusDijual) ...<Widget>[
+                const InfoBannerBox(
                   isWarning: true,
-                  icon: Icons.error_outline,
+                  icon: Icons.block,
+                  text:
+                      'Obat ini berstatus Tidak Dijual. Jalur keluar FEFO manual hanya untuk pemakaian racikan/internal; penjualan tetap melalui modul Kasir.',
                 ),
-              )
-            else
-              const SizedBox.shrink(),
-            DropdownButtonFormField<JenisMutasi>(
-              key: ValueKey<JenisMutasi>(_jenisMutasi),
-              initialValue: _jenisMutasi,
-              isExpanded: true,
-              decoration:
-                  const InputDecoration(labelText: 'Jenis Mutasi Keluar FEFO'),
-              items: jenisFefoOptions.map((j) {
-                final disabled =
-                    j == JenisMutasi.penjualanDispensing && !_obat.statusDijual;
-                return DropdownMenuItem<JenisMutasi>(
-                  value: j,
-                  enabled: !disabled,
-                  child: Text(
-                    disabled ? '${j.label} (Tidak Dijual)' : j.label,
-                    style: disabled
-                        ? const TextStyle(color: AppTheme.textSecondary)
-                        : null,
+                const SizedBox(height: 12),
+              ] else ...<Widget>[
+                const InfoBannerBox(
+                  icon: Icons.info_outline,
+                  text:
+                      'Jalur keluar FEFO manual hanya untuk pemakaian racikan / internal. Penjualan ke pasien wajib melalui modul Kasir.',
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (_obat.golonganObat.isNpp && !_rakTerkunci) ...<Widget>[
+                InfoBannerBox(
+                  isWarning: true,
+                  icon: Icons.lock_open_outlined,
+                  text: _namaRak == null
+                      ? 'Obat NPP ini belum ditempatkan di rak lemari terkunci. '
+                          'Segera rapikan penyimpanan sebelum keluar stok.'
+                      : 'Obat NPP ini berada di rak $_namaRak yang bukan lemari '
+                          'terkunci. Segera pindahkan ke lemari terkunci.',
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (_errorMessage != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: InfoBannerBox(
+                    text: _errorMessage!,
+                    isWarning: true,
+                    icon: Icons.error_outline,
                   ),
-                );
-              }).toList(),
-              onChanged: (val) {
-                if (val == null) return;
-                if (val == JenisMutasi.penjualanDispensing &&
-                    !_obat.statusDijual) {
-                  return;
-                }
-                setState(() => _jenisMutasi = val);
-              },
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: DropdownButtonFormField<SatuanObat>(
-                    key: ValueKey<String>(_selectedSatuan.id),
-                    initialValue: _selectedSatuan,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Satuan'),
-                    items: _satuanList
-                        .map(
-                          (s) => DropdownMenuItem<SatuanObat>(
-                            value: s,
-                            child: Text(
-                              '${s.namaSatuan} (${s.faktorKeDasar} ${_obat.satuanDasar})',
-                            ),
+                )
+              else
+                const SizedBox.shrink(),
+              DropdownButtonFormField<JenisMutasi>(
+                key: ValueKey<JenisMutasi>(_jenisMutasi),
+                initialValue: _jenisMutasi,
+                isExpanded: true,
+                decoration:
+                    const InputDecoration(labelText: 'Jenis Mutasi Keluar FEFO'),
+                items: jenisFefoOptions.map((j) {
+                  final disabled =
+                      j == JenisMutasi.penjualanDispensing && !_obat.statusDijual;
+                  return DropdownMenuItem<JenisMutasi>(
+                    value: j,
+                    enabled: !disabled,
+                    child: Text(
+                      disabled ? '${j.label} (Tidak Dijual)' : j.label,
+                      style: disabled
+                          ? const TextStyle(color: AppTheme.textSecondary)
+                          : null,
+                    ),
+                  );
+                }).toList(),
+                onChanged: (val) {
+                  if (val == null) return;
+                  if (val == JenisMutasi.penjualanDispensing &&
+                      !_obat.statusDijual) {
+                    return;
+                  }
+                  setState(() => _jenisMutasi = val);
+                },
+              ),
+              const SizedBox(height: 12),
+              _responsivePair(
+                context,
+                DropdownButtonFormField<SatuanObat>(
+                  key: ValueKey<String>(_selectedSatuan.id),
+                  initialValue: _selectedSatuan,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Satuan'),
+                  items: _satuanList
+                      .map(
+                        (s) => DropdownMenuItem<SatuanObat>(
+                          value: s,
+                          child: Text(
+                            '${s.namaSatuan} (${s.faktorKeDasar} ${_obat.satuanDasar})',
                           ),
-                        )
-                        .toList(),
-                    onChanged: (val) {
-                      if (val != null) {
-                        setState(() => _selectedSatuan = val);
-                        _refreshPreview();
-                      }
-                    },
-                  ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (val) {
+                    if (val != null) {
+                      setState(() => _selectedSatuan = val);
+                      _refreshPreview();
+                    }
+                  },
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextFormField(
-                    controller: _qtyController,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) => _schedulePreviewRefresh(),
-                    decoration: const InputDecoration(labelText: 'Jumlah *'),
-                    validator: (val) {
-                      final n = int.tryParse((val ?? '').trim());
-                      return (n == null || n <= 0) ? 'Harus > 0' : null;
-                    },
-                  ),
+                TextFormField(
+                  controller: _qtyController,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => _schedulePreviewRefresh(),
+                  decoration: const InputDecoration(labelText: 'Jumlah *'),
+                  validator: (val) {
+                    final n = int.tryParse((val ?? '').trim());
+                    return (n == null || n <= 0) ? 'Harus > 0' : null;
+                  },
+                ),
+              ),
+              if (qtyDasar != null) ...<Widget>[
+                const SizedBox(height: 8),
+                InfoBannerBox(
+                  text:
+                      'Total permintaan dalam satuan dasar: $qtyDasar ${_obat.satuanDasar}.',
                 ),
               ],
-            ),
-            if (qtyDasar != null) ...<Widget>[
+              const SizedBox(height: 16),
+              const Text(
+                'Pratinjau Alokasi Batch (FEFO)',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.brandBlue,
+                ),
+              ),
               const SizedBox(height: 8),
-              InfoBannerBox(
-                text:
-                    'Total permintaan dalam satuan dasar: $qtyDasar ${_obat.satuanDasar}.',
+              _buildPreviewSection(),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _noDokumenController,
+                decoration: const InputDecoration(
+                  labelText: 'No. Dokumen / Referensi (Opsional)',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _tujuanController,
+                decoration: const InputDecoration(
+                  labelText: 'Tujuan / Keterangan (Opsional)',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _catatanController,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Catatan (Opsional)',
+                ),
               ),
             ],
-            const SizedBox(height: 16),
-            const Text(
-              'Pratinjau Alokasi Batch (FEFO)',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: AppTheme.brandBlue,
-              ),
-            ),
-            const SizedBox(height: 8),
-            _buildPreviewSection(),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _noDokumenController,
-              decoration: const InputDecoration(
-                labelText: 'No. Dokumen / Referensi (Opsional)',
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _tujuanController,
-              decoration: const InputDecoration(
-                labelText: 'Tujuan / Keterangan (Opsional)',
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _catatanController,
-              maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: 'Catatan (Opsional)',
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
 
   Widget _buildPreviewSection() {
-    if (_loadingPreview) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 16),
-        child: Center(child: CircularProgressIndicator()),
+    if (_loadingPreview || _previewPending) {
+      return const Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          LinearProgressIndicator(semanticsLabel: 'Memuat alokasi FEFO'),
+          SizedBox(height: 8),
+          Text('Memuat alokasi batch...'),
+        ],
       );
     }
 
     if (_previewError != null) {
-      return InfoBannerBox(
-        text: _previewError!,
-        isWarning: true,
-        icon: Icons.error_outline,
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          InfoBannerBox(
+            text: _previewError!,
+            isWarning: true,
+            icon: Icons.error_outline,
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _refreshPreview,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Muat Ulang Alokasi'),
+          ),
+        ],
       );
     }
 

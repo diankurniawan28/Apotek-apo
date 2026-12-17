@@ -42,6 +42,25 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
   bool _isSaving = false;
   String? _errorMessage;
 
+  Widget _responsivePair(BuildContext context, Widget first, Widget second) {
+    final narrow = MediaQuery.sizeOf(context).width < 380 ||
+        MediaQuery.textScalerOf(context).scale(1) > 1.15;
+    if (narrow) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[first, const SizedBox(height: 12), second],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Expanded(child: first),
+        const SizedBox(width: 10),
+        Expanded(child: second),
+      ],
+    );
+  }
+
   List<SatuanObat> get _satuanList => widget.obatWithSatuan.satuanList;
   Obat get _obat => widget.obatWithSatuan.obat;
 
@@ -164,7 +183,7 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
     return PopScope(
       canPop: !_isSaving,
       child: Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: AppTheme.canvasBg,
         appBar: AppBar(
           title: const Text('Catat Stok Masuk'),
           leading: IconButton(
@@ -173,10 +192,15 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
             onPressed: _isSaving ? null : () => Navigator.of(context).maybePop(),
           ),
         ),
-        bottomNavigationBar: StickySaveBar(
-          label: 'Simpan Stok Masuk',
-          isSaving: _isSaving,
-          onPressed: _simpan,
+        bottomNavigationBar: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: StickySaveBar(
+            label: 'Simpan Stok Masuk',
+            isSaving: _isSaving,
+            onPressed: _simpan,
+          ),
         ),
       body: Form(
         key: _formKey,
@@ -227,45 +251,39 @@ class _StokMasukScreenState extends State<StokMasukScreen> {
               },
             ),
             const SizedBox(height: 12),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: DropdownButtonFormField<SatuanObat>(
-                    key: ValueKey<String>(_selectedSatuan.id),
-                    initialValue: _selectedSatuan,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Satuan'),
-                    items: _satuanList
-                        .map(
-                          (s) => DropdownMenuItem<SatuanObat>(
-                            value: s,
-                            child: Text(
-                              '${s.namaSatuan} (${s.faktorKeDasar} ${_obat.satuanDasar})',
-                            ),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (val) {
-                      if (val != null) {
-                        setState(() => _updateSatuanDanHargaBeli(val));
-                      }
-                    },
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextFormField(
-                    controller: _qtyController,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(labelText: 'Jumlah *'),
-                    validator: (val) {
-                      final n = int.tryParse((val ?? '').trim());
-                      return (n == null || n <= 0) ? 'Harus > 0' : null;
-                    },
-                  ),
-                ),
-              ],
+            _responsivePair(
+              context,
+              DropdownButtonFormField<SatuanObat>(
+                key: ValueKey<String>(_selectedSatuan.id),
+                initialValue: _selectedSatuan,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Satuan'),
+                items: _satuanList
+                    .map(
+                      (s) => DropdownMenuItem<SatuanObat>(
+                        value: s,
+                        child: Text(
+                          '${s.namaSatuan} (${s.faktorKeDasar} ${_obat.satuanDasar})',
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (val) {
+                  if (val != null) {
+                    setState(() => _updateSatuanDanHargaBeli(val));
+                  }
+                },
+              ),
+              TextFormField(
+                controller: _qtyController,
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(labelText: 'Jumlah *'),
+                validator: (val) {
+                  final n = int.tryParse((val ?? '').trim());
+                  return (n == null || n <= 0) ? 'Harus > 0' : null;
+                },
+              ),
             ),
             if (qtyDasar != null) ...<Widget>[
               const SizedBox(height: 8),

@@ -19,6 +19,7 @@ import 'package:apotek_app/domain/models/obat.dart';
 import 'package:apotek_app/domain/models/supplier.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
 import 'package:apotek_app/domain/utils/pin_hasher.dart';
+import 'package:apotek_app/ui/widgets/akses_laporan_prompt.dart';
 import 'package:apotek_app/ui/screens/keuangan/keuangan_hub_screen.dart';
 import 'package:apotek_app/ui/screens/pembelian/konsinyasi_screen.dart';
 import 'package:apotek_app/ui/screens/pembelian/pembelian_hub_screen.dart';
@@ -269,5 +270,73 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('sedang nonaktif'), findsOneWidget);
     expect(find.text('Margin kotor bulan'), findsNothing);
+  });
+
+  testWidgets('dialog PIN pada 360x640 dp teks 200% dapat digulir, diisi, dan disahkan tanpa memotong tombol',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    AksesLaporan? hasil;
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: const TextScaler.linear(2.0),
+        ),
+        child: child!,
+      ),
+      home: Scaffold(
+        body: AksesLaporanPrompt(
+          namaLaporan: 'Swamedikasi',
+          repository: pengguna,
+          onVerified: (akses) => hasil = akses,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('Buka Swamedikasi'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final dialog = find.byType(AlertDialog);
+    expect(dialog, findsOneWidget);
+    final verifikasi = find.text('Verifikasi');
+    expect(verifikasi, findsOneWidget);
+    final kotakTombol = tester.getRect(verifikasi);
+    expect(kotakTombol.bottom, lessThanOrEqualTo(640));
+
+    final dropdown = find.descendant(
+      of: dialog,
+      matching: find.byType(DropdownButton<String>),
+    );
+    await tester.ensureVisible(dropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(dropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('APJ Uji').last);
+    await tester.pumpAndSettle();
+
+    final kolomPin = find.descendant(
+      of: dialog,
+      matching: find.byType(TextField),
+    );
+    await tester.ensureVisible(kolomPin);
+    await tester.pumpAndSettle();
+    await tester.enterText(kolomPin, '123456');
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(verifikasi);
+    await tester.pumpAndSettle();
+    expect(verifikasi.hitTestable(), findsOneWidget);
+    await tester.tap(verifikasi);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(hasil, isNotNull);
   });
 }

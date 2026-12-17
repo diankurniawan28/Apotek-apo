@@ -70,7 +70,8 @@ class _TransaksiSuksesScreenState extends State<TransaksiSuksesScreen> {
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _documentError = 'Gagal membuka dialog cetak: $e. Transaksi tetap tersimpan.');
+      setState(() => _documentError =
+          'Gagal membuka dialog cetak: $e. Transaksi tetap tersimpan.');
     } finally {
       if (mounted) setState(() => _isDocumentPrinting = false);
     }
@@ -140,44 +141,9 @@ class _TransaksiSuksesScreenState extends State<TransaksiSuksesScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Transaksi Selesai')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
         children: <Widget>[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: <Widget>[
-                  const Icon(
-                    Icons.check_circle,
-                    size: 52,
-                    color: Color(0xFF1B7F3A),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    trx.nomorNota,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Total Bayar: ${formatRupiah(trx.totalBayar)} (${trx.metodeBayar.label})',
-                    style: const TextStyle(fontSize: 14.5),
-                  ),
-                  if (trx.metodeBayar == MetodeBayar.tunai)
-                    Text(
-                      'Kembalian: ${formatRupiah(trx.kembalian)}',
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.submitTeal,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
+          _buildConfirmationCard(trx),
           if (_printStatusMessage != null) ...<Widget>[
             const SizedBox(height: 12),
             InfoBannerBox(
@@ -189,84 +155,28 @@ class _TransaksiSuksesScreenState extends State<TransaksiSuksesScreen> {
             ),
           ],
           if (_documentError != null) ...<Widget>[
-            const SizedBox(height: 8),
-            InfoBannerBox(text: _documentError!, isWarning: true, icon: Icons.print_disabled_outlined),
+            const SizedBox(height: 12),
+            InfoBannerBox(
+              text: _documentError!,
+              isWarning: true,
+              icon: Icons.print_disabled_outlined,
+            ),
             Align(
               alignment: Alignment.centerRight,
-              child: TextButton(onPressed: _isDocumentPrinting ? null : _cetakDokumen, child: const Text('Coba lagi')),
+              child: TextButton.icon(
+                onPressed: _isDocumentPrinting ? null : _cetakDokumen,
+                icon: const Icon(Icons.refresh, size: 18),
+                label: const Text('Coba lagi'),
+              ),
             ),
           ],
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: <Widget>[
-              ChoiceChip(
-                avatar: const Icon(Icons.receipt_outlined, size: 16),
-                label: const Text('Nota 80 mm'),
-                selected: _documentWidth == 80,
-                onSelected: _isDocumentPrinting
-                    ? null
-                    : (_) => setState(() => _documentWidth = 80),
-              ),
-              ChoiceChip(
-                avatar: const Icon(Icons.description_outlined, size: 16),
-                label: const Text('A4'),
-                selected: _documentWidth == 210,
-                onSelected: _isDocumentPrinting
-                    ? null
-                    : (_) => setState(() => _documentWidth = 210),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: _isDocumentPrinting ? null : _cetakDokumen,
-              icon: _isDocumentPrinting ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.print_outlined),
-              label: Text(_isDocumentPrinting ? 'Membuka dialog cetak...' : 'Cetak Dokumen ${_documentWidth == 80 ? 'Nota 80 mm' : 'A4'}'),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: _isPrinting ? null : _cetakStruk,
-                  icon: _isPrinting
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            valueColor:
-                                AlwaysStoppedAnimation<Color>(Colors.white),
-                          ),
-                        )
-                      : const Icon(Icons.print_outlined),
-                  label: Text(
-                    _printedOnce || _printFailed
-                        ? 'Cetak Ulang'
-                        : 'Cetak Struk Bluetooth',
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.add_shopping_cart),
-                  label: const Text('Transaksi Baru'),
-                ),
-              ),
-            ],
-          ),
+          const SizedBox(height: 14),
+          _buildActionCard(),
           const SizedBox(height: 16),
           const Text(
             'Pratinjau Struk Thermal',
             style: TextStyle(
-              fontSize: 14.5,
+              fontSize: 15,
               fontWeight: FontWeight.w700,
               color: AppTheme.brandBlue,
             ),
@@ -276,8 +186,8 @@ class _TransaksiSuksesScreenState extends State<TransaksiSuksesScreen> {
             width: double.infinity,
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(10),
+              color: AppTheme.surfaceWhite,
+              borderRadius: BorderRadius.circular(12),
               border: Border.all(color: AppTheme.borderSubtle),
             ),
             child: SelectableText(
@@ -291,6 +201,223 @@ class _TransaksiSuksesScreenState extends State<TransaksiSuksesScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildConfirmationCard(Transaksi trx) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE7F4EA),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.check_circle,
+                    size: 26,
+                    color: Color(0xFF1B7F3A),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        'Transaksi tersimpan',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                      SizedBox(height: 2),
+                      Text(
+                        'Nota siap dicetak atau diambil pelanggan.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const Divider(height: 22),
+            Text(
+              trx.nomorNota,
+              style: const TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              trx.waktuTransaksi,
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'Total Bayar',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 2),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                formatRupiah(trx.totalBayar),
+                maxLines: 1,
+                style: const TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.textPrimary,
+                  fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                StatusPill(
+                  text: trx.metodeBayar.label,
+                  color: AppTheme.brandBlue,
+                ),
+                StatusPill(
+                  text: trx.statusTransaksi.label,
+                  color: const Color(0xFF1B7F3A),
+                ),
+                if (trx.metodeBayar == MetodeBayar.tunai)
+                  StatusPill(
+                    text: 'Kembalian ${formatRupiah(trx.kembalian)}',
+                    color: AppTheme.submitTeal,
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActionCard() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const Text(
+              'Cetak Nota',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
+                color: AppTheme.brandBlue,
+              ),
+            ),
+            const SizedBox(height: 10),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
+                backgroundColor: AppTheme.submitTeal,
+              ),
+              onPressed: _isPrinting ? null : _cetakStruk,
+              icon: _isPrinting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                    )
+                  : const Icon(Icons.print_outlined),
+              label: Text(
+                _printedOnce || _printFailed
+                    ? 'Cetak Ulang'
+                    : 'Cetak Struk Bluetooth',
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Format Dokumen Cetak',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                ChoiceChip(
+                  avatar: const Icon(Icons.receipt_outlined, size: 18),
+                  label: const Text('Nota 80 mm'),
+                  selected: _documentWidth == 80,
+                  onSelected: _isDocumentPrinting
+                      ? null
+                      : (_) => setState(() => _documentWidth = 80),
+                ),
+                ChoiceChip(
+                  avatar: const Icon(Icons.description_outlined, size: 18),
+                  label: const Text('A4'),
+                  selected: _documentWidth == 210,
+                  onSelected: _isDocumentPrinting
+                      ? null
+                      : (_) => setState(() => _documentWidth = 210),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: _isDocumentPrinting ? null : _cetakDokumen,
+              icon: _isDocumentPrinting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.print_outlined),
+              label: Text(
+                _isDocumentPrinting
+                    ? 'Membuka dialog cetak...'
+                    : 'Cetak Dokumen ${_documentWidth == 80 ? 'Nota 80 mm' : 'A4'}',
+              ),
+            ),
+            const Divider(height: 24),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
+              ),
+              onPressed: () => Navigator.of(context).pop(),
+              icon: const Icon(Icons.add_shopping_cart),
+              label: const Text('Transaksi Baru'),
+            ),
+          ],
+        ),
       ),
     );
   }

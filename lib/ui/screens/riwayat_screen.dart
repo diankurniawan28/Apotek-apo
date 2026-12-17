@@ -319,7 +319,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
     return Container(
       key: const ValueKey<String>('riwayat_critical_sync_banner'),
       margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: const Color(0xFFFEF2F2),
         borderRadius: BorderRadius.circular(12),
@@ -329,6 +329,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               const Icon(
                 Icons.gpp_maybe_rounded,
@@ -357,10 +358,14 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
               height: 1.35,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Align(
             alignment: Alignment.centerRight,
             child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppTheme.dangerRed,
+                side: const BorderSide(color: AppTheme.dangerRed),
+              ),
               onPressed: _openSyncReconciliation,
               icon: const Icon(Icons.fact_check_outlined, size: 18),
               label: const Text('Buka Rekonsiliasi APJ'),
@@ -373,7 +378,11 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
 
   Widget _buildBody() {
     if (_isLoading && _ringkasan == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: CircularProgressIndicator(
+          semanticsLabel: 'Memuat riwayat transaksi',
+        ),
+      );
     }
     if (_errorMessage != null && _ringkasan == null) {
       return Center(
@@ -388,11 +397,16 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
                 color: AppTheme.dangerRed,
               ),
               const SizedBox(height: 12),
-              Text(_errorMessage!, textAlign: TextAlign.center),
-              const SizedBox(height: 12),
-              ElevatedButton(
+              Text(
+                _errorMessage!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: AppTheme.textPrimary),
+              ),
+              const SizedBox(height: 14),
+              ElevatedButton.icon(
                 onPressed: _loadData,
-                child: const Text('Coba Lagi'),
+                icon: const Icon(Icons.refresh),
+                label: const Text('Coba Lagi'),
               ),
             ],
           ),
@@ -410,40 +424,122 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
           if (ringkasan != null) _buildDailySummaryCard(ringkasan),
           const SizedBox(height: 12),
           _buildFilters(),
-          const SizedBox(height: 12),
-          if (_items.isEmpty)
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  children: <Widget>[
-                    const Icon(
-                      Icons.receipt_long_outlined,
-                      size: 44,
-                      color: AppTheme.textSecondary,
-                    ),
-                    const SizedBox(height: 10),
-                    const Text(
-                      'Belum ada transaksi yang cocok.',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 15.5,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      _selectedDate != null
-                          ? 'Tidak ada nota pada ${formatTanggalId(formatIsoDate(_selectedDate!))}.'
-                          : 'Belum ada transaksi tersimpan.',
-                      style: const TextStyle(color: AppTheme.textSecondary),
-                    ),
-                  ],
-                ),
+          const SizedBox(height: 14),
+          _buildResultHeader(),
+          const SizedBox(height: 8),
+          if (_errorMessage != null) ...<Widget>[
+            InfoBannerBox(
+              text: _errorMessage!,
+              isWarning: true,
+              icon: Icons.error_outline,
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: _loadData,
+                child: const Text('Coba Lagi'),
               ),
-            )
+            ),
+          ],
+          if (_isLoading) const LinearProgressIndicator(minHeight: 2),
+          if (_isLoading) const SizedBox(height: 8),
+          if (_items.isEmpty)
+            _buildEmptyState()
           else
             ..._items.map(_buildTransaksiCard),
         ],
+      ),
+    );
+  }
+
+  Widget _buildResultHeader() {
+    final jumlah = _items.length;
+    final labelTanggal = _selectedDate != null
+        ? formatTanggalId(formatIsoDate(_selectedDate!))
+        : 'semua tanggal';
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: <Widget>[
+        const Expanded(
+          child: Text(
+            'Daftar Nota',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: AppTheme.textPrimary,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            '$jumlah nota, $labelTanggal',
+            textAlign: TextAlign.right,
+            style: const TextStyle(
+              fontSize: 12.5,
+              color: AppTheme.textSecondary,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEmptyState() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          children: <Widget>[
+            const Icon(
+              Icons.receipt_long_outlined,
+              size: 44,
+              color: AppTheme.textSecondary,
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'Belum ada transaksi yang cocok.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 15.5,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _selectedDate != null
+                  ? 'Tidak ada nota pada ${formatTanggalId(formatIsoDate(_selectedDate!))}.'
+                  : 'Belum ada transaksi tersimpan.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: AppTheme.textSecondary),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: <Widget>[
+                OutlinedButton.icon(
+                  onPressed: () {
+                    setState(() {
+                      _selectedDate = null;
+                      _statusFilter = null;
+                      _searchController.clear();
+                    });
+                    _loadData();
+                  },
+                  icon: const Icon(Icons.filter_alt_off_outlined),
+                  label: const Text('Hapus Filter'),
+                ),
+                ElevatedButton.icon(
+                  onPressed: _loadData,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Muat Ulang'),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -455,107 +551,160 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
     final returSubtext = r.jumlahReturLintasHari > 0
         ? '${r.jumlahRetur} retur (${r.jumlahReturLintasHari} lintas hari)'
         : '${r.jumlahRetur} retur';
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(
-              'Ringkasan Tutup Kas - $labelTanggal',
-              style: const TextStyle(
-                fontSize: 14.5,
-                fontWeight: FontWeight.w700,
-                color: AppTheme.brandBlue,
+    final refundTunai = r.totalRefundTunai > 0
+        ? ' (refund -${formatRupiah(r.totalRefundTunai)})'
+        : '';
+    final refundNonTunai = r.totalRefundNonTunai > 0
+        ? ' (refund -${formatRupiah(r.totalRefundNonTunai)})'
+        : '';
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.brandBlueDark,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Icon(
+                Icons.summarize_outlined,
+                color: Color(0xFFDCE7FB),
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Ringkasan Tutup Kas - $labelTanggal',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFFDCE7FB),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'Omzet Bersih',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFFDCE7FB),
+            ),
+          ),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              formatRupiah(r.totalOmzetBersih),
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 30,
+                fontWeight: FontWeight.w800,
+                color: r.totalOmzetBersih < 0
+                    ? const Color(0xFFFFC9C9)
+                    : Colors.white,
+                fontFeatures: const <FontFeature>[
+                  FontFeature.tabularFigures(),
+                ],
               ),
             ),
+          ),
+          const SizedBox(height: 12),
+          const Divider(color: Color(0xFF7194CE), height: 1),
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final columnWidth = (constraints.maxWidth - 10) / 2;
+              return Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: <Widget>[
+                  SizedBox(
+                    width: columnWidth,
+                    child: _SummaryStat(
+                      label: 'Omzet Kotor',
+                      value: formatRupiah(r.totalOmzetKotor),
+                    ),
+                  ),
+                  SizedBox(
+                    width: columnWidth,
+                    child: _SummaryStat(
+                      label: '(-) Retur/Refund Hari Ini',
+                      value: '-${formatRupiah(r.totalReturHariIni)}',
+                    ),
+                  ),
+                  SizedBox(
+                    width: columnWidth,
+                    child: _SummaryStat(
+                      label: 'Nota Aktif / Void',
+                      value:
+                          '${r.jumlahTransaksiSelesai} / ${r.jumlahDibatalkan}',
+                    ),
+                  ),
+                  SizedBox(
+                    width: columnWidth,
+                    child: _SummaryStat(
+                      label: 'Retur Hari Ini',
+                      value: returSubtext,
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          _SummaryLine(
+            label: 'Tunai Bersih',
+            value: '${formatRupiah(r.totalTunai)}$refundTunai',
+          ),
+          const SizedBox(height: 4),
+          _SummaryLine(
+            label: 'Non-Tunai Bersih',
+            value: '${formatRupiah(r.totalNonTunai)}$refundNonTunai',
+          ),
+          if (r.jumlahVoidLintasHari > 0) ...<Widget>[
             const SizedBox(height: 10),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: _MiniStat(
-                    label: 'Omzet Kotor',
-                    value: formatRupiah(r.totalOmzetKotor),
-                    color: AppTheme.brandBlue,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _MiniStat(
-                    label: '(-) Retur/Refund Hari Ini',
-                    value: '-${formatRupiah(r.totalReturHariIni)}',
-                    color: r.totalReturHariIni > 0
-                        ? const Color(0xFFB45309)
-                        : AppTheme.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: _MiniStat(
-                    label: '(=) Omzet Bersih',
-                    value: formatRupiah(r.totalOmzetBersih),
-                    color: r.totalOmzetBersih < 0
-                        ? AppTheme.dangerRed
-                        : AppTheme.submitTeal,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _MiniStat(
-                    label: 'Nota Aktif / Void',
-                    value: '${r.jumlahTransaksiSelesai} / ${r.jumlahDibatalkan}',
-                    color: AppTheme.brandBlue,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Tunai Bersih: ${formatRupiah(r.totalTunai)}${r.totalRefundTunai > 0 ? ' (refund -${formatRupiah(r.totalRefundTunai)})' : ''} | Non-Tunai Bersih: ${formatRupiah(r.totalNonTunai)}${r.totalRefundNonTunai > 0 ? ' (refund -${formatRupiah(r.totalRefundNonTunai)})' : ''}',
-              style: const TextStyle(
-                fontSize: 12.5,
-                color: AppTheme.textSecondary,
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFF4A1D1D),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFE6A5A5)),
               ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              'Aktivitas retur hari ini: $returSubtext',
-              style: const TextStyle(
-                fontSize: 12,
-                color: AppTheme.textSecondary,
-              ),
-            ),
-            if (r.jumlahVoidLintasHari > 0) ...<Widget>[
-              const SizedBox(height: 4),
-              Text(
+              child: Text(
                 'Pembatalan (void) lintas hari hari ini: ${r.jumlahVoidLintasHari} nota (${formatRupiah(r.totalVoidLintasHari)}; Tunai ${formatRupiah(r.totalVoidTunaiLintasHari)}, Non-Tunai ${formatRupiah(r.totalVoidNonTunaiLintasHari)}), di luar omzet bersih hari ini.',
                 style: const TextStyle(
                   fontSize: 12,
+                  height: 1.35,
                   fontWeight: FontWeight.w600,
-                  color: AppTheme.dangerRed,
+                  color: Color(0xFFFFD7D7),
                 ),
               ),
-            ],
-            if (r.jumlahKonflikVoidVsRetur > 0) ...<Widget>[
-              const SizedBox(height: 6),
-              InfoBannerBox(
-                isWarning: true,
-                icon: Icons.gpp_maybe_outlined,
-                text:
-                    'Terdapat ${r.jumlahKonflikVoidVsRetur} nota dengan Konflik Void vs Retur, menunggu rekonsiliasi APJ. Nilai retur pada nota batal tidak dikurangkan ganda dari omzet hari ini.',
-              ),
-            ],
+            ),
           ],
-        ),
+          if (r.jumlahKonflikVoidVsRetur > 0) ...<Widget>[
+            const SizedBox(height: 10),
+            InfoBannerBox(
+              isWarning: true,
+              icon: Icons.gpp_maybe_outlined,
+              text:
+                  'Terdapat ${r.jumlahKonflikVoidVsRetur} nota dengan Konflik Void vs Retur, menunggu rekonsiliasi APJ. Nilai retur pada nota batal tidak dikurangkan ganda dari omzet hari ini.',
+            ),
+          ],
+        ],
       ),
     );
   }
 
   Widget _buildFilters() {
+    final statusAktif = _statusFilter;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -566,6 +715,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
               controller: _searchController,
               onChanged: (_) => _onSearchChanged(),
               decoration: InputDecoration(
+                labelText: 'Cari transaksi',
                 hintText: 'Cari nomor nota, pasien, atau kasir',
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: _searchController.text.isEmpty
@@ -580,12 +730,22 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
                       ),
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
+            const Text(
+              'Tanggal',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 6),
             Wrap(
               spacing: 8,
-              runSpacing: 6,
+              runSpacing: 8,
               children: <Widget>[
                 FilterChip(
+                  avatar: const Icon(Icons.event_available_outlined, size: 18),
                   label: Text(
                     _selectedDate != null
                         ? formatTanggalId(formatIsoDate(_selectedDate!))
@@ -602,13 +762,29 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
                   },
                 ),
                 ActionChip(
-                  avatar: const Icon(Icons.calendar_today_outlined, size: 16),
+                  avatar: const Icon(Icons.calendar_today_outlined, size: 18),
                   label: const Text('Pilih Tanggal'),
                   onPressed: _pickDate,
                 ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Status',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
                 ChoiceChip(
                   label: const Text('Semua Status'),
-                  selected: _statusFilter == null,
+                  selected: statusAktif == null,
                   onSelected: (_) {
                     setState(() => _statusFilter = null);
                     _loadData();
@@ -617,7 +793,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
                 for (final status in StatusTransaksi.values)
                   ChoiceChip(
                     label: Text(status.label),
-                    selected: _statusFilter == status,
+                    selected: statusAktif == status,
                     onSelected: (_) {
                       setState(() => _statusFilter = status);
                       _loadData();
@@ -634,6 +810,9 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
   Widget _buildTransaksiCard(TransaksiSummary s) {
     final trx = s.transaksi;
     final statusColor = _statusColor(trx.statusTransaksi);
+    final isVoid = trx.statusTransaksi == StatusTransaksi.dibatalkan;
+    final namaPasien = (s.namaPasien ?? '').trim();
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Card(
@@ -646,104 +825,95 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Expanded(
-                      child: Text(
-                        trx.nomorNota,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 15,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      formatRupiah(trx.totalBayar),
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 15,
-                        fontFeatures: <FontFeature>[
-                          FontFeature.tabularFigures(),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            trx.nomorNota,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            trx.waktuTransaksi,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
                         ],
                       ),
                     ),
+                    const SizedBox(width: 8),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: <Widget>[
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            formatRupiah(trx.totalBayar),
+                            maxLines: 1,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 16,
+                              color: AppTheme.textPrimary,
+                              fontFeatures: <FontFeature>[
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        StatusPill(
+                          text: trx.statusTransaksi.label,
+                          color: statusColor,
+                          filled: isVoid,
+                        ),
+                      ],
+                    ),
                   ],
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  '${trx.waktuTransaksi} | ${trx.metodeBayar.label} | ${s.jumlahJenisItem} item (${s.totalQtyDasar} unit dasar)',
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: AppTheme.textSecondary,
-                  ),
-                ),
-                if ((s.namaPasien ?? '').trim().isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 3),
-                  Text(
-                    'Pasien: ${s.namaPasien}',
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: AppTheme.textPrimary,
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    _MetaText(
+                      icon: Icons.payments_outlined,
+                      text: trx.metodeBayar.label,
                     ),
+                    _MetaText(
+                      icon: Icons.inventory_2_outlined,
+                      text:
+                          '${s.jumlahJenisItem} item (${s.totalQtyDasar} unit dasar)',
+                    ),
+                    if (namaPasien.isNotEmpty)
+                      _MetaText(
+                        icon: Icons.person_outline,
+                        text: 'Pasien: $namaPasien',
+                      ),
+                  ],
+                ),
+                if (s.hasKonflikVoidVsRetur) ...[
+                  const SizedBox(height: 8),
+                  const StatusPill(
+                    text: 'Konflik Void vs Retur, menunggu rekonsiliasi APJ',
+                    color: AppTheme.dangerRed,
+                    filled: true,
                   ),
                 ],
-          if (_printMessage != null && _lastPrintTrxId == trx.id) ...<Widget>[
-            const SizedBox(height: 8),
-            InfoBannerBox(
-              text: _printMessage!,
-              isWarning: _printWarning,
-              icon: _printWarning
-                  ? Icons.print_disabled_outlined
-                  : Icons.print_outlined,
-            ),
-            if (_printWarning && _retryLastPrint != null)
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: _printingId == null ? _retryLastPrint : null,
-                  child: const Text('Coba lagi'),
-                ),
-              ),
-          ],
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: <Widget>[
-              OutlinedButton.icon(
-                onPressed: _printingId != null ? null : () => _printBluetoothFromHistory(s),
-                icon: const Icon(Icons.bluetooth),
-                label: const Text('Struk Bluetooth'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _printingId != null ? null : () => _printFromHistory(s, 80),
-                icon: const Icon(Icons.receipt_outlined),
-                label: const Text('Cetak Dokumen Nota 80 mm'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _printingId != null ? null : () => _printFromHistory(s, 210),
-                icon: const Icon(Icons.description_outlined),
-                label: const Text('Cetak Dokumen A4'),
-              ),
-            ],
-          ),
-          if (_printingId == trx.id)
-            const Padding(padding: EdgeInsets.only(top: 6), child: LinearProgressIndicator()),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
                   runSpacing: 6,
                   children: <Widget>[
-                    StatusPill(
-                      text: trx.statusTransaksi.label,
-                      color: statusColor,
-                      filled: trx.statusTransaksi == StatusTransaksi.dibatalkan,
-                    ),
-                    if (s.hasKonflikVoidVsRetur)
-                      const StatusPill(
-                        text: 'Konflik Void vs Retur, menunggu rekonsiliasi APJ',
-                        color: AppTheme.dangerRed,
-                        filled: true,
-                      ),
                     StatusPill(
                       text: s.kategoriKepatuhan.label,
                       color: const Color(0xFF1E40AF),
@@ -760,6 +930,76 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
                       ),
                   ],
                 ),
+                if (_printMessage != null && _lastPrintTrxId == trx.id) ...<Widget>[
+                  const SizedBox(height: 8),
+                  InfoBannerBox(
+                    text: _printMessage!,
+                    isWarning: _printWarning,
+                    icon: _printWarning
+                        ? Icons.print_disabled_outlined
+                        : Icons.print_outlined,
+                  ),
+                  if (_printWarning && _retryLastPrint != null)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed:
+                            _printingId == null ? _retryLastPrint : null,
+                        icon: const Icon(Icons.refresh, size: 18),
+                        label: const Text('Coba lagi'),
+                      ),
+                    ),
+                ],
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _openDetail(s),
+                        icon: const Icon(Icons.receipt_long_outlined, size: 18),
+                        label: const Text('Lihat Detail'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _printingId != null
+                            ? null
+                            : () => _printBluetoothFromHistory(s),
+                        icon: const Icon(Icons.bluetooth, size: 18),
+                        label: const Text('Struk Bluetooth'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: <Widget>[
+                    OutlinedButton.icon(
+                      onPressed: _printingId != null
+                          ? null
+                          : () => _printFromHistory(s, 80),
+                      icon: const Icon(Icons.receipt_outlined, size: 18),
+                      label: const Text('Cetak Dokumen Nota 80 mm'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _printingId != null
+                          ? null
+                          : () => _printFromHistory(s, 210),
+                      icon: const Icon(Icons.description_outlined, size: 18),
+                      label: const Text('Cetak Dokumen A4'),
+                    ),
+                  ],
+                ),
+                if (_printingId == trx.id)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: LinearProgressIndicator(
+                      semanticsLabel: 'Mengirim cetak',
+                    ),
+                  ),
               ],
             ),
           ),
@@ -769,24 +1009,20 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
   }
 }
 
-class _MiniStat extends StatelessWidget {
-  const _MiniStat({
-    required this.label,
-    required this.value,
-    required this.color,
-  });
+class _SummaryStat extends StatelessWidget {
+  const _SummaryStat({required this.label, required this.value});
 
   final String label;
   final String value;
-  final Color color;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: AppTheme.fieldFill,
-        borderRadius: BorderRadius.circular(8),
+        color: const Color(0xFF1B4A8F),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFF3F6FB5)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -794,22 +1030,92 @@ class _MiniStat extends StatelessWidget {
           Text(
             label,
             style: const TextStyle(
-              fontSize: 12,
-              color: AppTheme.textSecondary,
+              fontSize: 11.5,
+              height: 1.3,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFFDCE7FB),
             ),
           ),
-          const SizedBox(height: 2),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 15.5,
-              fontWeight: FontWeight.w800,
-              color: color,
-              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+                fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+              ),
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _SummaryLine extends StatelessWidget {
+  const _SummaryLine({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        SizedBox(
+          width: 118,
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFFDCE7FB),
+            ),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+              fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MetaText extends StatelessWidget {
+  const _MetaText({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Icon(icon, size: 15, color: AppTheme.textSecondary),
+        const SizedBox(width: 4),
+        Text(
+          text,
+          style: const TextStyle(
+            fontSize: 12.5,
+            color: AppTheme.textSecondary,
+          ),
+        ),
+      ],
     );
   }
 }

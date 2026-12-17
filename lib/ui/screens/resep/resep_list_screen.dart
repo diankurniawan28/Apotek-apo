@@ -302,21 +302,25 @@ class _ResepListScreenState extends State<ResepListScreen> {
           ),
         ],
       ),
-      floatingActionButton:
-          isKasirOnly || MediaQuery.viewInsetsOf(context).bottom > 0
-          ? null
-          : FloatingActionButton.extended(
-              heroTag: 'fab_resep_baru',
-              onPressed: _openCreateResep,
-              icon: const Icon(Icons.add),
-              label: const Text('Resep Baru'),
-            ),
       body: RefreshIndicator(
         onRefresh: _loadData,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: EdgeInsets.only(bottom: isKasirOnly ? 16 : 108),
+          padding: const EdgeInsets.only(bottom: 24),
           children: <Widget>[
+            if (!isKasirOnly)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                    key: const ValueKey<String>('resep_baru_btn'),
+                    onPressed: _openCreateResep,
+                    icon: const Icon(Icons.add),
+                    label: const Text('Resep Baru'),
+                  ),
+                ),
+              ),
             _buildSearchAndFilterPanel(),
             if (_loading && _items.isNotEmpty) const LinearProgressIndicator(),
             const SizedBox(height: 12),

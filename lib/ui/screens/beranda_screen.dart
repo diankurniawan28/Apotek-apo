@@ -381,14 +381,6 @@ class _BerandaScreenState extends State<BerandaScreen> {
               ],
             )
           : null,
-      floatingActionButton: MediaQuery.viewInsetsOf(context).bottom > 0
-          ? null
-          : FloatingActionButton.extended(
-              heroTag: 'fab_beranda_tambah_obat',
-              onPressed: _openTambahObat,
-              icon: const Icon(Icons.add),
-              label: const Text('Tambah Obat'),
-            ),
       body: _buildBody(ringkasan, items, hasAnyFilter),
     );
   }
@@ -523,8 +515,18 @@ class _BerandaScreenState extends State<BerandaScreen> {
       onRefresh: _loadData,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
         children: <Widget>[
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.tonalIcon(
+              key: const ValueKey<String>('beranda_tambah_obat_btn'),
+              onPressed: _openTambahObat,
+              icon: const Icon(Icons.add),
+              label: const Text('Tambah Obat'),
+            ),
+          ),
+          const SizedBox(height: 12),
           if (_openSyncConflicts > 0) _buildSyncConflictBanner(),
           if (_errorMessage != null) ...<Widget>[
             Card(

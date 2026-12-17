@@ -67,7 +67,11 @@ Future<void> _tampilkan(WidgetTester tester, Widget layar) async {
   await tester.pumpWidget(
     RepaintBoundary(
       key: _kanvas,
-      child: MaterialApp(theme: AppTheme.buildLightTheme(), home: layar),
+      child: MaterialApp(
+        theme: AppTheme.buildLightTheme(),
+        debugShowCheckedModeBanner: false,
+        home: layar,
+      ),
     ),
   );
   await tester.pumpAndSettle();
@@ -232,7 +236,8 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    final tambah = find.widgetWithText(FloatingActionButton, 'Tambah Obat');
+    final tambah = find.byKey(const Key('beranda_tambah_obat_btn'));
+    await _gulir(tester, tambah);
     expect(tambah.hitTestable(), findsOneWidget);
     await tester.tap(tambah);
     await tester.pumpAndSettle();
@@ -356,6 +361,7 @@ void main() {
       ),
     );
     expect(find.text('Resep & Racikan'), findsOneWidget);
+    expect(find.byKey(const Key('resep_baru_btn')).hitTestable(), findsOneWidget);
     await _tangkap(tester, 'resep-racikan');
 
     final cari = find.widgetWithText(TextField, 'Cari resep');
@@ -393,6 +399,96 @@ void main() {
     await tester.ensureVisible(bud);
     await tester.pumpAndSettle();
     expect(bud.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, tags: ['pratinjau-android']);
+
+  testWidgets('Serahkan resep terskrin dari detail ke keranjang Kasir', (
+    tester,
+  ) async {
+    await _siapkan(tester);
+    final db = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    addTearDown(db.close);
+    final obat = await _obat(db);
+    final pengguna = PenggunaRepository(db, clock: () => _now);
+    final apj = await pengguna.buatPengguna(
+      nama: 'APJ Uji',
+      peran: PeranPengguna.apj,
+      pin: '123456',
+      nomorSipa: 'SIPA Uji',
+      sipaKadaluarsa: '2028-12-31',
+      pinIterationsOverride: PinHasher.minIterations,
+    );
+    final resep = ResepRepository(db, clock: () => _now);
+    final draft = await resep.simpanDraftResep(
+      tanggalResepInput: '2026-12-16',
+      jenisResep: JenisResep.biasa,
+      namaPasien: 'Pasien Sintetis',
+      namaDokter: 'dr. Uji',
+      aktorId: apj.id,
+      items: <ResepItemInput>[
+        ResepItemInput(
+          obatId: obat.obat.id,
+          satuanId: obat.satuanList.single.id,
+          qtyInput: 2,
+          signa: '2x1',
+        ),
+      ],
+    );
+    await resep.simpanSkriningResep(
+      resepId: draft.resep.id,
+      administratif: StatusSkrining.sesuai,
+      farmasetik: StatusSkrining.sesuai,
+      klinis: StatusSkrining.sesuai,
+      catatanKlinis: 'Catatan klinis sintetis privat',
+      statusTujuan: StatusResep.terskrin,
+      apotekerId: apj.id,
+    );
+    await _tampilkan(
+      tester,
+      HomeShellScreen(
+        initialTabIndex: 1,
+        obatRepository: ObatRepository(db, clock: () => _now),
+        stokRepository: StokRepository(db, clock: () => _now),
+        transaksiRepository: TransaksiRepository(db, clock: () => _now),
+        pengaturanRepository: PengaturanRepository(db, clock: () => _now),
+        supplierRepository: SupplierRepository(db, clock: () => _now),
+        pembelianRepository: PembelianRepository(db, clock: () => _now),
+        stokOpnameRepository: StokOpnameRepository(db, clock: () => _now),
+        penggunaRepository: pengguna,
+        resepRepository: resep,
+        thermalPrinterService: FakeThermalPrinterService(),
+        documentPrinterService: FakeDocumentPrinterService(),
+        clock: () => _now,
+      ),
+    );
+    final kartu = find.byKey(ValueKey('resep_card_${draft.resep.id}'));
+    await _gulir(tester, kartu);
+    await tester.tap(kartu);
+    await tester.pumpAndSettle();
+    final serahkan = find.byKey(const Key('resep_serahkan_kasir_btn'));
+    await _gulir(tester, serahkan);
+    expect(serahkan.hitTestable(), findsOneWidget);
+    await tester.tap(serahkan);
+    await tester.pumpAndSettle();
+
+    final bar = find.byType(NavigationBar);
+    final kasir = find.descendant(of: bar, matching: find.text('Kasir'));
+    await tester.tap(kasir);
+    await tester.pumpAndSettle();
+    final nav = tester.widget<NavigationBar>(bar);
+    expect(
+      (nav.destinations[nav.selectedIndex] as NavigationDestination).label,
+      'Kasir',
+    );
+    final hapus = find.byTooltip('Hapus item');
+    await _gulir(tester, hapus);
+    expect(hapus.hitTestable(), findsOneWidget);
+    expect(find.text('Keranjang Penjualan'), findsOneWidget);
+    expect(find.text('Obat Sintetis'), findsWidgets);
+    expect(find.text('Subtotal · 2 item'), findsOneWidget);
+    expect(find.text('Catatan klinis sintetis privat'), findsNothing);
     expect(tester.takeException(), isNull);
   }, tags: ['pratinjau-android']);
 

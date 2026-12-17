@@ -591,14 +591,13 @@ void main() {
     await tester.pumpAndSettle();
 
     final bar = find.byType(NavigationBar);
-    final kasir = find.descendant(of: bar, matching: find.text('Kasir'));
-    await tester.tap(kasir);
-    await tester.pumpAndSettle();
     final nav = tester.widget<NavigationBar>(bar);
     expect(
       (nav.destinations[nav.selectedIndex] as NavigationDestination).label,
       'Kasir',
+      reason: 'Serahkan ke Kasir wajib berpindah tab tanpa ketuk manual',
     );
+    expect(find.byType(ResepListScreen), findsNothing);
     final hapus = find.byTooltip('Hapus item');
     await _gulir(tester, hapus);
     expect(hapus.hitTestable(), findsOneWidget);

@@ -9,6 +9,7 @@ import '../../../domain/models/domain_exceptions.dart';
 import '../../../domain/models/pengguna.dart';
 import '../../../domain/utils/rupiah.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/farmasi_badges.dart';
 import 'keuangan_widgets.dart';
 
 /// Layar Jurnal Manual bertemplate (Fase 5): beban, modal, prive, aset tetap,
@@ -259,34 +260,43 @@ class _JurnalManualScreenState extends State<JurnalManualScreen> {
       return;
     }
     final alasanC = TextEditingController();
-    final ok = await showDialog<bool>(
+    final alasan = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Tolak jurnal manual'),
-        content: TextField(
-          controller: alasanC,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: 'Alasan penolakan (wajib)',
+      builder: (ctx) => DialogLifecycleScope(
+        onDispose: alasanC.dispose,
+        child: AlertDialog(
+          scrollable: true,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          title: const Text('Tolak jurnal manual'),
+          content: TextField(
+            controller: alasanC,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Alasan penolakan (wajib)',
+            ),
           ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(alasanC.text),
+              child: const Text('Tolak'),
+            ),
+          ],
         ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Tolak'),
-          ),
-        ],
       ),
     );
-    if (ok != true) return;
+    if (alasan == null || !mounted) return;
+    if (alasan.trim().isEmpty) {
+      _showSnack('Alasan penolakan wajib diisi.');
+      return;
+    }
     try {
       await widget.akuntansiRepository.tolakJurnalManualDraf(
         drafId: draf.id,
-        alasan: alasanC.text,
+        alasan: alasan.trim(),
         disetujuiOleh: penyetuju.id,
         aktorPeran: penyetuju.peran,
       );
@@ -338,6 +348,7 @@ class _JurnalManualScreenState extends State<JurnalManualScreen> {
     final nominal = int.tryParse(_nominalC.text.trim()) ?? 0;
 
     return ListView(
+      key: const ValueKey('jurnal-manual-scroll'),
       padding: keuanganPadding,
       children: <Widget>[
         PanelKeuangan(

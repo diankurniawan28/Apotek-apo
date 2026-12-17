@@ -695,8 +695,8 @@ class _SyncScreenState extends State<SyncScreen> {
               child: TextButton.icon(
                 onPressed: _openReconciliation,
                 icon: const Icon(Icons.fact_check_outlined),
-                label: const Text(
-                  'Lihat Daftar & Riwayat Rekonsiliasi',
+                label: Text(
+                  'Lihat Daftar & Riwayat Rekonsiliasi ($_openConflicts terbuka)',
                   textAlign: TextAlign.center,
                 ),
               ),

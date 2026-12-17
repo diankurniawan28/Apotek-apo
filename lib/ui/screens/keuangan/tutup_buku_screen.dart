@@ -180,32 +180,34 @@ class _TutupBukuScreenState extends State<TutupBukuScreen> {
     final now = _now();
     final defaultKode =
         '${now.year}-${now.month.toString().padLeft(2, '0')}';
-    final controller = TextEditingController(text: defaultKode);
+    final kodeCtrl = TextEditingController(text: defaultKode);
     final kode = await showDialog<String>(
       context: context,
       builder: (ctx) => DialogLifecycleScope(
-        onDispose: controller.dispose,
+        onDispose: () {
+          kodeCtrl.dispose();
+        },
         child: AlertDialog(
-        scrollable: true,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-        title: const Text('Buka periode baru'),
-        content: TextField(
-          controller: controller,
-          decoration: const InputDecoration(
-            labelText: 'Kode periode (YYYY-MM)',
-            border: OutlineInputBorder(),
+          scrollable: true,
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          title: const Text('Buka periode baru'),
+          content: TextField(
+            controller: kodeCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Kode periode (YYYY-MM)',
+            ),
           ),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('Buka'),
-          ),
-        ],
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, kodeCtrl.text.trim()),
+              child: const Text('Buka'),
+            ),
+          ],
         ),
       ),
     );

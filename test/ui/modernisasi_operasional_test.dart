@@ -154,7 +154,16 @@ Future<void> _gulir(WidgetTester tester, Finder target) async {
     await tester.pumpAndSettle();
     return;
   }
-  await tester.scrollUntilVisible(target, 220, scrollable: _daftar());
+  final daftar = _daftar();
+  if (daftar.evaluate().isNotEmpty) {
+    await tester.scrollUntilVisible(target, 220, scrollable: daftar);
+  } else {
+    final gulir = find.byType(Scrollable);
+    for (var i = 0; i < 20 && target.evaluate().isEmpty; i++) {
+      await tester.drag(gulir.first, const Offset(0, -240));
+      await tester.pumpAndSettle();
+    }
+  }
   await tester.pumpAndSettle();
 }
 
@@ -787,7 +796,7 @@ void main() {
     await _keyboard(tester, nama);
     expect(find.text('Simpan Pengaturan').hitTestable(), findsOneWidget);
     await _tutupKeyboard(tester);
-    final kelola = find.text('Kelola Sinkronisasi');
+    final kelola = find.byKey(const Key('pengaturan_kelola_sync'));
     await _gulir(tester, kelola);
     expect(kelola.hitTestable(), findsOneWidget);
     await tester.tap(kelola);

@@ -180,6 +180,7 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
               : RefreshIndicator(
                   onRefresh: _load,
                   child: ListView(
+                    key: const Key('reconcile_scroll'),
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
                     children: <Widget>[
@@ -785,9 +786,9 @@ class _ReconcileStockDialogState extends State<_ReconcileStockDialog> {
                 text: _error!,
               ),
             ],
-              ],
-            ),
-          ),
+          ],
+        ),
+      ),
       actions: <Widget>[
         TextButton(
           onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),

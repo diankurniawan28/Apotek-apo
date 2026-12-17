@@ -83,7 +83,7 @@ Gelombang ini menata ulang lima area operasional harian tanpa mengubah skema SQL
 - **Riwayat & Detail Transaksi:** ringkasan omzet/retur hari ini, filter tanggal/status, kartu nota dan detail, cetak Bluetooth/Nota 80 mm/A4, retur, dan void.
 - **Navigasi adaptif:** bilah bawah memakai 8 menu hanya bila lebar layar cukup untuk lebar label terpanjang pada skala teks aktif (dibatasi 1,3 seperti `NavigationBar`). Pada layar sempit atau teks besar, tampil **Beranda, Kasir, Riwayat, Lainnya**, dan **Lainnya** membuka Resep, Pembelian, Keuangan, SDM, serta Pengaturan, sehingga tidak ada tujuan yang hilang.
 
-CI menjalankan alur sintetis pada layar 360 × 640 dp dengan teks 130% (termasuk area keyboard 300 dp pada pencarian dan formulir utama), mengunggah tangkapan kelima area sebagai artefak, serta memverifikasi dialog PIN pada teks 200%. Uji navigasi memeriksa ambang 360, 384, 450, dan 800 dp pada teks normal, 130%, dan 200%: mode ringkas tetap membuka semua modul lewat **Lainnya**, target sentuh tidak menyusut di bawah 48 dp, dan label tidak terpotong. Perbaikan dialog PIN tersebut berasal dari Gelombang 3 dan perlu diuji QA terpisah dari perubahan visual Gelombang 2. Pengujian perangkat fisik dan printer masih terbuka.
+CI menjalankan alur sintetis pada layar 360 × 640 dp dengan teks 130% (termasuk area keyboard 300 dp pada pencarian dan formulir utama), mengunggah tangkapan kelima area sebagai artefak, serta memverifikasi dialog PIN pada teks 200%. Uji navigasi memeriksa ambang 360, 384, 450, dan 800 dp pada teks normal, 130%, dan 200%: mode ringkas tetap membuka semua modul lewat **Lainnya**, target sentuh tidak menyusut di bawah 48 dp, dan label tidak terpotong. Pengujian perangkat fisik dan printer masih terbuka.
 
 ## Retur tunai dan shift kasir
 

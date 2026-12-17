@@ -179,6 +179,10 @@ Future<void> _tunggu(WidgetTester tester, Finder target) async {
     );
     await tester.pumpAndSettle();
   }
+  if (target.evaluate().isEmpty) {
+    // ignore: avoid_print
+    print('TEKS: ${tester.widgetList<Text>(find.byType(Text)).map((t) => t.data).toList()}');
+  }
   expect(target, findsWidgets);
 }
 

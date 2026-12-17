@@ -393,7 +393,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Buka shift: dialog meminta PIN kasir.
-    await tester.tap(find.widgetWithText(FloatingActionButton, 'Buka Shift'));
+    await tester.tap(find.byKey(const Key('shift_buka_btn')));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, 'PIN 6 digit kasir'),
@@ -409,7 +409,7 @@ void main() {
 
     expect(find.text('Shift berhasil dibuka.'), findsOneWidget);
     expect(
-      find.widgetWithText(FloatingActionButton, 'Tutup Shift'),
+      find.byKey(const Key('shift_tutup_btn')),
       findsOneWidget,
     );
     expect(await shiftRepo.getShiftAktif(), isNotNull);
@@ -419,7 +419,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Tutup shift dengan selisih kas tanpa catatan: ditolak.
-    await tester.tap(find.widgetWithText(FloatingActionButton, 'Tutup Shift'));
+    await tester.tap(find.byKey(const Key('shift_tutup_btn')));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, 'Kas fisik dihitung (Rupiah)'),
@@ -460,7 +460,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.widgetWithText(FloatingActionButton, 'Buka Shift'),
+      find.byKey(const Key('shift_buka_btn')),
       findsOneWidget,
     );
     expect(await shiftRepo.getShiftAktif(), isNull);

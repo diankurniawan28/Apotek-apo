@@ -237,7 +237,10 @@ void main() {
     await tester.pumpAndSettle();
 
     final tambah = find.byKey(const Key('beranda_tambah_obat_btn'));
-    await _gulir(tester, tambah);
+    for (var i = 0; i < 6 && tambah.evaluate().isEmpty; i++) {
+      await tester.drag(find.byType(ListView).first, const Offset(0, 400));
+      await tester.pumpAndSettle();
+    }
     expect(tambah.hitTestable(), findsOneWidget);
     await tester.tap(tambah);
     await tester.pumpAndSettle();

@@ -882,7 +882,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                 final svc =
                     widget.documentPrinterService ??
                     MethodChannelDocumentPrinterService();
-                await svc.printDocument(
+                final status = await svc.printDocument(
                   jobName: 'Etiket ${detail.resep.nomorResep}',
                   pageWidthMm: 80,
                   pageHeightMm: 100,
@@ -890,8 +890,10 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                 );
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Dialog cetak PDF etiket dibuka.'),
+                    SnackBar(
+                      content: Text(status == 'dialog_dibuka'
+                          ? 'Dialog cetak PDF etiket dibuka.'
+                          : 'PDF $status'),
                     ),
                   );
                 }
@@ -1155,7 +1157,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
       final svc =
           widget.documentPrinterService ??
           MethodChannelDocumentPrinterService();
-      await svc.printDocument(
+      final status = await svc.printDocument(
         jobName: 'Salinan Resep ${salinan.nomorSalinan}',
         pageWidthMm: 210,
         pageHeightMm: 297,
@@ -1163,8 +1165,10 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Dialog cetak PDF Salinan Resep A4 dibuka.'),
+          SnackBar(
+            content: Text(status == 'dialog_dibuka'
+                ? 'Dialog cetak PDF Salinan Resep A4 dibuka.'
+                : 'PDF $status'),
           ),
         );
       }

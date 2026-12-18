@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart' show AppExitResponse;
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -52,6 +54,13 @@ Future<void> main() async {
           p.join(windowsProfileDirectory().path, AppDatabase.defaultDbFileName),
         )
       : await AppDatabase.openDefault();
+  if (Platform.isWindows) {
+    Future<void>? closing;
+    AppLifecycleListener(onExitRequested: () async {
+      await (closing ??= appDb.close());
+      return AppExitResponse.exit;
+    });
+  }
   final obatRepository = ObatRepository(appDb);
   final stokRepository = StokRepository(appDb);
   final pengaturanRepository = PengaturanRepository(appDb);

@@ -13,7 +13,7 @@ Future<String?> openDefaultBarcodeScanner(
   BuildContext context, {
   String title = 'Pindai Barcode / QR Obat',
 }) {
-  if (!Platform.isAndroid) {
+  if (!Platform.isAndroid && !Platform.environment.containsKey('FLUTTER_TEST')) {
     return showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(

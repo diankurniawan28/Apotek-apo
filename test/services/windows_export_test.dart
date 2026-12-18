@@ -24,8 +24,12 @@ void main() {
     final exporter = WindowsRegisterNppExporter(exports: exports);
     const csv = 'Kode;Nama\r\n1;Générique 中文\r\n';
     for (final content in [csv, '\uFEFF$csv']) {
-      final path = await exporter.saveCsv(fileName: 'register.csv', csv: content);
+      final path = await exporter.saveCsv(
+        fileName: 'register.csv',
+        csv: content,
+      );
       expect(p.dirname(path), p.join(temp.path, 'Ekspor'));
+      expect(p.basename(path), startsWith('register-'));
       expect(p.extension(path), '.csv');
       expect(await File(path).readAsBytes(), utf8.encode('\uFEFF$csv'));
     }
@@ -46,15 +50,36 @@ void main() {
       jobName: 'Nota panjang',
       pageWidthMm: 80,
       pageHeightMm: 120,
-      lines: [
-        for (var i = 0; i < 120; i++) DocumentPrintLine(text: 'Item$i'),
-      ],
+      lines: [for (var i = 0; i < 120; i++) DocumentPrintLine(text: 'Item$i')],
     );
     final pdf = await _readPdf(status);
-    expect(RegExp(r'/Type\s*/Page\b').allMatches(pdf), hasLength(greaterThan(1)));
+    expect(
+      RegExp(r'/Type\s*/Page\b').allMatches(pdf),
+      hasLength(greaterThan(1)),
+    );
     final text = _decodedStreams(pdf);
     for (var i = 0; i < 120; i++) {
       expect(text, contains('(Item$i)'));
+    }
+  });
+
+  test('PDF paginates a single wrapped line without dropping text', () async {
+    final status = await printer.printDocument(
+      jobName: 'Nota satu baris',
+      pageWidthMm: 80,
+      pageHeightMm: 60,
+      lines: [
+        DocumentPrintLine(text: List.generate(120, (i) => 'Code$i').join(' ')),
+      ],
+    );
+    final pdf = await _readPdf(status);
+    expect(
+      RegExp(r'/Type\s*/Page\b').allMatches(pdf),
+      hasLength(greaterThan(1)),
+    );
+    final text = _decodedStreams(pdf);
+    for (var i = 0; i < 120; i++) {
+      expect('(Code$i)'.allMatches(text), hasLength(1));
     }
   });
 
@@ -126,7 +151,14 @@ String _decodedStreams(String pdf) =>
         .where((text) => text.isNotEmpty)
         .join('\n');
 
-double _textX(String stream, String word) => double.parse(
-  RegExp(r'([-\d.]+) [-\d.]+ (?:Td|Tm)\s*\(' + word + r'\)')
-      .firstMatch(stream)![1]!,
-);
+double _textX(String stream, String word) {
+  const number = r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)';
+  final literal = r'\(' + RegExp.escape(word) + r'\)';
+  // The pdf package currently wraps the text operand in a TJ array.
+  final matches = RegExp(
+    '($number)\\s+$number\\s+(?:Td|Tm)\\s*'
+    '(?:\\[\\s*$literal\\s*\\]\\s*TJ|$literal\\s*Tj)\\b',
+  ).allMatches(stream);
+  expect(matches, hasLength(1), reason: 'Expected one positioned $word');
+  return double.parse(matches.single.group(1)!);
+}

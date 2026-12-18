@@ -53,7 +53,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Modernisasi Android Gelombang 2** | `v0.13.0+44` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.13.0) | Stok & Master Obat, Pembelian & Konsinyasi, Resep & Racikan, Swamedikasi, serta Riwayat & Detail Transaksi. |
 | **Modernisasi Android Gelombang 3** | `v0.14.0+45` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.14.0) | Keuangan & Laporan, SDM & Pengguna, Sinkronisasi & Pengaturan; perbaikan temuan audit `v0.13.0` (tombol inline, tangkapan tanpa pita DEBUG, uji serah resep ke keranjang). Skema SQLite tetap `v29`. |
 | **Patch Audit Gelombang 3** | `v0.14.1+46` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.14.1) | Uji otomatis **Serahkan ke Kasir** kini membuktikan perpindahan ke tab Kasir tanpa ketukan manual, dan README mengoreksi riwayat dialog PIN yang dapat digulir sejak `v0.13.0`. Tanpa perubahan perilaku, skema `v29`, Rupiah integer, FEFO, atau izin. |
-| **Kandidat Windows 1** | `0.15.0+47` | Kandidat (belum terbit) | Port build Windows: profil data `%LOCALAPPDATA%\ApotekPribadi` dengan SQLite FFI, ekspor CSV Register NPP dan PDF dokumen ke folder `%LOCALAPPDATA%\ApotekPribadi\Ekspor`, serta batas pemindai kamera ke Android. Kamera dan cetak thermal Bluetooth tetap Android-only; belum ada migrasi data Android ke Windows. |
+| **Windows 1** | `v0.15.0+47` | Kandidat QA | Build Windows x64, SQLite FFI per profil pengguna, serta ekspor CSV dan PDF ke berkas. Pemindaian kamera, cetak thermal Bluetooth, dan Android System Print tetap khusus Android. |
 
 ## Beranda, Kasir, dan Bayar
 
@@ -74,14 +74,17 @@ Gelombang ini menata ulang layar back-office tanpa mengubah skema SQLite `v29`, 
 
 CI menjalankan alur sintetis 360 × 640 dp teks 130% (termasuk area keyboard 300 dp), memverifikasi Swamedikasi dan PIN pada teks 200%, serta mengunggah minimal enam tangkapan artefak: Keuangan, Laba Rugi, Arus Kas/Neraca, SDM, Pengaturan/Sync, Stok, dan Resep. Pengujian perangkat fisik, printer, dan kamera masih terbuka.
 
-## Windows Kandidat `0.15.0+47`
+## Windows 1 (`v0.15.0+47`, Kandidat QA)
 
-Build Windows adalah **kandidat awal, belum terbit**: fungsionalitas inti kasir, stok, dan laporan berjalan, tetapi belum diuji pada perangkat Windows fisik sehari-hari.
+1. Unduh artefak `apotek-app-windows` dari run CI yang lulus di [GitHub Actions](https://github.com/diankurniawan28/Apotek-apo/actions). Buka arsip artefak untuk mendapatkan `apotek-app-windows.zip` dan `SHA256SUMS.txt`.
+2. Bandingkan hasil `Get-FileHash .\apotek-app-windows.zip -Algorithm SHA256` di PowerShell dengan `SHA256SUMS.txt` dari run yang sama.
+3. Ekstrak seluruh isi ZIP ke satu folder dan jalankan `apotek.exe`. Jangan pindahkan EXE terpisah dari DLL dan folder `data\`.
 
-- **Build & unduhan:** CI membangun `flutter build windows --release`, mengemas seluruh berkas rilis (`apotek.exe`, `data\flutter_assets`, DLL, ICU data) ke `apotek-app-windows.zip` dengan `SHA256SUMS.txt`, dan mengunggahnya sebagai artefak `apotek-app-windows` pada setiap `push` dan `pull_request` ke `main`.
-- **Ekstraksi & SmartScreen:** ekstrak ZIP ke folder pilihan (pertahankan `apotek.exe` bersama folder `data\`) dan jalankan `apotek.exe` langsung dari hasil ekstraksi (tanpa installer). Binary belum ditandatangani code signing, sehingga Windows SmartScreen dapat menampilkan peringatan "Windows protected your PC"; pilih **More info → Run anyway**. Verifikasi `SHA256SUMS.txt` sebelum menjalankan.
-- **Profil & data:** basis data SQLite dibuat terpisah di `%LOCALAPPDATA%\ApotekPribadi` (SQLite FFI melalui `sqflite_common_ffi`), terpisah dari data Android. Ekspor CSV Register NPP dan PDF dokumen (Nota 80 mm, A4, etiket, laporan) disimpan ke `%LOCALAPPDATA%\ApotekPribadi\Ekspor` sebagai berkas UTF-8 dengan BOM agar Excel membacanya dengan benar.
-- **Batas fitur:** pemindai barcode kamera dan printer thermal Bluetooth (ESC/POS) hanya tersedia di Android; di Windows gunakan input keyboard untuk barcode dan cetak PDF melalui dialog cetak Windows. Sinkronisasi dua perangkat Android ke Windows belum didukung, dan **tidak ada migrasi data dari Android ke Windows**; data awal diisi manual di Windows.
+Kandidat x64 ini belum ditandatangani. SmartScreen dapat memperingatkan atau memblokirnya, termasuk pada PC dengan kebijakan organisasi. Verifikasi sumber dan checksum sebelum menjalankan; jangan menonaktifkan SmartScreen.
+
+- **Data:** basis data SQLite FFI tersimpan di `%LOCALAPPDATA%\ApotekPribadi\apotek_pribadi.db`, terpisah untuk tiap akun Windows. Tidak ada migrasi otomatis dari Android dan skema tetap `v29`.
+- **Ekspor:** CSV (UTF-8 dengan BOM) dan PDF tersimpan di `%LOCALAPPDATA%\ApotekPribadi\Ekspor`. Untuk mencetak di Windows, buka berkas PDF di penampil PDF. Font PDF bawaan belum mencakup semua karakter Unicode.
+- **Perangkat:** masukkan barcode dengan keyboard atau pemindai USB yang berfungsi sebagai keyboard. Kamera, cetak thermal Bluetooth, dan Android System Print tetap khusus Android. Pengujian GUI dan perangkat fisik Windows masih menjadi bagian dari QA.
 
 ## Modernisasi Android Gelombang 2 (`v0.13.0+44`)
 
@@ -367,7 +370,7 @@ Workflow `.github/workflows/ci.yml` berjalan otomatis pada `push`, `pull_request
    - Pada **tag `v*`**, ke-4 secrets wajib terisi penuh (*fail fast* jika kosong).
 3. **Job `windows_test_and_build` (Windows kandidat):**
    - Pada `windows-latest` dengan Flutter `3.50.2`: `flutter test test/data test/domain test/services`, lalu `flutter build windows --release`.
-   - Seluruh isi `build\windows\x64\runner\Release` dikemas ke `apotek-app-windows.zip` beserta `SHA256SUMS.txt` (hash SHA-256 per berkas), diunggah sebagai artefak `apotek-app-windows`.
+   - Seluruh isi `build\windows\x64\runner\Release` dikemas ke `apotek-app-windows.zip`. Artefak `apotek-app-windows` berisi ZIP tersebut dan berkas `SHA256SUMS.txt` untuk memverifikasi ZIP.
 
 ## Aturan Operasional & Batas Verifikasi
 - **Build & Tes Flutter:** selalu dijalankan melalui GitHub Actions (tidak membangun Flutter/Android SDK secara lokal di VPS).

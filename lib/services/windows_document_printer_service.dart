@@ -91,8 +91,10 @@ class WindowsDocumentPrinterService implements DocumentPrinterService {
     if (line.divider) {
       return pw.Divider(height: math.min(8, contentHeight), thickness: 0.6);
     }
-    final fontSize =
-        math.min(math.max(6.0, line.sizeSp.toDouble()), contentHeight / 2);
+    final fontSize = math.min(
+      math.max(6.0, line.sizeSp.toDouble()),
+      contentHeight / 2,
+    );
     if (line.text.trim().isEmpty) return pw.SizedBox(height: fontSize);
 
     return _FullWidthText(

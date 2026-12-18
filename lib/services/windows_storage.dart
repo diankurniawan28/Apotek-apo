@@ -13,20 +13,32 @@ Directory windowsProfileDirectory() {
 
 class WindowsExports {
   WindowsExports({Directory? directory})
-      : _directory =
-            directory ?? Directory(p.join(windowsProfileDirectory().path, 'Ekspor'));
+    : _directory =
+          directory ??
+          Directory(p.join(windowsProfileDirectory().path, 'Ekspor'));
 
   final Directory _directory;
 
   Future<String> save(String name, String extension, List<int> bytes) async {
-    final cleaned = name.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), '_').trim();
-    final stem = cleaned.length <= 80 ? cleaned : cleaned.substring(0, 80);
-    // A unique suffix avoids overwriting earlier exports, including reserved Windows names.
-    final file =
-        File(p.join(_directory.path, '$stem-${const Uuid().v4()}.$extension'));
+    final suffix = '.$extension';
+    final label = name.trim();
+    final base = label.toLowerCase().endsWith(suffix.toLowerCase())
+        ? label.substring(0, label.length - suffix.length)
+        : label;
+    final cleaned = base.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), '_');
+    final stem = String.fromCharCodes(cleaned.runes.take(80));
+    final reserved = RegExp(
+      r'^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])[ ]*\.',
+      caseSensitive: false,
+    ).hasMatch(stem);
+    final file = File(
+      p.join(
+        _directory.path,
+        '${reserved ? '_' : ''}$stem-${const Uuid().v4()}$suffix',
+      ),
+    );
     await _directory.create(recursive: true);
     await file.writeAsBytes(bytes, flush: true);
     return file.path;
   }
-
 }

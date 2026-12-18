@@ -76,12 +76,15 @@ CI menjalankan alur sintetis 360 × 640 dp teks 130% (termasuk area keyboard 300
 
 ## Windows 1 (`v0.15.0+47`)
 
-1. Pasang [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe) bila `apotek.exe` menampilkan kesalahan `VCRUNTIME140.dll` atau `MSVCP140.dll tidak ditemukan`. Perpustakaan ini merupakan prasyarat runtime Windows standar.
+1. Pastikan [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) terpasang. Pilih unduhan X64 pada halaman resmi Microsoft. Paket ini menyediakan pustaka yang dibutuhkan aplikasi; jika Windows menyebut `VCRUNTIME140.dll` atau `MSVCP140.dll` tidak ditemukan, pasang atau perbaiki paket tersebut lalu coba lagi.
 2. Unduh `apotek-app-windows.zip` dan `SHA256SUMS.txt` dari [rilis v0.15.0](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.15.0).
 3. Bandingkan hasil `Get-FileHash .\apotek-app-windows.zip -Algorithm SHA256` di PowerShell dengan `SHA256SUMS.txt` dari run yang sama.
 4. Ekstrak seluruh isi ZIP ke satu folder dan jalankan `apotek.exe`. Jangan pindahkan EXE terpisah dari DLL dan folder `data\`.
 
-Build x64 ini belum ditandatangani. SmartScreen dapat memperingatkan atau memblokirnya, termasuk pada PC dengan kebijakan organisasi. Verifikasi sumber dan checksum sebelum menjalankan; jangan menonaktifkan SmartScreen. Bila Windows menolak berkas yang sudah diverifikasi checksumnya, jalankan sebagai pengguna dengan izin standar melalui **More info → Run anyway** atau minta admin IT menjalankan sekali dari folder yang sama; jika tetap terblokir, gunakan komputer lain yang mengizinkannya.
+Build x64 ini belum ditandatangani. SmartScreen dapat memperingatkan atau memblokirnya, termasuk pada PC dengan kebijakan organisasi. Verifikasi sumber dan checksum sebelum menjalankan; jangan menonaktifkan SmartScreen.
+
+- **Jika muncul peringatan SmartScreen** ("Windows protected your PC"): periksa kembali asal berkas dan checksum pada langkah 3, lalu pilih **More info → Run anyway** hanya bila yakin berkas berasal dari rilis resmi yang checksum-nya cocok. Jika Anda tidak yakin, pilih **Don't run**.
+- **Jika Windows memblokir atau kebijakan organisasi melarang:** jangan akali kebijakan tersebut. Jalankan di PC pribadi yang kebijakannya mengizinkan atau minta admin IT menyetujui aplikasi setelah memverifikasi checksum.
 
 - **Data:** basis data SQLite FFI tersimpan di `%LOCALAPPDATA%\ApotekPribadi\apotek_pribadi.db`, terpisah untuk tiap akun Windows. Tidak ada migrasi otomatis dari Android dan skema tetap `v29`.
 - **Ekspor:** CSV (UTF-8 dengan BOM) dan PDF tersimpan di `%LOCALAPPDATA%\ApotekPribadi\Ekspor`. Untuk mencetak di Windows, buka berkas PDF di penampil PDF. Font PDF bawaan belum mencakup semua karakter Unicode.

@@ -1,4 +1,8 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'app.dart';
 import 'data/db/app_database.dart';
@@ -33,10 +37,21 @@ import 'data/repositories/transaksi_repository.dart';
 import 'data/repositories/usul_belanja_repository.dart';
 import 'services/register_npp_export_service.dart';
 import 'services/thermal_printer_service.dart';
+import 'services/windows_document_printer_service.dart';
+import 'services/windows_storage.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final appDb = await AppDatabase.openDefault();
+  if (Platform.isWindows) {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    await windowsProfileDirectory().create(recursive: true);
+  }
+  final appDb = Platform.isWindows
+      ? await AppDatabase.openAtPath(
+          p.join(windowsProfileDirectory().path, AppDatabase.defaultDbFileName),
+        )
+      : await AppDatabase.openDefault();
   final obatRepository = ObatRepository(appDb);
   final stokRepository = StokRepository(appDb);
   final pengaturanRepository = PengaturanRepository(appDb);
@@ -77,7 +92,9 @@ Future<void> main() async {
   final tutupBukuRepository = TutupBukuRepository(appDb);
   final registerNppRepository = RegisterNppRepository(appDb);
   final thermalPrinterService = MethodChannelThermalPrinterService();
-  final registerNppExporter = MethodChannelRegisterNppExporter();
+  final registerNppExporter = Platform.isWindows
+      ? WindowsRegisterNppExporter()
+      : MethodChannelRegisterNppExporter();
   runApp(
     ApotekApp(
       obatRepository: obatRepository,
@@ -110,6 +127,8 @@ Future<void> main() async {
       registerNppRepository: registerNppRepository,
       registerNppExporter: registerNppExporter,
       thermalPrinterService: thermalPrinterService,
+      documentPrinterService:
+          Platform.isWindows ? WindowsDocumentPrinterService() : null,
     ),
   );
 }

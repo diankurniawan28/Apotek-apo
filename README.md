@@ -78,7 +78,7 @@ CI menjalankan alur sintetis 360 × 640 dp teks 130% (termasuk area keyboard 300
 
 1. Pastikan [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) terpasang. Pilih unduhan X64 pada halaman resmi Microsoft. Paket ini menyediakan pustaka yang dibutuhkan aplikasi; jika Windows menyebut `VCRUNTIME140.dll` atau `MSVCP140.dll` tidak ditemukan, pasang atau perbaiki paket tersebut lalu coba lagi.
 2. Unduh `apotek-app-windows.zip` dan `SHA256SUMS.txt` dari [rilis v0.15.0](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.15.0).
-3. Bandingkan hasil `Get-FileHash .\apotek-app-windows.zip -Algorithm SHA256` di PowerShell dengan `SHA256SUMS.txt` dari run yang sama.
+3. Bandingkan hasil `Get-FileHash .\apotek-app-windows.zip -Algorithm SHA256` di PowerShell dengan `SHA256SUMS.txt` dari rilis yang sama.
 4. Ekstrak seluruh isi ZIP ke satu folder dan jalankan `apotek.exe`. Jangan pindahkan EXE terpisah dari DLL dan folder `data\`.
 
 Build x64 ini belum ditandatangani. SmartScreen dapat memperingatkan atau memblokirnya, termasuk pada PC dengan kebijakan organisasi. Verifikasi sumber dan checksum sebelum menjalankan; jangan menonaktifkan SmartScreen.

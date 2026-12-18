@@ -440,6 +440,13 @@ void main() {
     late _DeviceEnv devB;
     late DateTime clockA;
     late DateTime clockB;
+    late List<Directory> databaseDirs;
+
+    Future<Directory> createDatabaseDirectory(String prefix) async {
+      final dir = await Directory.systemTemp.createTemp(prefix);
+      databaseDirs.add(dir);
+      return dir;
+    }
 
     Future<void> pairAandB() async {
       final health = await devA.syncRepo.testConnection(server.baseUrl);
@@ -471,6 +478,7 @@ void main() {
     }
 
     setUp(() async {
+      databaseDirs = [];
       clockA = DateTime(2026, 12, 6, 10, 0);
       clockB = DateTime(2026, 12, 6, 10, 1);
       server = _LocalSyncTestServer();
@@ -490,6 +498,10 @@ void main() {
       await devA.close();
       await devB.close();
       await server.stop();
+      // addTearDown runs before this hook, while device databases are still open.
+      for (final dir in databaseDirs) {
+        await dir.delete(recursive: true);
+      }
     });
 
     const satuanObatPatch = [
@@ -1834,8 +1846,7 @@ void main() {
       test('Laci retur penjualan lintas dua SQLite: $label', () async {
         String? pathLama;
         if (riwayatLama || campuran) {
-          final dir = await Directory.systemTemp.createTemp('apotek-refund-v21-');
-          addTearDown(() => dir.delete(recursive: true));
+          final dir = await createDatabaseDirectory('apotek-refund-v21-');
           if (campuran) {
             await devA.close();
             devA = _DeviceEnv(
@@ -2204,8 +2215,7 @@ void main() {
       ('retur dan buka laci dalam detik yang sama', false, true),
     ]) {
       test('Kandidat retur lama mengikuti jam buka laci: $label', () async {
-        final dir = await Directory.systemTemp.createTemp('apotek-jam-laci-');
-        addTearDown(() => dir.delete(recursive: true));
+        final dir = await createDatabaseDirectory('apotek-jam-laci-');
         final path = '${dir.path}/utama.db';
         await devA.close();
         devA = _DeviceEnv(
@@ -2384,8 +2394,7 @@ void main() {
       )),
     ]) {
       test('Retur sinkron tanpa tautan laci: $label', () async {
-        final dir = await Directory.systemTemp.createTemp('apotek-retur-terlambat-');
-        addTearDown(() => dir.delete(recursive: true));
+        final dir = await createDatabaseDirectory('apotek-retur-terlambat-');
         Future<_DeviceEnv> buka(String nama, int versi, DateTime Function() clock) async =>
             _DeviceEnv(
               appDb: await AppDatabase.openAtPath(
@@ -2661,8 +2670,7 @@ void main() {
     }
 
     test('Bukti Luar Shift yang pulih membuka sengketa atas konfirmasi v26', () async {
-      final dir = await Directory.systemTemp.createTemp('apotek-sengketa-luar-shift-');
-      addTearDown(() => dir.delete(recursive: true));
+      final dir = await createDatabaseDirectory('apotek-sengketa-luar-shift-');
       Future<_DeviceEnv> buka(String nama, int versi, DateTime Function() clock) async =>
           _DeviceEnv(
             appDb: await AppDatabase.openAtPath(
@@ -3004,8 +3012,7 @@ void main() {
       ('konfirmasi nihil lalu bukti shift yang sama', false, true),
     ]) {
       test('Tutup shift setelah migrasi dengan retur lama: $label', () async {
-        final dir = await Directory.systemTemp.createTemp('apotek-transisi-shift-');
-        addTearDown(() => dir.delete(recursive: true));
+        final dir = await createDatabaseDirectory('apotek-transisi-shift-');
         final path = '${dir.path}/utama.db';
         await devA.close();
         devA = _DeviceEnv(
@@ -3187,8 +3194,7 @@ void main() {
 
     for (final utamaKirimDulu in [true, false]) {
       test('Dua shift offline mengklaim retur lama yang sama: utama dulu $utamaKirimDulu', () async {
-        final dir = await Directory.systemTemp.createTemp('apotek-sengketa-retur-');
-        addTearDown(() => dir.delete(recursive: true));
+        final dir = await createDatabaseDirectory('apotek-sengketa-retur-');
         Future<_DeviceEnv> buka(String nama, int versi, DateTime Function() clock) async =>
             _DeviceEnv(
               appDb: await AppDatabase.openAtPath(
@@ -3853,11 +3859,7 @@ void main() {
       test('Rekonsiliasi setoran bank Konsinyasi: $label', () async {
         Directory? legacyDir;
         if (legacy) {
-          legacyDir = await Directory.systemTemp.createTemp('apotek-setoran-v15-');
-          final dir = legacyDir;
-          addTearDown(() async {
-            if (await dir.exists()) await dir.delete(recursive: true);
-          });
+          legacyDir = await createDatabaseDirectory('apotek-setoran-v15-');
           await devA.close();
           await devB.close();
           final dbA = await AppDatabase.openAtPath(
@@ -3871,8 +3873,7 @@ void main() {
         }
         String? pathV17;
         if (perangkatPencatat == 'A') {
-          final dir = await Directory.systemTemp.createTemp('apotek-setoran-v17-');
-          addTearDown(() => dir.delete(recursive: true));
+          final dir = await createDatabaseDirectory('apotek-setoran-v17-');
           pathV17 = '${dir.path}/a.db';
           await devA.close();
           devA = _DeviceEnv(
@@ -4285,10 +4286,9 @@ void main() {
       test('Bukti C tetap ditahan setelah APJ mempertahankan B: $label', () async {
         const supplierId = 'penitip-bukti-terlambat';
         final migrasi = versiAwal != null;
-        final dir = migrasi ? await Directory.systemTemp.createTemp('apotek-bukti-v18-') : null;
+        final dir = migrasi ? await createDatabaseDirectory('apotek-bukti-v18-') : null;
         final path = dir == null ? null : '${dir.path}/utama.db';
         final pathB = satuPerangkat ? '${dir!.path}/pendamping.db' : null;
-        if (dir != null) addTearDown(() => dir.delete(recursive: true));
         if (path != null) {
           await devA.close();
           devA = _DeviceEnv(
@@ -4548,8 +4548,7 @@ void main() {
         final efektifMigrasi = pembandingTersimpan ? 16000 : nominalB;
         final ditahanMigrasi = pembandingTersimpan ? 0 : nominalA;
         const supplierId = 'penitip-pulih-v20';
-        final dir = await Directory.systemTemp.createTemp('apotek-pulih-v20-');
-        addTearDown(() => dir.delete(recursive: true));
+        final dir = await createDatabaseDirectory('apotek-pulih-v20-');
         final pathA = '${dir.path}/utama.db';
         final pathB = '${dir.path}/pendamping.db';
         Future<_DeviceEnv> buka(String path, DateTime Function() clock, int version) async {

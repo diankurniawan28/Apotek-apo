@@ -76,15 +76,17 @@ CI menjalankan alur sintetis 360 × 640 dp teks 130% (termasuk area keyboard 300
 
 ## Windows 1 (`v0.15.0+47`)
 
-1. Unduh `apotek-app-windows.zip` dan `SHA256SUMS.txt` dari [rilis v0.15.0](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.15.0).
-2. Bandingkan hasil `Get-FileHash .\apotek-app-windows.zip -Algorithm SHA256` di PowerShell dengan `SHA256SUMS.txt` dari run yang sama.
-3. Ekstrak seluruh isi ZIP ke satu folder dan jalankan `apotek.exe`. Jangan pindahkan EXE terpisah dari DLL dan folder `data\`.
+1. Pasang [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe) bila `apotek.exe` menampilkan kesalahan `VCRUNTIME140.dll` atau `MSVCP140.dll tidak ditemukan`. Perpustakaan ini merupakan prasyarat runtime Windows standar.
+2. Unduh `apotek-app-windows.zip` dan `SHA256SUMS.txt` dari [rilis v0.15.0](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.15.0).
+3. Bandingkan hasil `Get-FileHash .\apotek-app-windows.zip -Algorithm SHA256` di PowerShell dengan `SHA256SUMS.txt` dari run yang sama.
+4. Ekstrak seluruh isi ZIP ke satu folder dan jalankan `apotek.exe`. Jangan pindahkan EXE terpisah dari DLL dan folder `data\`.
 
-Build x64 ini belum ditandatangani. SmartScreen dapat memperingatkan atau memblokirnya, termasuk pada PC dengan kebijakan organisasi. Verifikasi sumber dan checksum sebelum menjalankan; jangan menonaktifkan SmartScreen.
+Build x64 ini belum ditandatangani. SmartScreen dapat memperingatkan atau memblokirnya, termasuk pada PC dengan kebijakan organisasi. Verifikasi sumber dan checksum sebelum menjalankan; jangan menonaktifkan SmartScreen. Bila Windows menolak berkas yang sudah diverifikasi checksumnya, jalankan sebagai pengguna dengan izin standar melalui **More info → Run anyway** atau minta admin IT menjalankan sekali dari folder yang sama; jika tetap terblokir, gunakan komputer lain yang mengizinkannya.
 
 - **Data:** basis data SQLite FFI tersimpan di `%LOCALAPPDATA%\ApotekPribadi\apotek_pribadi.db`, terpisah untuk tiap akun Windows. Tidak ada migrasi otomatis dari Android dan skema tetap `v29`.
 - **Ekspor:** CSV (UTF-8 dengan BOM) dan PDF tersimpan di `%LOCALAPPDATA%\ApotekPribadi\Ekspor`. Untuk mencetak di Windows, buka berkas PDF di penampil PDF. Font PDF bawaan belum mencakup semua karakter Unicode.
 - **Perangkat:** masukkan barcode dengan keyboard atau pemindai USB yang berfungsi sebagai keyboard. Kamera, cetak thermal Bluetooth, dan Android System Print tetap khusus Android. Pengujian GUI dan perangkat fisik Windows masih menjadi bagian dari QA.
+- **Uji data contoh:** untuk mencoba siklus simpan, tutup, buka ulang, jalankan beberapa transaksi contoh (bukan data apotek asli), tutup aplikasi lewat tombol tutup jendela, lalu buka kembali `apotek.exe` dan pastikan data contoh masih ada di profil `%LOCALAPPDATA%\ApotekPribadi`. Build ini belum ditandatangani, jadi gunakan hanya untuk uji lapangan, bukan produksi.
 
 ## Modernisasi Android Gelombang 2 (`v0.13.0+44`)
 

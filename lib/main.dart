@@ -1,6 +1,6 @@
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
-import 'package:flutter/services.dart' show AppExitResponse;
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;

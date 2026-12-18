@@ -445,6 +445,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       shiftRepository: widget.shiftRepository,
       penggunaRepository: widget.penggunaRepository,
       thermalPrinterService: _printerService,
+      csvExporter: widget.registerNppExporter,
       clock: widget.clock,
       refreshSignal: _refreshSignal,
       onDataMutated: _notifyDataMutated,

@@ -22,6 +22,7 @@ import '../../../domain/models/transaksi.dart';
 import '../../../domain/utils/esc_pos_encoder.dart';
 import '../../../domain/utils/rupiah.dart';
 import '../../../services/thermal_printer_service.dart';
+import '../../../services/register_npp_export_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/farmasi_badges.dart';
 import '../sync_reconciliation_screen.dart';
@@ -51,6 +52,7 @@ class KeuanganHubScreen extends StatefulWidget {
     this.bukuKasRepository,
     this.syncRepository,
     this.thermalPrinterService,
+    this.csvExporter,
     this.clock,
     this.refreshSignal,
     this.onDataMutated,
@@ -70,6 +72,7 @@ class KeuanganHubScreen extends StatefulWidget {
   final BukuKasRepository? bukuKasRepository;
   final SyncRepository? syncRepository;
   final ThermalPrinterService? thermalPrinterService;
+  final RegisterNppExporter? csvExporter;
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
   final VoidCallback? onDataMutated;
@@ -1038,6 +1041,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
     return BukuKasScreen(
       bukuKasRepository: repo,
       penggunaRepository: widget.penggunaRepository,
+      csvExporter: widget.csvExporter,
       clock: widget.clock,
     );
   }
@@ -1066,6 +1070,7 @@ class _KeuanganHubScreenState extends State<KeuanganHubScreen>
     return LaporanScreen(
       laporanRepository: laporanRepo,
       penggunaRepository: widget.penggunaRepository,
+      csvExporter: widget.csvExporter,
       clock: widget.clock,
     );
   }

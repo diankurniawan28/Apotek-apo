@@ -199,3 +199,50 @@ jobs:
         with:
           name: apotek-app-apk
           path: dist/
+
+  windows_test_and_build:
+    name: Windows Test & Build
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run Flutter unit and data tests
+        run: flutter test test/data test/domain test/services --reporter expanded
+
+      - name: Build Windows release
+        run: flutter build windows --release
+
+      - name: Collect Windows release files and checksums
+        shell: pwsh
+        run: |
+          $release = 'build/windows/x64/runner/Release'
+          $dist = Join-Path $env:RUNNER_TEMP 'apotek-windows-dist'
+          $zipName = 'apotek-app-windows.zip'
+          $zip = Join-Path $dist $zipName
+          if (-not (Test-Path (Join-Path $release 'apotek.exe') -PathType Leaf)) {
+            throw 'Windows executable not found'
+          }
+          New-Item -ItemType Directory -Path $dist -Force | Out-Null
+          tar.exe -a -cf $zip -C $release .
+          if ($LASTEXITCODE -ne 0) { throw 'Could not archive Windows release' }
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $zipName" | Set-Content (Join-Path $dist 'SHA256SUMS.txt') -Encoding ascii
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apotek-app-windows
+          path: ${{ runner.temp }}/apotek-windows-dist/
+          if-no-files-found: error

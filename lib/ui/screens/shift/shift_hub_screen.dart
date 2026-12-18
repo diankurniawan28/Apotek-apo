@@ -532,7 +532,7 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
       final sengketa = await widget.shiftRepository.sengketaReturTransisi();
       if (!mounted) return;
       final apjId = ringkasan.shift.apjPenutupId;
-      await widget.documentPrinterService.printDocument(
+      final status = await widget.documentPrinterService.printDocument(
         jobName: 'Berita Acara Shift ${ringkasan.shift.nomorShift}',
         pageWidthMm: 210,
         pageHeightMm: 297,
@@ -543,9 +543,10 @@ class _ShiftHubScreenState extends State<ShiftHubScreen>
           sengketaRetur: sengketa.where((item) => item.shiftTerkait.contains(shiftId)),
         ),
       );
-      _showSnack(tertutup == null
+      final message = status == 'dialog_dibuka'
           ? 'Dialog cetak berita acara dibuka.'
-          : 'Shift ditutup. Dialog cetak berita acara dibuka.');
+          : 'PDF $status';
+      _showSnack(tertutup == null ? message : 'Shift ditutup. $message');
     } catch (e) {
       _showSnack(tertutup == null
           ? 'Gagal membuka dialog cetak: $e'

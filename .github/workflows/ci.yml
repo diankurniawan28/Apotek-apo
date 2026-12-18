@@ -199,3 +199,53 @@ jobs:
         with:
           name: apotek-app-apk
           path: dist/
+
+  windows_test_and_build:
+    name: Windows Test & Build
+    needs: analyze_and_test
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run Flutter unit and data tests
+        run: flutter test test/data test/domain test/services --reporter expanded
+
+      - name: Build Windows release
+        run: flutter build windows --release
+
+      - name: Collect Windows release files and checksums
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'apotek-windows-dist'
+          $zip = Join-Path $env:RUNNER_TEMP 'apotek-app-windows.zip'
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item -Path 'build\windows\x64\runner\Release\*' -Destination $stage -Recurse -Force
+          if (-not (Test-Path (Join-Path $stage 'apotek.exe'))) { throw 'Windows executable not found' }
+          $files = Get-ChildItem -Path $stage -File -Recurse | Sort-Object FullName
+          $hashes = foreach ($file in $files) {
+            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $relativePath = $file.FullName.Substring($stage.Length + 1).Replace('\', '/')
+            "$hash  $relativePath"
+          }
+          Set-Content -Path (Join-Path $stage 'SHA256SUMS.txt') -Value $hashes -Encoding ascii
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
+          Get-Content (Join-Path $stage 'SHA256SUMS.txt')
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apotek-app-windows
+          path: ${{ runner.temp }}/apotek-app-windows.zip
+          if-no-files-found: error

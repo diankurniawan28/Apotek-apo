@@ -1,114 +1,132 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:apotek_app/services/document_printer_service.dart';
+import 'package:apotek_app/services/windows_document_printer_service.dart';
+import 'package:apotek_app/services/windows_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pdf/pdf.dart';
-import 'package:pdf/widgets.dart' as pw;
-
-import '../lib/services/windows_document_printer_service.dart';
-import '../lib/services/windows_storage.dart';
+import 'package:path/path.dart' as p;
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory temp;
+  late WindowsExports exports;
+  late WindowsDocumentPrinterService printer;
 
-  group('WindowsExports', () {
-    late Directory tempDir;
-
-    setUp(() async {
-      tempDir = await Directory.systemTemp.createTemp('apotek-windows-export');
-    });
-
-    tearDown(() async {
-      if (await tempDir.exists()) {
-        await tempDir.delete(recursive: true);
-      }
-    });
-
-    test('menyimpan CSV UTF-8 ke folder Ekspor profil', () async {
-      final exports = WindowsExports(
-        directory: Directory('${tempDir.path}${Platform.pathSeparator}Ekspor'),
-      );
-      final saved = await exports.save(
-        'register-npp',
-        'csv',
-        'kode;nama\nOBAT001;Paracetamol\n'.codeUnits,
-      );
-      final file = File(saved);
-      expect(await file.exists(), isTrue);
-      expect(saved, contains('Ekspor'));
-      expect(saved, endsWith('.csv'));
-      expect(await file.readAsString(), 'kode;nama\nOBAT001;Paracetamol\n');
-    });
-
-    test('membersihkan karakter terlarang Windows pada nama berkas', () async {
-      final exports = WindowsExports(directory: tempDir);
-      final saved = await exports.save(
-        'laporan: a<b>|c?',
-        'csv',
-        'x'.codeUnits,
-      );
-      expect(File(saved).existsSync(), isTrue);
-      expect(saved, isNot(contains(':')));
-      expect(saved, isNot(contains('<')));
-    });
+  setUp(() async {
+    temp = await Directory.systemTemp.createTemp('apotek-windows-export-');
+    exports = WindowsExports(directory: Directory(p.join(temp.path, 'Ekspor')));
+    printer = WindowsDocumentPrinterService(exports: exports);
   });
 
-  group('WindowsDocumentPrinterService', () {
-    late Directory tempDir;
+  tearDown(() => temp.delete(recursive: true));
 
-    setUp(() async {
-      tempDir = await Directory.systemTemp.createTemp('apotek-windows-pdf');
-    });
+  test('CSV preserves UTF-8 data and a single BOM', () async {
+    final exporter = WindowsRegisterNppExporter(exports: exports);
+    const csv = 'Kode;Nama\r\n1;Générique 中文\r\n';
+    for (final content in [csv, '\uFEFF$csv']) {
+      final path = await exporter.saveCsv(fileName: 'register.csv', csv: content);
+      expect(p.dirname(path), p.join(temp.path, 'Ekspor'));
+      expect(p.extension(path), '.csv');
+      expect(await File(path).readAsBytes(), utf8.encode('\uFEFF$csv'));
+    }
+  });
 
-    tearDown(() async {
-      if (await tempDir.exists()) {
-        await tempDir.delete(recursive: true);
-      }
-    });
+  test('WindowsExports sanitizes basenames and keeps earlier files', () async {
+    const name = 'laporan: a<b>|c?*/\\';
+    final first = await exports.save(name, 'csv', [1]);
+    final second = await exports.save(name, 'csv', [2]);
+    expect(first, isNot(second));
+    expect(p.basename(first), isNot(matches(RegExp(r'[<>:"/\\|?*]'))));
+    expect(await File(first).readAsBytes(), [1]);
+    expect(await File(second).readAsBytes(), [2]);
+  });
 
-    test('menyimpan PDF valid dan mengembalikan lokasi berkas', () async {
-      final service = WindowsDocumentPrinterService(
-        exports: WindowsExports(directory: tempDir),
-      );
-      final status = await service.printDocument(
-        jobName: 'Nota Uji',
+  test('PDF saves all rows across pages with the saved-path status', () async {
+    final status = await printer.printDocument(
+      jobName: 'Nota panjang',
+      pageWidthMm: 80,
+      pageHeightMm: 120,
+      lines: [
+        for (var i = 0; i < 120; i++) DocumentPrintLine(text: 'Item$i'),
+      ],
+    );
+    final pdf = await _readPdf(status);
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(pdf), hasLength(greaterThan(1)));
+    final text = _decodedStreams(pdf);
+    for (var i = 0; i < 120; i++) {
+      expect(text, contains('(Item$i)'));
+    }
+  });
+
+  test('PDF preserves left, center and right alignment and bold', () async {
+    final status = await printer.printDocument(
+      jobName: 'Nota rapi',
+      pageWidthMm: 80,
+      pageHeightMm: 120,
+      lines: const [
+        DocumentPrintLine(text: 'LEFT'),
+        DocumentPrintLine(text: 'CNTR', align: 'center', bold: true),
+        DocumentPrintLine(text: 'RGHT', align: 'right'),
+        DocumentPrintLine.divider(),
+      ],
+    );
+    final pdf = await _readPdf(status);
+    expect(pdf, contains('/Courier-Bold'));
+    final stream = _decodedStreams(pdf);
+    final left = _textX(stream, 'LEFT');
+    final center = _textX(stream, 'CNTR');
+    final right = _textX(stream, 'RGHT');
+    expect(center, greaterThan(left));
+    expect(right, greaterThan(center));
+    expect(center - left, closeTo(right - center, 0.1));
+  });
+
+  test('rejects invalid input without creating an export', () async {
+    await expectLater(
+      printer.printDocument(
+        jobName: ' ',
         pageWidthMm: 80,
         pageHeightMm: 120,
-        lines: const <DocumentPrintLine>[
-          DocumentPrintLine(text: 'Apotek Pribadi', bold: true),
-          DocumentPrintLine.divider(),
-          DocumentPrintLine(text: 'Paracetamol 1x5000'),
-        ],
-      );
-      expect(status, startsWith('disimpan: '));
-      final path = status.substring('disimpan: '.length);
-      final file = File(path);
-      expect(await file.exists(), isTrue);
-      final bytes = await file.readAsBytes();
-      expect(bytes.length, greaterThan(500));
-      expect(bytes.sublist(0, 5), '%PDF-'.codeUnits);
-      final doc = pw.Document();
-      // PDF yang valid dapat dimuat ulang tanpa exception.
-      doc.load(await file.readAsBytes());
-      expect(doc.info.title, isNotNull);
-    });
-
-    test('menolak argumen tidak lengkap seperti di Android', () async {
-      final service = WindowsDocumentPrinterService(
-        exports: WindowsExports(directory: tempDir),
-      );
-      await expectLater(
-        service.printDocument(
-          jobName: ' ',
-          pageWidthMm: 80,
-          pageHeightMm: 120,
-          lines: const <DocumentPrintLine>[DocumentPrintLine(text: 'x')],
+        lines: const [DocumentPrintLine(text: 'x')],
+      ),
+      throwsA(
+        isA<DocumentPrinterException>().having(
+          (e) => e.code,
+          'code',
+          'INVALID_ARGUMENT',
         ),
-        throwsA(isA<DocumentPrinterException>()),
-      );
-    });
-  });
-
-  test('PdfPageFormat mm konsisten dengan ukuran halaman dokumen', () {
-    expect(PdfPageFormat.a4.width, closeTo(210 * PdfPageFormat.mm, 0.01));
+      ),
+    );
+    expect(await temp.list().toList(), isEmpty);
   });
 }
+
+Future<String> _readPdf(String status) async {
+  const prefix = 'disimpan: ';
+  expect(status, startsWith(prefix));
+  final path = status.substring(prefix.length);
+  expect(p.extension(path), '.pdf');
+  final pdf = latin1.decode(await File(path).readAsBytes());
+  expect(pdf, startsWith('%PDF-'));
+  expect(pdf.trimRight(), endsWith('%%EOF'));
+  return pdf;
+}
+
+String _decodedStreams(String pdf) =>
+    RegExp(r'\bstream\r?\n(.*?)\r?\nendstream\b', dotAll: true)
+        .allMatches(pdf)
+        .map((match) {
+          try {
+            return latin1.decode(zlib.decode(match[1]!.codeUnits));
+          } on FormatException {
+            // Some streams are images, xref or raw data, not zlib.
+            return '';
+          }
+        })
+        .where((text) => text.isNotEmpty)
+        .join('\n');
+
+double _textX(String stream, String word) => double.parse(
+  RegExp(r'([-\d.]+) [-\d.]+ (?:Td|Tm)\s*\(' + word + r'\)')
+      .firstMatch(stream)![1]!,
+);

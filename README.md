@@ -53,6 +53,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Modernisasi Android Gelombang 2** | `v0.13.0+44` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.13.0) | Stok & Master Obat, Pembelian & Konsinyasi, Resep & Racikan, Swamedikasi, serta Riwayat & Detail Transaksi. |
 | **Modernisasi Android Gelombang 3** | `v0.14.0+45` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.14.0) | Keuangan & Laporan, SDM & Pengguna, Sinkronisasi & Pengaturan; perbaikan temuan audit `v0.13.0` (tombol inline, tangkapan tanpa pita DEBUG, uji serah resep ke keranjang). Skema SQLite tetap `v29`. |
 | **Patch Audit Gelombang 3** | `v0.14.1+46` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.14.1) | Uji otomatis **Serahkan ke Kasir** kini membuktikan perpindahan ke tab Kasir tanpa ketukan manual, dan README mengoreksi riwayat dialog PIN yang dapat digulir sejak `v0.13.0`. Tanpa perubahan perilaku, skema `v29`, Rupiah integer, FEFO, atau izin. |
+| **Kandidat Windows 1** | `0.15.0+47` | Kandidat (belum terbit) | Port build Windows: profil data `%LOCALAPPDATA%\ApotekPribadi` dengan SQLite FFI, ekspor CSV Register NPP dan PDF dokumen ke folder `%LOCALAPPDATA%\ApotekPribadi\Ekspor`, serta batas pemindai kamera ke Android. Kamera dan cetak thermal Bluetooth tetap Android-only; belum ada migrasi data Android ke Windows. |
 
 ## Beranda, Kasir, dan Bayar
 
@@ -72,6 +73,15 @@ Gelombang ini menata ulang layar back-office tanpa mengubah skema SQLite `v29`, 
 - **Temuan audit `v0.13.0` yang diperbaiki:** tombol **Tambah Obat** dan **Resep Baru** kini berupa tombol inline di awal daftar sehingga tidak lagi menutupi kontrol teratas pada 360 × 640 dp teks 130%; tangkapan pratinjau tidak lagi memuat pita DEBUG karena helper uji memakai `debugShowCheckedModeBanner: false`; uji ketuk end-to-end baru menekan **Serahkan ke Kasir**, berpindah ke tab Kasir, lalu memastikan item resep masuk keranjang tanpa membocorkan catatan klinis.
 
 CI menjalankan alur sintetis 360 × 640 dp teks 130% (termasuk area keyboard 300 dp), memverifikasi Swamedikasi dan PIN pada teks 200%, serta mengunggah minimal enam tangkapan artefak: Keuangan, Laba Rugi, Arus Kas/Neraca, SDM, Pengaturan/Sync, Stok, dan Resep. Pengujian perangkat fisik, printer, dan kamera masih terbuka.
+
+## Windows Kandidat `0.15.0+47`
+
+Build Windows adalah **kandidat awal, belum terbit**: fungsionalitas inti kasir, stok, dan laporan berjalan, tetapi belum diuji pada perangkat Windows fisik sehari-hari.
+
+- **Build & unduhan:** CI membangun `flutter build windows --release`, mengemas seluruh berkas rilis (`apotek.exe`, `data\flutter_assets`, DLL, ICU data) ke `apotek-app-windows.zip` dengan `SHA256SUMS.txt`, dan mengunggahnya sebagai artefak `apotek-app-windows` pada setiap `push` dan `pull_request` ke `main`.
+- **Ekstraksi & SmartScreen:** ekstrak ZIP ke folder pilihan (pertahankan `apotek.exe` bersama folder `data\`) dan jalankan `apotek.exe` langsung dari hasil ekstraksi (tanpa installer). Binary belum ditandatangani code signing, sehingga Windows SmartScreen dapat menampilkan peringatan "Windows protected your PC"; pilih **More info → Run anyway**. Verifikasi `SHA256SUMS.txt` sebelum menjalankan.
+- **Profil & data:** basis data SQLite dibuat terpisah di `%LOCALAPPDATA%\ApotekPribadi` (SQLite FFI melalui `sqflite_common_ffi`), terpisah dari data Android. Ekspor CSV Register NPP dan PDF dokumen (Nota 80 mm, A4, etiket, laporan) disimpan ke `%LOCALAPPDATA%\ApotekPribadi\Ekspor` sebagai berkas UTF-8 dengan BOM agar Excel membacanya dengan benar.
+- **Batas fitur:** pemindai barcode kamera dan printer thermal Bluetooth (ESC/POS) hanya tersedia di Android; di Windows gunakan input keyboard untuk barcode dan cetak PDF melalui dialog cetak Windows. Sinkronisasi dua perangkat Android ke Windows belum didukung, dan **tidak ada migrasi data dari Android ke Windows**; data awal diisi manual di Windows.
 
 ## Modernisasi Android Gelombang 2 (`v0.13.0+44`)
 
@@ -355,6 +365,9 @@ Workflow `.github/workflows/ci.yml` berjalan otomatis pada `push`, `pull_request
      4. `ANDROID_KEY_PASSWORD`
    - Pada branch/PR tanpa 4 secrets, CI memakai fallback debug signing (`SIGNING_STATUS=DEBUG_FALLBACK_NO_RELEASE_KEYSTORE`); saat 4 secrets terpasang penuh, CI menandatangani dengan keystore permanen (`SIGNING_STATUS=RELEASE_SIGNED`).
    - Pada **tag `v*`**, ke-4 secrets wajib terisi penuh (*fail fast* jika kosong).
+3. **Job `windows_test_and_build` (Windows kandidat):**
+   - Pada `windows-latest` dengan Flutter `3.50.2`: `flutter test test/data test/domain test/services`, lalu `flutter build windows --release`.
+   - Seluruh isi `build\windows\x64\runner\Release` dikemas ke `apotek-app-windows.zip` beserta `SHA256SUMS.txt` (hash SHA-256 per berkas), diunggah sebagai artefak `apotek-app-windows`.
 
 ## Aturan Operasional & Batas Verifikasi
 - **Build & Tes Flutter:** selalu dijalankan melalui GitHub Actions (tidak membangun Flutter/Android SDK secara lokal di VPS).

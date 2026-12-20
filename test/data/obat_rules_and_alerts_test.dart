@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/ai_review.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
@@ -30,13 +32,7 @@ void main() {
     await appDb.close();
   });
 
-  test('Kemasan beli Dus 100 dan Blister 10 terpisah, kemasan identik ditolak', () async {
-    final users = obatRepo.reviewers;
-    final apj = await users.buatPengguna(nama: 'APJ Uji', peran: PeranPengguna.apj,
-      nomorSipa: 'SIPA-UJI', sipaKadaluarsa: '2099-12-31',
-      pin: '123456', pinIterationsOverride: PinHasher.minIterations);
-    final access = await users.verifikasiAksesLaporan(penggunaId: apj.id, pin: '123456');
-    const obat = Obat(
+  const obat = Obat(
       id: 'foto-uji',
       kodeSku: 'OBT-0060',
       namaObat: 'Contoh',
@@ -52,7 +48,7 @@ void main() {
       createdAt: '2026-12-06T00:00:00Z',
       updatedAt: '2026-12-06T00:00:00Z',
     );
-    const units = [
+  const units = [
       SatuanObat(
         id: 'foto-satuan',
         obatId: 'foto-uji',
@@ -62,6 +58,57 @@ void main() {
         hargaJual: 500,
       ),
     ];
+
+  for (final sell in [false, true]) {
+    test('Foto obat statusDijual=$sell mengikat status dan stok minimal sebelum simpan', () async {
+      final users = obatRepo.reviewers;
+      final apj = await users.buatPengguna(
+        nama: 'APJ Uji', peran: PeranPengguna.apj, nomorSipa: 'SIPA-UJI',
+        sipaKadaluarsa: '2099-12-31', pin: '123456', pinIterationsOverride: PinHasher.minIterations,
+      );
+      final access = await users.verifikasiAksesLaporan(penggunaId: apj.id, pin: '123456');
+      final drug = obat.copyWith(statusDijual: sell, stokMinimal: 7);
+      const source = AiDraft({'namaObat': 'Contoh'}, [], captureId: 'sesi-status');
+      final values = AiReview.productValues(drug, units);
+      final label = sell ? 'Dijual' : 'Tidak Dijual';
+      expect(values['Status Penjualan'], label);
+      expect(values['Stok Minimal'], '7');
+
+      Future<List<Object>> snapshot() async => [
+        for (final table in ['obat', 'satuan_obat', 'batch_obat', 'mutasi_stok', 'audit_apotek', 'sync_outbox'])
+          await appDb.db.query(table, orderBy: 'id'),
+      ];
+      final before = await snapshot();
+      Future<void> save(Obat item, Fields checked) => obatRepo.saveObat(
+        obat: item, satuanList: units, photoSource: source, review: AiReview(access, source, checked),
+      );
+      for (final attempt in [
+        () => save(drug, {...values}..remove('Status Penjualan')),
+        () => save(drug.copyWith(statusDijual: !sell), values),
+        () => save(drug, {...values}..remove('Stok Minimal')),
+        () => save(drug.copyWith(stokMinimal: 8), values),
+      ]) {
+        await expectLater(attempt(), throwsA(isA<AuthorizationException>()));
+        expect(await snapshot(), before);
+      }
+      await save(drug, values);
+      final saved = (await appDb.db.query('obat')).single;
+      expect(saved['status_dijual'], sell ? 1 : 0);
+      expect(saved['stok_minimal'], 7);
+      final audit = (await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'")).single;
+      expect(audit['entitas_id'], saved['id']);
+      expect(jsonDecode(audit['detail_json'] as String)['konfirmasi'], values);
+      expect(await appDb.db.query('mutasi_stok'), isEmpty);
+      expect(await appDb.db.query('batch_obat'), isEmpty);
+    });
+  }
+
+  test('Kemasan beli Dus 100 dan Blister 10 terpisah, kemasan identik ditolak', () async {
+    final users = obatRepo.reviewers;
+    final apj = await users.buatPengguna(nama: 'APJ Uji', peran: PeranPengguna.apj,
+      nomorSipa: 'SIPA-UJI', sipaKadaluarsa: '2099-12-31',
+      pin: '123456', pinIterationsOverride: PinHasher.minIterations);
+    final access = await users.verifikasiAksesLaporan(penggunaId: apj.id, pin: '123456');
     Future<void> save(String id, String pack, int count) {
       final drug = obat.copyWith(id: id, kodeSku: 'OBT-$id');
       final packs = [
@@ -185,6 +232,7 @@ void main() {
 
     await obatRepo.saveObat(obat: obat, satuanList: units);
     final before = await appDb.db.query('obat');
+    expect(before.single['status_dijual'], 1);
     final changed = obat.copyWith(nieBpom: 'ABC1234567890A2');
     await expectLater(
       obatRepo.saveObat(

@@ -54,6 +54,8 @@ class AiReview {
     'Batas OWA': obat.isOwa ? (obat.batasMaksOwa?.toString() ?? '') : '',
     'LASA': obat.isLasa ? 'Ya' : 'Tidak',
     'Satuan dasar': obat.satuanDasar.trim(),
+    'Status Penjualan': obat.statusDijual ? 'Dijual' : 'Tidak Dijual',
+    'Stok Minimal': '${obat.stokMinimal}',
     'Harga jual dasar': '${obat.hargaJualDasar}',
     'Harga beli': '${obat.hargaBeliReferensi}',
     for (final s in units) ...{

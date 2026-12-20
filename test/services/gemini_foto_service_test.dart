@@ -41,6 +41,30 @@ void main() {
     expect(calls, 1);
   });
 
+  for (final entry in const {
+    400: 'Permintaan ditolak',
+    403: 'Akses ditolak',
+    404: 'Model Gemini',
+    503: 'Layanan Gemini',
+    302: 'Permintaan Gemini',
+    200: 'Foto tidak terbaca',
+  }.entries) {
+    test('Galat ${entry.key} aman dan menawarkan input manual', () async {
+      final service = GeminiFotoService(client: MockClient((request) async =>
+          http.Response('isi-rahasia ${request.body} kunci-uji', entry.key)));
+      addTearDown(service.dispose);
+      await expectLater(
+        service.read(AiDraftKind.produk, Uint8List.fromList([1, 2, 3]), 'kunci-uji'),
+        throwsA(isA<AiUnavailableException>().having(
+          (e) => e.reason, 'kategori', allOf(
+            startsWith(entry.value), endsWith('Lanjutkan secara manual.'),
+            isNot(contains('isi-rahasia')), isNot(contains('kunci-uji')), isNot(contains('AQID')),
+          ),
+        )),
+      );
+    });
+  }
+
   final invalid = throwsA(isA<DomainValidationException>());
   test('NIE tidak lengkap harus diperiksa manual', () {
     expect(() => productKey('ABC', '5 mg', 'tablet', 'dus'), invalid);

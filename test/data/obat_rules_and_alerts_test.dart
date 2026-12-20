@@ -71,6 +71,20 @@ void main() {
       ],
       review: AiReview(access, AiDraft({'kemasan': pack}, const []), {'Kemasan': pack}),
     );
+    final source = AiDraft.parse(AiDraftKind.produk, {'kemasan': 'Tablet'});
+    final confirmed = AiReview(access, source, const {'Kemasan': 'Tablet'});
+    await expectLater(obatRepo.saveObat(
+      obat: obat, satuanList: const [], photoSource: source, review: confirmed,
+    ), throwsA(isA<DomainValidationException>()
+        .having((e) => e.message, 'satuan kosong', contains('minimal satu satuan'))));
+    await expectLater(obatRepo.saveObat(
+      obat: obat, satuanList: units, photoSource: source,
+      review: AiReview(access, source, const {}),
+    ), throwsA(isA<AuthorizationException>()));
+    for (final table in ['obat', 'satuan_obat', 'mutasi_stok']) {
+      expect(await appDb.db.query(table), isEmpty);
+    }
+    expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), isEmpty);
     await save('0061', 'Dus', 100);
     await save('0062', 'Blister', 10);
     await expectLater(save('0061', 'Botol', 30), throwsA(isA<AuthorizationException>()));

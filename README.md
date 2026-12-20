@@ -77,6 +77,17 @@ CI menjalankan alur sintetis 360 × 640 dp teks 130% (termasuk area keyboard 300
 
 ## Foto kemasan dan faktur (`v0.16.0+48`)
 
+**Pemantapan setelah v0.16.0 sedang diuji di cabang ini.** Paket rilis di atas belum memuat perubahan ini. Konfirmasi menyimpan salinan nilai awal dan urutan baris. Pembacaan Gemini lain mendapat ID sesi baru meski hasilnya sama. Setelah simpan, buka kembali draf melalui detail faktur dan verifikasi PIN lagi. Obat tanpa satuan ditolak. Galat akses, permintaan, model, kuota, layanan atau koneksi menampilkan pesan lokal tanpa isi respons. Skema tetap v29.
+
+### Uji perangkat Android yang masih diperlukan
+
+1. Siapkan cetakan dan gambar sintetis bertuliskan **CONTOH A**, Tablet 5 mg, Dus 100. Buat faktur **UJI-01** dengan satu baris, batch A1, ED tahun depan, 2 × Rp1.000, bonus 1, total Rp2.000. Gunakan basis data uji kosong, tanpa kunci API atau informasi pribadi.
+2. Ulangi untuk kemasan dan faktur. Di **Ambil foto**, tolak izin lalu pastikan bisa kembali manual. Izinkan kamera, ambil gambar contoh. Ulangi lewat **Pilih gambar** dan batalkan sekali sebelum memilih berkas.
+3. Saat kamera dan pratinjau aplikasi terbuka, pindah ke daftar aplikasi terkini. Pastikan gambar tidak terlihat dan tangkapan layar diblokir. Kembali ke pratinjau, periksa orientasi dan keterbacaan. Pemilih galeri sistem berada di luar kendali aplikasi.
+4. Pastikan kirim terkunci sebelum persetujuan dan persetujuan hilang saat mengganti gambar. Tanpa kunci, coba kirim setelah menyetujui. Pastikan ada arahan input manual dan stok tetap kosong. Tutup pratinjau lalu periksa layar biasa kembali normal. Pastikan hasil kamera tidak muncul di galeri. Catat perangkat, versi Android, sumber dan hasil tiap langkah.
+
+### Cara menggunakan fitur
+
 Fitur opsional ini memerlukan internet. Input manual tetap tersedia saat luring, kuota habis, atau pembacaan gagal. Rilis v0.15.0 belum memuat fitur foto.
 
 1. Di **Pengaturan → Foto produk dan faktur • Gemini**, gunakan kunci Gemini 3.1 Flash-Lite dari proyek tanpa penagihan. Kunci disimpan di penyimpanan aman perangkat. Proyek berbayar dapat menimbulkan biaya.
@@ -368,6 +379,8 @@ Saat memilih **Unggah Data Awal ke Server (Inisialisasi)**, aplikasi mencocokkan
 Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanja juga menerima PIN TTK. Pareto obat dan supplier mengikuti total faktur diposting. Usul Belanja menghitung pemakaian bersih dalam satuan dasar dan mengurangi saran dengan sisa SP dikirim atau diterima sebagian. Periode 7, 30, atau 90 hari mengikuti tanggal penjualan. Retur atas penjualan dalam periode itu mengurangi pemakaian sampai tanggal akhir periode. Retur setelah tanggal akhir baru dihitung saat tanggal akhir mencapai tanggal retur dan penjualannya masih masuk periode. Nota batal dikecualikan. Fast moving dan slow moving memakai jumlah terjual 30 hari setelah dikurangi retur. Nilai stok dan angka batch mendekati ED memakai stok aktif yang dapat dijual, dengan batas 30, 60, dan 90 hari yang dihitung secara kumulatif. Hari ED dan tanggal sebelumnya sudah diblokir oleh aturan penjualan. Untuk batch yang sama, Nilai Stok memakai dasar biaya diagnostik Neraca. Mode PKP memakai harga pokok tanpa PPN jika tersedia dan harga beli jika belum tersedia. Mode non-PKP memakai harga beli.
 
 ## Struktur Direktori
+- `lib/ui/screens/ai/foto.dart` menangani persetujuan dan pratinjau. `lib/services/ai_settings_store.dart` mengelola kunci lokal dan pemilihan gambar. Di `android/app/src/main/kotlin/id/apotekpribadi/app/`, `FotoActivity.kt` melindungi kamera dan `MainActivity.kt` melindungi jendela pratinjau.
+- `lib/services/gemini_foto_service.dart` membaca draf. `lib/data/repositories/ai_review.dart` mencocokkan konfirmasi dan mencatat audit. Uji sintetis ada di `test/services/gemini_foto_service_test.dart`, `test/data/obat_rules_and_alerts_test.dart` dan `test/ui/pembelian_form_regression_test.dart`.
 - `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync/fase4, model data (termasuk `pengguna`, `shift_kasir`, `resep`, `keuangan`, `mutasi_stok`), aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), pembelian (`BigInt`), RBAC, BUD racikan, aging utang/piutang, builder CSV Register NPP, dan hasher PIN, serta pemformat struk ESC/POS dan layout PDF etiket/dokumen.
 - `lib/data/db/`: skema SQLite `v1–v29`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
 - `lib/data/repositories/shift_repository.dart` dan `buku_kas_repository.dart`: pemeriksaan waktu pada potret kandidat migrasi dan retur yang diterima lewat sinkronisasi, serta alokasi retur tunai dari bukti dan keputusan petugas untuk Ringkasan Shift dan Buku Kas.

@@ -7,7 +7,13 @@ import 'fase4_db_helper.dart';
 import 'pengguna_repository.dart';
 
 class AiReview {
-  AiReview(this.access, this.source, this.checked);
+  AiReview(this.access, AiDraft draft, Fields values)
+      : source = AiDraft(
+          Map.unmodifiable(draft.fields),
+          List.unmodifiable(draft.items.map((row) => Map<String, String>.unmodifiable(row))),
+          captureId: draft.captureId,
+        ),
+        checked = Map.unmodifiable(values);
   final AksesLaporan access;
   final AiDraft source;
   final Fields checked;

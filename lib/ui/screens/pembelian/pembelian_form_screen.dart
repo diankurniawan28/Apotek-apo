@@ -1006,7 +1006,13 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
       _savedAnyDraft = true;
 
       if (postNow) {
-        await widget.pembelianRepository.postingPembelian(saved.pembelian.id);
+        if (!mounted) return;
+        final posted = await postInvoice(context, widget.pembelianRepository,
+            widget.obatRepository.reviewers, saved.pembelian.id, access: review?.access);
+        if (!posted) {
+          if (mounted) setState(() => _saving = false);
+          return;
+        }
       }
       if (!mounted) return;
       Navigator.of(context).pop(true);

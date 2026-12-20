@@ -89,7 +89,7 @@ Fitur opsional ini memerlukan internet. Input manual tetap tersedia saat luring,
 2. Cocokkan pemasok, nomor dan tanggal. Nomor aktif yang sama dari pemasok yang sama tetap diblokir meskipun tanggal berbeda. Periksa jumlah baris dan total tercetak dalam Rupiah bulat.
 3. Periksa NIE, kekuatan, bentuk dan kemasan beli utama. Produk yang satuan dasarnya sama dapat memiliki kemasan berbeda, misalnya Dus isi 100 atau Blister isi 10. Bila pencocokan gagal, periksa draf produk baru dengan apoteker sebelum menambahkan baris secara manual. Untuk obat terkendali gunakan penerimaan manual dan Register NPP.
 4. Pilih ED tiap baris lewat kalender. Ketuk item untuk mengoreksi batch, harga, jumlah beli, bonus, diskon dan PPN. ED lewat ditolak. Penerimaan ED dekat tetap memerlukan konfirmasi tersendiri.
-5. Pilih **Simpan Draft** atau **Posting ke Stok**, lalu cocokkan setiap nilai dan masukkan PIN apoteker. Audit lokal mencatat nilai awal, koreksi, aktor dan waktu. Menyimpan draf belum menambah stok. Saat posting, aplikasi memeriksa ulang baris dan total terhadap konfirmasi. Jika nilai terverifikasi berubah, batalkan draf dan periksa ulang dari awal.
+5. Pilih **Simpan Draft** atau **Posting ke Stok**, lalu cocokkan setiap nilai dan masukkan PIN apoteker. Audit lokal mencatat nilai awal, koreksi, aktor dan waktu. Menyimpan draf belum menambah stok. Saat membuka kembali draf foto untuk posting, verifikasi ulang dengan PIN apoteker. Saat posting, aplikasi memeriksa ulang baris dan total terhadap konfirmasi. Jika nilai terverifikasi berubah, batalkan draf dan periksa ulang dari awal.
 
 Uji sintetis menggunakan respons tiruan di layar pembelian. Kamera, kuota layanan nyata dan hasil pembacaan foto fisik masih perlu uji perangkat.
 

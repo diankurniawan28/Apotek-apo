@@ -140,7 +140,7 @@ void main() {
     for (var i = 0; i < count - 1; i++) {
       await tap(checks.at(i));
     }
-    await tap(find.text('Apoteker'));
+    await tap(find.descendant(of: find.byType(AlertDialog), matching: find.byType(DropdownButtonFormField<String>)));
     await tap(find.text('APJ Uji').last);
     await tester.enterText(find.widgetWithText(TextField, 'PIN apoteker'), '123456');
     await tester.pumpAndSettle();
@@ -174,7 +174,10 @@ void main() {
       .having((e) => e.message, 'alasan', contains('ED dekat'))));
     expect(await appDb.db.query('mutasi_stok'), isEmpty);
     await appDb.db.update('pembelian_item', {'konfirmasi_ed_dekat': 1});
-    await pembelianRepo.postingPembelian(id);
+    await expectLater(pembelianRepo.postingPembelian(id, aktorId: apj.id), throwsA(isA<AuthorizationException>()));
+    expect(await appDb.db.query('mutasi_stok'), isEmpty);
+    final access = await obatRepo.reviewers.verifikasiAksesLaporan(penggunaId: apj.id, pin: '123456');
+    await pembelianRepo.postingPembelian(id, photoAccess: access);
     expect(await appDb.db.query('mutasi_stok'), hasLength(2));
   });
 

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../../../data/repositories/pengguna_repository.dart';
+import '../../../data/repositories/pembelian_repository.dart';
 import '../../../domain/models/domain_exceptions.dart';
 import '../../../services/gemini_foto_service.dart';
 import 'foto.dart';
@@ -37,4 +38,18 @@ Future<AksesLaporan?> verifyDraft(BuildContext context, PenggunaRepository users
   ));
   if (ok != true) return null;
   return users.verifikasiAksesLaporan(penggunaId: user!, pin: pin);
+}
+
+Future<bool> postInvoice(BuildContext context, PembelianRepository purchases,
+    PenggunaRepository users, String id, {AksesLaporan? access}) async {
+  if (access == null) {
+    final values = await purchases.photoConfirmation(id);
+    if (!context.mounted) return false;
+    if (values != null) {
+      access = await verifyDraft(context, users, values);
+      if (access == null || !context.mounted) return false;
+    }
+  }
+  await purchases.postingPembelian(id, photoAccess: access);
+  return true;
 }

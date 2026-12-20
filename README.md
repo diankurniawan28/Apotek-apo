@@ -56,7 +56,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Windows 1** | `v0.15.0+47` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.15.0) | Build Windows x64, SQLite FFI per profil pengguna, serta ekspor CSV dan PDF ke berkas. Pemindaian kamera, cetak thermal Bluetooth, dan Android System Print tetap khusus Android. |
 | **Foto kemasan dan faktur** | `v0.16.0+48` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.16.0) | Draf Gemini opsional, verifikasi PIN apoteker per dokumen dan pemeriksaan ulang sebelum stok masuk. Skema SQLite tetap `v29`. |
 | **Pemantapan verifikasi foto** | `v0.16.1+49` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.16.1) | Verifikasi sumber, sesi dan nilai obat, perlindungan pratinjau Android serta pesan galat Gemini. Status Penjualan dan Stok Minimal wajib dikonfirmasi. |
-| **Regresi faktur foto** | Basis `v0.16.1+49` | Uji otomatis | Buka ulang SQLite, kembali dari latar dan pencegahan posting ganda. Tanpa perubahan aplikasi. |
+| **Regresi faktur foto** | Basis `v0.16.1+49` | Uji otomatis | Buka ulang SQLite, kembali dari latar pada detail dan pratinjau foto, serta pencegahan posting ganda. Tanpa perubahan aplikasi. |
 
 ## Beranda, Kasir, dan Bayar
 
@@ -391,6 +391,7 @@ Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanj
 
 ## Struktur Direktori
 - `lib/ui/screens/ai/foto.dart` menangani persetujuan dan pratinjau. `lib/services/ai_settings_store.dart` mengelola kunci lokal dan pemilihan gambar. Di `android/app/src/main/kotlin/id/apotekpribadi/app/`, `FotoActivity.kt` melindungi kamera dan `MainActivity.kt` melindungi jendela pratinjau.
+- `test/ui/foto_latar_test.dart` menguji **FotoPage produk dan faktur** dengan gambar sintetis, pemilih berkas, penyimpanan kunci dan layanan HTTP tiruan. Pada simulasi Home lalu kembali setelah persetujuan dicentang, foto dan centang bertahan, tombol **Kirim ke Gemini** tetap aktif. Tidak ada permintaan otomatis. Satu ketukan Kirim menghasilkan satu permintaan tiruan dan menghapus centang. Ini mencatat perilaku saat layar tetap hidup, tanpa menguji tampilan aplikasi terkini Android atau penghentian proses.
 - `test/ui/pembelian_form_regression_test.dart` memuat dua tes **SQLite berkas**. Keduanya memakai hasil baca foto sintetis satu kali. Di formulir, penguji mengoreksi total menjadi Rp4.000, memilih ED, mencentang pemeriksaan fisik dan menyimpan draf A1 dan B2 tanpa mengubah flag melalui SQL.
   - **Buka ulang** menutup layar dan koneksi, membuka berkas yang sama dengan repositori baru lalu membuka detail lewat ID. Centang harus kosong dan ID petugas saja tidak cukup. PIN salah mempertahankan draf tanpa mutasi. PIN benar menghasilkan satu posting dan dua mutasi, masing-masing 2 beli + 1 bonus. Setelah koneksi dibuka lagi, repositori harus menolak posting ID yang sama tanpa mengubah audit, mutasi atau saldo.
   - **Latar** menyimulasikan jeda dan lanjut di layar detail sebelum dialog dibuka. Layar dan koneksi tetap hidup. Konfirmasi dan PIN tetap wajib. Tes ini tidak mencakup jeda saat PIN sedang diketik.

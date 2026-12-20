@@ -8456,6 +8456,17 @@ void main() {
           await db.query(table, orderBy: 'id'),
       ];
       final sebelum = await dataB();
+      final lengkap = baru['payload'] as Map<String, Object?>;
+      final tanpaStatus = Map<String, Object?>.from(lengkap['resep'] as Map)
+        ..remove('status')
+        ..['updated_at'] = clockA.toUtc().toIso8601String()
+        ..['catatan'] = 'Tidak boleh menimpa catatan lokal';
+      await kirimEventLama([{
+        ...baru, 'event_id': 'rsp-tanpa-status',
+        'payload': {...lengkap, 'dasar_draf': 'berbeda', 'resep': tanpaStatus},
+      }]);
+      await devB.syncRepo.syncNow();
+      expect(await dataB(), sebelum);
       for (final (label, bagian) in [
         ('kosong', <Object?>[]), ('ganda', [items.single, items.single]),
       ]) {
@@ -8479,6 +8490,34 @@ void main() {
       await kirimEventLama([{...revisi, 'event_id': 'final-draf'}]);
       await devB.syncRepo.syncNow();
       expect(await dataB(), finalB);
+
+      final tunda = (await simpan(null, 2)).resep;
+      await devA.resepRepo.simpanSkriningResep(
+        resepId: tunda.id, administratif: StatusSkrining.sesuai,
+        farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+        statusTujuan: StatusResep.ditangguhkan, apotekerId: apj.id,
+      );
+      Future<void> catatTunda() => devA.resepRepo.konfirmasiRsp(
+        resepId: tunda.id, nomorPenanda: tunda.nomorResep, apotekerId: apj.id, pin: '123456',
+      );
+      await catatTunda();
+      await syncBothDirections();
+      Future<List<Object>> versiTunda() async => [
+        await db.query('resep', where: 'id = ?', whereArgs: [tunda.id]),
+        await db.query('resep_item', where: 'resep_id = ?', whereArgs: [tunda.id]),
+        await db.query('mutasi_stok', orderBy: 'id'),
+      ];
+      final tetap = await versiTunda();
+      final tundaB = (await devB.resepRepo.getResepDetail(tunda.id))!;
+      expect(tundaB.resep.status, StatusResep.ditangguhkan);
+      expect(tundaB.items.single.item.qtyInput, 2);
+      clockA = clockA.add(const Duration(minutes: 1));
+      await simpan(tunda.id, 3);
+      await catatTunda();
+      await syncBothDirections();
+      expect((await devA.resepRepo.getResepDetail(tunda.id))!.items.single.item.qtyInput, 3);
+      expect(await versiTunda(), tetap);
+
     });
 
     test(

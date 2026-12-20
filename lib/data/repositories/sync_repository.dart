@@ -7370,11 +7370,19 @@ class SyncRepository {
     );
 
     final items = _asMapList(payload['items']);
-    final draf = resepMap['status'] == 'draft';
+    final statusMasuk = resepMap['status'];
+    if (!StatusResep.values.any((s) => s.dbValue == statusMasuk)) return;
+    final draf = statusMasuk == 'draft';
     final ids = items.map((item) => item['id']).toSet();
+    if (items.isEmpty || items.length != (payload['items'] as List).length ||
+        ids.length != items.length || items.any((i) => i['resep_id'] != rid)) {
+      return;
+    }
+    if (!draf && (payload.containsKey('versi_draf') || payload.containsKey('dasar_draf'))) {
+      return;
+    }
     if (draf) {
-      if (items.isEmpty || items.length != (payload['items'] as List).length ||
-          ids.length != items.length || payload['versi_draf'] != versiDraf(resepMap, items) ||
+      if (payload['versi_draf'] != versiDraf(resepMap, items) ||
           DateTime.tryParse(resepMap['updated_at']?.toString() ?? '') == null) {
         return;
       }
@@ -7437,7 +7445,7 @@ class SyncRepository {
           if (riwayat.isNotEmpty) return;
           await txn.delete('resep_item', where: 'resep_id = ?', whereArgs: [rid]);
         }
-      } else if (status == 'draft' && !sama) {
+      } else if (!sama) {
         return;
       }
       final upd = Map<String, Object?>.from(resepMap)

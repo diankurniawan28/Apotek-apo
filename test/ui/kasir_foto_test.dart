@@ -46,7 +46,8 @@ void main() {
       'resep jumlah', 'resep ganda', 'resep strip', 'resep faktor',
       'resep tambahan', 'resep berubah', 'resep pasangan', 'resep racikan',
       'resep racikan campuran', 'resep racikan konversi', 'resep racikan batal keranjang',
-      'resep racikan batal bayar', 'resep racikan persiapan', 'resep racikan senama']) {
+      'resep racikan batal bayar', 'resep racikan persiapan', 'resep racikan persiapan silang',
+      'resep racikan persiapan berubah', 'resep racikan senama']) {
     testWidgets('Foto Kasir: $skenario', (tester) async {
       await ujiKasir(tester, skenario);
     }, timeout: const Timeout(Duration(minutes: 2)));
@@ -449,8 +450,17 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       expect((await db.db.query('transaksi')).single['resep_id'], pilihan.id);
       return;
     }
-    if (skenario == 'resep racikan persiapan') {
-      await db.db.update('resep', {'catatan': null}, where: 'id = ?', whereArgs: [id]);
+    if (skenario.startsWith('resep racikan persiapan')) {
+      if (skenario.endsWith('silang')) {
+        final lain = await siapkan();
+        await db.db.update('resep', {'catatan': lain.resep.catatan},
+            where: 'id = ?', whereArgs: [id]);
+      } else if (skenario.endsWith('berubah')) {
+        await db.db.update('resep_item', {'signa': 'Perubahan sintetis'},
+            where: 'resep_id = ?', whereArgs: [id]);
+      } else {
+        await db.db.update('resep', {'catatan': null}, where: 'id = ?', whereArgs: [id]);
+      }
       final awal = await keadaan();
       tester.view.physicalSize = const Size(800, 3600);
       await tester.pumpWidget(MaterialApp(key: UniqueKey(), home: ResepDetailScreen(

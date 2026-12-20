@@ -1,3 +1,7 @@
+import 'dart:io';
+
+import 'package:apotek_app/ui/screens/kasir_screen.dart';
+import 'package:apotek_app/ui/screens/resep/resep_list_screen.dart';
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/keuangan_repository.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
@@ -43,10 +47,8 @@ void main() {
   final now = DateTime(2026, 12, 6, 10, 0);
   const pin = '123456';
 
-  setUp(() async {
-    appDb = await AppDatabase.openForTesting(
-      factory: databaseFactoryFfiNoIsolate,
-    );
+  void hubungkan(AppDatabase db) {
+    appDb = db;
     obatRepo = ObatRepository(appDb, clock: () => now);
     stokRepo = StokRepository(appDb, clock: () => now);
     penggunaRepo = PenggunaRepository(appDb, clock: () => now);
@@ -63,6 +65,10 @@ void main() {
       clock: () => now,
     );
     keuanganRepo = KeuanganRepository(appDb, clock: () => now);
+  }
+
+  setUp(() async {
+    hubungkan(await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate));
   });
 
   tearDown(() async {
@@ -150,8 +156,7 @@ void main() {
   // =======================================================================
   // #22a — Form resep
   // =======================================================================
-  testWidgets('Form resep: tolak tanggal masa depan lalu simpan draft RSP',
-      (tester) async {
+  Future<Resep> simpanSampaiPenanda(WidgetTester tester) async {
     tester.view.physicalSize = const Size(1200, 3000);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -241,11 +246,127 @@ void main() {
     expect(find.text(daftar.single.nomorResep), findsOneWidget);
     expect(find.textContaining('penanda penerimaan yang menyertai resep asli'), findsOneWidget);
     expect(find.text('Simpan Draft Resep'), findsNothing);
+    return daftar.single;
+  }
+
+  testWidgets('Form resep: tolak tanggal masa depan lalu simpan draft RSP',
+      (tester) async {
+    final tersimpan = await simpanSampaiPenanda(tester);
     await tester.tap(find.text('RSP sudah dicatat'));
     await tester.pumpAndSettle();
     expect(find.text('Buka Form Resep'), findsOneWidget);
-    expect((await resepRepo.listResep()).single.id, daftar.single.id);
+    expect((await resepRepo.listResep()).single.id, tersimpan.id);
   });
+
+  for (final senama in [false, true]) {
+    testWidgets('Interupsi sebelum catat RSP, buka ulang SQLite dan serahkan, senama=$senama',
+        (tester) async {
+      final folder = Directory.systemTemp.createTempSync('uji-rsp-');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      Future<void> bukaUlang() async {
+        await tester.runAsync(() async {
+          await appDb.close();
+          hubungkan(await AppDatabase.openAtPath(
+            '${folder.path}/uji.db',
+            factory: databaseFactoryFfiNoIsolate,
+          ));
+        });
+      }
+
+      await bukaUlang();
+      final awal = await simpanSampaiPenanda(tester);
+      final item = (await resepRepo.getResepDetail(awal.id))!.items.single.item;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await bukaUlang();
+      final pulih = (await resepRepo.listResep()).single;
+      expect(pulih.id, awal.id);
+      expect(pulih.nomorResep, awal.nomorResep);
+      expect(pulih.status, StatusResep.draft);
+      expect((await resepRepo.getResepDetail(pulih.id))!.items.single.item.id, item.id);
+      expect(await appDb.db.query('transaksi'), isEmpty);
+      final apj = (await penggunaRepo.listPengguna()).single.id;
+      await shiftRepo.bukaShift(penggunaId: apj, modalAwal: 0);
+      Future<void> skrining(String id) async {
+        await resepRepo.simpanSkriningResep(
+          resepId: id, administratif: StatusSkrining.sesuai,
+          farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+          statusTujuan: StatusResep.terskrin, apotekerId: apj,
+        );
+      }
+
+      await skrining(pulih.id);
+      if (senama) {
+        final kedua = await resepRepo.simpanDraftResep(
+          tanggalResepInput: pulih.tanggalResep, jenisResep: pulih.jenisResep,
+          namaPasien: pulih.namaPasien, namaDokter: pulih.namaDokter, aktorId: apj,
+          items: [ResepItemInput(obatId: item.obatId, satuanId: item.satuanId, qtyInput: 1)],
+        );
+        await skrining(kedua.resep.id);
+      }
+
+      final pending = ValueNotifier<String?>(null);
+      addTearDown(pending.dispose);
+      final printer = FakeThermalPrinterService();
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.pumpWidget(MaterialApp(home: ResepListScreen(
+        resepRepository: resepRepo, obatRepository: obatRepo, stokRepository: stokRepo,
+        penggunaRepository: penggunaRepo, pengaturanRepository: pengaturanRepo,
+        shiftRepository: shiftRepo, clock: () => now,
+        onSerahkanKeKasir: (id) => pending.value = id,
+      )));
+      await tester.pumpAndSettle();
+      expect(find.text('RSP sudah dicatat'), findsNothing);
+      await tap(find.text(awal.nomorResep));
+      Future<void> verifikasi() async {
+        final sumber = find.byKey(const Key('nomor-sumber'));
+        final sesuai = find.byKey(const Key('identitas-sesuai'));
+        if (senama) {
+          final periksa = find.byKey(const Key('periksa-rsp'));
+          await tap(periksa);
+          expect(find.text('Masukkan RSP dari penanda penerimaan'), findsOneWidget);
+          expect(sesuai, findsNothing);
+          expect(pending.value, isNull);
+          expect(await appDb.db.query('transaksi'), isEmpty);
+          expect((await resepRepo.getResepDetail(awal.id))!.resep.status, StatusResep.terskrin);
+          await tester.enterText(sumber, awal.nomorResep);
+          await tap(periksa);
+        }
+        expect(sumber, findsNothing);
+        expect(find.textContaining('Nomor penerimaan: ${awal.nomorResep}'), findsOneWidget);
+        await tap(sesuai);
+      }
+
+      await tap(find.byKey(const Key('resep_serahkan_kasir_btn')));
+      await verifikasi();
+      expect(pending.value, awal.id);
+      final terpilih = pending.value;
+      pending.value = null;
+      await tester.pumpWidget(MaterialApp(key: UniqueKey(), home: KasirScreen(
+        obatRepository: obatRepo, stokRepository: stokRepo, penggunaRepository: penggunaRepo,
+        shiftRepository: shiftRepo, pengaturanRepository: pengaturanRepo,
+        transaksiRepository: trxRepo, resepRepository: resepRepo,
+        pendingResepIdNotifier: pending, thermalPrinterService: printer, clock: () => now,
+      )));
+      await tester.pumpAndSettle();
+      pending.value = terpilih;
+      await tester.pumpAndSettle();
+      await tap(find.byKey(const Key('kasir_bayar')));
+      await tap(find.byKey(const Key('konfirmasi-resep')));
+      await tap(find.byKey(const Key('bayar_simpan')));
+      await verifikasi();
+      expect(find.text('Transaksi Selesai'), findsOneWidget);
+      expect((await appDb.db.query('transaksi')).single['resep_id'], awal.id);
+      final daftar = await resepRepo.listResep();
+      expect(daftar, hasLength(senama ? 2 : 1));
+      expect(daftar.singleWhere((r) => r.status == StatusResep.diserahkan).id, awal.id);
+      expect(daftar.where((r) => r.status == StatusResep.terskrin), hasLength(senama ? 1 : 0));
+    });
+  }
 
   // =======================================================================
   // #22b — Skrining & peracikan di detail resep

@@ -15,6 +15,12 @@ import '../../../domain/utils/pembelian_calculator.dart';
 import '../../../domain/utils/pembelian_rules.dart';
 import '../../../domain/utils/rupiah.dart';
 import '../../../domain/utils/tanggal_ed_parser.dart';
+import '../../../data/repositories/ai_review.dart';
+import '../../../domain/utils/ai_farmasi_rules.dart';
+import '../../../services/gemini_foto_service.dart';
+import '../ai/foto.dart';
+import '../obat_form_screen.dart';
+import '../ai/faktur.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/farmasi_badges.dart';
 
@@ -27,9 +33,11 @@ class PembelianFormScreen extends StatefulWidget {
     required this.pengaturanRepository,
     this.existing,
     this.initialSp,
+    this.readInvoice,
     this.clock,
   });
 
+  final Future<AiDraft?> Function()? readInvoice;
   final PembelianRepository pembelianRepository;
   final SupplierRepository supplierRepository;
   final ObatRepository obatRepository;
@@ -551,6 +559,11 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                       Expanded(
                         child: TextField(
                           controller: edCtrl,
+                          readOnly: _photo != null,
+                          onTap: _photo == null ? null : () async {
+                            final date = await _pickExpiry();
+                            if (date != null && ctx.mounted) setDlgState(() => edCtrl.text = date);
+                          },
                           onChanged: (_) => setDlgState(() {}),
                           decoration: const InputDecoration(
                             labelText: 'ED (MM/YYYY / ISO) *',
@@ -812,6 +825,105 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
     }
   }
 
+  AiDraft? _photo;
+  String _printedCount = '';
+  String _printedTotal = '';
+
+  Future<void> _readInvoice() async {
+    final draft = await (widget.readInvoice?.call() ?? Navigator.push<AiDraft>(
+      context, MaterialPageRoute(builder: (_) => const FotoPage(AiDraftKind.faktur))));
+    if (draft == null || !mounted) return;
+    final header = draft.fields;
+    final suppliers = _suppliers.where((s) => s.isAktif &&
+        normal(s.namaSupplier) == normal(header['supplierNama'])).toList();
+    if (suppliers.length == 1) {
+      await _onSelectSupplier(suppliers.single);
+      if (!mounted) return;
+    }
+    setState(() {
+      _photo = draft;
+      _error = null;
+      if (suppliers.length != 1) {
+        _selectedSupplier = null;
+        _availableSps = [];
+      }
+      _nomorFakturCtrl.text = header['nomorFaktur'] ?? '';
+      _tanggalFakturCtrl.text = header['tanggalFaktur'] ?? '';
+      _diskonFakturCtrl.text = header['diskonFaktur'] ?? '0';
+      _printedCount = header['jumlahBaris'] ?? '';
+      _printedTotal = header['totalFaktur'] ?? '';
+      for (final row in draft.items) {
+        try {
+          final key = productKey(row['nieBpom'], row['kekuatan'], row['bentukSediaan'], row['kemasan']);
+          final matches = [
+            for (final summary in _obatSummaries)
+              if (normal(summary.obat.nieBpom) == normal(row['nieBpom']))
+                for (final unit in summary.satuanList)
+                  if ((unit.isSatuanBeliDefault || summary.satuanList.length == 1) &&
+                      masterKey(summary.obat, unit) == key) (summary.obat, unit),
+          ];
+          if (matches.length != 1) {
+            throw const DomainValidationException('Perlu cek manual. Produk baru harus diverifikasi apoteker di menu Obat dahulu.');
+          }
+          final (drug, pack) = matches.single;
+          regularOnly(drug);
+          _lines.add(_FakturLineDraft(obat: drug, satuan: pack,
+            nomorBatch: row['nomorBatch'] ?? '', tanggalEdInput: '',
+            qtyBeliInput: angkaFoto(row['qtyBeli']), qtyBonusInput: angkaFoto(row['qtyBonus'] ?? '0'),
+            hargaBeliSatuan: angkaFoto(row['hargaSatuan']), diskonItem: angkaFoto(row['diskonItem'] ?? '0'),
+            ppnMasukanItem: angkaFoto(row['ppnItem'] ?? '0')));
+        } on DomainValidationException catch (e) {
+          _lines.clear();
+          _error = '${e.message} Tambahkan seluruh baris secara manual setelah pemeriksaan.';
+          break;
+        }
+      }
+    });
+  }
+
+  Future<String?> _pickExpiry() async {
+    final now = _now();
+    final first = DateTime(now.year, now.month, now.day + 1);
+    final day = await showDatePicker(context: context, initialDate: first,
+      firstDate: first, lastDate: DateTime(2100), helpText: 'Pilih ED dari kemasan');
+    return day == null ? null : formatIsoDate(day);
+  }
+
+  Future<AiReview?> _verifyInvoice(AiDraft draft, int discount) async {
+    final supplier = _selectedSupplier!;
+    final date = parseTanggalEd(_tanggalFakturCtrl.text);
+    final duplicate = await widget.pembelianRepository.matchPhoto(supplier.id, _nomorFakturCtrl.text, date);
+    if (duplicate != null) throw DomainValidationException(duplicate);
+    final count = angkaFoto(_printedCount);
+    final total = angkaFoto(_printedTotal);
+    checkTotals(_lines.length, _previewCalculation()?.totalFaktur ?? -1, count, total);
+    if (count != draft.items.length) {
+      throw const DomainValidationException('Jumlah baris foto berbeda. Baca ulang atau gunakan input manual.');
+    }
+    final values = <String, String>{
+      'Pemasok': supplier.namaSupplier, 'Nomor': _nomorFakturCtrl.text.trim(), 'Tanggal': date,
+      'Terima': parseTanggalEd(_tanggalTerimaCtrl.text), 'Diskon faktur': '$discount',
+      'Jumlah baris': '$count', 'Total cetak': '$total',
+    };
+    for (final (index, line) in _lines.indexed) {
+      final n = index + 1;
+      regularOnly(line.obat);
+      if (line.tanggalEdInput.isEmpty || parseTanggalEd(line.tanggalEdInput).compareTo(formatIsoDate(_now())) <= 0) {
+        throw DomainValidationException('Pilih ED mendatang pada baris $n.');
+      }
+      values.addAll({
+        'Produk $n': masterKey(line.obat, line.satuan),
+        'Nama $n': line.obat.namaObat, 'Isi $n': '${line.satuan.faktorKeDasar} ${line.obat.satuanDasar}',
+        'Batch $n': line.nomorBatch.trim(), 'ED $n': line.tanggalEdInput,
+        'Beli $n': '${line.qtyBeliInput}', 'Bonus $n': '${line.qtyBonusInput}',
+        'Harga $n': '${line.hargaBeliSatuan}', 'Diskon $n': '${line.diskonItem}', 'PPN $n': '${line.ppnMasukanItem}',
+      });
+    }
+    if (!mounted) return null;
+    final access = await verifyDraft(context, widget.obatRepository.reviewers, values);
+    return access == null ? null : AiReview(access, draft, values);
+  }
+
   Future<void> _submit({required bool postNow}) async {
     if (_saving) return;
     if (_selectedSupplier == null) {
@@ -838,7 +950,15 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
         suhuBekuSepuluh = parseSuhuPersepuluh(_suhuBekuCtrl.text);
       }
 
+      final draft = _photo;
+      final review = draft == null ? null : await _verifyInvoice(draft, diskonFaktur);
+      if (!mounted) return;
+      if (draft != null && review == null) {
+        setState(() => _saving = false);
+        return;
+      }
       final saved = await widget.pembelianRepository.saveDraftPembelian(
+        review: review,
         id: _draftId,
         nomorFaktur: _nomorFakturCtrl.text,
         supplierId: _selectedSupplier!.id,
@@ -1004,6 +1124,31 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
                     text: _error!,
                   ),
                   const SizedBox(height: 12),
+                ],
+                if (_draftId == null && _selectedSpDetail == null && _lines.isEmpty && _photo == null)
+                  TextButton(onPressed: _saving ? null : _readInvoice, child: const Text('Isi dari foto faktur')),
+                if (_photo case final draft?) ...[
+                  const Text(draftLabel),
+                  Text('Pemasok terbaca: ${draft.fields['supplierNama'] ?? "perlu cek manual"}. Periksa NIE dan kemasan per baris. Obat terkendali wajib lewat Register NPP.'),
+                  for (final (i, row) in draft.items.indexed)
+                    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('Baris ${i+1}: ${row.values.join(" · ")}'),
+                      if (_lines.length < draft.items.length)
+                        TextButton(onPressed: _saving ? null : () async {
+                          final saved = await Navigator.push<bool>(context, MaterialPageRoute(
+                            builder: (_) => ObatFormScreen(obatRepository: widget.obatRepository, invoiceRow: row)));
+                          if (saved == true && mounted) await _initData();
+                        }, child: Text('Periksa produk baru baris ${i+1}')),
+                    ]),
+                  TextFormField(initialValue: _printedCount, onChanged: (v) => _printedCount = v,
+                    decoration: const InputDecoration(labelText: 'Jumlah baris tercetak')),
+                  TextFormField(initialValue: _printedTotal, onChanged: (v) => _printedTotal = v,
+                    decoration: const InputDecoration(labelText: 'Total tercetak (Rp)')),
+                  for (final (i, line) in _lines.indexed)
+                    TextButton(onPressed: _saving ? null : () async {
+                      final date = await _pickExpiry();
+                      if (date != null && mounted) setState(() => line.tanggalEdInput = date);
+                    }, child: Text('Pilih ED ${i+1} · ${line.obat.namaObat} · ${line.tanggalEdInput}')),
                 ],
                 for (final w in supplierWarnings) ...<Widget>[
                   InfoBannerBox(
@@ -1549,7 +1694,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
 }
 
 class _FakturLineDraft {
-  const _FakturLineDraft({
+  _FakturLineDraft({
     this.suratPesananItemId,
     required this.obat,
     required this.satuan,
@@ -1568,7 +1713,7 @@ class _FakturLineDraft {
   final Obat obat;
   final SatuanObat satuan;
   final String nomorBatch;
-  final String tanggalEdInput;
+  String tanggalEdInput;
   final int qtyBeliInput;
   final int qtyBonusInput;
   final int hargaBeliSatuan;

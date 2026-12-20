@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
@@ -550,6 +551,54 @@ class PembelianRepository {
     return results;
   }
 
+  Future<void> _checkInvoice(Transaction txn, PembelianDetail detail, DateTime now) async {
+    if (!await hasV7Fase4Schema(txn)) return;
+    final header = detail.pembelian;
+    final rows = await txn.query('audit_apotek', columns: ['detail_json'],
+      where: "entitas = 'pembelian' AND entitas_id = ? AND aksi = 'verifikasi_foto'",
+      whereArgs: [header.id], limit: 1);
+    if (rows.isEmpty) return;
+    final audit = jsonDecode(rows.single['detail_json'] as String) as Map;
+    final checked = Map<String, String>.from(audit['konfirmasi'] as Map);
+    final items = detail.items;
+    checkTotals(items.length, header.totalFaktur, angkaFoto(checked['Jumlah baris']), angkaFoto(checked['Total cetak']));
+    final expected = <String, String>{
+      'Pemasok': detail.supplier.namaSupplier, 'Nomor': header.nomorFaktur,
+      'Tanggal': header.tanggalFaktur, 'Terima': header.tanggalTerima,
+      'Diskon faktur': '${header.diskonFaktur}',
+    };
+    final batches = <(String, String, String)>{};
+    final inputs = <HppItemInput>[];
+    for (final (index, item) in items.indexed) {
+      final drug = await _getObatOrThrow(txn, item.obatId);
+      final pack = await _getSatuanOrThrow(txn, item.satuanId, item.obatId);
+      regularOnly(drug);
+      final n = index + 1;
+      if (item.tanggalEd.compareTo(formatIsoDate(now)) <= 0 ||
+          item.tanggalEd.compareTo(header.tanggalTerima) <= 0 ||
+          pack.faktorKeDasar != item.faktorKonversi ||
+          !batches.add((item.obatId, normal(item.nomorBatch), item.tanggalEd))) {
+        throw DomainValidationException('Periksa kemasan, batch dan ED baris $n.');
+      }
+      expected.addAll({
+        'Produk $n': masterKey(drug, pack), 'Nama $n': drug.namaObat,
+        'Isi $n': '${pack.faktorKeDasar} ${drug.satuanDasar}',
+        'Batch $n': item.nomorBatch, 'ED $n': item.tanggalEd,
+        'Beli $n': '${item.qtyBeliInput}', 'Bonus $n': '${item.qtyBonusInput}',
+        'Harga $n': '${item.hargaBeliSatuan}', 'Diskon $n': '${item.diskonItem}', 'PPN $n': '${item.ppnMasukanItem}',
+      });
+      inputs.add(HppItemInput(qtyBeliInput: item.qtyBeliInput, qtyBonusInput: item.qtyBonusInput,
+        faktorKonversi: pack.faktorKeDasar, hargaBeliSatuan: item.hargaBeliSatuan,
+        diskonItem: item.diskonItem, ppnMasukanItem: item.ppnMasukanItem));
+    }
+    final calc = hitungFakturDanHpp(items: inputs, diskonFaktur: header.diskonFaktur);
+    if ((audit['baris'] as List).length != items.length || calc.totalFaktur != header.totalFaktur ||
+        expected.entries.any((e) => checked[e.key] != e.value) ||
+        items.indexed.any((pair) => pair.$2.qtyTotalDasar != calc.items[pair.$1].qtyTotalDasar)) {
+      throw const DomainValidationException('Faktur berbeda dari konfirmasi apoteker. Batalkan draf dan periksa ulang.');
+    }
+  }
+
   Future<String?> matchPhoto(String supplier, String number, String date) async {
     final rows = await _db.query('pembelian', columns: ['tanggal_faktur'],
       where: "supplier_id = ? AND nomor_faktur = ? AND status_faktur != 'dibatalkan'",
@@ -743,14 +792,7 @@ class PembelianRepository {
           diskonFaktur: diskonFaktur,
         );
         if (review != null) {
-          checkTotals(items.length, calc.totalFaktur, angkaFoto(review.checked['Jumlah baris']), angkaFoto(review.checked['Total cetak']));
-          for (var i = 0; i < items.length; i++) {
-            regularOnly(resolvedObats[i]);
-            if (masterKey(resolvedObats[i], resolvedSatuans[i]) != review.checked['Produk ${i + 1}'] ||
-                resolvedEdIsos[i].compareTo(formatIsoDate(now)) <= 0 || resolvedEdIsos[i].compareTo(tglTerimaIso) <= 0) {
-              throw const DomainValidationException('Periksa ulang produk dan ED.');
-            }
-          }
+          if (id != null) throw const DomainValidationException('Gunakan faktur baru untuk foto.');
           await review.record(_db, txn, 'pembelian', pembelianId, now);
         }
         late final List<String?> resolvedSpItemIds;
@@ -886,6 +928,9 @@ class PembelianRepository {
             itemModel.toDbMap(includeV5: hasV5),
           );
         }
+        if (review != null || id != null) {
+          await _checkInvoice(txn, (await _getPembelianDetailInExecutor(txn, pembelianId))!, now);
+        }
       });
     } on DatabaseException catch (e) {
       final msg = e.toString();
@@ -966,6 +1011,7 @@ class PembelianRepository {
           'Faktur pembelian belum memiliki baris item.',
         );
       }
+      await _checkInvoice(txn, detail, now);
       if (!header.verifikasiFisikSesuai) {
         throw const DomainValidationException(
           'Checklist verifikasi fisik kemasan utuh, segel baik, & sesuai faktur/SP wajib dicentang sebelum posting.',

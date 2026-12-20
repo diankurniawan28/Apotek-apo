@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:sqflite/sqflite.dart';
 import '../../domain/enums/fase4_enums.dart';
 import '../../domain/models/domain_exceptions.dart';
@@ -12,7 +13,19 @@ class AiReview {
   final Fields checked;
 
   static void requireForPhoto(AiDraft? source, AiReview? review) {
-    if (source != null && !identical(source, review?.source)) {
+    if (source == null && review == null) return;
+    if (review == null || review.checked.isEmpty ||
+        review.checked.values.every((value) => value.trim().isEmpty)) {
+      throw const AuthorizationException('Konfirmasi apoteker belum lengkap.');
+    }
+    if (source == null) return;
+    final original = review.source;
+    if (source.captureId != original.captureId ||
+        !mapEquals(source.fields, original.fields) ||
+        source.items.length != original.items.length ||
+        !Iterable<int>.generate(source.items.length).every(
+          (i) => mapEquals(source.items[i], original.items[i]),
+        )) {
       throw const AuthorizationException('Draf foto ini belum diverifikasi apoteker.');
     }
   }

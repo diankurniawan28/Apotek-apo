@@ -528,6 +528,9 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
       final photo = _photo;
       if (photo != null) {
         regularOnly(obat);
+        if (satuanList.isEmpty) {
+          throw const DomainValidationException('Obat wajib memiliki minimal satu satuan dasar.');
+        }
         masterKey(obat, satuanList.first);
         final values = {
           'Nama': obat.namaObat, 'Zat aktif': obat.zatAktif ?? '', 'NIE (cek manual BPOM)': obat.nieBpom!,

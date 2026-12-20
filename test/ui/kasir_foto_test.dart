@@ -92,7 +92,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     await stok.catatStokMasuk(obatId: 'A', jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'AWAL', tanggalEdInput: '10/2027',
         satuan: (await obat.getObatWithSatuan('A'))!.satuanList.firstWhere((s) => s.isSatuanDasar),
-        qtyInput: isi && !hapus ? 6 : 2, hargaBeliSatuanInput: 2000);
+        qtyInput: isi && !hapus && !diskon ? 6 : 2, hargaBeliSatuanInput: 2000);
   }
   final items = (await obat.listObatSummaries()).items;
   const nama = {'namaObat': 'K2-Bone'};
@@ -216,18 +216,70 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         await tap(labelStrip.first);
         await tap(find.text('Tablet (Rp 3.000)').last);
       }
+      Future<void> tutupPesan() async {
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+      }
+      Future<void> cekStrip(String total, String potongan) async {
+        await tester.ensureVisible(labelStrip.first);
+        await tester.pumpAndSettle();
+        expect(labelStrip.hitTestable(), findsOneWidget);
+        expect(find.text('Diskon -Rp $potongan'), findsOneWidget);
+        expect(find.text('Rp $total'), findsWidgets);
+        expect(setuju, findsNothing);
+        await tanpaNota();
+      }
+      Future<void> lunasi(int nilai, String teks) async {
+        await tap(bayar);
+        expect(find.text('Rp $teks'), findsWidgets);
+        await tap(simpan);
+        expect(find.text('Transaksi Selesai'), findsOneWidget);
+        await tap(find.text('Cetak Struk Bluetooth'));
+        final nota = (await db.db.query('transaksi')).single;
+        expect(nota['total_bayar'], nilai);
+        expect(nota['nominal_diterima'], nilai);
+        expect(latin1.decode(printer.printedJobs.single.bytes), contains(teks));
+      }
       if (skenario == 'diskon minus') {
         await tablet();
+        await tap(setuju);
         await tap(find.byTooltip('Tambah').first);
         await beriDiskon('+ Diskon', 4000);
         await tap(find.byTooltip('Kurangi'));
-        expect(find.text('Diskon -Rp 3.000'), findsOneWidget);
+        expect(find.textContaining('Sesuaikan diskon item'), findsOneWidget);
+        expect(find.text('Diskon -Rp 4.000'), findsOneWidget);
+        expect(find.text('Subtotal · 2 item'), findsOneWidget);
+        expect(find.text('Rp 2.000'), findsWidgets);
+        await tanpaNota();
+        await tutupPesan();
+        await beriDiskon('Diskon -Rp 4.000', 1000);
+        await tap(find.byTooltip('Kurangi'));
+        expect(one, findsOneWidget);
+        expect(find.text('Diskon -Rp 1.000'), findsOneWidget);
         return;
       }
       await beriDiskon('+ Diskon', 4000);
       if (skenario == 'diskon tunggal') {
         await tablet();
-        expect(find.text('Diskon -Rp 3.000'), findsOneWidget);
+        expect(find.textContaining('Sesuaikan diskon item'), findsOneWidget);
+        expect(one, findsOneWidget);
+        await cekStrip('1.250', '4.000');
+        await tutupPesan();
+        await beriDiskon('Diskon -Rp 4.000', 1000);
+        await tablet();
+        expect(find.textContaining('Jumlah dasar: 2 → 1 Tablet'), findsOneWidget);
+        expect(find.textContaining('Diskon item: Rp 1.000'), findsOneWidget);
+        expect(find.textContaining('Subtotal setelah diskon: Rp 2.000'), findsOneWidget);
+        await tap(find.text('Batal'));
+        await cekStrip('4.250', '1.000');
+        await tablet();
+        await tap(setuju);
+        await lunasi(2000, '2.000');
+        final item = (await db.db.query('transaksi_item')).single;
+        expect(item['satuan_id'], dasar.id);
+        expect(item['diskon_item'], 1000);
+        expect(item['qty_dasar'], 1);
+        expect((await db.db.query('transaksi_item_batch')).single['nomor_batch_snapshot'], 'AWAL');
         return;
       }
       await foto(cocok);
@@ -239,10 +291,40 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await tap(add);
       expect(find.text('Rp 11.750'), findsOneWidget);
       await tablet();
-      expect(find.text('Diskon -Rp 6.000'), findsOneWidget);
-      expect(find.text('Rp 10.000'), findsWidgets);
-      expect(find.byTooltip('Hapus item'), findsNWidgets(2));
-      await tanpaNota();
+      expect(find.textContaining('Satuan sudah ada'), findsOneWidget);
+      expect(find.byTooltip('Hapus item'), findsNWidgets(3));
+      expect(find.text('Diskon -Rp 2.500'), findsOneWidget);
+      await cekStrip('11.750', '4.000');
+      await tutupPesan();
+      await beriDiskon('Diskon -Rp 4.000', 1000);
+      await tablet();
+      expect(find.textContaining('Satuan sudah ada'), findsOneWidget);
+      expect(find.byTooltip('Hapus item'), findsNWidgets(3));
+      await cekStrip('14.750', '1.000');
+      await tutupPesan();
+      await beriDiskon('Diskon -Rp 1.000', 4000);
+      await tap(labelStrip.first);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await cekStrip('11.750', '4.000');
+      await lunasi(11750, '11.750');
+      final rows = await db.db.query('transaksi_item');
+      expect(rows, hasLength(3));
+      final links = await db.db.query('transaksi_item_batch');
+      expect(links, hasLength(3));
+      for (final (id, jumlah, potongan, batch) in [
+        ('strip', 2, 4000, 'AWAL'),
+        ('uA', 1, 2500, 'B-A'),
+        ('uB', 1, 0, 'B-B'),
+      ]) {
+        final item = rows.singleWhere((r) => r['satuan_id'] == id);
+        expect(item['diskon_item'], potongan);
+        expect(item['qty_input'], 1);
+        expect(item['qty_dasar'], jumlah);
+        final link = links.singleWhere((r) => r['transaksi_item_id'] == item['id']);
+        expect(link['nomor_batch_snapshot'], batch);
+        expect(link['qty_dasar'], jumlah);
+      }
       return;
     }
     if (hapus) {

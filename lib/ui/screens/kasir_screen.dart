@@ -257,9 +257,6 @@ class _KasirScreenState extends State<KasirScreen> {
         final target = merged[idx];
         target.qtyInput += line.qtyInput;
         target.diskonItem += line.diskonItem;
-        if (target.diskonItem > target.gross) {
-          target.diskonItem = target.gross;
-        }
       } else {
         merged.add(line);
       }
@@ -360,9 +357,6 @@ class _KasirScreenState extends State<KasirScreen> {
             line.satuan = matched;
           }
         }
-        if (line.diskonItem > line.gross) {
-          line.diskonItem = line.gross;
-        }
         freshBatches[line.obat.id] = batches;
       }
 
@@ -440,7 +434,8 @@ class _KasirScreenState extends State<KasirScreen> {
       _showSnack('Satuan sudah ada di keranjang. Hapus baris lama lalu ubah jumlah pada baris yang sesuai.');
       return false;
     }
-    final subtotal = jumlah * baru.hargaJual - line.diskonItem;
+    final diskon = line.diskonItem;
+    final subtotal = jumlah * baru.hargaJual - diskon;
     if (subtotal < 0) {
       _showSnack('Sesuaikan diskon item sebelum melanjutkan.');
       return false;
@@ -464,6 +459,8 @@ class _KasirScreenState extends State<KasirScreen> {
           content: Text('${line.obat.namaObat} (${line.obat.kodeSku})\n'
               'Keranjang: ${line.qtyInput} × ${rincian(lama)}\n'
               'Baru: $jumlah × ${rincian(baru)}\n'
+              'Jumlah dasar: ${line.qtyDasar} → ${jumlah * baru.faktorKeDasar} ${line.obat.satuanDasar}\n'
+              'Diskon item: ${formatRupiah(diskon)}\n'
               'Subtotal setelah diskon: ${formatRupiah(subtotal)}\n'
               'Gunakan nilai baru untuk seluruh baris ini?'),
           actions: [
@@ -474,7 +471,7 @@ class _KasirScreenState extends State<KasirScreen> {
       },
     );
     bool masihSama() => mounted && seq == _loadSeq && _cart.contains(line) &&
-        line.qtyInput == awal && line.satuan == lama && !sudahAda();
+        line.qtyInput == awal && line.satuan == lama && line.diskonItem == diskon && !sudahAda();
     if (ok != true || !masihSama()) return false;
     final batches = await widget.stokRepository.listBatchSummaries(
       line.obat.id, hariIni: _now(),
@@ -807,12 +804,11 @@ class _KasirScreenState extends State<KasirScreen> {
         return;
       }
     }
-    setState(() {
-      line.qtyInput = nextQty;
-      if (line.diskonItem > line.gross) {
-        line.diskonItem = line.gross;
-      }
-    });
+    if (line.diskonItem > nextQty * line.satuan.hargaJual) {
+      _showSnack('Sesuaikan diskon item sebelum mengurangi jumlah.');
+      return;
+    }
+    setState(() => line.qtyInput = nextQty);
   }
 
   Future<void> _editDiskonItem(_KasirCartLine line) async {
@@ -1447,76 +1443,42 @@ class _KasirScreenState extends State<KasirScreen> {
                         ),
                     ] else
                       DropdownButtonFormField<String>(
-                      key: ValueKey<String>(
-                        '${line.lineKey}_${line.satuan.id}_${line.satuanDropdownRev}',
-                      ),
-                      initialValue: line.satuan.id,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Satuan',
-                        contentPadding: EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 8,
+                        key: ValueKey<String>(
+                          '${line.lineKey}_${line.satuan.id}_${line.satuanDropdownRev}',
                         ),
-                      ),
-                      items: line.satuanList
-                          .map(
-                            (s) => DropdownMenuItem<String>(
-                              value: s.id,
-                              child: Text(
-                                '${s.namaSatuan} (${formatRupiah(s.hargaJual)})',
-                                overflow: TextOverflow.ellipsis,
+                        initialValue: line.satuan.id,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Satuan',
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                        ),
+                        items: line.satuanList
+                            .map(
+                              (s) => DropdownMenuItem<String>(
+                                value: s.id,
+                                child: Text(
+                                  '${s.namaSatuan} (${formatRupiah(s.hargaJual)})',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (val) {
-                        if (val == null) return;
-                        final picked = line.satuanList.firstWhere(
-                          (s) => s.id == val,
-                          orElse: () => line.satuan,
-                        );
-                        final batches = _batchesByObat[obat.id] ??
-                            const <BatchStokSummary>[];
-                        final avail = batches
-                            .where((b) => b.bisaDijualFefo)
-                            .fold<int>(0, (sum, b) => sum + b.saldoAktif);
-                        final others =
-                            _totalQtyDasarInCartForObat(obat.id) -
-                                line.qtyDasar;
-                        if (others +
-                                (line.qtyInput * picked.faktorKeDasar) >
-                            avail) {
-                          _showSnack(
-                            'Stok layak jual tidak cukup untuk satuan ${picked.namaSatuan}.',
-                          );
+                            )
+                            .toList(),
+                        onChanged: (val) async {
+                          if (val == null || val == line.satuan.id) return;
+                          final picked = line.satuanList.where((s) => s.id == val).firstOrNull;
+                          // DropdownButtonFormField mencatat pilihan sebelum konfirmasi kasir.
                           setState(() => line.satuanDropdownRev++);
-                          return;
-                        }
-                        setState(() {
-                          final duplicateIdx = _cart.indexWhere(
-                            (c) =>
-                                !identical(c, line) &&
-                                c.obat.id == obat.id &&
-                                c.satuan.id == picked.id,
-                          );
-                          if (duplicateIdx >= 0) {
-                            final target = _cart[duplicateIdx];
-                            target.qtyInput += line.qtyInput;
-                            target.diskonItem += line.diskonItem;
-                            if (target.diskonItem > target.gross) {
-                              target.diskonItem = target.gross;
-                            }
-                            _cart.remove(line);
-                          } else {
-                            line.satuan = picked;
-                            if (line.diskonItem > line.gross) {
-                              line.diskonItem = line.gross;
-                            }
+                          if (picked == null) return;
+                          try {
+                            await _setujuiPerubahan(line, picked, jumlah: line.qtyInput);
+                          } catch (_) {
+                            if (mounted) _showSnack('Gagal memeriksa satuan. Coba lagi.');
                           }
-                        });
-                      },
-                    ),
+                        },
+                      ),
                     Row(
                       children: [
                         const Expanded(child: Text('Jumlah')),

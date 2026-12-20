@@ -39,27 +39,27 @@ class AiReview {
   }
 
   static Fields productValues(Obat obat, List<SatuanObat> units) => {
-    'SKU': obat.kodeSku,
-    'Nama': obat.namaObat,
-    'Zat aktif': obat.zatAktif ?? '',
-    'NIE (cek manual BPOM)': obat.nieBpom ?? '',
-    'Kekuatan': obat.kekuatan ?? '',
-    'Bentuk': obat.bentukSediaan ?? '',
-    'Pabrik': obat.pabrikPrinsipal ?? '',
+    'SKU': obat.kodeSku.trim(),
+    'Nama': obat.namaObat.trim(),
+    'Zat aktif': obat.zatAktif?.trim() ?? '',
+    'NIE (cek manual BPOM)': obat.nieBpom?.trim() ?? '',
+    'Kekuatan': obat.kekuatan?.trim() ?? '',
+    'Bentuk': obat.bentukSediaan?.trim() ?? '',
+    'Pabrik': obat.pabrikPrinsipal?.trim() ?? '',
     'Golongan': obat.golonganObat.label,
     'Wajib resep': obat.wajibResep ? 'Ya' : 'Tidak',
     'Status terkendali / SP': obat.jenisSp.label,
     'Suhu': obat.kondisiSuhu.name,
     'OWA': obat.isOwa ? 'Ya' : 'Tidak',
-    'Batas OWA': obat.batasMaksOwa?.toString() ?? '',
+    'Batas OWA': obat.isOwa ? (obat.batasMaksOwa?.toString() ?? '') : '',
     'LASA': obat.isLasa ? 'Ya' : 'Tidak',
-    'Satuan dasar': obat.satuanDasar,
+    'Satuan dasar': obat.satuanDasar.trim(),
     'Harga jual dasar': '${obat.hargaJualDasar}',
     'Harga beli': '${obat.hargaBeliReferensi}',
     for (final s in units) ...{
-      'Kemasan ${s.namaSatuan}': '${s.faktorKeDasar} ${obat.satuanDasar}, Rp${s.hargaJual}',
-      'Barcode ${s.namaSatuan}': s.barcode ?? '',
-      'Peran satuan ${s.namaSatuan}': [
+      'Kemasan ${s.namaSatuan.trim()}': '${s.faktorKeDasar} ${obat.satuanDasar.trim()}, Rp${s.hargaJual}',
+      'Barcode ${s.namaSatuan.trim()}': s.barcode?.trim() ?? '',
+      'Peran satuan ${s.namaSatuan.trim()}': [
         if (s.isSatuanDasar) 'dasar',
         if (s.isSatuanBeliDefault) 'utama beli',
         if (s.isSatuanJualDefault) 'utama jual',
@@ -80,7 +80,7 @@ class AiReview {
     }
     final entry = await insertAuditApotekInTxn(txn, now: now, aktor: user,
       aksi: 'verifikasi_foto', entitas: entity, entitasId: id, enqueueOutbox: false,
-      detail: {'model': GeminiFotoService.model, 'asli': source.fields, 'baris': source.items, 'konfirmasi': checked});
+      detail: {'model': GeminiFotoService.model, 'sesi': source.captureId, 'asli': source.fields, 'baris': source.items, 'konfirmasi': checked});
     if (entry == null) throw const DomainValidationException('Audit tidak tersedia.');
   }
 }

@@ -77,7 +77,9 @@ CI menjalankan alur sintetis 360 × 640 dp teks 130% (termasuk area keyboard 300
 
 ## Foto kemasan dan faktur (`v0.16.0+48`)
 
-**Pemantapan setelah v0.16.0 sedang diuji di cabang ini.** Paket rilis di atas belum memuat perubahan ini. Konfirmasi menyimpan salinan nilai awal dan urutan baris. Pembacaan Gemini lain mendapat ID sesi baru meski hasilnya sama. Setelah simpan, buka kembali draf melalui detail faktur dan verifikasi PIN lagi. Obat tanpa satuan ditolak. Galat akses, permintaan, model, kuota, layanan atau koneksi menampilkan pesan lokal tanpa isi respons. Skema tetap v29.
+**PR #58 menunggu audit ulang setelah perbaikan verifikasi obat.** Untuk input foto, sumber dan konfirmasi wajib memiliki sesi yang sama dan tidak kosong. Apoteker mencentang setiap nilai, termasuk kolom opsional yang kosong, harga dan rincian tiap satuan. Konfirmasi kemasan saja atau nilai yang berubah setelah konfirmasi membatalkan penyimpanan. Input manual tetap dapat digunakan tanpa sumber maupun konfirmasi foto.
+
+Paket rilis di atas belum memuat perubahan ini. Konfirmasi menyimpan salinan nilai awal dan urutan baris. Pembacaan Gemini lain mendapat ID sesi baru meski hasilnya sama. Setelah simpan, buka kembali draf melalui detail faktur dan verifikasi PIN lagi. Obat tanpa satuan ditolak. Galat akses, permintaan, model, kuota, layanan atau koneksi menampilkan pesan lokal tanpa isi respons. Skema tetap v29.
 
 ### Uji perangkat Android yang masih diperlukan
 
@@ -107,7 +109,7 @@ Draf foto tanpa verifikasi yang sesuai ditolak. Jika penyimpanan gagal karena ko
 
 Jika PIN salah, ulangi tindakan, periksa kembali tiap nilai dan masukkan PIN yang benar. Lima kesalahan mengunci akun selama lima menit.
 
-Uji sintetis menggunakan respons tiruan di layar pembelian. Kamera, kuota layanan nyata dan hasil pembacaan foto fisik masih perlu uji perangkat.
+Uji SQLite obat memeriksa penolakan tanpa perubahan pada obat, satuan, audit, antrean sinkronisasi atau mutasi. Uji layar pembelian menggunakan respons tiruan dan membuka detail langsung dengan ID. Tes mengatur verifikasi fisik dan ED dekat langsung di basis data. Navigasi dari daftar dan pemulihan setelah aplikasi ditutup masih perlu uji perangkat. Kamera, kuota layanan nyata dan hasil pembacaan foto fisik masih perlu uji perangkat.
 
 ### Pemeriksaan otomatis
 
@@ -380,7 +382,7 @@ Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanj
 
 ## Struktur Direktori
 - `lib/ui/screens/ai/foto.dart` menangani persetujuan dan pratinjau. `lib/services/ai_settings_store.dart` mengelola kunci lokal dan pemilihan gambar. Di `android/app/src/main/kotlin/id/apotekpribadi/app/`, `FotoActivity.kt` melindungi kamera dan `MainActivity.kt` melindungi jendela pratinjau.
-- `lib/services/gemini_foto_service.dart` membaca draf. `lib/data/repositories/ai_review.dart` mencocokkan konfirmasi dan mencatat audit. Uji sintetis ada di `test/services/gemini_foto_service_test.dart`, `test/data/obat_rules_and_alerts_test.dart` dan `test/ui/pembelian_form_regression_test.dart`.
+- `lib/services/gemini_foto_service.dart` membaca draf. `lib/data/repositories/ai_review.dart` menentukan nilai konfirmasi untuk `lib/ui/screens/obat_form_screen.dart`, mencocokkan sesi dan mencatat audit. `lib/data/repositories/obat_repository.dart` memeriksa ulang nilai obat dan semua satuan sebelum transaksi. Uji sintetis ada di `test/services/gemini_foto_service_test.dart`, `test/data/obat_rules_and_alerts_test.dart` dan `test/ui/pembelian_form_regression_test.dart`.
 - `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync/fase4, model data (termasuk `pengguna`, `shift_kasir`, `resep`, `keuangan`, `mutasi_stok`), aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), pembelian (`BigInt`), RBAC, BUD racikan, aging utang/piutang, builder CSV Register NPP, dan hasher PIN, serta pemformat struk ESC/POS dan layout PDF etiket/dokumen.
 - `lib/data/db/`: skema SQLite `v1–v29`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
 - `lib/data/repositories/shift_repository.dart` dan `buku_kas_repository.dart`: pemeriksaan waktu pada potret kandidat migrasi dan retur yang diterima lewat sinkronisasi, serta alokasi retur tunai dari bukti dan keputusan petugas untuk Ringkasan Shift dan Buku Kas.

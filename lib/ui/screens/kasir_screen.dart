@@ -22,6 +22,7 @@ import '../../domain/models/pengguna.dart';
 import '../../domain/models/resep.dart';
 import '../../domain/models/shift_kasir.dart';
 import '../../domain/models/transaksi.dart';
+import '../../domain/utils/kasir_foto.dart';
 import '../../domain/utils/fefo_allocator.dart';
 import '../../domain/utils/kepatuhan_evaluator.dart';
 import '../../domain/utils/rupiah.dart';
@@ -33,6 +34,9 @@ import '../../services/thermal_printer_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
 import '../widgets/kasir_action_bar.dart';
+import '../../services/gemini_foto_service.dart';
+import 'ai/foto.dart';
+import 'ai/kasir_foto.dart';
 import 'swamedikasi_screen.dart';
 import 'kasir_checkout_screen.dart';
 
@@ -85,6 +89,7 @@ class KasirScreen extends StatefulWidget {
     this.pendingResepIdNotifier,
     this.documentPrinterService,
     this.barcodeScanner,
+    this.readPhoto,
     this.clock,
     this.refreshSignal,
     this.onTransactionCompleted,
@@ -101,6 +106,7 @@ class KasirScreen extends StatefulWidget {
   final ResepRepository? resepRepository;
   final ValueNotifier<String?>? pendingResepIdNotifier;
   final DocumentPrinterService? documentPrinterService;
+  final Future<AiDraft?> Function()? readPhoto;
   final BarcodeScanLauncher? barcodeScanner;
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
@@ -422,6 +428,7 @@ class _KasirScreenState extends State<KasirScreen> {
     ObatSummary summary, {
     SatuanObat? preferredSatuan,
     String? scannedBatchNumber,
+    int? photoSequence,
   }) async {
     final obat = summary.obat;
     if (!obat.isAktif) {
@@ -480,6 +487,7 @@ class _KasirScreenState extends State<KasirScreen> {
 
     final batches = await _ensureBatchesLoaded(obat.id);
     if (!mounted) return;
+    if (photoSequence != null && !_fotoAktif(photoSequence)) return;
     final availableLayak = batches
         .where((b) => b.bisaDijualFefo)
         .fold<int>(0, (sum, b) => sum + b.saldoAktif);
@@ -546,6 +554,52 @@ class _KasirScreenState extends State<KasirScreen> {
         );
       }
     });
+  }
+
+  bool _membacaFoto = false;
+
+  bool _fotoAktif(int sequence) => mounted && sequence == _loadSeq &&
+      ModalRoute.of(context)?.isCurrent == true;
+
+  Future<void> _cariFoto() async {
+    if (_membacaFoto) return;
+    _membacaFoto = true;
+    FocusScope.of(context).unfocus();
+    final sequence = _loadSeq;
+    try {
+      final draft = await (widget.readPhoto?.call() ??
+          Navigator.push<AiDraft>(context, MaterialPageRoute(
+            builder: (_) => const FotoPage(AiDraftKind.produk),
+          )));
+      if (!_fotoAktif(sequence) || draft == null) return;
+      final katalog = await widget.obatRepository.listObatSummaries(hariIni: _now());
+      if (!mounted || !_fotoAktif(sequence)) return;
+      final pilihan = cocokkanFoto(draft.fields, katalog.items).toList();
+      if (pilihan.isEmpty) {
+        _showSnack('Kemasan tidak cocok. Ketik nama obat atau scan kode.');
+        return;
+      }
+      final hasil = await Navigator.push<PilihanFoto>(context,
+          MaterialPageRoute(builder: (_) => PilihKemasanPage(pilihan)));
+      if (hasil == null || !_fotoAktif(sequence)) return;
+
+      final id = hasil.produk.obat.id;
+      final terbaru = await widget.obatRepository.getObatSummary(id, hariIni: _now());
+      if (!_fotoAktif(sequence)) return;
+      if (terbaru == null ||
+          !mapEquals(terbaru.obat.toDbMap(), hasil.produk.obat.toDbMap()) ||
+          !terbaru.satuanList.any((s) => mapEquals(s.toDbMap(), hasil.satuan.toDbMap()))) {
+        _showSnack('Katalog berubah. Cari ulang obat sebelum menambah.');
+        return;
+      }
+      _batchesByObat.remove(id);
+      await _addSummaryToCart(terbaru,
+          preferredSatuan: hasil.satuan, photoSequence: sequence);
+    } catch (_) {
+      if (_fotoAktif(sequence)) _showSnack('Foto tidak tersedia. Ketik nama obat atau scan kode.');
+    } finally {
+      _membacaFoto = false;
+    }
   }
 
   Future<void> _scanDanTambah() async {
@@ -945,14 +999,20 @@ class _KasirScreenState extends State<KasirScreen> {
               ),
             ),
             const SizedBox(width: 8),
-            Tooltip(
-              message: 'Scan Barcode / QR',
-              child: OutlinedButton.icon(
-                onPressed: _scanDanTambah,
-                icon: const Icon(Icons.qr_code_scanner),
-                label: const Text('Scan'),
+            for (final (label, icon, action) in [
+              ('Foto', Icons.photo_camera_outlined, _cariFoto),
+              ('Scan', Icons.qr_code_scanner, _scanDanTambah),
+            ])
+              Tooltip(
+                message: label == 'Scan' ? 'Scan Barcode / QR' : 'Foto kemasan',
+                child: TextButton(
+                  onPressed: action,
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(icon, size: 20),
+                    Text(label),
+                  ]),
+                ),
               ),
-            ),
           ],
         ),
       ),

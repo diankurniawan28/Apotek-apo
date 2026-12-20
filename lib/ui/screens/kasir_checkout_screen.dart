@@ -413,21 +413,21 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                  if (_errorMessage != null) ...<Widget>[
-                    InfoBannerBox(
-                      text: _errorMessage!,
-                      isWarning: true,
-                      icon: Icons.error_outline,
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (perluPemeriksaan) ...[
-                    _buildComplianceSection(ev),
+                    if (_errorMessage != null) ...<Widget>[
+                      InfoBannerBox(
+                        text: _errorMessage!,
+                        isWarning: true,
+                        icon: Icons.error_outline,
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (perluPemeriksaan) ...[
+                      _buildComplianceSection(ev),
+                      const SizedBox(height: 14),
+                    ],
+                    _buildPaymentSection(bill, parsedCash),
                     const SizedBox(height: 14),
-                  ],
-                  _buildPaymentSection(bill, parsedCash),
-                  const SizedBox(height: 14),
-                  _buildItemsSummaryCard(),
+                    _buildItemsSummaryCard(),
                   ],
                 ),
               ),

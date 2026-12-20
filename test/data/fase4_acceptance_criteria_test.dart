@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/fase4_db_helper.dart';
+import 'package:apotek_app/data/repositories/jurnal_repository.dart';
 import 'package:apotek_app/data/repositories/keuangan_repository.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
@@ -467,15 +468,25 @@ void main() {
           expect(links.first.qtyDasar, 6);
           expect(links, hasLength(1));
           if (stok == 8) expect(sale.items.last.batches.single.qtyDasar, 2);
+          Future<Map<String, Object>> keadaan() async => {
+            for (final table in [
+              'transaksi', 'transaksi_item', 'transaksi_item_batch', 'transaksi_info_farmasi',
+              'retur_penjualan', 'retur_penjualan_item', 'resep', 'resep_item',
+              'racikan', 'racikan_bahan', 'mutasi_stok', 'jurnal', 'jurnal_baris',
+            ]) table: await appDb.db.query(table, orderBy: 'id'),
+          };
+          final sebelum = await keadaan();
           await expectLater(trxRepo.batalkanTransaksi(
             transaksiId: sale.transaksi.id, alasanBatal: 'Uji',
             konfirmasiFisikBelumKeluar: true, aktorId: apj.id,
           ), throwsA(isA<DomainValidationException>()));
+          expect(await keadaan(), sebelum);
           await expectLater(trxRepo.catatReturPenjualan(
             transaksiId: sale.transaksi.id, alasanRetur: 'Uji',
             items: [ReturItemRequest(transaksiItemId: sale.items.first.item.id,
                 batchId: bahan.batchId, qtyDasar: 1)],
           ), throwsA(isA<DomainValidationException>()));
+          expect(await keadaan(), sebelum);
           final rows = await appDb.db.rawQuery(
             'SELECT SUM(efek_stok_aktif) AS saldo FROM mutasi_stok WHERE obat_id = ?',
             [obat.obat.id],
@@ -490,15 +501,42 @@ void main() {
               transaksiId: sale.transaksi.id, alasanRetur: 'Gabungan',
               items: [biasa, racik],
             ), throwsA(isA<DomainValidationException>()));
-            expect(await appDb.db.query('retur_penjualan'), isEmpty);
+            expect(await keadaan(), sebelum);
             await trxRepo.catatReturPenjualan(
               transaksiId: sale.transaksi.id, alasanRetur: 'Uji biasa',
               items: [ReturItemRequest(transaksiItemId: sale.items.last.item.id,
                   batchId: bahan.batchId, qtyDasar: 2)],
             );
+            final sesudah = await keadaan();
+            final retur = (await appDb.db.query('retur_penjualan')).single;
+            expect(retur['total_nilai_retur'], 2000);
+            final jurnal = await appDb.db.rawQuery('''
+              SELECT j.tipe_sumber, a.kode, b.debit, b.kredit
+              FROM jurnal j JOIN jurnal_baris b ON j.id = b.jurnal_id
+              JOIN akun a ON b.akun_id = a.id
+              WHERE j.sumber_id IN (?, ?)
+            ''', [sale.transaksi.id, retur['id']]);
+            int nilai(String tipe, String akun, String sisi) => jurnal.singleWhere(
+              (r) => r['tipe_sumber'] == tipe && r['kode'] == akun,
+            )[sisi] as int;
+            expect(nilai('retur_penjualan', AkunKode.kas, 'kredit'), 2000);
+            expect(nilai('hpp_retur', AkunKode.persediaan, 'debit'), 1000);
+            final balik = nilai('hpp_retur', AkunKode.hppPenjualan, 'kredit');
+            expect(balik, 1000);
+            expect(nilai('hpp_penjualan', AkunKode.hppPenjualan, 'debit') - balik, 3000);
+            expect(await appDb.db.rawQuery('''
+              SELECT jurnal_id FROM jurnal_baris GROUP BY jurnal_id
+              HAVING SUM(debit) <> SUM(kredit)
+            '''), isEmpty);
+            final diserahkan = (await resepRepo.getResepDetail(draft.resep.id))!;
+            expect(diserahkan.resep.status, StatusResep.diserahkan);
+            expect(diserahkan.items.map((r) => r.item.qtyDiserahkanDasar), [6, 2]);
+            await expectLater(bayar(), throwsA(isA<DomainValidationException>()));
+            expect(await keadaan(), sesudah);
             await expectLater(trxRepo.catatReturPenjualan(
               transaksiId: sale.transaksi.id, alasanRetur: 'Berlebih', items: [biasa],
             ), throwsA(isA<DomainValidationException>()));
+            expect(await keadaan(), sesudah);
             final ulang = (await trxRepo.getTransaksiDetail(sale.transaksi.id))!;
             expect(ulang.items.map((d) => d.sisaQtyDasarBisaDiretur), [0, 0]);
             final saldo = (await appDb.db.rawQuery('''

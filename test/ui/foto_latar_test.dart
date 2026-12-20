@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:apotek_app/services/gemini_foto_service.dart';
 import 'package:apotek_app/ui/screens/ai/foto.dart';
 // ignore: depend_on_referenced_packages
@@ -10,26 +8,14 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
-class _Galeri extends FileSelectorPlatform {
-  @override
-  Future<XFile?> openFile({
-    List<XTypeGroup>? acceptedTypeGroups,
-    String? initialDirectory,
-    String? confirmButtonText,
-  }) async {
-    return XFile.fromData(base64Decode(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgrfgK'
-      'AAH4AXPJer0OAAAAAElFTkSuQmCC',
-    ), name: 'sintetis.png');
-  }
-}
+import 'galeri_sintetis.dart';
 
 void main() {
   for (final kind in AiDraftKind.values) {
     testWidgets('FotoPage ${kind.name}: Home mempertahankan centang dan foto tanpa kirim otomatis',
         (tester) async {
       final original = FileSelectorPlatform.instance;
-      FileSelectorPlatform.instance = _Galeri();
+      FileSelectorPlatform.instance = GaleriSintetis();
       addTearDown(() => FileSelectorPlatform.instance = original);
       FlutterSecureStorage.setMockInitialValues({'gemini.free.v1': 'uji'});
       tester.view.physicalSize = const Size(900, 1400);

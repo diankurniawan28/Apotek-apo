@@ -89,7 +89,6 @@ class KasirScreen extends StatefulWidget {
     this.pendingResepIdNotifier,
     this.documentPrinterService,
     this.barcodeScanner,
-    this.readPhoto,
     this.clock,
     this.refreshSignal,
     this.onTransactionCompleted,
@@ -106,7 +105,6 @@ class KasirScreen extends StatefulWidget {
   final ResepRepository? resepRepository;
   final ValueNotifier<String?>? pendingResepIdNotifier;
   final DocumentPrinterService? documentPrinterService;
-  final Future<AiDraft?> Function()? readPhoto;
   final BarcodeScanLauncher? barcodeScanner;
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
@@ -567,10 +565,9 @@ class _KasirScreenState extends State<KasirScreen> {
     FocusScope.of(context).unfocus();
     final sequence = _loadSeq;
     try {
-      final draft = await (widget.readPhoto?.call() ??
-          Navigator.push<AiDraft>(context, MaterialPageRoute(
-            builder: (_) => const FotoPage(AiDraftKind.produk),
-          )));
+      final draft = await Navigator.push<AiDraft>(context, MaterialPageRoute(
+        builder: (_) => const FotoPage(AiDraftKind.produk),
+      ));
       if (!_fotoAktif(sequence) || draft == null) return;
       final katalog = await widget.obatRepository.listObatSummaries(hariIni: _now());
       if (!mounted || !_fotoAktif(sequence)) return;

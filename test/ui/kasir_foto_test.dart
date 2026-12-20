@@ -224,12 +224,15 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
             ? [baris('A', 1), baris('A', 1)] : [baris('A', 2), baris('B', 3)],
       );
       final id = draft.resep.id;
+      await repo.konfirmasiRsp(
+        resepId: id, nomorPenanda: draft.resep.nomorResep,
+        apotekerId: kasir.id, pin: '123456',
+      );
       await repo.simpanSkriningResep(
         resepId: id, administratif: StatusSkrining.sesuai,
         farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
         statusTujuan: StatusResep.terskrin, apotekerId: kasir.id,
       );
-      await repo.catatBuktiRspTersimpan(resepId: id, apotekerId: kasir.id);
       return (await repo.getResepDetail(id))!;
     }
     final draft = await siapkan();
@@ -255,6 +258,24 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       }
 
       final rx = (await obat.getObatWithSatuan('RX'))!;
+      Future<void> tanpaBukti(String? catatan) async {
+        await db.db.update('resep', {'catatan': catatan}, where: 'id = ?', whereArgs: [r1.id]);
+        final sebelum = await keadaan();
+      await expectLater(transaksi.simpanPenjualan(
+        items: [CartItemRequest(obat: rx.obat, satuan: rx.satuanList.single, qtyInput: 2)],
+        infoFarmasi: InfoFarmasiInput(noResep: r1.nomorResep, resepId: r1.id,
+            itemJumlahSesuaiResep: true, verifikasiResepAsli: true),
+        metodeBayar: MetodeBayar.tunai, nominalDiterima: 10500,
+        shiftId: aktif.id, petugasId: kasir.id, resepId: r1.id,
+      ), throwsA(isA<DomainValidationException>().having(
+          (e) => e.message, 'alasan', contains('konfirmasi RSP'))));
+        expect(await keadaan(), sebelum);
+        expect(printer.printedJobs, isEmpty);
+      }
+      await tanpaBukti(null);
+      await tanpaBukti(r2.catatan);
+      await db.db.update('resep', {'catatan': r1.catatan}, where: 'id = ?', whereArgs: [r1.id]);
+      await tanpaEfek();
       await expectLater(transaksi.simpanPenjualan(
         items: [CartItemRequest(obat: rx.obat, satuan: rx.satuanList.single, qtyInput: 2)],
         infoFarmasi: InfoFarmasiInput(noResep: r2.nomorResep, resepId: r1.id,
@@ -459,67 +480,6 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         strip.copyWith(faktorKeDasar: 6),
       ]);
     }
-    if (skenario == 'resep identik R1') {
-      // Interupsi: setelah skrining tetapi sebelum penanda RSP dicatat,
-      // resep tunggal pun tidak boleh diserahkan atau dibayar.
-      await db.db.update('resep', {'catatan': null},
-          where: 'id = ?', whereArgs: [id]);
-      expect((await repo.getResepDetail(id))!.resep.catatan, isNull);
-      await expectLater(
-        repo.validasiSiapSerahKeKasir(id),
-        throwsA(isA<DomainValidationException>().having(
-            (e) => e.message, 'alasan', contains('RSP'))));
-      final rx = (await obat.getObatWithSatuan('RX'))!;
-      await expectLater(transaksi.simpanPenjualan(
-        items: [CartItemRequest(obat: rx.obat, satuan: rx.satuanList.single, qtyInput: 2)],
-        infoFarmasi: InfoFarmasiInput(noResep: draft.resep.nomorResep, resepId: id,
-            itemJumlahSesuaiResep: true, verifikasiResepAsli: true),
-        metodeBayar: MetodeBayar.tunai, nominalDiterima: 10500,
-        shiftId: aktif.id, petugasId: kasir.id, resepId: id,
-      ), throwsA(isA<DomainValidationException>().having(
-          (e) => e.message, 'alasan', contains('RSP'))));
-      expect((await db.db.query('transaksi')), isEmpty);
-      // Teks bebas catatan dari form tidak pernah dianggap bukti.
-      await repo.simpanDraftResep(
-        resepId: id, tanggalResepInput: draft.resep.tanggalResep,
-        jenisResep: draft.resep.jenisResep, namaPasien: draft.resep.namaPasien,
-        namaDokter: draft.resep.namaDokter, catatan: '[RSP tercatat palsu]',
-        items: [baris('RX', 2)], aktorId: kasir.id,
-      );
-      expect((await repo.getResepDetail(id))!.resep.catatan, isNull);
-      await repo.catatBuktiRspTersimpan(resepId: id, apotekerId: kasir.id);
-      expect(
-        (await repo.getResepDetail(id))!.resep.catatan,
-        contains('[RSP tercatat'),
-      );
-      // Draf lama pra-migrasi tanpa bukti tetap tertahan.
-      final lama = await repo.simpanDraftResep(
-        tanggalResepInput: '2026-12-14', jenisResep: JenisResep.biasa,
-        namaPasien: 'Draf Lama', namaDokter: 'Dokter Lama',
-        items: [baris('A', 1)], aktorId: kasir.id,
-      );
-      await repo.simpanSkriningResep(
-        resepId: lama.resep.id, administratif: StatusSkrining.sesuai,
-        farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
-        statusTujuan: StatusResep.terskrin, apotekerId: kasir.id,
-      );
-      await expectLater(
-        repo.validasiSiapSerahKeKasir(lama.resep.id),
-        throwsA(isA<DomainValidationException>()),
-      );
-      await repo.catatBuktiRspTersimpan(
-        resepId: lama.resep.id, apotekerId: kasir.id,
-      );
-      expect(
-        (await repo.getResepDetail(lama.resep.id))!.resep.catatan,
-        contains('[RSP tercatat'),
-      );
-      await repo.catatBuktiRspTersimpan(resepId: id, apotekerId: kasir.id);
-      expect(
-        (await repo.getResepDetail(id))!.resep.catatan,
-        contains('[RSP tercatat'),
-      );
-    }
     Future<void> muat() async {
       pending.value = id;
       await tester.pumpAndSettle();
@@ -626,6 +586,11 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     if (skenario == 'resep pasangan') {
       await db.db.update('resep_item', {'satuan_id': 'uB'},
           where: 'obat_id = ?', whereArgs: ['A']);
+      await expectLater(repo.validasiSiapSerahKeKasir(id),
+          throwsA(isA<DomainValidationException>().having(
+              (e) => e.message, 'alasan', contains('konfirmasi RSP'))));
+      await repo.konfirmasiRsp(resepId: id, nomorPenanda: draft.resep.nomorResep,
+          apotekerId: kasir.id, pin: '123456');
       pending.value = id;
       await tester.pumpAndSettle();
       expect(find.textContaining('Satuan resep tidak cocok'), findsOneWidget);
@@ -694,13 +659,14 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         namaPasien: senama ? 'Sintetis' : 'Kedua', namaDokter: 'Dokter Dua', aktorId: kasir.id,
         items: [baris('A', 1)],
       );
+      await repo.konfirmasiRsp(
+        resepId: lain.resep.id, nomorPenanda: lain.resep.nomorResep,
+        apotekerId: kasir.id, pin: '123456',
+      );
       await repo.simpanSkriningResep(
         resepId: lain.resep.id, administratif: StatusSkrining.sesuai,
         farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
         statusTujuan: StatusResep.terskrin, apotekerId: kasir.id,
-      );
-      await repo.catatBuktiRspTersimpan(
-        resepId: lain.resep.id, apotekerId: kasir.id,
       );
       expect(lain.resep.id, isNot(id));
       expect(lain.resep.nomorResep, isNot(draft.resep.nomorResep));

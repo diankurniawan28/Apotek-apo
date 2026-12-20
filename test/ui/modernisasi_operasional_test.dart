@@ -464,6 +464,10 @@ void main() {
         ),
       ],
     );
+    await resep.konfirmasiRsp(
+      resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+      apotekerId: apj.id, pin: '123456',
+    );
     await _tampilkan(
       tester,
       ResepListScreen(
@@ -553,6 +557,10 @@ void main() {
         ),
       ],
     );
+    await resep.konfirmasiRsp(
+      resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+      apotekerId: apj.id, pin: '123456',
+    );
     await resep.simpanSkriningResep(
       resepId: draft.resep.id,
       administratif: StatusSkrining.sesuai,
@@ -561,9 +569,6 @@ void main() {
       catatanKlinis: 'Catatan klinis sintetis privat',
       statusTujuan: StatusResep.terskrin,
       apotekerId: apj.id,
-    );
-    await resep.catatBuktiRspTersimpan(
-      resepId: draft.resep.id, apotekerId: apj.id,
     );
     await _tampilkan(
       tester,

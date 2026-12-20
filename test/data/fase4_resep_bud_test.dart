@@ -189,6 +189,10 @@ void main() {
       expect(draft.items, hasLength(1));
       expect(draft.items.first.item.qtyDasar, 6);
 
+      await resepRepo.konfirmasiRsp(
+        resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+        apotekerId: apj.id, pin: '123456',
+      );
       final terskrin = await resepRepo.simpanSkriningResep(
         resepId: draft.resep.id,
         administratif: StatusSkrining.sesuai,
@@ -199,9 +203,6 @@ void main() {
       );
       expect(terskrin.resep.status, StatusResep.terskrin);
       expect(terskrin.resep.apotekerSkriningId, apj.id);
-      await resepRepo.catatBuktiRspTersimpan(
-        resepId: draft.resep.id, apotekerId: apj.id,
-      );
 
       final racikan = await resepRepo.catatPeracikan(
         resepId: draft.resep.id,
@@ -278,6 +279,10 @@ void main() {
         apotekerId: apj.id,
       );
 
+      await resepRepo.konfirmasiRsp(
+        resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+        apotekerId: apj.id, pin: '123456',
+      );
       await resepRepo.simpanSkriningResep(
         resepId: draft.resep.id,
         administratif: StatusSkrining.tidakSesuai,
@@ -332,6 +337,10 @@ void main() {
         aktorId: apj.id,
       );
 
+      await resepRepo.konfirmasiRsp(
+        resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+        apotekerId: apj.id, pin: '123456',
+      );
       await resepRepo.simpanSkriningResep(
         resepId: draft.resep.id,
         administratif: StatusSkrining.sesuai,
@@ -339,9 +348,6 @@ void main() {
         klinis: StatusSkrining.sesuai,
         statusTujuan: StatusResep.terskrin,
         apotekerId: apj.id,
-      );
-      await resepRepo.catatBuktiRspTersimpan(
-        resepId: draft.resep.id, apotekerId: apj.id,
       );
 
       await expectLater(

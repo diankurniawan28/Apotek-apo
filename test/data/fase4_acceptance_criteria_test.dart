@@ -359,6 +359,10 @@ void main() {
           ],
           aktorId: apj.id,
         );
+        await resepRepo.konfirmasiRsp(
+          resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+          apotekerId: apj.id, pin: '123456',
+        );
         await resepRepo.simpanSkriningResep(
           resepId: draft.resep.id,
           administratif: StatusSkrining.sesuai,
@@ -648,6 +652,10 @@ void main() {
         ],
         aktorId: apj.id,
       );
+      await resepRepo.konfirmasiRsp(
+        resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+        apotekerId: apj.id, pin: '123456',
+      );
       await resepRepo.simpanSkriningResep(
         resepId: draft.resep.id,
         administratif: StatusSkrining.sesuai,
@@ -655,9 +663,6 @@ void main() {
         klinis: StatusSkrining.sesuai,
         statusTujuan: StatusResep.terskrin,
         apotekerId: apj.id,
-      );
-      await resepRepo.catatBuktiRspTersimpan(
-        resepId: draft.resep.id, apotekerId: apj.id,
       );
       return draft.resep.id;
     }
@@ -1379,6 +1384,10 @@ void main() {
           ],
           aktorId: apj.id,
         );
+        await resepRepoA.konfirmasiRsp(
+          resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+          apotekerId: apj.id, pin: '123456',
+        );
         await resepRepoA.simpanSkriningResep(
           resepId: draft.resep.id,
           administratif: StatusSkrining.sesuai,
@@ -1750,6 +1759,10 @@ void main() {
         ],
         aktorId: apj.id,
       );
+      await resepRepo.konfirmasiRsp(
+        resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+        apotekerId: apj.id, pin: '123456',
+      );
       await resepRepo.simpanSkriningResep(
         resepId: draft.resep.id,
         administratif: StatusSkrining.sesuai,
@@ -1757,9 +1770,6 @@ void main() {
         klinis: StatusSkrining.sesuai,
         statusTujuan: StatusResep.terskrin,
         apotekerId: apj.id,
-      );
-      await resepRepo.catatBuktiRspTersimpan(
-        resepId: draft.resep.id, apotekerId: apj.id,
       );
       return draft.resep.id;
     }

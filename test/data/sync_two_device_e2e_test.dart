@@ -8466,6 +8466,10 @@ void main() {
           ],
           aktorId: apj.id,
         );
+        await devA.resepRepo.konfirmasiRsp(
+          resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+          apotekerId: apj.id, pin: '123456',
+        );
         await devA.resepRepo.simpanSkriningResep(
           resepId: draft.resep.id,
           administratif: StatusSkrining.sesuai,
@@ -8473,9 +8477,6 @@ void main() {
           klinis: StatusSkrining.sesuai,
           statusTujuan: StatusResep.terskrin,
           apotekerId: apj.id,
-        );
-        await devA.resepRepo.catatBuktiRspTersimpan(
-          resepId: draft.resep.id, apotekerId: apj.id,
         );
         final salinan = await devA.resepRepo.buatSalinanResep(
           resepId: draft.resep.id,

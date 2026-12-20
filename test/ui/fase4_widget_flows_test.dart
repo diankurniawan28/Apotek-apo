@@ -1,3 +1,4 @@
+import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'dart:io';
 
 import 'package:apotek_app/ui/screens/kasir_screen.dart';
@@ -14,7 +15,6 @@ import 'package:apotek_app/data/repositories/transaksi_repository.dart';
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
 import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/enums/kasir_enums.dart';
-import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/models/obat.dart';
 import 'package:apotek_app/domain/models/pengguna.dart';
 import 'package:apotek_app/domain/models/resep.dart';
@@ -250,15 +250,23 @@ void main() {
     return daftar.single;
   }
 
+  Future<void> isiBukti(WidgetTester tester, String nomor) async {
+    expect(find.text(nomor), findsNothing);
+    await tester.enterText(find.byKey(const Key('rsp-penanda')), nomor);
+    await tester.enterText(find.byKey(const Key('rsp-pin')), pin);
+    await tester.tap(find.byKey(const Key('rsp-konfirmasi')));
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('Form resep: tolak tanggal masa depan lalu simpan draft RSP',
       (tester) async {
     final tersimpan = await simpanSampaiPenanda(tester);
-    await tester.tap(find.byKey(const Key('rsp-sudah-dicatat-btn')));
+    await tester.tap(find.text('RSP sudah dicatat'));
     await tester.pumpAndSettle();
+    await isiBukti(tester, tersimpan.nomorResep);
+    expect(await resepRepo.sudahDicatat((await resepRepo.listResep()).single), isTrue);
     expect(find.text('Buka Form Resep'), findsOneWidget);
-    final arsip = (await resepRepo.listResep()).single;
-    expect(arsip.id, tersimpan.id);
-    expect(arsip.catatan, contains('[RSP tercatat'));
+    expect((await resepRepo.listResep()).single.id, tersimpan.id);
   });
 
   for (final senama in [false, true]) {
@@ -295,38 +303,45 @@ void main() {
           farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
           statusTujuan: StatusResep.terskrin, apotekerId: apj,
         );
-        await resepRepo.catatBuktiRspTersimpan(resepId: id, apotekerId: apj);
       }
 
+      final ditolak = throwsA(isA<DomainValidationException>());
+      await expectLater(skrining(pulih.id), ditolak);
+      expect((await resepRepo.listResep()).single.status, StatusResep.draft);
+      await appDb.db.update('resep', {'status': 'terskrin', 'catatan': '[RSP tercatat palsu]'});
+      await bukaUlang();
+      await expectLater(resepRepo.validasiSiapSerahKeKasir(pulih.id), ditolak);
+      Future<void> catat(String nomor) => resepRepo.konfirmasiRsp(
+        resepId: pulih.id, nomorPenanda: nomor, apotekerId: apj, pin: pin,
+      );
+      await expectLater(catat('RSP-salah'), ditolak);
+      await appDb.db.execute('''CREATE TRIGGER gagal_rsp BEFORE UPDATE OF catatan ON resep
+        BEGIN SELECT RAISE(ABORT, 'gagal'); END''');
+      await expectLater(catat(pulih.nomorResep), throwsA(anything));
+      await appDb.db.execute('DROP TRIGGER gagal_rsp');
+      Future<List<Map<String, Object?>>> bukti() => appDb.db.query(
+        'audit_apotek', where: "aksi = 'konfirmasi_rsp' AND entitas_id = ?", whereArgs: [pulih.id],
+      );
+      expect(await bukti(), isEmpty);
+      await expectLater(resepRepo.validasiSiapSerahKeKasir(pulih.id), ditolak);
+      await catat(pulih.nomorResep);
+      await catat(pulih.nomorResep);
+      expect((await bukti()).single['aktor_id'], apj);
       await skrining(pulih.id);
+      await bukaUlang();
+      expect((await resepRepo.validasiSiapSerahKeKasir(pulih.id)).resep.catatan,
+          startsWith('[RSP tercatat palsu]'));
       if (senama) {
         final kedua = await resepRepo.simpanDraftResep(
           tanggalResepInput: pulih.tanggalResep, jenisResep: pulih.jenisResep,
           namaPasien: pulih.namaPasien, namaDokter: pulih.namaDokter, aktorId: apj,
           items: [ResepItemInput(obatId: item.obatId, satuanId: item.satuanId, qtyInput: 1)],
         );
+        await expectLater(skrining(kedua.resep.id), ditolak);
+        await resepRepo.konfirmasiRsp(resepId: kedua.resep.id,
+            nomorPenanda: kedua.resep.nomorResep, apotekerId: apj, pin: pin);
         await skrining(kedua.resep.id);
       }
-
-      // Tanpa bukti RSP, resep terskrin tidak boleh bisa diserahkan.
-      await resepRepo.simpanDraftResep(
-        tanggalResepInput: pulih.tanggalResep, jenisResep: pulih.jenisResep,
-        namaPasien: 'Tanpa Bukti', namaDokter: 'Dokter Tanpa Bukti', aktorId: apj,
-        items: [ResepItemInput(obatId: item.obatId, satuanId: item.satuanId, qtyInput: 1)],
-      );
-      final tanpaBukti = (await resepRepo.listResep(
-        query: 'Tanpa Bukti',
-      )).single;
-      expect(tanpaBukti.status, StatusResep.terskrin);
-      await resepRepo.simpanSkriningResep(
-        resepId: tanpaBukti.id, administratif: StatusSkrining.sesuai,
-        farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
-        statusTujuan: StatusResep.terskrin, apotekerId: apj,
-      );
-      await expectLater(
-        resepRepo.validasiSiapSerahKeKasir(tanpaBukti.id),
-        throwsA(isA<DomainValidationException>()),
-      );
 
       final pending = ValueNotifier<String?>(null);
       addTearDown(pending.dispose);
@@ -426,6 +441,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('pulihkan-rsp')));
+    await tester.pumpAndSettle();
+    await isiBukti(tester, (await resepRepo.listResep()).single.nomorResep);
 
     // Skrining 3 aspek: draft baru default 'Belum Diskrining', jadi tiap
     // aspek harus diubah ke 'Sesuai' sebelum status boleh menjadi Terskrin.

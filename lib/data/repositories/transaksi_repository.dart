@@ -135,7 +135,9 @@ class TransaksiRepository {
     );
     final hasil = <int, List<MutasiStok>>{};
     final racikan = items.where((item) => item.isRacikan);
-    if (selesai.length != racikan.length) throw ambigu;
+    if (selesai.length != racikan.length) {
+      throw ambigu;
+    }
     for (final item in racikan) {
       final cocok = selesai.where((r) => r.resepItemId == item.id);
       final baris = [
@@ -143,7 +145,9 @@ class TransaksiRepository {
           if (cart[i].obat.id == item.obatId && cart[i].satuan.id == item.satuanId) i,
       ];
       if (cocok.length != 1 || baris.length != 1 ||
-          item.qtyDisiapkanDasar != item.qtyDasar) throw ambigu;
+          item.qtyDisiapkanDasar != item.qtyDasar) {
+        throw ambigu;
+      }
       final rows = await db.rawQuery('''
         SELECT m.*, b.qty_dasar AS dipakai, b.obat_id AS bahan, b.batch_id AS lot,
           (SELECT COUNT(*) FROM racikan_bahan x WHERE x.mutasi_id = m.id) AS tautan
@@ -159,14 +163,46 @@ class TransaksiRepository {
             row['jenis_mutasi'] != 'pemakaian_racikan' ||
             row['jenis_ref'] != 'racikan' || row['no_dokumen_ref'] != resep.nomorResep ||
             row['dipakai'] != row['qty_keluar'] ||
-            row['efek_stok_aktif'] != -(row['dipakai'] as int)) throw ambigu;
+            row['efek_stok_aktif'] != -(row['dipakai'] as int)) {
+        throw ambigu;
+      }
         final mutasi = MutasiStok.fromDbMap(row);
         jumlah += mutasi.qtyKeluar;
         (hasil[baris.single] ??= []).add(mutasi);
       }
-      if (jumlah != item.qtyDasar) throw ambigu;
+      if (jumlah != item.qtyDasar) {
+        throw ambigu;
+      }
     }
     return hasil;
+  }
+
+  void _pisahkanRacikan(
+    List<CartItemRequest> cart,
+    List<int> subtotal,
+    Map<int, List<MutasiStok>> bahan,
+  ) {
+    for (final entry in bahan.entries) {
+      final i = entry.key;
+      final baris = cart[i];
+      final jumlah = entry.value.fold<int>(0, (n, m) => n + m.qtyKeluar);
+      final faktor = baris.satuan.faktorKeDasar;
+      if (jumlah % faktor != 0 || jumlah > baris.qtyInput * faktor) {
+        throw const DomainValidationException('Satuan racikan tidak dapat dipisahkan. Periksa resep.');
+      }
+      final racik = jumlah ~/ faktor;
+      final biasa = baris.qtyInput - racik;
+      if (biasa == 0) continue;
+      final diskon = (BigInt.from(baris.diskonItem) * BigInt.from(racik) ~/
+          BigInt.from(baris.qtyInput)).toInt();
+      CartItemRequest bagian(int qty, int potongan) => CartItemRequest(
+        obat: baris.obat, satuan: baris.satuan, qtyInput: qty, diskonItem: potongan,
+      );
+      cart[i] = bagian(racik, diskon);
+      cart.add(bagian(biasa, baris.diskonItem - diskon));
+      subtotal[i] = racik * baris.satuan.hargaJual - diskon;
+      subtotal.add(biasa * baris.satuan.hargaJual - (baris.diskonItem - diskon));
+    }
   }
 
   Future<void> _cekPembalikanRacikan(DatabaseExecutor db, TransaksiDetail detail) async {
@@ -177,7 +213,7 @@ class TransaksiRepository {
     ''', [detail.transaksi.resepId]);
     if (rows.isNotEmpty) {
       throw const DomainValidationException(
-        'Nota berisi racikan selesai. Retur dan pembatalan otomatis diblokir agar bahan tidak kembali ke stok.',
+        'Nota berisi racikan selesai. Pembatalan nota diblokir agar bahan tidak kembali ke stok.',
       );
     }
   }
@@ -499,6 +535,15 @@ class TransaksiRepository {
         evaluasi.validasiPenyerahanPenuh(resepItems);
         bahanPerBaris = await _bahanTerpakai(txn, linkedResep, resepItems,
             racRows.map(Racikan.fromDbMap).toList(), verifiedItems);
+        _pisahkanRacikan(verifiedItems, subtotalItems, bahanPerBaris);
+        bool berbeda(String? nilai, String? asli) =>
+            nilai != null && nilai.trim() != (asli ?? '').trim();
+        if (berbeda(infoFarmasi.namaPasien, linkedResep.namaPasien) ||
+            berbeda(infoFarmasi.namaDokter, linkedResep.namaDokter) ||
+            berbeda(infoFarmasi.sipDokter, linkedResep.sipDokter) ||
+            berbeda(infoFarmasi.tanggalResep, linkedResep.tanggalResep)) {
+          throw const DomainValidationException('Identitas berbeda dari resep terskrin. Muat ulang resep.');
+        }
         if ((infoFarmasi.noResep ?? '').trim().isEmpty ||
             infoFarmasi.noResep?.trim() != linkedResep.nomorResep ||
             (infoFarmasi.resepId != null && infoFarmasi.resepId != linkedResep.id)) {
@@ -759,6 +804,8 @@ class TransaksiRepository {
             id: _uuid.v4(),
             transaksiItemId: itemId,
             batchId: m.batchId,
+            setoranSatuanDasar: batchesByObat[obat.id]!
+                .firstWhere((b) => b.batch.id == m.batchId).batch.setoranSatuanDasar,
             mutasiStokId: m.id,
             nomorBatchSnapshot: m.nomorBatchSnapshot,
             tanggalEdSnapshot: m.tanggalEdSnapshot,
@@ -1589,7 +1636,6 @@ class TransaksiRepository {
       if (detail == null) {
         throw const DomainValidationException('Transaksi tidak ditemukan.');
       }
-      await _cekPembalikanRacikan(txn, detail);
       final status = detail.transaksi.statusTransaksi;
       if (status != StatusTransaksi.selesai &&
           status != StatusTransaksi.returSebagian) {
@@ -1623,6 +1669,11 @@ class TransaksiRepository {
           throw const DomainValidationException(
             'Batch yang dipilih tidak berasal dari item transaksi ini.',
           );
+        }
+        final asal = await txn.query('mutasi_stok',
+            columns: ['jenis_mutasi'], where: 'id = ?', whereArgs: [batchAlloc.mutasiStokId]);
+        if (asal.isEmpty || asal.single['jenis_mutasi'] == JenisMutasi.pemakaianRacikan.dbValue) {
+          throw const DomainValidationException('Bahan racikan tidak dapat diretur sebagai obat biasa.');
         }
         final sisaBisaDiretur = itemDetail.sisaUntukBatch(batchAlloc);
         if (reqQty > sisaBisaDiretur) {

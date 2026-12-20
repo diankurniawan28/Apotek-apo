@@ -419,11 +419,12 @@ void main() {
         // BUD hari-H: masih boleh diserahkan.
         clockNow = DateTime(2026, 12, 8, 10, 0);
         if (kasus == 'batal') {
-          await resepRepo.batalkanRacikan(racikanId: racikan.id, alasan: 'Uji', aktorId: apj.id);
-          final balik = (await appDb.db.query('mutasi_stok',
-              where: "jenis_mutasi = 'pembatalan_racikan'")).single;
-          expect(balik['efek_stok_aktif'], 0);
-          expect(balik['efek_stok_karantina'], 6);
+          final awal = await appDb.db.query('mutasi_stok', orderBy: 'id');
+          await expectLater(resepRepo.batalkanRacikan(
+            racikanId: racikan.id, alasan: 'Uji', aktorId: apj.id,
+          ), throwsA(isA<DomainValidationException>()));
+          expect(await appDb.db.query('mutasi_stok', orderBy: 'id'), awal);
+          await appDb.db.update('racikan', {'status_racikan': 'dibatalkan'});
         }
         if (['batal', 'sebagian', 'ambigu'].contains(kasus)) {
           await tolakRacikan(belumSiap: kasus != 'ambigu');
@@ -440,6 +441,9 @@ void main() {
             InfoFarmasiInput(noResep: draft.resep.nomorResep),
             const InfoFarmasiInput(noResep: '', itemJumlahSesuaiResep: true),
             const InfoFarmasiInput(noResep: 'R2', itemJumlahSesuaiResep: true),
+            InfoFarmasiInput(noResep: draft.resep.nomorResep, itemJumlahSesuaiResep: true, namaPasien: 'Lain'),
+            InfoFarmasiInput(noResep: draft.resep.nomorResep, itemJumlahSesuaiResep: true, namaDokter: 'Lain'),
+            InfoFarmasiInput(noResep: draft.resep.nomorResep, itemJumlahSesuaiResep: true, tanggalResep: '2026-11-01'),
           ]) {
             await expectLater(bayar(salah), throwsA(isA<DomainValidationException>()));
             expect(await appDb.db.query('transaksi'), isEmpty);
@@ -451,18 +455,25 @@ void main() {
           expect(sale.infoFarmasi.noResep, draft.resep.nomorResep);
           expect(sale.infoFarmasi.itemJumlahSesuaiResep, isTrue);
           expect(sale.transaksi.totalBayar, stok == 8 ? 8000 : 6000);
-          final links = sale.items.single.batches;
+          final biaya = await appDb.db.rawQuery('''
+            SELECT SUM(b.debit) AS total FROM jurnal j
+            JOIN jurnal_baris b ON b.jurnal_id = j.id
+            WHERE j.tipe_sumber = 'hpp_penjualan' AND j.sumber_id = ?
+          ''', [sale.transaksi.id]);
+          expect(biaya.single['total'], stok == 8 ? 4000 : 3000);
+          final links = sale.items.first.batches;
           expect(links.first.mutasiStokId, bahan.mutasiId);
           expect(links.first.batchId, bahan.batchId);
           expect(links.first.qtyDasar, 6);
-          if (stok == 8) expect(links.last.qtyDasar, 2);
+          expect(links, hasLength(1));
+          if (stok == 8) expect(sale.items.last.batches.single.qtyDasar, 2);
           await expectLater(trxRepo.batalkanTransaksi(
             transaksiId: sale.transaksi.id, alasanBatal: 'Uji',
             konfirmasiFisikBelumKeluar: true, aktorId: apj.id,
           ), throwsA(isA<DomainValidationException>()));
           await expectLater(trxRepo.catatReturPenjualan(
             transaksiId: sale.transaksi.id, alasanRetur: 'Uji',
-            items: [ReturItemRequest(transaksiItemId: sale.items.single.item.id,
+            items: [ReturItemRequest(transaksiItemId: sale.items.first.item.id,
                 batchId: bahan.batchId, qtyDasar: 1)],
           ), throwsA(isA<DomainValidationException>()));
           final rows = await appDb.db.rawQuery(
@@ -470,6 +481,19 @@ void main() {
             [obat.obat.id],
           );
           expect(rows.single['saldo'], stok == 20 ? 14 : 0);
+          if (stok == 8) {
+            await trxRepo.catatReturPenjualan(
+              transaksiId: sale.transaksi.id, alasanRetur: 'Uji biasa',
+              items: [ReturItemRequest(transaksiItemId: sale.items.last.item.id,
+                  batchId: bahan.batchId, qtyDasar: 2)],
+            );
+            final saldo = (await appDb.db.rawQuery('''
+              SELECT SUM(efek_stok_aktif) AS aktif, SUM(efek_stok_karantina) AS tahan
+              FROM mutasi_stok
+            ''')).single;
+            expect(saldo['aktif'], 0);
+            expect(saldo['tahan'], 2);
+          }
           return;
         }
         // Keesokan harinya: ditolak pada validasi pra-penyerahan.

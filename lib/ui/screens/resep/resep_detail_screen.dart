@@ -719,93 +719,6 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
     }
   }
 
-  Future<void> _batalkanRacikan(Racikan racikan) async {
-    final actors = _kefarmasianList;
-    if (actors.isEmpty) return;
-    final alasanCtrl = TextEditingController();
-    String? dlgErr;
-    var isSubmitting = false;
-    final cancelled = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => DialogLifecycleScope(
-        onDispose: alasanCtrl.dispose,
-        child: StatefulBuilder(
-          builder: (ctx, setDlgState) => PopScope<Object?>(
-            canPop: !isSubmitting,
-            child: AlertDialog(
-              title: const Text('Batalkan Racikan (Mutasi Balik)'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  const InfoBannerBox(
-                    text:
-                        'Bahan racikan yang dibatalkan masuk karantina dan tidak menambah stok layak jual.',
-                  ),
-                  if (dlgErr != null) ...<Widget>[
-                    const SizedBox(height: 8),
-                    InfoBannerBox(isWarning: true, text: dlgErr!),
-                  ],
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: alasanCtrl,
-                    enabled: !isSubmitting,
-                    decoration: const InputDecoration(
-                      labelText: 'Alasan Pembatalan *',
-                    ),
-                  ),
-                ],
-              ),
-              actions: <Widget>[
-                TextButton(
-                  onPressed: isSubmitting
-                      ? null
-                      : () => Navigator.of(ctx).pop(false),
-                  child: const Text('Tutup'),
-                ),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.dangerRed,
-                  ),
-                  onPressed: isSubmitting
-                      ? null
-                      : () async {
-                          final alasan = alasanCtrl.text;
-                          setDlgState(() {
-                            isSubmitting = true;
-                            dlgErr = null;
-                          });
-                          try {
-                            await widget.resepRepository.batalkanRacikan(
-                              racikanId: racikan.id,
-                              alasan: alasan,
-                              aktorId: actors.first.id,
-                            );
-                            if (ctx.mounted) Navigator.of(ctx).pop(true);
-                          } on DomainValidationException catch (e) {
-                            if (ctx.mounted) {
-                              setDlgState(() {
-                                dlgErr = e.message;
-                                isSubmitting = false;
-                              });
-                            }
-                          }
-                        },
-                  child: const Text('Konfirmasi Batal'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    if (!mounted) return;
-    if (cancelled == true) {
-      _mutated = true;
-      await _loadData();
-    }
-  }
-
   Future<void> _openEtiketPreview(
     ResepItemDetail itemDetail,
     Racikan racikan,
@@ -1648,16 +1561,6 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                                   ),
                                   label: const Text('Pratinjau & Cetak Etiket'),
                                 ),
-                                if (r.status != StatusResep.diserahkan)
-                                  TextButton(
-                                    onPressed: () => _batalkanRacikan(rac),
-                                    child: const Text(
-                                      'Batalkan Racikan',
-                                      style: TextStyle(
-                                        color: AppTheme.dangerRed,
-                                      ),
-                                    ),
-                                  ),
                               ],
                             ),
                           ] else if (item.isRacikan &&

@@ -212,16 +212,24 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         await tester.enterText(find.widgetWithText(TextField, 'Diskon Item (Rp)'), '$nilai');
         await tap(find.text('Terapkan'));
       }
+      Future<void> bukaPilihan() async {
+        await Scrollable.ensureVisible(tester.element(labelStrip.first), alignment: 0.4);
+        await tester.pumpAndSettle();
+        await tester.tap(labelStrip.hitTestable());
+        await tester.pumpAndSettle();
+        expect(find.text('Tablet (Rp 3.000)').last.hitTestable(), findsOneWidget);
+      }
       Future<void> tablet() async {
-        await tap(labelStrip.first);
-        await tap(find.text('Tablet (Rp 3.000)').last);
+        await bukaPilihan();
+        await tester.tap(find.text('Tablet (Rp 3.000)').last);
+        await tester.pumpAndSettle();
       }
       Future<void> tutupPesan() async {
         await tester.pump(const Duration(seconds: 5));
         await tester.pumpAndSettle();
       }
       Future<void> cekStrip(String total, String potongan) async {
-        await tester.ensureVisible(labelStrip.first);
+        await Scrollable.ensureVisible(tester.element(labelStrip.first), alignment: 0.4);
         await tester.pumpAndSettle();
         expect(labelStrip.hitTestable(), findsOneWidget);
         expect(find.text('Diskon -Rp $potongan'), findsOneWidget);
@@ -303,7 +311,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await cekStrip('14.750', '1.000');
       await tutupPesan();
       await beriDiskon('Diskon -Rp 1.000', 4000);
-      await tap(labelStrip.first);
+      await bukaPilihan();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       await cekStrip('11.750', '4.000');

@@ -1,12 +1,16 @@
 import 'package:apotek_app/data/db/app_database.dart';
+import 'package:apotek_app/data/repositories/ai_review.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
 import 'package:apotek_app/data/seed/dummy_data_seeder.dart';
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
+import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/models/obat.dart';
 import 'package:apotek_app/domain/utils/alert_evaluator.dart';
 import 'package:apotek_app/domain/utils/obat_rules.dart';
+import 'package:apotek_app/domain/utils/pin_hasher.dart';
+import 'package:apotek_app/services/gemini_foto_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -24,6 +28,129 @@ void main() {
 
   tearDown(() async {
     await appDb.close();
+  });
+
+  test('Kemasan beli Dus 100 dan Blister 10 terpisah, kemasan identik ditolak', () async {
+    final users = obatRepo.reviewers;
+    final apj = await users.buatPengguna(nama: 'APJ Uji', peran: PeranPengguna.apj,
+      nomorSipa: 'SIPA-UJI', sipaKadaluarsa: '2099-12-31',
+      pin: '123456', pinIterationsOverride: PinHasher.minIterations);
+    final access = await users.verifikasiAksesLaporan(penggunaId: apj.id, pin: '123456');
+    const obat = Obat(
+      id: 'foto-uji',
+      kodeSku: 'OBT-0060',
+      namaObat: 'Contoh',
+      nieBpom: 'ABC1234567890A1',
+      bentukSediaan: 'Tablet',
+      kekuatan: '5 mg',
+      golonganObat: GolonganObat.bebas,
+      jenisSp: JenisSp.reguler,
+      wajibResep: false,
+      lemariKhususNpp: false,
+      satuanDasar: 'Tablet',
+      hargaJualDasar: 500,
+      createdAt: '2026-12-06T00:00:00Z',
+      updatedAt: '2026-12-06T00:00:00Z',
+    );
+    const units = [
+      SatuanObat(
+        id: 'foto-satuan',
+        obatId: 'foto-uji',
+        namaSatuan: 'Tablet',
+        faktorKeDasar: 1,
+        isSatuanDasar: true,
+        hargaJual: 500,
+      ),
+    ];
+    Future<void> save(String id, String pack, int count) => obatRepo.saveObat(
+      obat: obat.copyWith(id: id, kodeSku: 'OBT-$id'),
+      satuanList: [
+        units.single.copyWith(id: '$id-base', obatId: id),
+        SatuanObat(id: '$id-pack', obatId: id, namaSatuan: pack,
+          faktorKeDasar: count, isSatuanDasar: false, isSatuanBeliDefault: true, hargaJual: count * 500),
+      ],
+      review: AiReview(access, AiDraft({'kemasan': pack}, const []), {'Kemasan': pack}),
+    );
+    await save('0061', 'Dus', 100);
+    await save('0062', 'Blister', 10);
+    await expectLater(save('0061', 'Botol', 30), throwsA(isA<AuthorizationException>()));
+    await expectLater(obatRepo.saveObat(
+      obat: obat.copyWith(id: 'conflict', kodeSku: 'OBT-0061'),
+      satuanList: [units.single.copyWith(obatId: 'conflict')],
+      review: AiReview(access, const AiDraft({'kemasan': 'Tablet'}, []), const {'Kemasan': 'Tablet'}),
+    ), throwsA(isA<DomainValidationException>()
+        .having((e) => e.message, 'konflik sesudah audit', contains('Kode SKU'))));
+    expect(await appDb.db.query('audit_apotek', where: "entitas_id = 'conflict'"), isEmpty);
+    expect(await appDb.db.query('satuan_obat', where: "obat_id = 'conflict'"), isEmpty);
+    await expectLater(save('0063', 'dus', 100), throwsA(isA<DomainValidationException>()
+      .having((e) => e.message, 'alasan', contains('Produk sudah ada'))));
+    expect(await appDb.db.query('obat'), hasLength(2));
+    expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), hasLength(2));
+  });
+
+  test('Draf kasir ditolak untuk obat baru dan ID lama dengan NIE berbeda', () async {
+    final users = obatRepo.reviewers;
+    const pin = '123456';
+    final cashier = await users.buatPengguna(
+      nama: 'Kasir sintetis',
+      peran: PeranPengguna.kasir,
+      pin: pin,
+      pinIterationsOverride: PinHasher.minIterations,
+    );
+    final review = AiReview(
+      await users.verifikasiAksesLaporan(penggunaId: cashier.id, pin: pin),
+      const AiDraft({'namaObat': 'Contoh'}, []),
+      const {'Nama': 'Contoh'},
+    );
+    const obat = Obat(
+      id: 'foto-uji',
+      kodeSku: 'OBT-0060',
+      namaObat: 'Contoh',
+      nieBpom: 'ABC1234567890A1',
+      bentukSediaan: 'Tablet',
+      kekuatan: '5 mg',
+      golonganObat: GolonganObat.bebas,
+      jenisSp: JenisSp.reguler,
+      wajibResep: false,
+      lemariKhususNpp: false,
+      satuanDasar: 'Tablet',
+      hargaJualDasar: 500,
+      createdAt: '2026-12-06T00:00:00Z',
+      updatedAt: '2026-12-06T00:00:00Z',
+    );
+    const units = [
+      SatuanObat(
+        id: 'foto-satuan',
+        obatId: 'foto-uji',
+        namaSatuan: 'Tablet',
+        faktorKeDasar: 1,
+        isSatuanDasar: true,
+        hargaJual: 500,
+      ),
+    ];
+    await expectLater(
+      obatRepo.saveObat(obat: obat, satuanList: units, photoSource: review.source, review: null),
+      throwsA(isA<AuthorizationException>()),
+    );
+    await expectLater(
+      obatRepo.saveObat(obat: obat, satuanList: units, review: review),
+      throwsA(isA<AuthorizationException>()),
+    );
+    expect(await appDb.db.query('obat'), isEmpty);
+    expect(await appDb.db.query('satuan_obat'), isEmpty);
+
+    await obatRepo.saveObat(obat: obat, satuanList: units);
+    final before = await appDb.db.query('obat');
+    await expectLater(
+      obatRepo.saveObat(
+        obat: obat.copyWith(nieBpom: 'ABC1234567890A2'),
+        satuanList: units,
+        review: review,
+      ),
+      throwsA(isA<AuthorizationException>()),
+    );
+    expect(await appDb.db.query('obat'), before);
+    expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), isEmpty);
   });
 
   group('Aturan Golongan/SP/NPP, Soft-Archive, dan Alert ED/Stok', () {

@@ -54,6 +54,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Modernisasi Android Gelombang 3** | `v0.14.0+45` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.14.0) | Keuangan & Laporan, SDM & Pengguna, Sinkronisasi & Pengaturan; perbaikan temuan audit `v0.13.0` (tombol inline, tangkapan tanpa pita DEBUG, uji serah resep ke keranjang). Skema SQLite tetap `v29`. |
 | **Patch Audit Gelombang 3** | `v0.14.1+46` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.14.1) | Uji otomatis **Serahkan ke Kasir** kini membuktikan perpindahan ke tab Kasir tanpa ketukan manual, dan README mengoreksi riwayat dialog PIN yang dapat digulir sejak `v0.13.0`. Tanpa perubahan perilaku, skema `v29`, Rupiah integer, FEFO, atau izin. |
 | **Windows 1** | `v0.15.0+47` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.15.0) | Build Windows x64, SQLite FFI per profil pengguna, serta ekspor CSV dan PDF ke berkas. Pemindaian kamera, cetak thermal Bluetooth, dan Android System Print tetap khusus Android. |
+| **Foto kemasan dan faktur** | `v0.16.0+48` | [Kandidat QA](https://github.com/diankurniawan28/Apotek-apo/pull/56) | Draf Gemini opsional, verifikasi PIN apoteker per dokumen dan pemeriksaan ulang sebelum stok masuk. Skema SQLite tetap `v29`. |
 
 ## Beranda, Kasir, dan Bayar
 
@@ -73,6 +74,33 @@ Gelombang ini menata ulang layar back-office tanpa mengubah skema SQLite `v29`, 
 - **Temuan audit `v0.13.0` yang diperbaiki:** tombol **Tambah Obat** dan **Resep Baru** kini berupa tombol inline di awal daftar sehingga tidak lagi menutupi kontrol teratas pada 360 × 640 dp teks 130%; tangkapan pratinjau tidak lagi memuat pita DEBUG karena helper uji memakai `debugShowCheckedModeBanner: false`; uji ketuk end-to-end baru menekan **Serahkan ke Kasir**, berpindah ke tab Kasir, lalu memastikan item resep masuk keranjang tanpa membocorkan catatan klinis.
 
 CI menjalankan alur sintetis 360 × 640 dp teks 130% (termasuk area keyboard 300 dp), memverifikasi Swamedikasi dan PIN pada teks 200%, serta mengunggah minimal enam tangkapan artefak: Keuangan, Laba Rugi, Arus Kas/Neraca, SDM, Pengaturan/Sync, Stok, dan Resep. Pengujian perangkat fisik, printer, dan kamera masih terbuka.
+
+## Foto kemasan dan faktur (`v0.16.0+48`, Kandidat QA)
+
+Fitur opsional ini memerlukan internet. Input manual tetap tersedia saat luring, kuota habis, atau pembacaan gagal. Rilis v0.15.0 belum memuat fitur foto.
+
+1. Di **Pengaturan → Foto produk dan faktur • Gemini**, gunakan kunci Gemini 3.1 Flash-Lite dari proyek tanpa penagihan. Kunci disimpan di penyimpanan aman perangkat. Proyek berbayar dapat menimbulkan biaya.
+2. Draf foto hanya untuk obat baru. Perubahan obat lama tetap melalui formulir manual. Saat menambah obat, pilih **Isi dari foto kemasan**. Pilih gambar atau gunakan kamera di Android. Untuk pengujian gunakan kemasan contoh dengan data sintetis.
+3. Periksa pratinjau sebelum mencentang persetujuan dan memilih **Kirim ke Gemini**. Jangan kirim resep, data pasien, alamat, telepon, identitas, atau informasi rahasia. Aplikasi memproses gambar dalam memori tanpa menyimpan salinan permanen. Berkas asli tetap di perangkat. Google dapat menggunakan dan meninjau gambar serta hasil pada layanan gratis.
+4. Periksa **Draf AI, belum diverifikasi** terhadap kemasan asli dan cek NIE secara manual. Tentukan sendiri golongan, kewajiban resep, serta status terkendali. Konfirmasikan setiap nilai dan verifikasi dengan PIN apoteker sebelum menyimpan.
+
+### Faktur pembelian
+
+1. Buka **Terima Faktur PBF** baru tanpa SP dan tanpa item. Pilih **Isi dari foto faktur**. Gunakan hanya contoh sintetis tanpa identitas. Periksa pratinjau dan persetujuan seperti pada kemasan.
+2. Cocokkan pemasok, nomor dan tanggal. Nomor aktif yang sama dari pemasok yang sama tetap diblokir meskipun tanggal berbeda. Periksa jumlah baris dan total tercetak dalam Rupiah bulat.
+3. Periksa NIE, kekuatan, bentuk dan kemasan beli utama. Produk yang satuan dasarnya sama dapat memiliki kemasan berbeda, misalnya Dus isi 100 atau Blister isi 10. Bila pencocokan gagal, periksa draf produk baru dengan apoteker sebelum menambahkan baris secara manual. Untuk obat terkendali gunakan penerimaan manual dan Register NPP.
+4. Pilih ED tiap baris lewat kalender. Ketuk item untuk mengoreksi batch, harga, jumlah beli, bonus, diskon dan PPN. ED lewat ditolak. Penerimaan ED dekat tetap memerlukan konfirmasi tersendiri.
+5. Pilih **Simpan Draft** atau **Posting ke Stok**, lalu cocokkan setiap nilai dan masukkan PIN apoteker. Audit lokal mencatat nilai awal, koreksi, aktor dan waktu. Menyimpan draf belum menambah stok. Saat membuka kembali draf foto untuk posting, verifikasi ulang dengan PIN apoteker. Saat posting, aplikasi memeriksa ulang baris dan total terhadap konfirmasi. Jika nilai terverifikasi berubah, batalkan draf dan periksa ulang dari awal.
+
+Draf foto tanpa verifikasi yang sesuai ditolak. Jika penyimpanan gagal karena kode SKU atau nomor faktur ganda, transaksi dibatalkan bersama catatan verifikasinya.
+
+Jika PIN salah, ulangi tindakan, periksa kembali tiap nilai dan masukkan PIN yang benar. Lima kesalahan mengunci akun selama lima menit.
+
+Uji sintetis menggunakan respons tiruan di layar pembelian. Kamera, kuota layanan nyata dan hasil pembacaan foto fisik masih perlu uji perangkat.
+
+### Pemeriksaan otomatis
+
+GitHub Actions menjalankan pemeriksaan rilis Android dengan JDK 21 karena parser JavaDoc pada Android lint menggunakan `List.removeLast()`. Di Windows, setiap skenario migrasi dua perangkat dari v18–v20 dengan transfer konsinyasi mendapat waktu maksimal dua menit untuk migrasi dan sinkronisasi. Batas yang sama berlaku untuk migrasi v18 dan v19 saat memeriksa bukti setoran yang datang terlambat. Semua pemeriksaan hasil tetap dijalankan.
 
 ## Windows 1 (`v0.15.0+47`)
 

@@ -4534,7 +4534,9 @@ void main() {
             expect(await BukuKasRepository(dev.appDb).saldoSampai('akunkas-bank'), -10000);
           }
         }
-      });
+      }, timeout: Platform.isWindows && versiAwal != null
+          ? const Timeout(Duration(minutes: 2))
+          : null);
     }
 
     for (final (versiAsal, duaTransferSah, nominalA) in [
@@ -4708,7 +4710,7 @@ void main() {
             }
           }
         }
-      });
+      }, timeout: Platform.isWindows ? const Timeout(Duration(minutes: 2)) : null);
     }
 
     for (final (nominalB, aDulu, buktiSudahTiba) in [

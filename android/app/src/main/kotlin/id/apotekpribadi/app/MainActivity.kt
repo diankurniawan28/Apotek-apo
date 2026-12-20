@@ -63,8 +63,40 @@ class MainActivity : FlutterActivity() {
     private var pendingCsvResult: MethodChannel.Result? = null
     private var pendingCsvBytes: ByteArray? = null
 
+    private var fotoResult: MethodChannel.Result? = null
+
+
+    private fun openFoto() {
+        try {
+            startActivityForResult(Intent(this, FotoActivity::class.java), 7230)
+        } catch (_: Exception) {
+            fotoResult?.error("foto", "Kamera tidak tersedia", null)
+            fotoResult = null
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "id.apotekpribadi.app/foto")
+            .setMethodCallHandler { call, result ->
+                if (fotoResult != null) return@setMethodCallHandler result.error("busy", "Foto aktif", null)
+                fotoResult = result
+                try {
+                    if (call.method == "kamera") {
+                        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                            openFoto()
+                        } else requestPermissions(arrayOf(Manifest.permission.CAMERA), 7231)
+                    } else if (call.method == "galeri") {
+                        startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 7232)
+                    } else {
+                        fotoResult = null
+                        result.notImplemented()
+                    }
+                } catch (_: Exception) {
+                    fotoResult = null
+                    result.error("foto", "Tidak tersedia", null)
+                }
+            }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             PRINTER_CHANNEL,
@@ -175,6 +207,35 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 7230 || requestCode == 7232) {
+            val callback = fotoResult
+            fotoResult = null
+            val jpeg = FotoActivity.jpeg
+            FotoActivity.jpeg = null
+            if (callback == null) return
+            if (resultCode != RESULT_OK) return callback.success(null)
+            if (requestCode == 7230) return callback.success(jpeg)
+            val uri = data?.data ?: return callback.success(null)
+            if (uri.scheme != "content") return callback.success(null)
+            Thread {
+                try {
+                    val out = java.io.ByteArrayOutputStream()
+                    contentResolver.openInputStream(uri)!!.use { input ->
+                        val buf = ByteArray(16384)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            if (out.size() + n > 10000000) throw IOException()
+                            out.write(buf, 0, n)
+                        }
+                    }
+                    runOnUiThread { callback.success(out.toByteArray()) }
+                } catch (_: Exception) {
+                    runOnUiThread { callback.error("foto", "Foto tidak dapat dibuka", null) }
+                }
+            }.start()
+            return
+        }
         if (requestCode != REQ_CREATE_CSV) return
         val result = pendingCsvResult
         val bytes = pendingCsvBytes
@@ -584,6 +645,17 @@ class MainActivity : FlutterActivity() {
             return
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 7231) {
+            val callback = fotoResult
+            if (callback == null) return
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                openFoto()
+            } else {
+                fotoResult = null
+                callback.error("izin", "Izin kamera ditolak", null)
+            }
+            return
+        }
     }
 
     private fun getBluetoothAdapterOrError(result: MethodChannel.Result): BluetoothAdapter? {

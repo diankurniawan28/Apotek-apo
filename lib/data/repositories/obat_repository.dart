@@ -10,6 +10,10 @@ import '../../domain/utils/pharmacy_barcode_parser.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'sync_db_helper.dart';
+import 'pengguna_repository.dart';
+import 'ai_review.dart';
+import '../../services/gemini_foto_service.dart' show AiDraft;
+import '../../domain/utils/ai_farmasi_rules.dart';
 
 class ScannedBarcodeLookupResult {
   const ScannedBarcodeLookupResult({
@@ -61,10 +65,15 @@ class ObatRepository {
     return '$prefix${next.toString().padLeft(4, '0')}';
   }
 
+  PenggunaRepository get reviewers => PenggunaRepository(_appDb);
+
   Future<void> saveObat({
+    AiDraft? photoSource,
+    AiReview? review,
     required Obat obat,
     required List<SatuanObat> satuanList,
   }) async {
+    AiReview.requireForPhoto(photoSource, review);
     validateObatDanSatuan(obat: obat, satuanList: satuanList);
 
     try {
@@ -77,6 +86,31 @@ class ObatRepository {
           limit: 1,
         );
         String? baseUpdatedAt;
+        if (existing.isNotEmpty && review != null) {
+          throw const AuthorizationException(
+            'Draf foto hanya untuk obat baru. Gunakan formulir manual untuk perubahan.',
+          );
+        }
+        if (review != null) {
+          regularOnly(obat);
+          final packs = satuanList.where((s) => s.isSatuanBeliDefault);
+          if (packs.length > 1 || (packs.isEmpty && satuanList.length > 1)) {
+            throw const DomainValidationException('Tentukan satu kemasan beli utama.');
+          }
+          final pack = packs.isEmpty ? satuanList.single : packs.single;
+          final key = masterKey(obat, pack);
+          final rows = await txn.rawQuery('''SELECT o.kekuatan, o.bentuk_sediaan, s.nama_satuan, s.faktor_ke_dasar
+            FROM obat o JOIN satuan_obat s ON o.id = s.obat_id
+            WHERE upper(trim(o.nie_bpom)) = ?
+              AND (s.is_satuan_beli_default = 1 OR NOT EXISTS (
+                SELECT 1 FROM satuan_obat u WHERE u.obat_id = o.id AND u.is_satuan_beli_default = 1))''', [normal(obat.nieBpom)]);
+          for (final row in rows) {
+            if (pack.faktorKeDasar == row['faktor_ke_dasar'] && key == productKey(obat.nieBpom, row['kekuatan'] as String?,
+                row['bentuk_sediaan'] as String?, row['nama_satuan'] as String?)) {
+              throw const DomainValidationException('Produk sudah ada. Periksa NIE, kekuatan, bentuk dan kemasan.');
+            }
+          }
+        }
         if (existing.isNotEmpty) {
           baseUpdatedAt = existing.first['updated_at'] as String?;
           final hasMutations = await txn.rawQuery(
@@ -107,6 +141,7 @@ class ObatRepository {
           dbMap.remove('safety_stock');
         }
         if (existing.isEmpty) {
+          await review?.record(_db, txn, 'obat', obat.id, _clock());
           await txn.insert('obat', dbMap);
         } else {
           dbMap.remove('created_at');

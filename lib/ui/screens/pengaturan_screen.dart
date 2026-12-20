@@ -15,6 +15,8 @@ import '../widgets/sticky_save_bar.dart';
 import 'sync_reconciliation_screen.dart';
 import 'sync_screen.dart';
 
+import 'ai/foto.dart';
+
 class PengaturanScreen extends StatefulWidget {
   const PengaturanScreen({
     super.key,
@@ -1042,6 +1044,8 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
             const SizedBox(height: 14),
             _buildSyncCard(),
           ],
+          ListTile(title: const Text('Foto produk dan faktur • Gemini'),
+            onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const FotoPage(null)))),
         ],
       ),
     );

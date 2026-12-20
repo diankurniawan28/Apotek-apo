@@ -1,0 +1,30 @@
+import 'package:sqflite/sqflite.dart';
+import '../../domain/enums/fase4_enums.dart';
+import '../../domain/models/domain_exceptions.dart';
+import '../../services/gemini_foto_service.dart';
+import 'fase4_db_helper.dart';
+import 'pengguna_repository.dart';
+
+class AiReview {
+  AiReview(this.access, this.source, this.checked);
+  final AksesLaporan access;
+  final AiDraft source;
+  final Fields checked;
+
+  static void requireForPhoto(AiDraft? source, AiReview? review) {
+    if (source != null && !identical(source, review?.source)) {
+      throw const AuthorizationException('Draf foto ini belum diverifikasi apoteker.');
+    }
+  }
+
+  Future<void> record(Database db, Transaction txn, String entity, String id, DateTime now) async {
+    final user = await access.aktorBerwenang(db, AksiRbac.siapkanEtiketStokEntri, executor: txn);
+    if (!user.peran.isApoteker || !user.hasValidSipaOn(now)) {
+      throw const AuthorizationException('Perlu apoteker dengan SIPA aktif.');
+    }
+    final entry = await insertAuditApotekInTxn(txn, now: now, aktor: user,
+      aksi: 'verifikasi_foto', entitas: entity, entitasId: id, enqueueOutbox: false,
+      detail: {'model': GeminiFotoService.model, 'asli': source.fields, 'baris': source.items, 'konfirmasi': checked});
+    if (entry == null) throw const DomainValidationException('Audit tidak tersedia.');
+  }
+}

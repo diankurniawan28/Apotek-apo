@@ -13,6 +13,7 @@ import '../../../domain/utils/tanggal_ed_parser.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/farmasi_badges.dart';
 import 'pembelian_form_screen.dart';
+import '../ai/faktur.dart';
 
 class PembelianDetailScreen extends StatefulWidget {
   const PembelianDetailScreen({
@@ -110,7 +111,9 @@ class _PembelianDetailScreenState extends State<PembelianDetailScreen> {
     if (d == null || _submitting) return;
     setState(() => _submitting = true);
     try {
-      await widget.pembelianRepository.postingPembelian(d.pembelian.id);
+      final posted = await postInvoice(context, widget.pembelianRepository,
+          widget.obatRepository.reviewers, d.pembelian.id);
+      if (!posted) return;
       _mutated = true;
       if (!mounted) return;
       await _loadData();

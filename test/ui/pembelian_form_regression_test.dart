@@ -1,3 +1,10 @@
+import 'package:apotek_app/data/repositories/ai_review.dart';
+import 'package:apotek_app/ui/screens/pembelian/pembelian_detail_screen.dart';
+import 'package:apotek_app/domain/models/pembelian.dart';
+import 'package:apotek_app/services/gemini_foto_service.dart';
+import 'package:apotek_app/domain/enums/fase4_enums.dart';
+import 'package:apotek_app/domain/models/domain_exceptions.dart';
+import 'package:apotek_app/domain/utils/pin_hasher.dart';
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/pembelian_repository.dart';
@@ -48,6 +55,7 @@ void main() {
   Future<ObatWithSatuan> seedObat({
     required String id,
     required String sku,
+    String? nie,
     required String nama,
     required GolonganObat golongan,
     required JenisSp jenisSp,
@@ -55,6 +63,7 @@ void main() {
     final obat = Obat(
       id: id,
       kodeSku: sku,
+      nieBpom: nie,
       namaObat: nama,
       bentukSediaan: 'Tablet',
       kekuatan: '500 mg',
@@ -81,6 +90,144 @@ void main() {
     await obatRepo.saveObat(obat: obat, satuanList: <SatuanObat>[sat]);
     return (await obatRepo.getObatWithSatuan(id))!;
   }
+
+  testWidgets('Foto faktur: koreksi, ED, konfirmasi per baris, duplikat dan kontrol sebelum mutasi', (tester) async {
+    tester.view.physicalSize = const Size(1100, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const nie = 'ABC1234567890A1';
+    await supplierRepo.saveSupplier(const Supplier(id: 'sup', kodeSupplier: 'SUP-01',
+      namaSupplier: 'PBF Sintetis', jenisPemasok: JenisPemasok.pbfResmi,
+      noIzinPbf: 'PBF-UJI', createdAt: '2026-12-06T00:00:00Z', updatedAt: '2026-12-06T00:00:00Z'));
+    final product = await seedObat(id: 'uji', sku: 'OBT-0067', nama: 'Produk Uji', nie: nie,
+      golongan: GolonganObat.bebas, jenisSp: JenisSp.reguler);
+    final apj = await obatRepo.reviewers.buatPengguna(nama: 'APJ Uji', peran: PeranPengguna.apj,
+      nomorSipa: 'SIPA-UJI', pin: '123456', pinIterationsOverride: PinHasher.minIterations);
+    final draft = AiDraft.parse(AiDraftKind.faktur, {
+      'supplierNama': 'PBF Sintetis', 'nomorFaktur': 'FV-1', 'tanggalFaktur': '2026-12-06',
+      'jumlahBaris': '2', 'totalFaktur': '3999',
+      'items': [for (final batch in ['A1', 'B2']) {
+        'nieBpom': nie, 'kekuatan': '500 mg', 'bentukSediaan': 'Tablet', 'kemasan': 'Tablet',
+        'nomorBatch': batch, 'qtyBeli': '2', 'qtyBonus': '1', 'hargaSatuan': '1000',
+      }],
+    });
+    await tester.pumpWidget(MaterialApp(home: PembelianFormScreen(
+      pembelianRepository: pembelianRepo, supplierRepository: supplierRepo,
+      obatRepository: obatRepo, pengaturanRepository: pengaturanRepo,
+      clock: () => fixedToday, readInvoice: () async => draft)));
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+    await tap(find.text('Isi dari foto faktur'));
+    expect(find.text('Draf AI, belum diverifikasi'), findsOneWidget);
+    await tap(find.text('Simpan Draft'));
+    expect(find.textContaining('Jumlah baris atau total berbeda'), findsOneWidget);
+    expect(await appDb.db.query('pembelian'), isEmpty);
+    await tester.enterText(find.widgetWithText(TextField, 'Total tercetak (Rp)'), '4000');
+    for (final n in [1, 2]) {
+      await tap(find.textContaining('Pilih ED $n ·'));
+      await tap(find.text('OK'));
+    }
+    Future<void> confirm(String action, String pin) async {
+      await tap(find.text(action));
+      expect(find.text('Batch 1: A1'), findsOneWidget);
+      expect(find.text('Batch 2: B2'), findsOneWidget);
+      final checks = find.descendant(of: find.byType(AlertDialog), matching: find.byType(CheckboxListTile));
+      final count = checks.evaluate().length;
+      expect(tester.widgetList<CheckboxListTile>(checks).every((tile) => tile.value == false), isTrue);
+      expect(count, greaterThan(20));
+      for (var i = 0; i < count - 1; i++) {
+        await tap(checks.at(i));
+      }
+      await tap(find.descendant(of: find.byType(AlertDialog), matching: find.byType(DropdownButtonFormField<String>)));
+      await tap(find.text('APJ Uji').last);
+      await tester.enterText(find.widgetWithText(TextField, 'PIN apoteker'), pin);
+      await tester.pumpAndSettle();
+      final verify = find.widgetWithText(FilledButton, 'Verifikasi PIN');
+      expect(tester.widget<FilledButton>(verify).onPressed, isNull);
+      await tap(checks.last);
+      await tap(verify);
+    }
+
+    await confirm('Simpan Draft', '654321');
+    expect(find.textContaining('PIN salah untuk APJ Uji'), findsOneWidget);
+    expect(await appDb.db.query('pembelian'), isEmpty);
+    expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), isEmpty);
+    expect(await appDb.db.query('mutasi_stok'), isEmpty);
+    await confirm('Simpan Draft', '123456');
+    final header = (await appDb.db.query('pembelian')).single;
+    expect(header['total_faktur'], 4000);
+    final audit = (await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'")).single;
+    expect(audit['aktor_id'], apj.id);
+    expect(audit['detail_json'], contains('3999'));
+    expect(audit['detail_json'], contains('4000'));
+    expect(await pembelianRepo.matchPhoto('sup', 'FV-1', '2026-12-05'), contains('tanggal berbeda'));
+    expect(await pembelianRepo.matchPhoto('sup', 'FV-1', '2026-12-06'), 'Faktur sudah ada.');
+    Future<PembelianDetail> attempt(String number, AiReview? review) =>
+        pembelianRepo.saveDraftPembelian(
+          photoSource: draft,
+          review: review,
+          supplierId: 'sup',
+          nomorFaktur: number,
+          tanggalFakturInput: '2026-12-05',
+          tanggalTerimaInput: '2026-12-06',
+          items: [PembelianItemInput(
+            obat: product.obat, satuan: product.satuanList.single, nomorBatch: 'C3',
+            tanggalEdInput: '2030-01-01', qtyBeliInput: 2, hargaBeliSatuan: 1000,
+          )],
+        );
+    await expectLater(attempt('FV-2', null), throwsA(isA<AuthorizationException>()));
+    final access = await obatRepo.reviewers.verifikasiAksesLaporan(penggunaId: apj.id, pin: '123456');
+    final review = AiReview(access, draft, const {'Jumlah baris': '2', 'Total cetak': '4000'});
+    await expectLater(attempt('FV-1', review), throwsA(isA<DomainValidationException>()
+        .having((e) => e.message, 'duplikat lintas tanggal', contains('sudah terdaftar aktif'))));
+    await expectLater(attempt('FV-2', review), throwsA(isA<DomainValidationException>()
+        .having((e) => e.message, 'baris hilang', contains('Jumlah baris atau total berbeda'))));
+    expect(await appDb.db.query('pembelian'), hasLength(1));
+    expect(await appDb.db.query('pembelian_item'), hasLength(2));
+    expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), [audit]);
+    expect(await appDb.db.query('mutasi_stok'), isEmpty);
+    final id = header['id'] as String;
+    await appDb.db.update('pembelian', {'total_faktur': 3999, 'verifikasi_fisik_sesuai': 1});
+    await expectLater(pembelianRepo.postingPembelian(id), throwsA(isA<DomainValidationException>()
+      .having((e) => e.message, 'alasan', contains('Jumlah baris atau total berbeda'))));
+    expect(await appDb.db.query('mutasi_stok'), isEmpty);
+    await appDb.db.update('pembelian', {'total_faktur': 4000});
+    await expectLater(pembelianRepo.postingPembelian(id), throwsA(isA<DomainValidationException>()
+      .having((e) => e.message, 'alasan', contains('ED dekat'))));
+    expect(await appDb.db.query('mutasi_stok'), isEmpty);
+    await appDb.db.update('pembelian_item', {'konfirmasi_ed_dekat': 1});
+    await expectLater(pembelianRepo.postingPembelian(id, aktorId: apj.id), throwsA(isA<AuthorizationException>()));
+    expect(await appDb.db.query('mutasi_stok'), isEmpty);
+    await tester.pumpWidget(MaterialApp(
+      key: const ValueKey('detail-foto'),
+      home: PembelianDetailScreen(
+        pembelianId: id,
+        pembelianRepository: pembelianRepo,
+        supplierRepository: supplierRepo,
+        obatRepository: obatRepo,
+        pengaturanRepository: pengaturanRepo,
+        clock: () => fixedToday,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await confirm('Posting ke Stok', '654321');
+    expect(find.textContaining('PIN salah untuk APJ Uji'), findsOneWidget);
+    expect(await appDb.db.query('mutasi_stok'), isEmpty);
+    expect((await pembelianRepo.getPembelianDetail(id))!.pembelian.statusFaktur, StatusFaktur.draft);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await confirm('Posting ke Stok', '123456');
+    expect((await pembelianRepo.getPembelianDetail(id))!.pembelian.statusFaktur, StatusFaktur.diposting);
+    expect((await obatRepo.reviewers.getPenggunaById(apj.id))!.pinFailedCount, 0);
+    expect(await appDb.db.query('audit_apotek', where: "aksi = 'posting_faktur_pbf' AND aktor_id = ?", whereArgs: [apj.id]), hasLength(1));
+    expect(await appDb.db.query('mutasi_stok'), hasLength(2));
+  });
 
   group('Regresi UI PR #3 (Lockout UNIQUE Form Faktur/SP, Filter Obat SP Terkendali, & SO Pilih Obat > 25)', () {
     testWidgets(

@@ -14,6 +14,11 @@ import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
 import '../widgets/segmented_toggle.dart';
 import '../widgets/sticky_save_bar.dart';
+import '../../data/repositories/ai_review.dart';
+import '../../domain/utils/ai_farmasi_rules.dart';
+import '../../services/gemini_foto_service.dart';
+import 'ai/foto.dart';
+import 'ai/faktur.dart';
 
 class ObatFormScreen extends StatefulWidget {
   const ObatFormScreen({
@@ -23,7 +28,10 @@ class ObatFormScreen extends StatefulWidget {
     this.existing,
     this.clock,
     this.barcodeScanner,
+    this.invoiceRow,
   });
+
+  final Fields? invoiceRow;
 
   final ObatRepository obatRepository;
   final RakRepository? rakRepository;
@@ -188,6 +196,20 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
       _loadSatuanDasarLock();
     }
     _loadRak();
+    final row = widget.invoiceRow;
+    if (row != null && !_isEdit) _applyPhoto(AiDraft(row, const []));
+  }
+
+  AiDraft? _photo;
+  void _applyPhoto(AiDraft draft) {
+    _photo = draft;
+    final f = draft.fields;
+    _namaController.text = f['namaObat'] ?? '';
+    _zatAktifController.text = f['zatAktif'] ?? '';
+    _kekuatanController.text = f['kekuatan'] ?? '';
+    _nieBpomController.text = f['nieBpom'] ?? '';
+    _pabrikController.text = f['pabrikPrinsipal'] ?? '';
+    _bentukSediaan = f['bentukSediaan'];
   }
 
   Future<void> _loadRak() async {
@@ -502,7 +524,30 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
       );
 
       setState(() => _isSaving = true);
-      await widget.obatRepository.saveObat(obat: obat, satuanList: satuanList);
+      AiReview? review;
+      final photo = _photo;
+      if (photo != null) {
+        regularOnly(obat);
+        masterKey(obat, satuanList.first);
+        final values = {
+          'Nama': obat.namaObat, 'Zat aktif': obat.zatAktif ?? '', 'NIE (cek manual BPOM)': obat.nieBpom!,
+          'Kekuatan': obat.kekuatan!, 'Bentuk': obat.bentukSediaan!, 'Pabrik': obat.pabrikPrinsipal ?? '',
+          'Golongan': obat.golonganObat.label, 'Wajib resep': obat.wajibResep ? 'Ya' : 'Tidak',
+          'Status terkendali / SP': obat.jenisSp.label, 'Suhu': obat.kondisiSuhu.name,
+          'Harga beli': '${obat.hargaBeliReferensi}',
+          for (final s in satuanList) 'Kemasan ${s.namaSatuan}': '${s.faktorKeDasar} ${obat.satuanDasar}, Rp${s.hargaJual}',
+        };
+        final access = await verifyDraft(context, widget.obatRepository.reviewers, values);
+        if (!mounted) return;
+        if (access == null) { setState(() => _isSaving = false); return; }
+        review = AiReview(access, photo, values);
+      }
+      await widget.obatRepository.saveObat(
+        obat: obat,
+        satuanList: satuanList,
+        photoSource: photo,
+        review: review,
+      );
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on DomainValidationException catch (e) {
@@ -608,6 +653,12 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
           controller: _scrollController,
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
           children: <Widget>[
+            if (!_isEdit && _photo == null)
+              TextButton(onPressed: _isSaving ? null : () async {
+                final draft = await Navigator.push<AiDraft>(context, MaterialPageRoute(builder: (_) => const FotoPage(AiDraftKind.produk)));
+                if (mounted && draft != null) setState(() => _applyPhoto(draft));
+              }, child: const Text('Isi dari foto kemasan')),
+            if (_photo != null) InfoBannerBox(isWarning: true, text: '$draftLabel. Perlu cek manual NIE dan kemasan: ${_photo!.fields['kemasan'] ?? 'tidak terbaca'}. Pilih satuan dan golongan sesuai kemasan asli.'),
             // Pertahankan slot banner error tetap ada agar FormFieldState tidak terbuang saat error muncul/hilang.
             if (_formError != null)
               Padding(

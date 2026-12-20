@@ -21,6 +21,7 @@ import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
 import 'ai_review.dart';
+import '../../services/gemini_foto_service.dart' show AiDraft;
 import 'pengguna_repository.dart';
 import '../../domain/utils/ai_farmasi_rules.dart';
 import 'jurnal_repository.dart';
@@ -620,6 +621,7 @@ class PembelianRepository {
   }
 
   Future<PembelianDetail> saveDraftPembelian({
+    AiDraft? photoSource,
     AiReview? review,
     String? id,
     String? nomorPenerimaan,
@@ -646,6 +648,7 @@ class PembelianRepository {
     String? catatan,
     required List<PembelianItemInput> items,
   }) async {
+    AiReview.requireForPhoto(photoSource, review);
     final cleanNomorFaktur = nomorFaktur.trim();
     if (cleanNomorFaktur.isEmpty) {
       throw const DomainValidationException('Nomor faktur PBF wajib diisi.');
@@ -941,7 +944,11 @@ class PembelianRepository {
           );
         }
         if (review != null || id != null) {
-          await _checkInvoice(txn, (await _getPembelianDetailInExecutor(txn, pembelianId))!, now);
+          final detail = (await _getPembelianDetailInExecutor(txn, pembelianId))!;
+          final audited = await _checkInvoice(txn, detail, now);
+          if (review != null && !audited) {
+            throw const AuthorizationException('Audit verifikasi faktur tidak ditemukan.');
+          }
         }
       });
     } on DatabaseException catch (e) {

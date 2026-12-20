@@ -11,6 +11,12 @@ class AiReview {
   final AiDraft source;
   final Fields checked;
 
+  static void requireForPhoto(AiDraft? source, AiReview? review) {
+    if (source != null && !identical(source, review?.source)) {
+      throw const AuthorizationException('Draf foto ini belum diverifikasi apoteker.');
+    }
+  }
+
   Future<void> record(Database db, Transaction txn, String entity, String id, DateTime now) async {
     final user = await access.aktorBerwenang(db, AksiRbac.siapkanEtiketStokEntri, executor: txn);
     if (!user.peran.isApoteker || !user.hasValidSipaOn(now)) {

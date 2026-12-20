@@ -12,6 +12,7 @@ import '../db/app_database.dart';
 import 'sync_db_helper.dart';
 import 'pengguna_repository.dart';
 import 'ai_review.dart';
+import '../../services/gemini_foto_service.dart' show AiDraft;
 import '../../domain/utils/ai_farmasi_rules.dart';
 
 class ScannedBarcodeLookupResult {
@@ -67,14 +68,29 @@ class ObatRepository {
   PenggunaRepository get reviewers => PenggunaRepository(_appDb);
 
   Future<void> saveObat({
+    AiDraft? photoSource,
     AiReview? review,
     required Obat obat,
     required List<SatuanObat> satuanList,
   }) async {
+    AiReview.requireForPhoto(photoSource, review);
     validateObatDanSatuan(obat: obat, satuanList: satuanList);
 
     try {
       await _db.transaction((txn) async {
+        final existing = await txn.query(
+          'obat',
+          columns: <String>['id', 'created_at', 'updated_at', 'satuan_dasar'],
+          where: 'id = ?',
+          whereArgs: <Object?>[obat.id],
+          limit: 1,
+        );
+        String? baseUpdatedAt;
+        if (existing.isNotEmpty && review != null) {
+          throw const AuthorizationException(
+            'Draf foto hanya untuk obat baru. Gunakan formulir manual untuk perubahan.',
+          );
+        }
         if (review != null) {
           regularOnly(obat);
           final packs = satuanList.where((s) => s.isSatuanBeliDefault);
@@ -94,19 +110,6 @@ class ObatRepository {
               throw const DomainValidationException('Produk sudah ada. Periksa NIE, kekuatan, bentuk dan kemasan.');
             }
           }
-        }
-        final existing = await txn.query(
-          'obat',
-          columns: <String>['id', 'created_at', 'updated_at', 'satuan_dasar'],
-          where: 'id = ?',
-          whereArgs: <Object?>[obat.id],
-          limit: 1,
-        );
-        String? baseUpdatedAt;
-        if (existing.isNotEmpty && review != null) {
-          throw const AuthorizationException(
-            'Draf foto hanya untuk obat baru. Gunakan formulir manual untuk perubahan.',
-          );
         }
         if (existing.isNotEmpty) {
           baseUpdatedAt = existing.first['updated_at'] as String?;

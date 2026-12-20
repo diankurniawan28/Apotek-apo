@@ -73,6 +73,15 @@ void main() {
     );
     await save('0061', 'Dus', 100);
     await save('0062', 'Blister', 10);
+    await expectLater(save('0061', 'Botol', 30), throwsA(isA<AuthorizationException>()));
+    await expectLater(obatRepo.saveObat(
+      obat: obat.copyWith(id: 'conflict', kodeSku: 'OBT-0061'),
+      satuanList: [units.single.copyWith(obatId: 'conflict')],
+      review: AiReview(access, const AiDraft({'kemasan': 'Tablet'}, []), const {'Kemasan': 'Tablet'}),
+    ), throwsA(isA<DomainValidationException>()
+        .having((e) => e.message, 'konflik sesudah audit', contains('Kode SKU'))));
+    expect(await appDb.db.query('audit_apotek', where: "entitas_id = 'conflict'"), isEmpty);
+    expect(await appDb.db.query('satuan_obat', where: "obat_id = 'conflict'"), isEmpty);
     await expectLater(save('0063', 'dus', 100), throwsA(isA<DomainValidationException>()
       .having((e) => e.message, 'alasan', contains('Produk sudah ada'))));
     expect(await appDb.db.query('obat'), hasLength(2));
@@ -120,6 +129,10 @@ void main() {
       ),
     ];
     await expectLater(
+      obatRepo.saveObat(obat: obat, satuanList: units, photoSource: review.source, review: null),
+      throwsA(isA<AuthorizationException>()),
+    );
+    await expectLater(
       obatRepo.saveObat(obat: obat, satuanList: units, review: review),
       throwsA(isA<AuthorizationException>()),
     );
@@ -137,6 +150,7 @@ void main() {
       throwsA(isA<AuthorizationException>()),
     );
     expect(await appDb.db.query('obat'), before);
+    expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), isEmpty);
   });
 
   group('Aturan Golongan/SP/NPP, Soft-Archive, dan Alert ED/Stok', () {

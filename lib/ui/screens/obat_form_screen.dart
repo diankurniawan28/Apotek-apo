@@ -542,7 +542,12 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
         if (access == null) { setState(() => _isSaving = false); return; }
         review = AiReview(access, photo, values);
       }
-      await widget.obatRepository.saveObat(obat: obat, satuanList: satuanList, review: review);
+      await widget.obatRepository.saveObat(
+        obat: obat,
+        satuanList: satuanList,
+        photoSource: photo,
+        review: review,
+      );
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on DomainValidationException catch (e) {

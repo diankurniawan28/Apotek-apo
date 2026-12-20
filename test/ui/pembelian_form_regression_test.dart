@@ -1,3 +1,4 @@
+import 'package:apotek_app/data/repositories/ai_review.dart';
 import 'package:apotek_app/ui/screens/pembelian/pembelian_detail_screen.dart';
 import 'package:apotek_app/domain/models/pembelian.dart';
 import 'package:apotek_app/services/gemini_foto_service.dart';
@@ -167,14 +168,30 @@ void main() {
     expect(audit['detail_json'], contains('4000'));
     expect(await pembelianRepo.matchPhoto('sup', 'FV-1', '2026-12-05'), contains('tanggal berbeda'));
     expect(await pembelianRepo.matchPhoto('sup', 'FV-1', '2026-12-06'), 'Faktur sudah ada.');
-    await expectLater(pembelianRepo.saveDraftPembelian(
-      supplierId: 'sup', nomorFaktur: 'FV-1', tanggalFakturInput: '2026-12-05',
-      tanggalTerimaInput: '2026-12-06', items: [PembelianItemInput(
-        obat: product.obat, satuan: product.satuanList.single, nomorBatch: 'C3',
-        tanggalEdInput: '2030-01-01', qtyBeliInput: 2, hargaBeliSatuan: 1000,
-      )]), throwsA(isA<DomainValidationException>()
+    Future<PembelianDetail> attempt(String number, AiReview? review) =>
+        pembelianRepo.saveDraftPembelian(
+          photoSource: draft,
+          review: review,
+          supplierId: 'sup',
+          nomorFaktur: number,
+          tanggalFakturInput: '2026-12-05',
+          tanggalTerimaInput: '2026-12-06',
+          items: [PembelianItemInput(
+            obat: product.obat, satuan: product.satuanList.single, nomorBatch: 'C3',
+            tanggalEdInput: '2030-01-01', qtyBeliInput: 2, hargaBeliSatuan: 1000,
+          )],
+        );
+    await expectLater(attempt('FV-2', null), throwsA(isA<AuthorizationException>()));
+    final access = await obatRepo.reviewers.verifikasiAksesLaporan(penggunaId: apj.id, pin: '123456');
+    final review = AiReview(access, draft, const {'Jumlah baris': '2', 'Total cetak': '4000'});
+    await expectLater(attempt('FV-1', review), throwsA(isA<DomainValidationException>()
         .having((e) => e.message, 'duplikat lintas tanggal', contains('sudah terdaftar aktif'))));
+    await expectLater(attempt('FV-2', review), throwsA(isA<DomainValidationException>()
+        .having((e) => e.message, 'baris hilang', contains('Jumlah baris atau total berbeda'))));
     expect(await appDb.db.query('pembelian'), hasLength(1));
+    expect(await appDb.db.query('pembelian_item'), hasLength(2));
+    expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), [audit]);
+    expect(await appDb.db.query('mutasi_stok'), isEmpty);
     final id = header['id'] as String;
     await appDb.db.update('pembelian', {'total_faktur': 3999, 'verifikasi_fisik_sesuai': 1});
     await expectLater(pembelianRepo.postingPembelian(id), throwsA(isA<DomainValidationException>()

@@ -958,6 +958,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
         return;
       }
       final saved = await widget.pembelianRepository.saveDraftPembelian(
+        photoSource: draft,
         review: review,
         id: _draftId,
         nomorFaktur: _nomorFakturCtrl.text,

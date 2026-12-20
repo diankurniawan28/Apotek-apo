@@ -92,13 +92,15 @@ Fitur opsional ini memerlukan internet. Input manual tetap tersedia saat luring,
 4. Pilih ED tiap baris lewat kalender. Ketuk item untuk mengoreksi batch, harga, jumlah beli, bonus, diskon dan PPN. ED lewat ditolak. Penerimaan ED dekat tetap memerlukan konfirmasi tersendiri.
 5. Pilih **Simpan Draft** atau **Posting ke Stok**, lalu cocokkan setiap nilai dan masukkan PIN apoteker. Audit lokal mencatat nilai awal, koreksi, aktor dan waktu. Menyimpan draf belum menambah stok. Saat membuka kembali draf foto untuk posting, verifikasi ulang dengan PIN apoteker. Saat posting, aplikasi memeriksa ulang baris dan total terhadap konfirmasi. Jika nilai terverifikasi berubah, batalkan draf dan periksa ulang dari awal.
 
+Draf foto tanpa verifikasi yang sesuai ditolak. Jika penyimpanan gagal karena kode SKU atau nomor faktur ganda, transaksi dibatalkan bersama catatan verifikasinya.
+
 Jika PIN salah, ulangi tindakan, periksa kembali tiap nilai dan masukkan PIN yang benar. Lima kesalahan mengunci akun selama lima menit.
 
 Uji sintetis menggunakan respons tiruan di layar pembelian. Kamera, kuota layanan nyata dan hasil pembacaan foto fisik masih perlu uji perangkat.
 
 ### Pemeriksaan otomatis
 
-GitHub Actions menjalankan pemeriksaan rilis Android dengan JDK 21 karena parser JavaDoc pada Android lint menggunakan `List.removeLast()`. Di Windows, setiap skenario migrasi dua perangkat dari v18–v20 dengan transfer konsinyasi mendapat waktu maksimal dua menit untuk migrasi dan sinkronisasi. Semua pemeriksaan hasil tetap dijalankan.
+GitHub Actions menjalankan pemeriksaan rilis Android dengan JDK 21 karena parser JavaDoc pada Android lint menggunakan `List.removeLast()`. Di Windows, setiap skenario migrasi dua perangkat dari v18–v20 dengan transfer konsinyasi mendapat waktu maksimal dua menit untuk migrasi dan sinkronisasi. Batas yang sama berlaku untuk migrasi v18 dan v19 saat memeriksa bukti setoran yang datang terlambat. Semua pemeriksaan hasil tetap dijalankan.
 
 ## Windows 1 (`v0.15.0+47`)
 

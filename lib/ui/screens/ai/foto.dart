@@ -24,6 +24,7 @@ class _FotoState extends State<FotoPage> {
 
   @override
   void dispose() {
+    if (widget.kind != null) tutupPratinjau();
     reader.dispose();
     keyInput.dispose();
     final old = image;

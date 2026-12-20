@@ -1,6 +1,7 @@
 package id.apotekpribadi.app
 
 import android.Manifest
+import android.view.WindowManager
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
@@ -79,7 +80,12 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "id.apotekpribadi.app/foto")
             .setMethodCallHandler { call, result ->
+                if (call.method == "tutupPratinjau") {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    return@setMethodCallHandler result.success(null)
+                }
                 if (fotoResult != null) return@setMethodCallHandler result.error("busy", "Foto aktif", null)
+                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 fotoResult = result
                 try {
                     if (call.method == "kamera") {

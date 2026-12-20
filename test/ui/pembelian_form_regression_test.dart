@@ -111,7 +111,7 @@ void main() {
         'nieBpom': nie, 'kekuatan': '500 mg', 'bentukSediaan': 'Tablet', 'kemasan': 'Tablet',
         'nomorBatch': batch, 'qtyBeli': '2', 'qtyBonus': '1', 'hargaSatuan': '1000',
       }],
-    });
+    }, captureId: 'sesi-A');
     await tester.pumpWidget(MaterialApp(home: PembelianFormScreen(
       pembelianRepository: pembelianRepo, supplierRepository: supplierRepo,
       obatRepository: obatRepo, pengaturanRepository: pengaturanRepo,
@@ -222,6 +222,16 @@ void main() {
     await expectLater(attempt('FV-2', null), throwsA(isA<AuthorizationException>()));
     final access = await obatRepo.reviewers.verifikasiAksesLaporan(penggunaId: apj.id, pin: '123456');
     final review = AiReview(access, draft, const {'Jumlah baris': '2', 'Total cetak': '4000'});
+    expect(identical(review.source, draft), isFalse);
+    for (final wrong in [
+      AiReview(access, draft, const {}),
+      AiReview(access, AiDraft(draft.fields, draft.items, captureId: 'sesi-B'), review.checked),
+      AiReview(access, AiDraft(draft.fields, draft.items.reversed.toList(), captureId: draft.captureId), review.checked),
+      AiReview(access, AiDraft({...draft.fields, 'totalFaktur': '4000'}, draft.items,
+          captureId: draft.captureId), review.checked),
+    ]) {
+      await expectLater(attempt('FV-2', wrong), throwsA(isA<AuthorizationException>()));
+    }
     await expectLater(attempt('FV-1', review), throwsA(isA<DomainValidationException>()
         .having((e) => e.message, 'duplikat lintas tanggal', contains('sudah terdaftar aktif'))));
     await expectLater(attempt('FV-2', review), throwsA(isA<DomainValidationException>()

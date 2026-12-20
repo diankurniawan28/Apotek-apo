@@ -55,6 +55,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch Audit Gelombang 3** | `v0.14.1+46` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.14.1) | Uji otomatis **Serahkan ke Kasir** kini membuktikan perpindahan ke tab Kasir tanpa ketukan manual, dan README mengoreksi riwayat dialog PIN yang dapat digulir sejak `v0.13.0`. Tanpa perubahan perilaku, skema `v29`, Rupiah integer, FEFO, atau izin. |
 | **Windows 1** | `v0.15.0+47` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.15.0) | Build Windows x64, SQLite FFI per profil pengguna, serta ekspor CSV dan PDF ke berkas. Pemindaian kamera, cetak thermal Bluetooth, dan Android System Print tetap khusus Android. |
 | **Foto kemasan dan faktur** | `v0.16.0+48` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.16.0) | Draf Gemini opsional, verifikasi PIN apoteker per dokumen dan pemeriksaan ulang sebelum stok masuk. Skema SQLite tetap `v29`. |
+| **Pemantapan verifikasi foto** | `v0.16.1+49` | [Kandidat QA #58](https://github.com/diankurniawan28/Apotek-apo/pull/58) | Verifikasi sumber, sesi dan nilai obat, perlindungan pratinjau Android serta pesan galat Gemini. Belum dirilis. |
 
 ## Beranda, Kasir, dan Bayar
 
@@ -75,7 +76,27 @@ Gelombang ini menata ulang layar back-office tanpa mengubah skema SQLite `v29`, 
 
 CI menjalankan alur sintetis 360 × 640 dp teks 130% (termasuk area keyboard 300 dp), memverifikasi Swamedikasi dan PIN pada teks 200%, serta mengunggah minimal enam tangkapan artefak: Keuangan, Laba Rugi, Arus Kas/Neraca, SDM, Pengaturan/Sync, Stok, dan Resep. Pengujian perangkat fisik, printer, dan kamera masih terbuka.
 
-## Foto kemasan dan faktur (`v0.16.0+48`)
+## Foto kemasan dan faktur
+
+**Kandidat QA `v0.16.1+49` ditahan untuk audit status penjualan dan stok minimal.** Untuk input foto, sumber dan konfirmasi wajib memiliki sesi yang sama dan tidak kosong. Apoteker mencentang setiap entri dalam daftar berikut, termasuk entri opsional yang kosong.
+
+- Identitas obat meliputi SKU, nama, zat aktif, NIE (cek manual BPOM), kekuatan, bentuk dan pabrik.
+- Pemeriksaan farmasi meliputi golongan, wajib resep, status terkendali/SP, suhu, OWA, batas OWA dan LASA.
+- Pilihan pengguna meliputi satuan dasar, **Status Penjualan** (Dijual atau Tidak Dijual), **Stok Minimal**, harga jual dasar dan harga beli.
+- Untuk tiap satuan, periksa nama kemasan, faktor konversi dan harga jual, barcode serta peran satuan (dasar, utama beli atau utama jual).
+
+Konfirmasi kemasan saja atau perubahan nilai dalam daftar ini setelah konfirmasi membatalkan penyimpanan. Stok minimal adalah ambang peringatan dan tidak menambah stok. Input manual tetap dapat digunakan tanpa sumber maupun konfirmasi foto.
+
+Paket `v0.16.0+48` yang sudah terbit belum memuat pemantapan ini. Konfirmasi menyimpan salinan nilai awal dan urutan baris. Pembacaan Gemini lain mendapat ID sesi baru meski hasilnya sama. Setelah simpan, buka kembali draf melalui detail faktur dan verifikasi PIN lagi. Obat tanpa satuan ditolak. Galat akses, permintaan, model, kuota, layanan atau koneksi menampilkan pesan lokal tanpa isi respons. Skema tetap v29.
+
+### Uji perangkat Android yang masih diperlukan
+
+1. Siapkan cetakan dan gambar sintetis bertuliskan **CONTOH A**, Tablet 5 mg, Dus 100. Buat faktur **UJI-01** dengan satu baris, batch A1, ED tahun depan, 2 × Rp1.000, bonus 1, total Rp2.000. Gunakan basis data uji kosong, tanpa kunci API atau informasi pribadi.
+2. Ulangi untuk kemasan dan faktur. Di **Ambil foto**, tolak izin lalu pastikan bisa kembali manual. Izinkan kamera, ambil gambar contoh. Ulangi lewat **Pilih gambar** dan batalkan sekali sebelum memilih berkas.
+3. Saat kamera dan pratinjau aplikasi terbuka, pindah ke daftar aplikasi terkini. Pastikan gambar tidak terlihat dan tangkapan layar diblokir. Kembali ke pratinjau, periksa orientasi dan keterbacaan. Pemilih galeri sistem berada di luar kendali aplikasi.
+4. Pastikan kirim terkunci sebelum persetujuan dan persetujuan hilang saat mengganti gambar. Tanpa kunci, coba kirim setelah menyetujui. Pastikan ada arahan input manual dan stok tetap kosong. Tutup pratinjau lalu periksa layar biasa kembali normal. Pastikan hasil kamera tidak muncul di galeri. Catat perangkat, versi Android, sumber dan hasil tiap langkah.
+
+### Cara menggunakan fitur
 
 Fitur opsional ini memerlukan internet. Input manual tetap tersedia saat luring, kuota habis, atau pembacaan gagal. Rilis v0.15.0 belum memuat fitur foto.
 
@@ -96,7 +117,7 @@ Draf foto tanpa verifikasi yang sesuai ditolak. Jika penyimpanan gagal karena ko
 
 Jika PIN salah, ulangi tindakan, periksa kembali tiap nilai dan masukkan PIN yang benar. Lima kesalahan mengunci akun selama lima menit.
 
-Uji sintetis menggunakan respons tiruan di layar pembelian. Kamera, kuota layanan nyata dan hasil pembacaan foto fisik masih perlu uji perangkat.
+Uji SQLite obat memeriksa penolakan tanpa perubahan pada obat, satuan, audit, antrean sinkronisasi atau mutasi. Uji layar pembelian menggunakan respons tiruan dan membuka detail langsung dengan ID. Tes detail tersebut mengatur verifikasi fisik dan ED dekat langsung di basis data. Tes formulir terpisah mencentang pemeriksaan fisik dan ED dekat per batch melalui layar. Tes layar obat dimulai dari baris faktur sintetis. Navigasi dari daftar dan pemulihan setelah aplikasi ditutup masih perlu uji perangkat. Kamera, kuota layanan nyata dan hasil pembacaan foto fisik masih perlu uji perangkat.
 
 ### Pemeriksaan otomatis
 
@@ -368,6 +389,10 @@ Saat memilih **Unggah Data Awal ke Server (Inisialisasi)**, aplikasi mencocokkan
 Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanja juga menerima PIN TTK. Pareto obat dan supplier mengikuti total faktur diposting. Usul Belanja menghitung pemakaian bersih dalam satuan dasar dan mengurangi saran dengan sisa SP dikirim atau diterima sebagian. Periode 7, 30, atau 90 hari mengikuti tanggal penjualan. Retur atas penjualan dalam periode itu mengurangi pemakaian sampai tanggal akhir periode. Retur setelah tanggal akhir baru dihitung saat tanggal akhir mencapai tanggal retur dan penjualannya masih masuk periode. Nota batal dikecualikan. Fast moving dan slow moving memakai jumlah terjual 30 hari setelah dikurangi retur. Nilai stok dan angka batch mendekati ED memakai stok aktif yang dapat dijual, dengan batas 30, 60, dan 90 hari yang dihitung secara kumulatif. Hari ED dan tanggal sebelumnya sudah diblokir oleh aturan penjualan. Untuk batch yang sama, Nilai Stok memakai dasar biaya diagnostik Neraca. Mode PKP memakai harga pokok tanpa PPN jika tersedia dan harga beli jika belum tersedia. Mode non-PKP memakai harga beli.
 
 ## Struktur Direktori
+- `lib/ui/screens/ai/foto.dart` menangani persetujuan dan pratinjau. `lib/services/ai_settings_store.dart` mengelola kunci lokal dan pemilihan gambar. Di `android/app/src/main/kotlin/id/apotekpribadi/app/`, `FotoActivity.kt` melindungi kamera dan `MainActivity.kt` melindungi jendela pratinjau.
+- `test/ui/foto_obat_status_test.dart` menguji dua pilihan status dan stok minimal melalui dialog PIN. `test/ui/foto_faktur_ed_test.dart` menguji ED, verifikasi fisik dan PIN melalui formulir faktur.
+- `lib/ui/screens/ai/faktur.dart` menangani konfirmasi tiap nilai dan verifikasi PIN. `lib/ui/screens/pembelian/pembelian_form_screen.dart` memuat draf faktur dan `lib/data/repositories/pembelian_repository.dart` memeriksa ulang faktur sebelum stok masuk.
+- `lib/services/gemini_foto_service.dart` membaca draf. `lib/data/repositories/ai_review.dart` menentukan nilai konfirmasi untuk `lib/ui/screens/obat_form_screen.dart`, mencocokkan sesi dan mencatat audit. `lib/data/repositories/obat_repository.dart` memeriksa ulang nilai obat dan semua satuan sebelum transaksi. Uji sintetis ada di `test/services/gemini_foto_service_test.dart`, `test/data/obat_rules_and_alerts_test.dart` dan `test/ui/pembelian_form_regression_test.dart`.
 - `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync/fase4, model data (termasuk `pengguna`, `shift_kasir`, `resep`, `keuangan`, `mutasi_stok`), aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), pembelian (`BigInt`), RBAC, BUD racikan, aging utang/piutang, builder CSV Register NPP, dan hasher PIN, serta pemformat struk ESC/POS dan layout PDF etiket/dokumen.
 - `lib/data/db/`: skema SQLite `v1–v29`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.
 - `lib/data/repositories/shift_repository.dart` dan `buku_kas_repository.dart`: pemeriksaan waktu pada potret kandidat migrasi dan retur yang diterima lewat sinkronisasi, serta alokasi retur tunai dari bukti dan keputusan petugas untuk Ringkasan Shift dan Buku Kas.

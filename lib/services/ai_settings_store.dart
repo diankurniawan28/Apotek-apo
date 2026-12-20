@@ -12,10 +12,16 @@ class AiSettingsStore {
   Future<void> clear() => _vault.delete(key: _key);
 }
 
+const _fotoChannel = MethodChannel('id.apotekpribadi.app/foto');
+
+Future<void> tutupPratinjau() async {
+  if (Platform.isAndroid) await _fotoChannel.invokeMethod<void>('tutupPratinjau');
+}
+
 Future<Uint8List?> pilihFoto(bool kamera) async {
   Uint8List? bytes;
   if (Platform.isAndroid) {
-    bytes = await const MethodChannel('id.apotekpribadi.app/foto')
+    bytes = await _fotoChannel
         .invokeMethod<Uint8List>(kamera ? 'kamera' : 'galeri');
   } else {
     final file = await openFile(acceptedTypeGroups: const [

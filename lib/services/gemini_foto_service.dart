@@ -1,21 +1,24 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:uuid/uuid.dart';
 
 enum AiDraftKind { produk, faktur }
 
 typedef Fields = Map<String, String>;
 
 class AiDraft {
-  const AiDraft(this.fields, this.items);
+  const AiDraft(this.fields, this.items, {this.captureId});
+  final String? captureId;
   final Fields fields;
   final List<Fields> items;
   static const produk = ['namaObat', 'zatAktif', 'kekuatan', 'bentukSediaan', 'kemasan', 'nieBpom', 'pabrikPrinsipal'];
   static const faktur = ['supplierNama', 'nomorFaktur', 'tanggalFaktur', 'diskonFaktur', 'jumlahBaris', 'totalFaktur'];
   static const baris = [...produk, 'nomorBatch', 'tanggalEd', 'qtyBeli', 'qtyBonus', 'hargaSatuan', 'diskonItem', 'ppnItem'];
 
-  factory AiDraft.parse(AiDraftKind kind, Object? data) {
+  factory AiDraft.parse(AiDraftKind kind, Object? data, {String? captureId}) {
     Fields extract(Object? source, List<String> keys) {
       if (source is! Map<String, dynamic>) throw const FormatException();
       final out = <String, String>{};
@@ -32,11 +35,11 @@ class AiDraft {
       if (out.isEmpty) throw const FormatException();
       return Map.unmodifiable(out);
     }
-    if (kind == AiDraftKind.produk) return AiDraft(extract(data, produk), const []);
+    if (kind == AiDraftKind.produk) return AiDraft(extract(data, produk), const [], captureId: captureId);
     final header = extract(data, faktur);
     final rows = (data as Map)['items'];
     if (rows is! List || rows.isEmpty || rows.length > 100) throw const FormatException();
-    return AiDraft(header, List.unmodifiable(rows.map((row) => extract(row, baris))));
+    return AiDraft(header, List.unmodifiable(rows.map((row) => extract(row, baris))), captureId: captureId);
   }
 }
 
@@ -72,12 +75,29 @@ class GeminiFotoService implements FotoReader {
       });
     try {
       final response = await _client.send(request).timeout(const Duration(seconds: 40));
-      if (response.statusCode == 429) throw const AiUnavailableException('Kuota gratis habis. Lanjutkan secara manual.');
-      if (response.statusCode != 200) throw const FormatException();
+      if (response.statusCode != 200) {
+        final reason = switch (response.statusCode) {
+          400 || 413 || 415 => 'Permintaan ditolak. Periksa foto dan kunci API.',
+          401 || 403 => 'Akses ditolak. Periksa izin kunci API.',
+          404 => 'Model Gemini tidak tersedia.',
+          429 => 'Kuota gratis habis.',
+          >= 500 && < 600 => 'Layanan Gemini sedang bermasalah.',
+          _ => 'Permintaan Gemini gagal.',
+        };
+        throw AiUnavailableException('$reason Lanjutkan secara manual.');
+      }
       final body = await response.stream.bytesToString().timeout(const Duration(seconds: 15));
       final candidate = jsonDecode(body)['candidates'][0];
       if (candidate['finishReason'] != 'STOP') throw const FormatException();
-      return AiDraft.parse(kind, jsonDecode(candidate['content']['parts'][0]['text']),);
+      return AiDraft.parse(
+        kind,
+        jsonDecode(candidate['content']['parts'][0]['text']),
+        captureId: const Uuid().v4(),
+      );
+    } on TimeoutException {
+      throw const AiUnavailableException('Waktu tunggu habis. Lanjutkan secara manual.');
+    } on http.ClientException {
+      throw const AiUnavailableException('Koneksi gagal. Lanjutkan secara manual.');
     } on AiUnavailableException {
       rethrow;
     } catch (_) {

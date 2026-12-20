@@ -197,7 +197,7 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
     }
     _loadRak();
     final row = widget.invoiceRow;
-    if (row != null && !_isEdit) _applyPhoto(AiDraft(row, const []));
+    if (row != null && !_isEdit) _applyPhoto(AiDraft(row, const [], captureId: _uuid.v4()));
   }
 
   AiDraft? _photo;
@@ -528,15 +528,11 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
       final photo = _photo;
       if (photo != null) {
         regularOnly(obat);
+        if (satuanList.isEmpty) {
+          throw const DomainValidationException('Obat wajib memiliki minimal satu satuan dasar.');
+        }
         masterKey(obat, satuanList.first);
-        final values = {
-          'Nama': obat.namaObat, 'Zat aktif': obat.zatAktif ?? '', 'NIE (cek manual BPOM)': obat.nieBpom!,
-          'Kekuatan': obat.kekuatan!, 'Bentuk': obat.bentukSediaan!, 'Pabrik': obat.pabrikPrinsipal ?? '',
-          'Golongan': obat.golonganObat.label, 'Wajib resep': obat.wajibResep ? 'Ya' : 'Tidak',
-          'Status terkendali / SP': obat.jenisSp.label, 'Suhu': obat.kondisiSuhu.name,
-          'Harga beli': '${obat.hargaBeliReferensi}',
-          for (final s in satuanList) 'Kemasan ${s.namaSatuan}': '${s.faktorKeDasar} ${obat.satuanDasar}, Rp${s.hargaJual}',
-        };
+        final values = AiReview.productValues(obat, satuanList);
         final access = await verifyDraft(context, widget.obatRepository.reviewers, values);
         if (!mounted) return;
         if (access == null) { setState(() => _isSaving = false); return; }

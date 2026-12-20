@@ -74,7 +74,9 @@ class ObatRepository {
     required List<SatuanObat> satuanList,
   }) async {
     AiReview.requireForPhoto(photoSource, review);
+    if (review != null) satuanList = List.unmodifiable(satuanList);
     validateObatDanSatuan(obat: obat, satuanList: satuanList);
+    review?.requireProduct(obat, satuanList);
 
     try {
       await _db.transaction((txn) async {

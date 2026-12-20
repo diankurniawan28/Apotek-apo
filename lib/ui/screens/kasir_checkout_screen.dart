@@ -142,7 +142,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
 
     if (resep != null) {
       _verifikasiResepAsli = resep.resepAsliTersimpan;
-      _itemJumlahSesuaiResep = true;
+
     }
 
     final bill = _computeBillSummary();
@@ -272,8 +272,18 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
           : null;
 
       final ev = widget.evaluasi;
+      final resep = widget.resepDetail?.resep;
+      if (resep != null) {
+        if (_noResepController.text.trim().isEmpty ||
+            _noResepController.text.trim() != resep.nomorResep) {
+          throw const DomainValidationException('Nomor tidak cocok dengan resep terskrin.');
+        }
+        if (!_itemJumlahSesuaiResep) {
+          throw const DomainValidationException('Konfirmasi kesesuaian obat dan jumlah dengan resep.');
+        }
+      }
       final infoInput = InfoFarmasiInput(
-        noResep: ev.requiresResep ? _noResepController.text : null,
+        noResep: ev.requiresResep || resep != null ? _noResepController.text : null,
         tanggalResep: ev.requiresResep ? _tanggalResepController.text : null,
         namaDokter: ev.requiresResep ? _namaDokterController.text : null,
         sipDokter: ev.requiresResep ? _sipDokterController.text : null,
@@ -293,7 +303,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         konfirmasiEdukasiOwa: ev.requiresOwaCheck && _konfirmasiEdukasiOwa,
         konfirmasiCekLasa: ev.hasLasa && _konfirmasiCekLasa,
         catatanPenyerahan: _catatanPenyerahanController.text,
-        itemJumlahSesuaiResep: ev.requiresResep && _itemJumlahSesuaiResep,
+        itemJumlahSesuaiResep: _itemJumlahSesuaiResep,
       );
 
       setState(() => _isSaving = true);
@@ -368,7 +378,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         ? parsedCash - totalBayar
         : null;
     final ev = widget.evaluasi;
-    final perluPemeriksaan = ev.requiresResep ||
+    final perluPemeriksaan = widget.resepDetail != null || ev.requiresResep ||
         ev.requiresOwaCheck ||
         ev.requiresPrekursorOotBtCheck ||
         ev.hasLasa ||
@@ -571,7 +581,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               ),
               const SizedBox(height: 10),
             ],
-            if (!ev.requiresResep &&
+            if (widget.resepDetail == null && !ev.requiresResep &&
                 !ev.requiresPrekursorOotBtCheck &&
                 !ev.requiresOwaCheck)
               const InfoBannerBox(
@@ -593,20 +603,25 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                             : 'Penjualan Obat Keras / Prekursor Keras wajib atas resep dokter lengkap (hard-block tanpa resep sesuai PerBPOM 5/2026).')),
               ),
               const SizedBox(height: 10),
+            ],
+            if (ev.requiresResep || widget.resepDetail != null)
               TextField(
+                key: const ValueKey('nomor-resep'),
                 controller: _noResepController,
                 decoration: const InputDecoration(
                   labelText: 'Nomor / Kode Arsip Resep *',
                 ),
               ),
+            if (ev.requiresResep) ...<Widget>[
               const SizedBox(height: 10),
               TextField(
+                readOnly: widget.resepDetail != null,
                 controller: _tanggalResepController,
                 decoration: InputDecoration(
                   labelText: 'Tanggal Resep (YYYY-MM-DD) *',
                   suffixIcon: IconButton(
                     tooltip: 'Pilih tanggal resep',
-                    onPressed: _pickTanggalResep,
+                    onPressed: widget.resepDetail == null ? _pickTanggalResep : null,
                     icon: const Icon(Icons.calendar_today_outlined),
                   ),
                 ),
@@ -616,6 +631,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                 children: <Widget>[
                   Expanded(
                     child: TextField(
+                      readOnly: widget.resepDetail != null,
                       controller: _namaDokterController,
                       decoration: const InputDecoration(
                         labelText: 'Nama Dokter *',
@@ -625,6 +641,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: TextField(
+                      readOnly: widget.resepDetail != null,
                       controller: _sipDokterController,
                       decoration: const InputDecoration(
                         labelText: 'Nomor SIP Dokter *',
@@ -635,6 +652,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               ),
               const SizedBox(height: 10),
               TextField(
+                readOnly: widget.resepDetail != null,
                 controller: _dokterKontakController,
                 decoration: const InputDecoration(
                   labelText: 'Alamat / Telepon Dokter (Opsional)',
@@ -642,6 +660,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               ),
               const SizedBox(height: 10),
               TextField(
+                readOnly: widget.resepDetail != null,
                 controller: _namaPasienController,
                 decoration: const InputDecoration(labelText: 'Nama Pasien *'),
               ),
@@ -654,6 +673,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               ),
               const SizedBox(height: 10),
               TextField(
+                readOnly: widget.resepDetail != null,
                 controller: _alamatPasienController,
                 maxLines: 2,
                 decoration: InputDecoration(
@@ -667,6 +687,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                 children: <Widget>[
                   Expanded(
                     child: TextField(
+                      readOnly: widget.resepDetail != null,
                       controller: _noHpPasienController,
                       keyboardType: TextInputType.phone,
                       decoration: const InputDecoration(
@@ -677,6 +698,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: TextField(
+                      readOnly: widget.resepDetail != null,
                       controller: _usiaPasienController,
                       decoration: const InputDecoration(
                         labelText: 'Usia (Opsional)',
@@ -686,7 +708,10 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                 ],
               ),
               const SizedBox(height: 6),
+            ],
+            if (ev.requiresResep || widget.resepDetail != null)
               CheckboxListTile(
+                key: const ValueKey('konfirmasi-resep'),
                 contentPadding: EdgeInsets.zero,
                 value: _itemJumlahSesuaiResep,
                 onChanged: (v) =>
@@ -699,6 +724,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                   ),
                 ),
               ),
+            if (ev.requiresResep)
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 value: _verifikasiResepAsli,
@@ -709,7 +735,6 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                   style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
                 ),
               ),
-            ],
             if (ev.requiresPrekursorOotBtCheck) ...<Widget>[
               if (ev.requiresResep) const Divider(height: 20),
               const InfoBannerBox(
@@ -721,6 +746,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               if (!ev.requiresResep) ...<Widget>[
                 const SizedBox(height: 10),
                 TextField(
+                  readOnly: widget.resepDetail != null,
                   controller: _namaPasienController,
                   decoration: const InputDecoration(
                     labelText: 'Nama Pembeli / Pasien *',
@@ -745,6 +771,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                 ),
                 const SizedBox(height: 10),
                 TextField(
+                  readOnly: widget.resepDetail != null,
                   controller: _alamatPasienController,
                   decoration: const InputDecoration(
                     labelText: 'Alamat (Opsional)',
@@ -773,6 +800,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
               if (!ev.requiresResep && !ev.requiresPrekursorOotBtCheck) ...<Widget>[
                 const SizedBox(height: 10),
                 TextField(
+                  readOnly: widget.resepDetail != null,
                   controller: _namaPasienController,
                   decoration: const InputDecoration(labelText: 'Nama Pasien *'),
                 ),
@@ -781,6 +809,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                   children: <Widget>[
                     Expanded(
                       child: TextField(
+                        readOnly: widget.resepDetail != null,
                         controller: _usiaPasienController,
                         decoration: const InputDecoration(
                           labelText: 'Usia (Opsional)',
@@ -790,6 +819,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: TextField(
+                        readOnly: widget.resepDetail != null,
                         controller: _alamatPasienController,
                         decoration: const InputDecoration(
                           labelText: 'Alamat (Opsional)',

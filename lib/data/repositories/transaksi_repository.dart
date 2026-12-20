@@ -436,38 +436,29 @@ class TransaksiRepository {
           );
         }
         evaluasi.validasiPenyerahanPenuh(barisResep.map(ResepItem.fromDbMap));
+        if ((infoFarmasi.noResep ?? '').trim().isEmpty ||
+            infoFarmasi.noResep?.trim() != linkedResep.nomorResep ||
+            (infoFarmasi.resepId != null && infoFarmasi.resepId != linkedResep.id)) {
+          throw const DomainValidationException('Nomor tidak cocok dengan resep terskrin.');
+        }
+        if (!infoFarmasi.itemJumlahSesuaiResep) {
+          throw const DomainValidationException('Konfirmasi kesesuaian obat dan jumlah dengan resep.');
+        }
       }
 
       final effectiveInfoFarmasi = linkedResep != null
           ? InfoFarmasiInput(
               resepId: linkedResep.id,
-              noResep: (infoFarmasi.noResep ?? '').trim().isNotEmpty
-                  ? infoFarmasi.noResep
-                  : linkedResep.nomorResep,
-              tanggalResep: (infoFarmasi.tanggalResep ?? '').trim().isNotEmpty
-                  ? infoFarmasi.tanggalResep
-                  : linkedResep.tanggalResep,
-              namaDokter: (infoFarmasi.namaDokter ?? '').trim().isNotEmpty
-                  ? infoFarmasi.namaDokter
-                  : linkedResep.namaDokter,
-              sipDokter: (infoFarmasi.sipDokter ?? '').trim().isNotEmpty
-                  ? infoFarmasi.sipDokter
-                  : linkedResep.sipDokter,
-              dokterKontak: (infoFarmasi.dokterKontak ?? '').trim().isNotEmpty
-                  ? infoFarmasi.dokterKontak
-                  : linkedResep.telpDokter,
-              namaPasien: (infoFarmasi.namaPasien ?? '').trim().isNotEmpty
-                  ? infoFarmasi.namaPasien
-                  : linkedResep.namaPasien,
+              noResep: linkedResep.nomorResep,
+              tanggalResep: linkedResep.tanggalResep,
+              namaDokter: linkedResep.namaDokter,
+              sipDokter: linkedResep.sipDokter,
+              dokterKontak: linkedResep.telpDokter ?? linkedResep.alamatDokter,
+              namaPasien: linkedResep.namaPasien,
               pasienIdentitasRingkas: infoFarmasi.pasienIdentitasRingkas,
-              alamatPasien: (infoFarmasi.alamatPasien ?? '').trim().isNotEmpty
-                  ? infoFarmasi.alamatPasien
-                  : linkedResep.alamatPasien,
-              noHpPasien: (infoFarmasi.noHpPasien ?? '').trim().isNotEmpty
-                  ? infoFarmasi.noHpPasien
-                  : linkedResep.noHpPasien,
-              usiaPasien:
-                  infoFarmasi.usiaPasien ?? linkedResep.usiaTahun?.toString(),
+              alamatPasien: linkedResep.alamatPasien,
+              noHpPasien: linkedResep.noHpPasien,
+              usiaPasien: linkedResep.usiaTahun?.toString(),
               noIdentitasPembeli: infoFarmasi.noIdentitasPembeli,
               verifikasiIdentitas18: infoFarmasi.verifikasiIdentitas18,
               verifikasiResepAsli:
@@ -476,7 +467,7 @@ class TransaksiRepository {
               konfirmasiEdukasiOwa: infoFarmasi.konfirmasiEdukasiOwa,
               konfirmasiCekLasa: infoFarmasi.konfirmasiCekLasa,
               catatanPenyerahan: infoFarmasi.catatanPenyerahan,
-              itemJumlahSesuaiResep: true,
+              itemJumlahSesuaiResep: infoFarmasi.itemJumlahSesuaiResep,
             )
           : infoFarmasi;
 
@@ -779,7 +770,7 @@ class TransaksiRepository {
             saldoAkhirObat: nextObatSaldo < 0 ? 0 : nextObatSaldo,
             jenisRef: 'transaksi',
             noDokumenRef: nomorNota,
-            sumberAtauTujuan: infoFarmasi.namaPasien,
+            sumberAtauTujuan: effectiveInfoFarmasi.namaPasien,
             petugas: kasirFinal,
             catatan: 'Penjualan kasir $nomorNota',
             sourceDeviceId: hlcAlloc?.deviceId,

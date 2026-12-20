@@ -251,6 +251,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await tolak({'A': 1});
       return;
     }
+    final centang = find.byKey(const ValueKey('konfirmasi-resep'));
     if (skenario == 'resep pasangan') {
       await db.db.update('resep_item', {'satuan_id': 'uB'},
           where: 'obat_id = ?', whereArgs: ['A']);
@@ -260,6 +261,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await tester.pump(const Duration(seconds: 6));
       await tester.pumpAndSettle();
       await tap(bayar);
+      await tap(centang);
       await tap(simpan);
       expect(find.textContaining('Satuan resep tidak cocok'), findsWidgets);
       await tetap();
@@ -267,6 +269,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     }
     if (skenario == 'resep berubah') {
       await tap(bayar);
+      await tap(centang);
       await db.db.update('resep_item', {'qty_input': 4, 'qty_dasar': 4},
           where: 'obat_id = ?', whereArgs: ['B']);
       await tap(simpan);
@@ -308,9 +311,27 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await tap(find.byTooltip('Kurangi').last);
     }
     await tap(bayar);
+    expect(tester.widget<CheckboxListTile>(centang).value, isFalse);
+    await tap(centang);
+    if (ganda) {
+      await tap(centang);
+      await tap(simpan);
+      expect(find.textContaining('Konfirmasi kesesuaian'), findsWidgets);
+      await tetap();
+      await tap(centang);
+      final nomor = find.byKey(const ValueKey('nomor-resep'));
+      for (final salah in ['', 'R2']) {
+        await tester.enterText(nomor, salah);
+        await tap(simpan);
+        expect(find.textContaining('Nomor tidak cocok'), findsWidgets);
+        await tetap();
+      }
+      await tester.enterText(nomor, draft.resep.nomorResep);
+    }
     await tap(simpan);
     expect(find.text('Transaksi Selesai'), findsOneWidget);
     await tap(find.text('Cetak Struk Bluetooth'));
+    expect(latin1.decode(printer.printedJobs.single.bytes), contains(draft.resep.nomorResep));
     final detail = (await repo.getResepDetail(id))!;
     expect(detail.resep.status, StatusResep.diserahkan);
     expect(detail.items.map((e) => e.item.qtyDiserahkanDasar),

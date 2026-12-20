@@ -1726,6 +1726,7 @@ void main() {
         modalAwal: 0,
       );
 
+      final nomor = (await resepRepo.getResepDetail(resepId))!.resep.nomorResep;
       Future<TransaksiDetail> jual(int qty) => trxRepo.simpanPenjualan(
         items: <CartItemRequest>[
           CartItemRequest(
@@ -1734,7 +1735,7 @@ void main() {
             qtyInput: qty,
           ),
         ],
-        infoFarmasi: const InfoFarmasiInput(),
+        infoFarmasi: InfoFarmasiInput(noResep: nomor, itemJumlahSesuaiResep: true),
         metodeBayar: MetodeBayar.tempo,
         shiftId: shift.id,
         petugasId: apj.id,

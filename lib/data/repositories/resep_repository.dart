@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
+import 'pengguna_repository.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
@@ -32,6 +35,97 @@ class ResepRepository {
   final DateTime Function() _clock;
 
   Database get _db => _appDb.db;
+
+  static final _marker = RegExp(r'\n?\[RSP:v1:([a-f0-9-]{36})\]$');
+
+  static String catatanPetugas(String? text) =>
+      (text ?? '').replaceFirst(_marker, '');
+
+  static Future<String> _versi(DatabaseExecutor db, Resep resep) async {
+    final header = resep.toDbMap()
+      ..removeWhere((k, _) => k.startsWith('skrining_') ||
+          k.startsWith('catatan_') || k.endsWith('_skrining') ||
+          ['status', 'apoteker_skrining_id', 'updated_at', 'source_device_id',
+           'synced_at'].contains(k))
+      ..['catatan'] = catatanPetugas(resep.catatan);
+    final items = await db.rawQuery('''
+      SELECT id, urutan_baris, obat_id, satuan_id, qty_input, qty_dasar,
+             signa, aturan_pakai, is_racikan
+      FROM resep_item WHERE resep_id = ? ORDER BY urutan_baris, id
+    ''', [resep.id]);
+    return sha256.convert(utf8.encode(jsonEncode([header, items]))).toString();
+  }
+
+  static Future<bool> buktiValid(DatabaseExecutor db, Resep resep) async {
+    final id = _marker.firstMatch(resep.catatan ?? '')?.group(1);
+    if (id == null) return false;
+    final rows = await db.rawQuery('''
+      SELECT detail_json FROM audit_apotek
+      WHERE id = ? AND entitas = 'resep' AND entitas_id = ?
+        AND aksi = 'konfirmasi_rsp' AND aktor_id IS NOT NULL
+        AND aktor_peran IN ('apj','apoteker_pendamping') AND waktu <> ''
+    ''', [id, resep.id]);
+    if (rows.isEmpty) return false;
+    try {
+      final data = jsonDecode(rows.single['detail_json'] as String? ?? '');
+      return data is Map && data['nomor'] == resep.nomorResep &&
+          data['versi'] == await _versi(db, resep);
+    } on FormatException {
+      return false;
+    }
+  }
+
+  Future<bool> sudahDicatat(Resep resep) => buktiValid(_db, resep);
+
+  static Future<void> wajibBukti(DatabaseExecutor db, Resep resep) async {
+    if (!await buktiValid(db, resep)) {
+      throw const DomainValidationException(
+        'Perlu konfirmasi RSP. Minta apoteker memeriksa penanda dan isi resep.',
+      );
+    }
+  }
+
+  Future<void> konfirmasiRsp({
+    required String resepId,
+    required String nomorPenanda,
+    required String apotekerId,
+    required String pin,
+  }) async {
+    final user = await PenggunaRepository(_appDb, clock: _clock)
+        .verifikasiPin(penggunaId: apotekerId, pin: pin);
+    await _db.transaction((txn) async {
+      final now = _clock();
+      final aktor = await loadPenggunaInExecutor(txn, apotekerId);
+      if (aktor == null || aktor.pinHash != user.pinHash || !aktor.peran.isApoteker) {
+        throw const DomainValidationException('Verifikasi ulang akun apoteker.');
+      }
+      RbacEvaluator.assertAllowed(
+        aktor: aktor, aksi: AksiRbac.skriningDanSerahObatKeras, now: now,
+      );
+      final rows = await txn.query('resep', where: 'id = ?', whereArgs: [resepId]);
+      if (rows.isEmpty) throw const DomainValidationException('Resep tidak ditemukan.');
+      final resep = Resep.fromDbMap(rows.single);
+      if (resep.status == StatusResep.diserahkan || resep.status == StatusResep.dibatalkan ||
+          nomorPenanda.trim().isEmpty || nomorPenanda.trim() != resep.nomorResep) {
+        throw const DomainValidationException('Resep sudah final atau RSP tidak cocok.');
+      }
+      if (await buktiValid(txn, resep)) return;
+      final audit = await insertAuditApotekInTxn(
+        txn, now: now, aksi: 'konfirmasi_rsp', entitas: 'resep',
+        entitasId: resepId, aktor: aktor, uuid: _uuid,
+        detail: {'nomor': resep.nomorResep, 'versi': await _versi(txn, resep)},
+      );
+      if (audit == null) throw const DomainValidationException('Audit RSP gagal.');
+      final note = catatanPetugas(resep.catatan);
+      await txn.update('resep', {
+        'catatan': [if (note.isNotEmpty) note, '[RSP:v1:${audit.id}]'].join('\n'),
+        'updated_at': now.toUtc().toIso8601String(),
+      }, where: 'id = ?', whereArgs: [resepId]);
+      await wajibBukti(txn, Resep.fromDbMap((await txn.query(
+        'resep', where: 'id = ?', whereArgs: [resepId],
+      )).single));
+    });
+  }
 
   Future<int> jumlahSenama(Resep resep) async {
     final rows = await _db.rawQuery('''
@@ -398,17 +492,6 @@ class ResepRepository {
               where: 'id = ?',
               whereArgs: <Object?>[existing.id],
             );
-            // Bukti RSP pada resep terskrin tidak boleh tertimpa edit draf;
-            // catatan bebas dari form tetap diperbarui seperti biasa.
-            if (existing.status == StatusResep.terskrin &&
-                (existing.catatan ?? '').contains('[RSP tercatat')) {
-              await txn.update(
-                'resep',
-                <String, Object?>{'catatan': existing.catatan},
-                where: 'id = ?',
-                whereArgs: <Object?>[existing.id],
-              );
-            }
             await txn.delete(
               'resep_item',
               where: 'resep_id = ?',
@@ -559,92 +642,6 @@ class ResepRepository {
     return saved;
   }
 
-  /// Menandai bukti bahwa petugas sudah mencatat RSP pada penanda penerimaan.
-  /// Dipanggil dari tombol "RSP sudah dicatat" di layar penerimaan; penanda
-  /// ditulis atomik bersama skrining sehingga resep tanpa bukti tidak bisa
-  /// diserahkan. Tanpa panggilan ini resep tetap "perlu konfirmasi RSP".
-  Future<void> catatBuktiRspTersimpan({
-    required String resepId,
-    required String apotekerId,
-  }) async {
-    final now = _clock();
-    final nowUtcIso = now.toUtc().toIso8601String();
-    await _db.transaction((txn) async {
-      final apoteker = await loadPenggunaInExecutor(txn, apotekerId);
-      if (apoteker == null) {
-        throw const DomainValidationException('Akun Apoteker tidak ditemukan.');
-      }
-      RbacEvaluator.assertAllowed(
-        aktor: apoteker,
-        aksi: AksiRbac.skriningDanSerahObatKeras,
-        now: now,
-      );
-      final rows = await txn.query(
-        'resep',
-        where: 'id = ?',
-        whereArgs: <Object?>[resepId],
-        limit: 1,
-      );
-      if (rows.isEmpty) {
-        throw const DomainValidationException('Resep tidak ditemukan.');
-      }
-      final existing = Resep.fromDbMap(rows.first);
-      if (existing.status != StatusResep.terskrin) {
-        throw DomainValidationException(
-          'Resep ${existing.nomorResep} berstatus ${existing.status.label}. '
-          'Penanda RSP hanya untuk resep Terskrin.',
-        );
-      }
-      if (existing.catatan != null && existing.catatan!.contains('[RSP tercatat')) {
-        return;
-      }
-      final penanda =
-          '[RSP tercatat ${formatWaktuMutasi(now)} oleh ${apoteker.nama}]';
-      await txn.update(
-        'resep',
-        <String, Object?>{
-          'catatan': penanda,
-          'updated_at': nowUtcIso,
-        },
-        where: 'id = ?',
-        whereArgs: <Object?>[resepId],
-      );
-      await insertAuditApotekInTxn(
-        txn,
-        now: now,
-        aksi: 'bukti_rsp_tersimpan',
-        entitas: 'resep',
-        entitasId: resepId,
-        aktor: apoteker,
-        detail: <String, Object?>{
-          'nomor_resep': existing.nomorResep,
-          'penanda': penanda,
-        },
-        uuid: _uuid,
-      );
-      if (await hasV5SyncSchema(txn)) {
-        final refreshedResep = (await txn.query(
-          'resep',
-          where: 'id = ?',
-          whereArgs: <Object?>[resepId],
-          limit: 1,
-        ))
-            .single;
-        await enqueueOutboxEvent(
-          txn,
-          aggregateType: 'resep',
-          aggregateId: resepId,
-          eventType: 'resep_synced',
-          payload: <String, Object?>{
-            'resep': Map<String, Object?>.from(refreshedResep),
-          },
-          now: now,
-          uuid: _uuid,
-        );
-      }
-    });
-  }
-
   /// Menyimpan hasil skrining 3 aspek (administratif, farmasetik, klinis).
   /// Status `terskrin` WAJIB:
   /// - Aktor berwenang (APJ / Apoteker Pendamping ber-SIPA aktif),
@@ -745,9 +742,13 @@ class ResepRepository {
         }
       }
 
+      if (statusTujuan == StatusResep.terskrin) {
+        await wajibBukti(txn, existing);
+      }
       await txn.update(
         'resep',
         <String, Object?>{
+          'catatan': existing.catatan,
           'status': statusTujuan.dbValue,
           'skrining_administratif': administratif.dbValue,
           'skrining_farmasetik': farmasetik.dbValue,
@@ -1384,13 +1385,7 @@ class ResepRepository {
         'Resep ${detail.resep.nomorResep} berstatus ${detail.resep.status.label}. Hanya resep Terskrin yang boleh diserahkan ke Kasir.',
       );
     }
-    final catatan = detail.resep.catatan ?? '';
-    if (!catatan.contains('[RSP tercatat')) {
-      throw const DomainValidationException(
-        'Bukti pencatatan RSP pada penanda penerimaan belum dikonfirmasi. '
-        'Buka resep, tekan "RSP sudah dicatat" bersama apoteker, lalu serahkan ulang.',
-      );
-    }
+    await wajibBukti(_db, detail.resep);
     final today = _clock();
     for (final itemDetail in detail.items) {
       final rac = itemDetail.racikan;

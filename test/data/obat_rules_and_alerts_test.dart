@@ -33,31 +33,31 @@ void main() {
   });
 
   const obat = Obat(
-      id: 'foto-uji',
-      kodeSku: 'OBT-0060',
-      namaObat: 'Contoh',
-      nieBpom: 'ABC1234567890A1',
-      bentukSediaan: 'Tablet',
-      kekuatan: '5 mg',
-      golonganObat: GolonganObat.bebas,
-      jenisSp: JenisSp.reguler,
-      wajibResep: false,
-      lemariKhususNpp: false,
-      satuanDasar: 'Tablet',
-      hargaJualDasar: 500,
-      createdAt: '2026-12-06T00:00:00Z',
-      updatedAt: '2026-12-06T00:00:00Z',
-    );
+    id: 'foto-uji',
+    kodeSku: 'OBT-0060',
+    namaObat: 'Contoh',
+    nieBpom: 'ABC1234567890A1',
+    bentukSediaan: 'Tablet',
+    kekuatan: '5 mg',
+    golonganObat: GolonganObat.bebas,
+    jenisSp: JenisSp.reguler,
+    wajibResep: false,
+    lemariKhususNpp: false,
+    satuanDasar: 'Tablet',
+    hargaJualDasar: 500,
+    createdAt: '2026-12-06T00:00:00Z',
+    updatedAt: '2026-12-06T00:00:00Z',
+  );
   const units = [
-      SatuanObat(
-        id: 'foto-satuan',
-        obatId: 'foto-uji',
-        namaSatuan: 'Tablet',
-        faktorKeDasar: 1,
-        isSatuanDasar: true,
-        hargaJual: 500,
-      ),
-    ];
+    SatuanObat(
+      id: 'foto-satuan',
+      obatId: 'foto-uji',
+      namaSatuan: 'Tablet',
+      faktorKeDasar: 1,
+      isSatuanDasar: true,
+      hargaJual: 500,
+    ),
+  ];
 
   for (final sell in [false, true]) {
     test('Foto obat statusDijual=$sell mengikat status dan stok minimal sebelum simpan', () async {

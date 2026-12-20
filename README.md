@@ -78,7 +78,14 @@ CI menjalankan alur sintetis 360 × 640 dp teks 130% (termasuk area keyboard 300
 
 ## Foto kemasan dan faktur
 
-**Kandidat QA `v0.16.1+49` menunggu audit akhir.** Untuk input foto, sumber dan konfirmasi wajib memiliki sesi yang sama dan tidak kosong. Apoteker mencentang setiap nilai, termasuk kolom opsional yang kosong, harga dan rincian tiap satuan. Konfirmasi kemasan saja atau nilai yang berubah setelah konfirmasi membatalkan penyimpanan. Input manual tetap dapat digunakan tanpa sumber maupun konfirmasi foto.
+**Kandidat QA `v0.16.1+49` ditahan untuk audit status penjualan dan stok minimal.** Untuk input foto, sumber dan konfirmasi wajib memiliki sesi yang sama dan tidak kosong. Apoteker mencentang setiap entri dalam daftar berikut, termasuk entri opsional yang kosong.
+
+- Identitas obat meliputi SKU, nama, zat aktif, NIE (cek manual BPOM), kekuatan, bentuk dan pabrik.
+- Pemeriksaan farmasi meliputi golongan, wajib resep, status terkendali/SP, suhu, OWA, batas OWA dan LASA.
+- Pilihan pengguna meliputi satuan dasar, **Status Penjualan** (Dijual atau Tidak Dijual), **Stok Minimal**, harga jual dasar dan harga beli.
+- Untuk tiap satuan, periksa nama kemasan, faktor konversi dan harga jual, barcode serta peran satuan (dasar, utama beli atau utama jual).
+
+Konfirmasi kemasan saja atau perubahan nilai dalam daftar ini setelah konfirmasi membatalkan penyimpanan. Stok minimal adalah ambang peringatan dan tidak menambah stok. Input manual tetap dapat digunakan tanpa sumber maupun konfirmasi foto.
 
 Paket `v0.16.0+48` yang sudah terbit belum memuat pemantapan ini. Konfirmasi menyimpan salinan nilai awal dan urutan baris. Pembacaan Gemini lain mendapat ID sesi baru meski hasilnya sama. Setelah simpan, buka kembali draf melalui detail faktur dan verifikasi PIN lagi. Obat tanpa satuan ditolak. Galat akses, permintaan, model, kuota, layanan atau koneksi menampilkan pesan lokal tanpa isi respons. Skema tetap v29.
 
@@ -110,7 +117,7 @@ Draf foto tanpa verifikasi yang sesuai ditolak. Jika penyimpanan gagal karena ko
 
 Jika PIN salah, ulangi tindakan, periksa kembali tiap nilai dan masukkan PIN yang benar. Lima kesalahan mengunci akun selama lima menit.
 
-Uji SQLite obat memeriksa penolakan tanpa perubahan pada obat, satuan, audit, antrean sinkronisasi atau mutasi. Uji layar pembelian menggunakan respons tiruan dan membuka detail langsung dengan ID. Tes mengatur verifikasi fisik dan ED dekat langsung di basis data. Navigasi dari daftar dan pemulihan setelah aplikasi ditutup masih perlu uji perangkat. Kamera, kuota layanan nyata dan hasil pembacaan foto fisik masih perlu uji perangkat.
+Uji SQLite obat memeriksa penolakan tanpa perubahan pada obat, satuan, audit, antrean sinkronisasi atau mutasi. Uji layar pembelian menggunakan respons tiruan dan membuka detail langsung dengan ID. Tes detail tersebut mengatur verifikasi fisik dan ED dekat langsung di basis data. Tes formulir terpisah mencentang pemeriksaan fisik dan ED dekat per batch melalui layar. Tes layar obat dimulai dari baris faktur sintetis. Navigasi dari daftar dan pemulihan setelah aplikasi ditutup masih perlu uji perangkat. Kamera, kuota layanan nyata dan hasil pembacaan foto fisik masih perlu uji perangkat.
 
 ### Pemeriksaan otomatis
 
@@ -383,6 +390,7 @@ Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanj
 
 ## Struktur Direktori
 - `lib/ui/screens/ai/foto.dart` menangani persetujuan dan pratinjau. `lib/services/ai_settings_store.dart` mengelola kunci lokal dan pemilihan gambar. Di `android/app/src/main/kotlin/id/apotekpribadi/app/`, `FotoActivity.kt` melindungi kamera dan `MainActivity.kt` melindungi jendela pratinjau.
+- `test/ui/foto_obat_status_test.dart` menguji dua pilihan status dan stok minimal melalui dialog PIN. `test/ui/foto_faktur_ed_test.dart` menguji ED, verifikasi fisik dan PIN melalui formulir faktur.
 - `lib/ui/screens/ai/faktur.dart` menangani konfirmasi tiap nilai dan verifikasi PIN. `lib/ui/screens/pembelian/pembelian_form_screen.dart` memuat draf faktur dan `lib/data/repositories/pembelian_repository.dart` memeriksa ulang faktur sebelum stok masuk.
 - `lib/services/gemini_foto_service.dart` membaca draf. `lib/data/repositories/ai_review.dart` menentukan nilai konfirmasi untuk `lib/ui/screens/obat_form_screen.dart`, mencocokkan sesi dan mencatat audit. `lib/data/repositories/obat_repository.dart` memeriksa ulang nilai obat dan semua satuan sebelum transaksi. Uji sintetis ada di `test/services/gemini_foto_service_test.dart`, `test/data/obat_rules_and_alerts_test.dart` dan `test/ui/pembelian_form_regression_test.dart`.
 - `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync/fase4, model data (termasuk `pengguna`, `shift_kasir`, `resep`, `keuangan`, `mutasi_stok`), aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), pembelian (`BigInt`), RBAC, BUD racikan, aging utang/piutang, builder CSV Register NPP, dan hasher PIN, serta pemformat struk ESC/POS dan layout PDF etiket/dokumen.

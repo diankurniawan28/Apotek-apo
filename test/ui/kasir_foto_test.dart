@@ -160,9 +160,14 @@ void main() {
     }
     await foto({'namaObat': 'Tidak Ada'});
     expect(find.textContaining('Kemasan tidak cocok'), findsOneWidget);
-    for (final error in ['key', 'offline', 'quota', 'kosong']) {
+    for (final (error, pesan) in [
+      ('key', 'Isi kunci'),
+      ('offline', 'Koneksi gagal'),
+      ('quota', 'Kuota gratis habis'),
+      ('kosong', 'Foto tidak terbaca'),
+    ]) {
       await foto({}, error: error);
-      expect(find.textContaining('manual'), findsWidgets);
+      expect(find.textContaining(pesan), findsOneWidget);
       await tap(find.text('Kembali ke input manual'));
       expect(one, findsOneWidget);
     }
@@ -177,5 +182,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('+ Tambah'), findsOneWidget);
     expect(await snapshot(), before);
+
+    await foto({'nieBpom': 'UJIB'});
+    await tap(find.byKey(const ValueKey('kemasan-uB')));
+    final b = items.singleWhere((item) => item.obat.id == 'B');
+    await obat.saveObat(
+      obat: b.obat.copyWith(statusDijual: false),
+      satuanList: b.satuanList,
+    );
+    await tap(add);
+    expect(find.textContaining('Katalog berubah'), findsOneWidget);
+    expect(one, findsOneWidget);
   }, timeout: const Timeout(Duration(minutes: 2)));
 }

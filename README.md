@@ -57,14 +57,24 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Foto kemasan dan faktur** | `v0.16.0+48` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.16.0) | Draf Gemini opsional, verifikasi PIN apoteker per dokumen dan pemeriksaan ulang sebelum stok masuk. Skema SQLite tetap `v29`. |
 | **Pemantapan verifikasi foto** | `v0.16.1+49` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.16.1) | Verifikasi sumber, sesi dan nilai obat, perlindungan pratinjau Android serta pesan galat Gemini. Status Penjualan dan Stok Minimal wajib dikonfirmasi. |
 | **Regresi faktur foto** | Basis `v0.16.1+49` | Uji otomatis | Buka ulang SQLite, kembali dari latar pada detail dan pratinjau foto, serta pencegahan posting ganda. Tanpa perubahan aplikasi. |
+| **Kasir Foto Android** | Setelah `v0.16.1+49` | Dalam pengujian | Pencarian kemasan tanpa barcode dan konfirmasi produk dari katalog lokal. |
 
 ## Beranda, Kasir, dan Bayar
 
 - **Beranda** menampilkan shift perangkat dan hasil sinkronisasi terakhir. Buka Kasir atau pilih **Lihat stok** untuk masuk ke pencarian obat, batch dan tindakan stok. Pada layar sempit, **Lainnya** membuka modul yang tidak ada di bilah navigasi.
-- **Kasir** menyediakan pencarian dengan keyboard dan tombol Scan di atas. Jumlah dan subtotal keranjang tetap terlihat di dekat tombol **Bayar** saat daftar digulir.
+- **Kasir** menyediakan pencarian dengan keyboard serta tombol Foto dan Scan di atas. Jumlah dan subtotal keranjang tetap terlihat di dekat tombol **Bayar** saat daftar digulir.
 - **Bayar** menampilkan cara bayar, uang diterima dan kembalian. Total setelah pembulatan dan kembalian tetap dekat tombol **Bayar & Simpan**. Diskon, pembulatan dan catatan tersedia di **Rincian dan catatan nota**. Pemeriksaan resep, hak pengguna dan alokasi FEFO mengikuti alur penjualan biasa.
 
 GitHub Actions menjalankan alur sintetis pada layar Android 360 × 640 dp dengan teks 130%. Uji memeriksa subtotal, total, kembalian, dan tombol bayar di atas area keyboard setinggi 300 dp, lalu memeriksanya lagi setelah keyboard ditutup. Tangkapan Beranda, Kasir, dan Bayar tersedia sebagai artefak, termasuk Kasir dan Bayar saat keyboard disimulasikan. Uji memakai SQLite lokal, pemindai simulasi, dan printer tiruan. Kamera, APK terpasang, dan printer fisik masih perlu diuji.
+
+### Kasir Foto Android
+
+1. Untuk kemasan tanpa barcode, buka **Kasir → Foto → Ambil foto** atau **Pilih gambar**. Gunakan hanya kemasan tanpa data pribadi. Tinjau gambar dan centang persetujuan untuk foto itu sebelum mengetuk **Kirim ke Gemini**. Pengaturan Gemini sama dengan foto produk. Hanya pembacaan foto memerlukan internet. Tidak ada pengiriman otomatis.
+2. Cocokkan nama, kekuatan, bentuk, NIE dan isi kemasan dengan barang di tangan. Contoh sintetis **K2-Bone** cocok dengan **K2 Bone**. Nama mengabaikan kapital, spasi dan tanda hubung. Pencarian perlu nama atau NIE. Setiap rincian identitas yang terbaca harus cocok, termasuk zat aktif dan pabrik bila terbaca. Jika katalog tidak mencatat rincian tersebut, gunakan pencarian manual. Kemasan dibandingkan dengan nama satuan lokal dan, bila tercantum, faktor isi dalam satuan dasar.
+3. Periksa SKU, stok layak jual, satuan dan harga lokal. Pilih satu baris lalu tekan **Tambah**, termasuk bila hanya ada satu pilihan. Jumlah bertambah satu satuan. Jika ragu, tekan **Batal**. Tanpa kunci, saat offline, kuota habis atau gambar tidak terbaca, pilih **Kembali ke input manual**, lalu ketik nama atau gunakan **Scan**.
+4. Foto hanya dipakai dalam sesi pratinjau. Hasil pembacaan tidak membuat master, menetapkan harga, mengubah status resep atau membukukan stok. Kasir memakai pemeriksaan penjualan biasa. Alokasi FEFO dan mutasi per batch tetap saat transaksi disimpan.
+
+**Batas pengujian.** Tes memakai gambar sintetis dan respons tiruan, bukan pengukuran akurasi pengenalan kemasan. Kamera, galeri sistem, privasi pratinjau di perangkat Android, penghentian proses dan Gemini nyata belum diuji untuk Kasir.
 
 ## Modernisasi Android Gelombang 3 (`v0.14.0+45`)
 
@@ -391,6 +401,8 @@ Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanj
 
 ## Struktur Direktori
 - `lib/ui/screens/ai/foto.dart` menangani persetujuan dan pratinjau. `lib/services/ai_settings_store.dart` mengelola kunci lokal dan pemilihan gambar. Di `android/app/src/main/kotlin/id/apotekpribadi/app/`, `FotoActivity.kt` melindungi kamera dan `MainActivity.kt` melindungi jendela pratinjau.
+- `lib/ui/screens/kasir_screen.dart` membuka pratinjau `FotoPage`, lalu meneruskan identitas ke `lib/domain/utils/kasir_foto.dart`. Layar `lib/ui/screens/ai/kasir_foto.dart` menampilkan pilihan produk dan satuan. Kasir memeriksa ulang katalog saat konfirmasi.
+- `test/data/kasir_foto_test.dart` membedakan Dus 100 dari Blister 10 dan menolak konflik meski NIE sama. `test/ui/kasir_foto_test.dart` menguji pencocokan, izin kirim, pembatalan, kegagalan layanan, pembatasan penjualan, isi keranjang serta keutuhan master dan mutasi SQLite. `test/ui/galeri_sintetis.dart` menyediakan gambar uji bersama tes pratinjau.
 - `test/ui/foto_latar_test.dart` menguji **FotoPage produk dan faktur** dengan gambar sintetis, pemilih berkas, penyimpanan kunci dan layanan HTTP tiruan. Pada simulasi Home lalu kembali setelah persetujuan dicentang, foto dan centang bertahan, tombol **Kirim ke Gemini** tetap aktif. Tidak ada permintaan otomatis. Satu ketukan Kirim menghasilkan satu permintaan tiruan dan menghapus centang. Ini mencatat perilaku saat layar tetap hidup, tanpa menguji tampilan aplikasi terkini Android atau penghentian proses.
 - `test/ui/pembelian_form_regression_test.dart` memuat dua tes **SQLite berkas**. Keduanya memakai hasil baca foto sintetis satu kali. Di formulir, penguji mengoreksi total menjadi Rp4.000, memilih ED, mencentang pemeriksaan fisik dan menyimpan draf A1 dan B2 tanpa mengubah flag melalui SQL.
   - **Buka ulang** menutup layar dan koneksi, membuka berkas yang sama dengan repositori baru lalu membuka detail lewat ID. Centang harus kosong dan ID petugas saja tidak cukup. PIN salah mempertahankan draf tanpa mutasi. PIN benar menghasilkan satu posting dan dua mutasi, masing-masing 2 beli + 1 bonus. Setelah koneksi dibuka lagi, repositori harus menolak posting ID yang sama tanpa mengubah audit, mutasi atau saldo.

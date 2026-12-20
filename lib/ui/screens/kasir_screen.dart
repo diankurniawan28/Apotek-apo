@@ -563,6 +563,10 @@ class _KasirScreenState extends State<KasirScreen> {
     if (_membacaFoto) return;
     _membacaFoto = true;
     FocusScope.of(context).unfocus();
+    if (_searchDebounce?.isActive == true) {
+      _searchDebounce!.cancel();
+      _loadCatalog();
+    }
     final sequence = _loadSeq;
     try {
       final draft = await Navigator.push<AiDraft>(context, MaterialPageRoute(

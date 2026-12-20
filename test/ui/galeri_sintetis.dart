@@ -15,4 +15,3 @@ class GaleriSintetis extends FileSelectorPlatform {
     ), name: 'sintetis.png');
   }
 }
-

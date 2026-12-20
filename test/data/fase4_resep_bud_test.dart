@@ -163,6 +163,37 @@ void main() {
       );
     });
 
+    test('Catatan mirip bukti tetap utuh, PIN salah dan edit draf menahan skrining', () async {
+      const note = 'Uji\n[RSP:v1:00000000-0000-0000-0000-000000000000]';
+      Future<ResepDetail> simpan(String? id, int qty) => resepRepo.simpanDraftResep(
+        resepId: id, tanggalResepInput: '2026-12-05', jenisResep: JenisResep.racikan,
+        namaPasien: 'Pasien Uji', namaDokter: 'Dokter Uji', catatan: note,
+        items: [ResepItemInput(obatId: obat.obat.id, satuanId: obat.satuanList.first.id,
+            qtyInput: qty, isRacikan: true, signa: '3x1', aturanPakai: 'Uji')],
+        aktorId: apj.id,
+      );
+      final awal = (await simpan(null, 2)).resep;
+      expect(await resepRepo.sudahDicatat(awal), isFalse);
+      Future<void> catat(String pin) => resepRepo.konfirmasiRsp(
+        resepId: awal.id, nomorPenanda: awal.nomorResep, apotekerId: apj.id, pin: pin,
+      );
+      await expectLater(catat('000000'), throwsA(isA<DomainValidationException>()));
+      expect((await resepRepo.getResepDetail(awal.id))!.resep.catatan, note);
+      await catat('123456');
+      final sah = (await resepRepo.getResepDetail(awal.id))!.resep;
+      expect(await resepRepo.sudahDicatat(sah), isTrue);
+      expect(await resepRepo.catatanForm(sah), note);
+      final edit = (await simpan(awal.id, 3)).resep;
+      expect(edit.nomorResep, awal.nomorResep);
+      expect(await resepRepo.catatanForm(edit), note);
+      expect(await resepRepo.sudahDicatat(edit), isFalse);
+      await expectLater(resepRepo.simpanSkriningResep(
+        resepId: awal.id, administratif: StatusSkrining.sesuai,
+        farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+        statusTujuan: StatusResep.terskrin, apotekerId: apj.id,
+      ), throwsA(isA<DomainValidationException>()));
+    });
+
     test('Draft resep, skrining APJ, dan peracikan FEFO', () async {
       final draft = await resepRepo.simpanDraftResep(
         tanggalResepInput: '2026-12-05',

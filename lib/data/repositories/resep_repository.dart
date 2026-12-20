@@ -41,13 +41,13 @@ class ResepRepository {
   static String catatanPetugas(String? text) =>
       (text ?? '').replaceFirst(_marker, '');
 
-  static Future<String> _versi(DatabaseExecutor db, Resep resep) async {
+  static Future<String> _versi(DatabaseExecutor db, Resep resep, String note) async {
     final header = resep.toDbMap()
       ..removeWhere((k, _) => k.startsWith('skrining_') ||
           k.startsWith('catatan_') || k.endsWith('_skrining') ||
           ['status', 'apoteker_skrining_id', 'updated_at', 'source_device_id',
            'synced_at'].contains(k))
-      ..['catatan'] = catatanPetugas(resep.catatan);
+      ..['catatan'] = note;
     final items = await db.rawQuery('''
       SELECT id, urutan_baris, obat_id, satuan_id, qty_input, qty_dasar,
              signa, aturan_pakai, is_racikan
@@ -56,20 +56,28 @@ class ResepRepository {
     return sha256.convert(utf8.encode(jsonEncode([header, items]))).toString();
   }
 
-  static Future<bool> buktiValid(DatabaseExecutor db, Resep resep) async {
+  static Future<String?> _audit(DatabaseExecutor db, Resep resep) async {
     final id = _marker.firstMatch(resep.catatan ?? '')?.group(1);
-    if (id == null) return false;
+    if (id == null) return null;
     final rows = await db.rawQuery('''
       SELECT detail_json FROM audit_apotek
       WHERE id = ? AND entitas = 'resep' AND entitas_id = ?
         AND aksi = 'konfirmasi_rsp' AND aktor_id IS NOT NULL
         AND aktor_peran IN ('apj','apoteker_pendamping') AND waktu <> ''
     ''', [id, resep.id]);
-    if (rows.isEmpty) return false;
+    return rows.isEmpty ? null : rows.single['detail_json'] as String?;
+  }
+
+  Future<String> catatanForm(Resep resep) async =>
+      await _audit(_db, resep) == null ? resep.catatan ?? '' : catatanPetugas(resep.catatan);
+
+  static Future<bool> buktiValid(DatabaseExecutor db, Resep resep) async {
+    final audit = await _audit(db, resep);
+    if (audit == null) return false;
     try {
-      final data = jsonDecode(rows.single['detail_json'] as String? ?? '');
+      final data = jsonDecode(audit);
       return data is Map && data['nomor'] == resep.nomorResep &&
-          data['versi'] == await _versi(db, resep);
+          data['versi'] == await _versi(db, resep, catatanPetugas(resep.catatan));
     } on FormatException {
       return false;
     }
@@ -110,13 +118,14 @@ class ResepRepository {
         throw const DomainValidationException('Resep sudah final atau RSP tidak cocok.');
       }
       if (await buktiValid(txn, resep)) return;
+      final note = await _audit(txn, resep) == null
+          ? resep.catatan ?? '' : catatanPetugas(resep.catatan);
       final audit = await insertAuditApotekInTxn(
         txn, now: now, aksi: 'konfirmasi_rsp', entitas: 'resep',
         entitasId: resepId, aktor: aktor, uuid: _uuid,
-        detail: {'nomor': resep.nomorResep, 'versi': await _versi(txn, resep)},
+        detail: {'nomor': resep.nomorResep, 'versi': await _versi(txn, resep, note)},
       );
       if (audit == null) throw const DomainValidationException('Audit RSP gagal.');
-      final note = catatanPetugas(resep.catatan);
       await txn.update('resep', {
         'catatan': [if (note.isNotEmpty) note, '[RSP:v1:${audit.id}]'].join('\n'),
         'updated_at': now.toUtc().toIso8601String(),
@@ -124,7 +133,44 @@ class ResepRepository {
       await wajibBukti(txn, Resep.fromDbMap((await txn.query(
         'resep', where: 'id = ?', whereArgs: [resepId],
       )).single));
+      await _kirimResep(txn, resepId, now);
     });
+  }
+
+  Future<void> _kirimResep(Transaction txn, String resepId, DateTime now) async {
+    if (await hasV5SyncSchema(txn)) {
+      final refreshedResep = (await txn.query(
+        'resep',
+        where: 'id = ?',
+        whereArgs: <Object?>[resepId],
+        limit: 1,
+      ))
+          .single;
+      final itemRows = await txn.query(
+        'resep_item',
+        where: 'resep_id = ?',
+        whereArgs: <Object?>[resepId],
+        orderBy: 'urutan_baris ASC',
+      );
+      final komRows = await txn.query(
+        'resep_komunikasi',
+        where: 'resep_id = ?',
+        whereArgs: <Object?>[resepId],
+      );
+      await enqueueOutboxEvent(
+        txn,
+        aggregateType: 'resep',
+        aggregateId: resepId,
+        eventType: 'resep_synced',
+        payload: <String, Object?>{
+          'resep': Map<String, Object?>.from(refreshedResep),
+          'items': itemRows.map(Map<String, Object?>.from).toList(),
+          'komunikasi_list': komRows.map(Map<String, Object?>.from).toList(),
+        },
+        now: now,
+        uuid: _uuid,
+      );
+    }
   }
 
   Future<int> jumlahSenama(Resep resep) async {
@@ -781,39 +827,7 @@ class ResepRepository {
         uuid: _uuid,
       );
 
-      if (await hasV5SyncSchema(txn)) {
-        final refreshedResep = (await txn.query(
-          'resep',
-          where: 'id = ?',
-          whereArgs: <Object?>[resepId],
-          limit: 1,
-        ))
-            .single;
-        final itemRows = await txn.query(
-          'resep_item',
-          where: 'resep_id = ?',
-          whereArgs: <Object?>[resepId],
-          orderBy: 'urutan_baris ASC',
-        );
-        final komRows = await txn.query(
-          'resep_komunikasi',
-          where: 'resep_id = ?',
-          whereArgs: <Object?>[resepId],
-        );
-        await enqueueOutboxEvent(
-          txn,
-          aggregateType: 'resep',
-          aggregateId: resepId,
-          eventType: 'resep_synced',
-          payload: <String, Object?>{
-            'resep': Map<String, Object?>.from(refreshedResep),
-            'items': itemRows.map(Map<String, Object?>.from).toList(),
-            'komunikasi_list': komRows.map(Map<String, Object?>.from).toList(),
-          },
-          now: now,
-          uuid: _uuid,
-        );
-      }
+      await _kirimResep(txn, resepId, now);
     });
 
     return (await getResepDetail(resepId))!;

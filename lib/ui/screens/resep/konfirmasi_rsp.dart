@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../data/repositories/resep_repository.dart';
 import '../../../domain/models/domain_exceptions.dart';
@@ -19,6 +19,10 @@ Future<bool> konfirmasiPenanda(
       StatefulBuilder(builder: (context, update) {
         Future<void> simpan() async {
           if (busy || id == null) return;
+          if (nomor.trim().isEmpty || pin.isEmpty) {
+            update(() => error = 'Isi RSP dan PIN apoteker.');
+            return;
+          }
           update(() => busy = true);
           try {
             await repo.konfirmasiRsp(

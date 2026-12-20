@@ -94,7 +94,6 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
       _resepAsliTersimpan = ex.resepAsliTersimpan;
       _iterDokterCtrl.text = '${ex.jumlahIterDokter}';
       _tuslahCtrl.text = '${ex.tuslahEmbalase}';
-      _catatanCtrl.text = ResepRepository.catatanPetugas(ex.catatan);
     }
     _initData();
   }
@@ -111,6 +110,9 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
           .where((u) => u.peran.isTenagaKefarmasian)
           .toList();
       if (widget.existing != null) {
+        final note = await widget.resepRepository.catatanForm(widget.existing!.resep);
+        if (!mounted) return;
+        _catatanCtrl.text = note;
         for (final itemDetail in widget.existing!.items) {
           final ob = await widget.obatRepository.getObatWithSatuan(
             itemDetail.item.obatId,

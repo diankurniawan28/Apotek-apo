@@ -261,14 +261,14 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       Future<void> tanpaBukti(String? catatan) async {
         await db.db.update('resep', {'catatan': catatan}, where: 'id = ?', whereArgs: [r1.id]);
         final sebelum = await keadaan();
-      await expectLater(transaksi.simpanPenjualan(
-        items: [CartItemRequest(obat: rx.obat, satuan: rx.satuanList.single, qtyInput: 2)],
-        infoFarmasi: InfoFarmasiInput(noResep: r1.nomorResep, resepId: r1.id,
-            itemJumlahSesuaiResep: true, verifikasiResepAsli: true),
-        metodeBayar: MetodeBayar.tunai, nominalDiterima: 10500,
-        shiftId: aktif.id, petugasId: kasir.id, resepId: r1.id,
-      ), throwsA(isA<DomainValidationException>().having(
-          (e) => e.message, 'alasan', contains('konfirmasi RSP'))));
+        await expectLater(transaksi.simpanPenjualan(
+          items: [CartItemRequest(obat: rx.obat, satuan: rx.satuanList.single, qtyInput: 2)],
+          infoFarmasi: InfoFarmasiInput(noResep: r1.nomorResep, resepId: r1.id,
+              itemJumlahSesuaiResep: true, verifikasiResepAsli: true),
+          metodeBayar: MetodeBayar.tunai, nominalDiterima: 10500,
+          shiftId: aktif.id, petugasId: kasir.id, resepId: r1.id,
+        ), throwsA(isA<DomainValidationException>().having(
+            (e) => e.message, 'alasan', contains('konfirmasi RSP'))));
         expect(await keadaan(), sebelum);
         expect(printer.printedJobs, isEmpty);
       }

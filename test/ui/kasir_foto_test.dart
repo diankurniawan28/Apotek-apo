@@ -355,6 +355,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       }
       await db.db.update('racikan', {'status_racikan': 'dibatalkan'});
       await tap(checkout ? simpan : bayar);
+      if (checkout) await tap(find.byKey(const Key('identitas-sesuai')));
       expect(find.textContaining(checkout ? 'Jejak bahan' : 'Racikan belum'), findsWidgets);
       await tetap();
       return;
@@ -370,6 +371,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await tap(bayar);
       await tap(centang);
       await tap(simpan);
+      await tap(find.byKey(const Key('identitas-sesuai')));
       expect(find.textContaining('Satuan resep tidak cocok'), findsWidgets);
       await tetap();
       return;
@@ -380,6 +382,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await db.db.update('resep_item', {'qty_input': 4, 'qty_dasar': 4},
           where: 'obat_id = ?', whereArgs: ['B']);
       await tap(simpan);
+      await tap(find.byKey(const Key('identitas-sesuai')));
       expect(find.textContaining(pesan), findsWidgets);
       await tetap();
       return;
@@ -484,6 +487,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await tester.pumpAndSettle();
     }
     await tap(simpan);
+    await tap(find.byKey(const Key('identitas-sesuai')));
     expect(find.text('Transaksi Selesai'), findsOneWidget);
     await tap(find.text('Cetak Struk Bluetooth'));
     expect(latin1.decode(printer.printedJobs.single.bytes), contains(draft.resep.nomorResep));

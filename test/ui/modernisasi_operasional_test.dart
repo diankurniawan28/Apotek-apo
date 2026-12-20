@@ -589,6 +589,8 @@ void main() {
     expect(serahkan.hitTestable(), findsOneWidget);
     await tester.tap(serahkan);
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('identitas-sesuai')));
+    await tester.pumpAndSettle();
 
     final bar = find.byType(NavigationBar);
     final nav = tester.widget<NavigationBar>(bar);

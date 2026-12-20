@@ -1,3 +1,4 @@
+import 'resep/konfirmasi_identitas.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/pengaturan_repository.dart';
@@ -309,6 +310,14 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
       );
 
       setState(() => _isSaving = true);
+      if (resep != null) {
+        final sesuai = await konfirmasiIdentitas(context, resep);
+        if (!mounted) return;
+        if (!sesuai) {
+          setState(() => _isSaving = false);
+          return;
+        }
+      }
       final detail = await widget.transaksiRepository.simpanPenjualan(
         items: widget.items,
         totalDisetujui: totalBayarExpected,

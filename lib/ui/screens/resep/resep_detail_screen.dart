@@ -1,3 +1,4 @@
+import 'konfirmasi_identitas.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../data/repositories/obat_repository.dart';
@@ -1101,7 +1102,8 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
       _bannerMessage = null;
     });
     try {
-      await widget.resepRepository.validasiSiapSerahKeKasir(widget.resepId);
+      final detail = await widget.resepRepository.validasiSiapSerahKeKasir(widget.resepId);
+      if (!mounted || !await konfirmasiIdentitas(context, detail.resep)) return;
       if (!mounted) return;
       widget.onSerahkanKeKasir?.call(widget.resepId);
       Navigator.of(context).pop(true);

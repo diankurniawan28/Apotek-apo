@@ -33,6 +33,20 @@ class ResepRepository {
 
   Database get _db => _appDb.db;
 
+  Future<Map<String, int>> jumlahSenamaPerResep() async {
+    final rows = await _db.rawQuery('''
+      SELECT r.id, g.jumlah FROM resep r
+      JOIN (
+        SELECT LOWER(TRIM(nama_pasien)) AS nama, tanggal_resep, COUNT(*) AS jumlah
+        FROM resep
+        GROUP BY LOWER(TRIM(nama_pasien)), tanggal_resep
+        HAVING COUNT(*) > 1
+      ) g ON g.nama = LOWER(TRIM(r.nama_pasien))
+         AND g.tanggal_resep = r.tanggal_resep
+    ''');
+    return {for (final row in rows) row['id'] as String: row['jumlah'] as int};
+  }
+
   Future<List<Resep>> listResep({
     StatusResep? statusFilter,
     GolonganArsipResep? golonganFilter,

@@ -1,3 +1,8 @@
+import 'package:apotek_app/domain/models/transaksi.dart';
+import 'package:apotek_app/domain/models/resep.dart';
+import 'package:apotek_app/domain/models/domain_exceptions.dart';
+import 'package:apotek_app/domain/enums/kasir_enums.dart';
+import 'package:apotek_app/data/repositories/resep_repository.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -29,7 +34,9 @@ import 'galeri_sintetis.dart';
 void main() {
   for (final skenario in ['K2-Bone tanpa barcode, konflik, izin dan batas penjualan',
       'tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan', 'hapus Strip', 'hapus Strip bersama Tablet',
-      'diskon bentrok', 'diskon tunggal', 'diskon minus']) {
+      'diskon bentrok', 'diskon tunggal', 'diskon minus',
+      'resep jumlah', 'resep ganda', 'resep strip', 'resep faktor',
+      'resep tambahan', 'resep berubah']) {
     testWidgets('Foto Kasir: $skenario', (tester) async {
       await ujiKasir(tester, skenario);
     }, timeout: const Timeout(Duration(minutes: 2)));
@@ -37,12 +44,14 @@ void main() {
 }
 
 Future<void> ujiKasir(WidgetTester tester, String skenario) async {
+  final resep = skenario.startsWith('resep');
+  final denganStrip = skenario == 'resep strip' || skenario == 'resep faktor';
   final bersama = skenario == 'hapus Strip bersama Tablet';
   final hapus = bersama || skenario == 'hapus Strip';
   final diskon = skenario.startsWith('diskon');
-  final isi = diskon || hapus || skenario == 'isi';
+  final isi = denganStrip || diskon || hapus || skenario == 'isi';
   final manual = skenario == 'ketik dan scan';
-  final pembayaran = hapus || manual || isi || ['tunai', 'QRIS', 'pembulatan'].contains(skenario);
+  final pembayaran = resep || hapus || manual || isi || ['tunai', 'QRIS', 'pembulatan'].contains(skenario);
   const strip = SatuanObat(id: 'strip', obatId: 'A', namaSatuan: 'Strip',
       faktorKeDasar: 2, hargaJual: 5250);
   final original = FileSelectorPlatform.instance;
@@ -61,11 +70,13 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
   final shift = ShiftRepository(db, clock: () => now);
   final pengaturan = PengaturanRepository(db, clock: () => now);
   final kasir = await pengguna.buatPengguna(
-    nama: 'Kasir Uji', peran: PeranPengguna.kasir,
+    nama: 'Kasir Uji', peran: resep ? PeranPengguna.apj : PeranPengguna.kasir,
+    nomorSipa: resep ? 'SIPA-UJI' : null,
+    sipaKadaluarsa: resep ? '2028-12-31' : null,
     pin: '123456', pinIterationsOverride: PinHasher.minIterations,
   );
-  await shift.bukaShift(penggunaId: kasir.id, modalAwal: 0);
-  for (final id in ['A', 'B', 'ED', 'RX', 'STOP']) {
+  final aktif = await shift.bukaShift(penggunaId: kasir.id, modalAwal: 0);
+  for (final id in ['A', 'B', 'ED', 'RX', 'STOP', if (resep) 'C']) {
     final harga = (hapus || diskon) && id == 'A' ? 3000 :
         diskon && id == 'B' ? 10000 : 5250;
     final unit = SatuanObat(barcode: manual && id == 'A' ? '8990000080001' : null, id: 'u$id', obatId: id, namaSatuan: 'Tablet',
@@ -79,10 +90,10 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       jenisSp: JenisSp.reguler, wajibResep: id == 'RX', lemariKhususNpp: false,
       satuanDasar: 'Tablet', hargaJualDasar: harga,
       createdAt: now.toIso8601String(), updatedAt: now.toIso8601String(),
-    ), satuanList: [unit, if (isi && id == 'A') strip]);
+    ), satuanList: [unit, if (isi && id == 'A') strip.copyWith(faktorKeDasar: denganStrip ? 10 : 2)]);
     await stok.catatStokMasuk(obatId: id, jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-$id', tanggalEdInput: id == 'ED' ? '10/2026' : '10/2028',
-        satuan: unit, qtyInput: 1, hargaBeliSatuanInput: 2000);
+        satuan: unit, qtyInput: resep ? 12 : 1, hargaBeliSatuanInput: 2000);
   }
   final printer = FakeThermalPrinterService();
   if (pembayaran) {
@@ -112,10 +123,14 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await db.db.query(table, orderBy: 'id'),
   ];
   final before = await snapshot();
+  final pending = ValueNotifier<String?>(null);
+  addTearDown(pending.dispose);
+  final repo = ResepRepository(db, clock: () => now);
+  final transaksi = TransaksiRepository(db, clock: () => now, pengaturanRepository: pengaturan);
   await tester.pumpWidget(MaterialApp(home: KasirScreen(
     obatRepository: obat, stokRepository: stok, penggunaRepository: pengguna,
     shiftRepository: shift, pengaturanRepository: pengaturan,
-    transaksiRepository: TransaksiRepository(db, clock: () => now, pengaturanRepository: pengaturan),
+    transaksiRepository: transaksi, resepRepository: repo, pendingResepIdNotifier: pending,
     barcodeScanner: (context, {String title = ''}) async => '8990000080001',
     thermalPrinterService: printer, clock: () => now,
   )));
@@ -162,6 +177,145 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await tester.pump();
     }
     expect(calls, error == 'key' ? 0 : 1);
+  }
+
+  if (resep) {
+    final ganda = skenario == 'resep ganda';
+    ResepItemInput baris(String id, int qty) => ResepItemInput(
+      obatId: id, satuanId: denganStrip ? 'strip' : 'u$id',
+      qtyInput: qty, aturanPakai: 'Uji',
+    );
+    final draft = await repo.simpanDraftResep(
+      tanggalResepInput: '2026-12-16', jenisResep: JenisResep.biasa,
+      namaPasien: 'Sintetis', namaDokter: 'Uji', aktorId: kasir.id,
+      items: denganStrip ? [baris('A', 1)] : ganda
+          ? [baris('A', 1), baris('A', 1)] : [baris('A', 2), baris('B', 3)],
+    );
+    final id = draft.resep.id;
+    await repo.simpanSkriningResep(
+      resepId: id, administratif: StatusSkrining.sesuai,
+      farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+      statusTujuan: StatusResep.terskrin, apotekerId: kasir.id,
+    );
+    if (skenario == 'resep faktor') {
+      final a = items.singleWhere((e) => e.obat.id == 'A');
+      await obat.saveObat(obat: a.obat, satuanList: [
+        a.satuanList.firstWhere((s) => s.isSatuanDasar),
+        strip.copyWith(faktorKeDasar: 6),
+      ]);
+    }
+    Future<void> muat() async {
+      pending.value = id;
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Resep Terskrin:'), findsOneWidget);
+    }
+    await muat();
+    final bayar = find.byKey(const ValueKey('kasir_bayar'));
+    final simpan = find.byKey(const ValueKey('bayar_simpan'));
+    const pesan = 'nota terpisah';
+    Future<void> tetap() async {
+      final detail = (await repo.getResepDetail(id))!;
+      expect(detail.resep.status, StatusResep.terskrin);
+      expect(detail.items.map((r) => r.item.qtyDiserahkanDasar), everyElement(0));
+      expect(await db.db.query('transaksi'), isEmpty);
+      expect(await db.db.query('transaksi_item'), isEmpty);
+      expect(await db.db.query('mutasi_stok', orderBy: 'id'), before.last);
+      expect(printer.printedJobs, isEmpty);
+    }
+    Future<void> tolak(Map<String, int> jumlah) async {
+      final total = jumlah.values.reduce((a, b) => a + b);
+      await tap(bayar);
+      expect(find.textContaining(pesan), findsOneWidget);
+      expect(find.text('Subtotal · $total item'), findsOneWidget);
+      expect(simpan, findsNothing);
+      await tetap();
+      final requests = <CartItemRequest>[];
+      for (final entry in jumlah.entries) {
+        final data = (await obat.getObatWithSatuan(entry.key))!;
+        requests.add(CartItemRequest(
+          obat: data.obat, qtyInput: entry.value,
+          satuan: data.satuanList.firstWhere((s) => s.isSatuanDasar != denganStrip),
+        ));
+      }
+      await expectLater(transaksi.simpanPenjualan(
+        items: requests, infoFarmasi: const InfoFarmasiInput(itemJumlahSesuaiResep: true),
+        metodeBayar: MetodeBayar.tunai, nominalDiterima: 5250 * total,
+        shiftId: aktif.id, petugasId: kasir.id, resepId: id,
+      ), throwsA(isA<DomainValidationException>().having((e) => e.message, 'pesan', contains(pesan))));
+      await tetap();
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+    }
+    if (skenario == 'resep faktor') {
+      expect(draft.items.single.item.qtyDasar, 10);
+      await tolak({'A': 1});
+      return;
+    }
+    if (skenario == 'resep berubah') {
+      await tap(bayar);
+      await db.db.update('resep_item', {'qty_input': 4, 'qty_dasar': 4},
+          where: 'obat_id = ?', whereArgs: ['B']);
+      await tap(simpan);
+      expect(find.textContaining(pesan), findsWidgets);
+      await tetap();
+      return;
+    }
+    if (skenario == 'resep tambahan') {
+      for (final extra in ['C', 'RX']) {
+        await foto({'nieBpom': 'UJI$extra'});
+        await tap(find.byKey(ValueKey('kemasan-u$extra')));
+        await tap(add);
+        await tolak({'A': 2, 'B': 3, extra: 1});
+        await muat();
+      }
+      await tap(find.byTooltip('Hapus item').last);
+      await foto({'nieBpom': 'UJIC'});
+      await tap(find.byKey(const ValueKey('kemasan-uC')));
+      await tap(add);
+      await tap(find.byTooltip('Tambah').last);
+      await tap(find.byTooltip('Tambah').last);
+      await tolak({'A': 2, 'C': 3});
+      return;
+    }
+    if (ganda) {
+      expect(find.text('Subtotal · 2 item'), findsOneWidget);
+      await tap(find.byTooltip('Kurangi'));
+      await tolak({'A': 1});
+      await tap(find.byTooltip('Tambah').first);
+    } else if (!denganStrip) {
+      await tap(find.byTooltip('Kurangi').last);
+      await tap(find.byTooltip('Kurangi').last);
+      await tolak({'A': 2, 'B': 1});
+      await tap(find.byTooltip('Hapus item').last);
+      await tolak({'A': 2});
+      await muat();
+      await tap(find.byTooltip('Tambah').last);
+      await tolak({'A': 2, 'B': 4});
+      await tap(find.byTooltip('Kurangi').last);
+    }
+    await tap(bayar);
+    await tap(simpan);
+    expect(find.text('Transaksi Selesai'), findsOneWidget);
+    await tap(find.text('Cetak Struk Bluetooth'));
+    final detail = (await repo.getResepDetail(id))!;
+    expect(detail.resep.status, StatusResep.diserahkan);
+    expect(detail.items.map((e) => e.item.qtyDiserahkanDasar),
+        denganStrip ? [10] : ganda ? [1, 1] : [2, 3]);
+    final nilai = denganStrip ? 5250 : ganda ? 10500 : 26250;
+    expect((await db.db.query('transaksi')).single['total_bayar'], nilai);
+    expect(latin1.decode(printer.printedJobs.single.bytes),
+        contains(denganStrip ? '5.250' : ganda ? '10.500' : '26.250'));
+    final keluar = await db.db.query('mutasi_stok', where: 'qty_keluar > 0');
+    final jumlah = <String, int>{};
+    for (final row in keluar) {
+      final key = row['obat_id'] as String;
+      jumlah[key] = (jumlah[key] ?? 0) + (row['qty_keluar'] as int);
+    }
+    expect(jumlah, {'A': denganStrip ? 10 : 2, if (!ganda && !denganStrip) 'B': 3});
+    final links = await db.db.query('transaksi_item_batch');
+    expect(links.singleWhere((r) => r['nomor_batch_snapshot'] == 'AWAL')['qty_dasar'],
+        denganStrip ? 6 : 2);
+    return;
   }
 
   final kemasan = {...cocok, if (isi) 'kemasan': 'Strip'};

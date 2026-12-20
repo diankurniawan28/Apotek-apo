@@ -40,6 +40,7 @@ void main() {
   for (final skenario in ['K2-Bone tanpa barcode, konflik, izin dan batas penjualan',
       'tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan', 'hapus Strip', 'hapus Strip bersama Tablet',
       'diskon bentrok', 'diskon tunggal', 'diskon minus',
+      'resep identik beda tanggal salah pilih R2 sampai struk',
       'resep identik R2 terkonfirmasi', 'resep identik R2 silang', 'resep identik R1',
       'resep jumlah', 'resep ganda', 'resep strip', 'resep faktor',
       'resep tambahan', 'resep berubah', 'resep pasangan', 'resep racikan',
@@ -209,9 +210,10 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       qtyInput: qty, aturanPakai: 'Uji',
     );
     final identik = skenario.startsWith('resep identik');
-    Future<ResepDetail> siapkan() async {
+    final bedaTanggal = skenario.contains('beda tanggal');
+    Future<ResepDetail> siapkan({String tanggal = '2026-12-16'}) async {
       final draft = await repo.simpanDraftResep(
-        tanggalResepInput: '2026-12-16', jenisResep: racik ? JenisResep.racikan : JenisResep.biasa,
+        tanggalResepInput: tanggal, jenisResep: racik ? JenisResep.racikan : JenisResep.biasa,
         sipDokter: 'SIP-UJI',
         namaPasien: 'Sintetis', namaDokter: 'Uji', aktorId: kasir.id,
         items: identik ? [baris('RX', 2)] : racik ? [const ResepItemInput(
@@ -238,7 +240,9 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     ];
     if (identik) {
       final r1 = draft.resep;
-      final r2 = (await siapkan()).resep;
+      final r2 = (await siapkan(tanggal: bedaTanggal ? '2026-12-15' : r1.tanggalResep)).resep;
+      expect(r2.tanggalResep == r1.tanggalResep, !bedaTanggal);
+      expect([r2.namaPasien, r2.namaDokter, r2.sipDokter], [r1.namaPasien, r1.namaDokter, r1.sipDokter]);
       expect(r2.id, isNot(r1.id));
       expect(r2.nomorResep, isNot(r1.nomorResep));
       expect([r1.status, r2.status], everyElement(StatusResep.terskrin));
@@ -304,7 +308,10 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await tester.pumpAndSettle();
       for (final r in [r1, r2]) {
         final kartu = find.byKey(ValueKey('resep_card_${r.id}'));
-        expect(find.descendant(of: kartu, matching: find.text('2 resep senama')), findsOneWidget);
+        expect(kartu, findsOneWidget);
+        expect(find.descendant(of: kartu, matching: find.text(r.nomorResep)), findsOneWidget);
+        expect(find.descendant(of: kartu, matching: find.text('2 resep senama')),
+            bedaTanggal ? findsNothing : findsOneWidget);
       }
       await tap(find.byKey(ValueKey('resep_card_${pilihan.id}')));
       final serah = find.byKey(const Key('resep_serahkan_kasir_btn'));
@@ -345,10 +352,14 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
 
       Future<void> cocokkan(Finder buka) async {
         await tap(buka);
-        cekTertutup();
-        expect(tester.widget<TextFormField>(sumber).initialValue, isEmpty);
-        await tester.enterText(sumber, pilihan.nomorResep);
-        await tap(periksa);
+        if (!bedaTanggal) {
+          cekTertutup();
+          expect(tester.widget<TextFormField>(sumber).initialValue, isEmpty);
+          await tester.enterText(sumber, pilihan.nomorResep);
+          await tap(periksa);
+        } else {
+          expect(periksa, findsNothing);
+        }
         expect(sumber, findsNothing);
         for (final teks in [pilihan.nomorResep, 'Pasien: Sintetis', 'Dokter: Uji']) {
           expect(find.descendant(of: find.byType(AlertDialog),
@@ -357,7 +368,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         await tanpaEfek();
       }
 
-      await ujiPenolakan(serah, lama);
+      if (!bedaTanggal) await ujiPenolakan(serah, lama);
       await cocokkan(serah);
       await tap(batal);
       expect(diteruskan, isNull);
@@ -388,7 +399,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         await tanpaEfek();
         return;
       }
-      await ujiPenolakan(simpan, terpilih);
+      if (!bedaTanggal) await ujiPenolakan(simpan, terpilih);
       await cocokkan(simpan);
       await tap(batal);
       expect(keranjang(), terpilih);

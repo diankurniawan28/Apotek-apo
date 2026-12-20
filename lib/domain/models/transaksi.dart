@@ -567,21 +567,25 @@ class TransaksiItemDetail {
     required this.item,
     required this.batches,
     required this.qtyDireturPerBatch,
+    this.isRacikan = false,
   });
 
   final TransaksiItem item;
   final List<TransaksiItemBatch> batches;
   final Map<String, int> qtyDireturPerBatch;
+  final bool isRacikan;
 
   int get totalQtyDiretur =>
       qtyDireturPerBatch.values.fold<int>(0, (sum, q) => sum + q);
 
   int get sisaQtyDasarBisaDiretur {
+    if (isRacikan) return 0;
     final left = item.qtyDasar - totalQtyDiretur;
     return left < 0 ? 0 : left;
   }
 
   int sisaUntukBatch(TransaksiItemBatch batch) {
+    if (isRacikan || batches.where((b) => b.batchId == batch.batchId).length != 1) return 0;
     final alreadyReturned = qtyDireturPerBatch[batch.batchId] ?? 0;
     final left = batch.qtyDasar - alreadyReturned;
     return left < 0 ? 0 : left;

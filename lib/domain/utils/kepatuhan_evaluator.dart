@@ -50,7 +50,7 @@ class EvaluasiKepatuhan {
   final bool hasKerasResep;
   final bool hasNppOotKeras;
 
-  void validasiPenyerahanPenuh(Iterable<ResepItem> items) {
+  void validasiPenyerahanPenuh(Iterable<ResepItem> items, List<CartItemRequest> cart) {
     final diminta = <String, int>{};
     for (final item in items) {
       diminta[item.obatId] = (diminta[item.obatId] ?? 0) + item.qtyDasar;
@@ -63,6 +63,21 @@ class EvaluasiKepatuhan {
         'Periksa isi kemasan dan perbaiki keranjang atau muat ulang resep. '
         'Proses obat tambahan pada nota terpisah.',
       );
+    }
+    final racikan = <(String, String), int>{};
+    for (final item in items.where((r) => r.isRacikan)) {
+      final key = (item.obatId, item.satuanId);
+      racikan[key] = (racikan[key] ?? 0) + item.qtyDasar;
+    }
+    for (final entry in racikan.entries) {
+      final cocok = cart.where((r) => (r.obat.id, r.satuan.id) == entry.key);
+      if (cocok.length != 1 ||
+          entry.value % cocok.single.satuan.faktorKeDasar != 0 ||
+          cocok.single.qtyInput * cocok.single.satuan.faktorKeDasar < entry.value) {
+        throw const DomainValidationException(
+          'Jumlah atau satuan racikan berubah. Muat ulang resep sebelum membayar.',
+        );
+      }
     }
   }
 

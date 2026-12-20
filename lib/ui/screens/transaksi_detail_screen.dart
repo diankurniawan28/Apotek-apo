@@ -300,9 +300,11 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
     final info = detail.infoFarmasi;
     final pengaturan = _pengaturan!;
     final canVoid =
-        trx.statusTransaksi == StatusTransaksi.selesai && !detail.hasRetur;
-    final canRetur = trx.statusTransaksi == StatusTransaksi.selesai ||
-        trx.statusTransaksi == StatusTransaksi.returSebagian;
+        trx.statusTransaksi == StatusTransaksi.selesai && !detail.hasRetur &&
+        !detail.items.any((d) => d.isRacikan);
+    final canRetur = (trx.statusTransaksi == StatusTransaksi.selesai ||
+        trx.statusTransaksi == StatusTransaksi.returSebagian) &&
+        detail.items.any((d) => d.batches.any((b) => d.sisaUntukBatch(b) > 0));
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),

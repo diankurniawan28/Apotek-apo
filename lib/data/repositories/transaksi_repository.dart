@@ -164,8 +164,8 @@ class TransaksiRepository {
             row['jenis_ref'] != 'racikan' || row['no_dokumen_ref'] != resep.nomorResep ||
             row['dipakai'] != row['qty_keluar'] ||
             row['efek_stok_aktif'] != -(row['dipakai'] as int)) {
-        throw ambigu;
-      }
+          throw ambigu;
+        }
         final mutasi = MutasiStok.fromDbMap(row);
         jumlah += mutasi.qtyKeluar;
         (hasil[baris.single] ??= []).add(mutasi);
@@ -532,7 +532,7 @@ class TransaksiRepository {
           );
         }
         final resepItems = barisResep.map(ResepItem.fromDbMap).toList();
-        evaluasi.validasiPenyerahanPenuh(resepItems);
+        evaluasi.validasiPenyerahanPenuh(resepItems, verifiedItems);
         bahanPerBaris = await _bahanTerpakai(txn, linkedResep, resepItems,
             racRows.map(Racikan.fromDbMap).toList(), verifiedItems);
         _pisahkanRacikan(verifiedItems, subtotalItems, bahanPerBaris);
@@ -941,6 +941,7 @@ class TransaksiRepository {
         itemDetails.add(
           TransaksiItemDetail(
             item: trxItem,
+            isRacikan: bahanPerBaris.containsKey(i),
             batches: batchLinks,
             qtyDireturPerBatch: const <String, int>{},
           ),
@@ -1660,20 +1661,24 @@ class TransaksiRepository {
             'Item transaksi untuk retur tidak ditemukan pada nota ini.',
           );
         }
-        final batchAlloc =
-            itemDetail.batches.cast<TransaksiItemBatch?>().firstWhere(
-                  (b) => b!.batchId == batchId,
-                  orElse: () => null,
-                );
-        if (batchAlloc == null) {
+        final pilihan = itemDetail.batches.where((b) => b.batchId == batchId);
+        if (pilihan.isEmpty) {
           throw const DomainValidationException(
             'Batch yang dipilih tidak berasal dari item transaksi ini.',
           );
         }
-        final asal = await txn.query('mutasi_stok',
-            columns: ['jenis_mutasi'], where: 'id = ?', whereArgs: [batchAlloc.mutasiStokId]);
-        if (asal.isEmpty || asal.single['jenis_mutasi'] == JenisMutasi.pemakaianRacikan.dbValue) {
-          throw const DomainValidationException('Bahan racikan tidak dapat diretur sebagai obat biasa.');
+        if (pilihan.length != 1 || itemDetail.isRacikan) {
+          throw const DomainValidationException('Asal batch ambigu atau bahan racikan tidak dapat diretur.');
+        }
+        final batchAlloc = pilihan.single;
+        if (detail.transaksi.resepId != null) {
+          final asal = await txn.query('mutasi_stok',
+              where: 'id = ? AND jenis_mutasi = ? AND obat_id = ? AND batch_id = ? AND qty_keluar = ? AND no_dokumen_ref = ?',
+              whereArgs: [batchAlloc.mutasiStokId, JenisMutasi.penjualanDispensing.dbValue,
+                  itemDetail.item.obatId, batchId, batchAlloc.qtyDasar, detail.transaksi.nomorNota]);
+          if (asal.length != 1) {
+            throw const DomainValidationException('Asal batch retur tidak cocok dengan nota.');
+          }
         }
         final sisaBisaDiretur = itemDetail.sisaUntukBatch(batchAlloc);
         if (reqQty > sisaBisaDiretur) {
@@ -2463,16 +2468,17 @@ class TransaksiRepository {
 
     final itemDetails = <TransaksiItemDetail>[];
     for (final item in items) {
-      final batchRows = await executor.query(
-        'transaksi_item_batch',
-        where: 'transaksi_item_id = ?',
-        whereArgs: <Object?>[item.id],
-        orderBy: childOrder,
-      );
+      final batchRows = await executor.rawQuery('''
+        SELECT b.*, m.jenis_mutasi AS asal FROM transaksi_item_batch b
+        LEFT JOIN mutasi_stok m ON m.id = b.mutasi_stok_id
+        WHERE b.transaksi_item_id = ?
+        ORDER BY ${hasV5 ? 'b.urutan_baris ASC, ' : ''}b.id ASC
+      ''', [item.id]);
       final batches = batchRows.map(TransaksiItemBatch.fromDbMap).toList();
       itemDetails.add(
         TransaksiItemDetail(
           item: item,
+          isRacikan: batchRows.any((r) => r['asal'] == JenisMutasi.pemakaianRacikan.dbValue),
           batches: batches,
           qtyDireturPerBatch:
               returnedPerItemAndBatch[item.id] ?? const <String, int>{},

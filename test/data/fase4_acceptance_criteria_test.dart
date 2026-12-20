@@ -482,11 +482,25 @@ void main() {
           );
           expect(rows.single['saldo'], stok == 20 ? 14 : 0);
           if (stok == 8) {
+            final biasa = ReturItemRequest(transaksiItemId: sale.items.last.item.id,
+                batchId: bahan.batchId, qtyDasar: 1);
+            final racik = ReturItemRequest(transaksiItemId: sale.items.first.item.id,
+                batchId: bahan.batchId, qtyDasar: 1);
+            await expectLater(trxRepo.catatReturPenjualan(
+              transaksiId: sale.transaksi.id, alasanRetur: 'Gabungan',
+              items: [biasa, racik],
+            ), throwsA(isA<DomainValidationException>()));
+            expect(await appDb.db.query('retur_penjualan'), isEmpty);
             await trxRepo.catatReturPenjualan(
               transaksiId: sale.transaksi.id, alasanRetur: 'Uji biasa',
               items: [ReturItemRequest(transaksiItemId: sale.items.last.item.id,
                   batchId: bahan.batchId, qtyDasar: 2)],
             );
+            await expectLater(trxRepo.catatReturPenjualan(
+              transaksiId: sale.transaksi.id, alasanRetur: 'Berlebih', items: [biasa],
+            ), throwsA(isA<DomainValidationException>()));
+            final ulang = (await trxRepo.getTransaksiDetail(sale.transaksi.id))!;
+            expect(ulang.items.map((d) => d.sisaQtyDasarBisaDiretur), [0, 0]);
             final saldo = (await appDb.db.rawQuery('''
               SELECT SUM(efek_stok_aktif) AS aktif, SUM(efek_stok_karantina) AS tahan
               FROM mutasi_stok

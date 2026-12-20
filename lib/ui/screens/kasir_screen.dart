@@ -987,7 +987,7 @@ class _KasirScreenState extends State<KasirScreen> {
     final evaluasi = evaluasiKepatuhanKeranjang(requests);
     if (resep != null) {
       try {
-        evaluasi.validasiPenyerahanPenuh(resep.items.map((row) => row.item));
+        evaluasi.validasiPenyerahanPenuh(resep.items.map((row) => row.item), requests);
       } on DomainValidationException catch (e) {
         _showSnack(e.message);
         return;

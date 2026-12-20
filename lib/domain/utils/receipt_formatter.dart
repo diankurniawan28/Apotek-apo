@@ -190,6 +190,7 @@ List<String> formatReceiptLines({
   for (final itemDetail in detail.items) {
     final item = itemDetail.item;
     final header = <String>[
+      if (itemDetail.isRacikan) 'Racikan',
       item.namaObatSnapshot,
       if ((item.kekuatanSnapshot ?? '').trim().isNotEmpty)
         item.kekuatanSnapshot!.trim(),

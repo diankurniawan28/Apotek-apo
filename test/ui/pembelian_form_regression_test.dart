@@ -134,6 +134,7 @@ void main() {
       golongan: GolonganObat.bebas, jenisSp: JenisSp.reguler);
     final apj = await obatRepo.reviewers.buatPengguna(nama: 'APJ Uji', peran: PeranPengguna.apj,
       nomorSipa: 'SIPA-UJI', pin: '123456', pinIterationsOverride: PinHasher.minIterations);
+    var photoReads = 0;
     final draft = AiDraft.parse(AiDraftKind.faktur, {
       'supplierNama': 'PBF Sintetis', 'nomorFaktur': 'FV-1', 'tanggalFaktur': '2026-12-06',
       'jumlahBaris': '2', 'totalFaktur': '3999',
@@ -145,7 +146,10 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: PembelianFormScreen(
       pembelianRepository: pembelianRepo, supplierRepository: supplierRepo,
       obatRepository: obatRepo, pengaturanRepository: pengaturanRepo,
-      clock: () => fixedToday, readInvoice: () async => draft)));
+      clock: () => fixedToday, readInvoice: () async {
+        photoReads++;
+        return draft;
+      })));
     await tester.pumpAndSettle();
     Future<void> tap(Finder finder) async {
       await tester.ensureVisible(finder);
@@ -265,6 +269,7 @@ void main() {
         {'nomor_batch': 'A1', 'saldo': 3},
         {'nomor_batch': 'B2', 'saldo': 3},
       ]);
+      expect(photoReads, 1);
       if (background) return;
 
       await restartDetail();

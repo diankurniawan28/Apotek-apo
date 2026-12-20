@@ -55,6 +55,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch Audit Gelombang 3** | `v0.14.1+46` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.14.1) | Uji otomatis **Serahkan ke Kasir** kini membuktikan perpindahan ke tab Kasir tanpa ketukan manual, dan README mengoreksi riwayat dialog PIN yang dapat digulir sejak `v0.13.0`. Tanpa perubahan perilaku, skema `v29`, Rupiah integer, FEFO, atau izin. |
 | **Windows 1** | `v0.15.0+47` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.15.0) | Build Windows x64, SQLite FFI per profil pengguna, serta ekspor CSV dan PDF ke berkas. Pemindaian kamera, cetak thermal Bluetooth, dan Android System Print tetap khusus Android. |
 | **Foto kemasan dan faktur** | `v0.16.0+48` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.16.0) | Draf Gemini opsional, verifikasi PIN apoteker per dokumen dan pemeriksaan ulang sebelum stok masuk. Skema SQLite tetap `v29`. |
+| **Pemantapan verifikasi foto** | `v0.16.1+49` | [Kandidat QA #58](https://github.com/diankurniawan28/Apotek-apo/pull/58) | Verifikasi sumber, sesi dan nilai obat, perlindungan pratinjau Android serta pesan galat Gemini. Belum dirilis. |
 
 ## Beranda, Kasir, dan Bayar
 
@@ -75,11 +76,11 @@ Gelombang ini menata ulang layar back-office tanpa mengubah skema SQLite `v29`, 
 
 CI menjalankan alur sintetis 360 × 640 dp teks 130% (termasuk area keyboard 300 dp), memverifikasi Swamedikasi dan PIN pada teks 200%, serta mengunggah minimal enam tangkapan artefak: Keuangan, Laba Rugi, Arus Kas/Neraca, SDM, Pengaturan/Sync, Stok, dan Resep. Pengujian perangkat fisik, printer, dan kamera masih terbuka.
 
-## Foto kemasan dan faktur (`v0.16.0+48`)
+## Foto kemasan dan faktur
 
-**PR #58 menunggu audit ulang setelah perbaikan verifikasi obat.** Untuk input foto, sumber dan konfirmasi wajib memiliki sesi yang sama dan tidak kosong. Apoteker mencentang setiap nilai, termasuk kolom opsional yang kosong, harga dan rincian tiap satuan. Konfirmasi kemasan saja atau nilai yang berubah setelah konfirmasi membatalkan penyimpanan. Input manual tetap dapat digunakan tanpa sumber maupun konfirmasi foto.
+**Kandidat QA `v0.16.1+49` menunggu audit akhir.** Untuk input foto, sumber dan konfirmasi wajib memiliki sesi yang sama dan tidak kosong. Apoteker mencentang setiap nilai, termasuk kolom opsional yang kosong, harga dan rincian tiap satuan. Konfirmasi kemasan saja atau nilai yang berubah setelah konfirmasi membatalkan penyimpanan. Input manual tetap dapat digunakan tanpa sumber maupun konfirmasi foto.
 
-Paket rilis di atas belum memuat perubahan ini. Konfirmasi menyimpan salinan nilai awal dan urutan baris. Pembacaan Gemini lain mendapat ID sesi baru meski hasilnya sama. Setelah simpan, buka kembali draf melalui detail faktur dan verifikasi PIN lagi. Obat tanpa satuan ditolak. Galat akses, permintaan, model, kuota, layanan atau koneksi menampilkan pesan lokal tanpa isi respons. Skema tetap v29.
+Paket `v0.16.0+48` yang sudah terbit belum memuat pemantapan ini. Konfirmasi menyimpan salinan nilai awal dan urutan baris. Pembacaan Gemini lain mendapat ID sesi baru meski hasilnya sama. Setelah simpan, buka kembali draf melalui detail faktur dan verifikasi PIN lagi. Obat tanpa satuan ditolak. Galat akses, permintaan, model, kuota, layanan atau koneksi menampilkan pesan lokal tanpa isi respons. Skema tetap v29.
 
 ### Uji perangkat Android yang masih diperlukan
 
@@ -382,6 +383,7 @@ Analitik Pembelian dan KPI meminta PIN APJ atau Apoteker Pendamping. Usul Belanj
 
 ## Struktur Direktori
 - `lib/ui/screens/ai/foto.dart` menangani persetujuan dan pratinjau. `lib/services/ai_settings_store.dart` mengelola kunci lokal dan pemilihan gambar. Di `android/app/src/main/kotlin/id/apotekpribadi/app/`, `FotoActivity.kt` melindungi kamera dan `MainActivity.kt` melindungi jendela pratinjau.
+- `lib/ui/screens/ai/faktur.dart` menangani konfirmasi tiap nilai dan verifikasi PIN. `lib/ui/screens/pembelian/pembelian_form_screen.dart` memuat draf faktur dan `lib/data/repositories/pembelian_repository.dart` memeriksa ulang faktur sebelum stok masuk.
 - `lib/services/gemini_foto_service.dart` membaca draf. `lib/data/repositories/ai_review.dart` menentukan nilai konfirmasi untuk `lib/ui/screens/obat_form_screen.dart`, mencocokkan sesi dan mencatat audit. `lib/data/repositories/obat_repository.dart` memeriksa ulang nilai obat dan semua satuan sebelum transaksi. Uji sintetis ada di `test/services/gemini_foto_service_test.dart`, `test/data/obat_rules_and_alerts_test.dart` dan `test/ui/pembelian_form_regression_test.dart`.
 - `lib/domain/`: enum farmasi/kasir/pembelian/opname/sync/fase4, model data (termasuk `pengguna`, `shift_kasir`, `resep`, `keuangan`, `mutasi_stok`), aturan validasi, HLC clock, kalkulator FEFO, pembayaran, retur (`BigInt`), pembelian (`BigInt`), RBAC, BUD racikan, aging utang/piutang, builder CSV Register NPP, dan hasher PIN, serta pemformat struk ESC/POS dan layout PDF etiket/dokumen.
 - `lib/data/db/`: skema SQLite `v1–v29`, migrasi, trigger pelindung mutasi dan nota final, serta data awal untuk pengujian.

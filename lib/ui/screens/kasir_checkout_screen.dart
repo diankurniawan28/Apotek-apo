@@ -259,7 +259,10 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         fieldName: 'Tuslah/embalase',
       );
       final bill = _computeBillSummary();
-      final totalBayarExpected = bill?.totalBayar ?? 0;
+      if (bill == null) {
+        throw const DomainValidationException('Periksa kembali tagihan.');
+      }
+      final totalBayarExpected = bill.totalBayar;
       final int? nominalDiterima = _metodeBayar == MetodeBayar.tunai
           ? parseRupiahInput(
               _nominalDiterimaController.text,
@@ -296,6 +299,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
       setState(() => _isSaving = true);
       final detail = await widget.transaksiRepository.simpanPenjualan(
         items: widget.items,
+        totalDisetujui: totalBayarExpected,
         infoFarmasi: infoInput,
         metodeBayar: _metodeBayar,
         diskonNota: diskonNota,

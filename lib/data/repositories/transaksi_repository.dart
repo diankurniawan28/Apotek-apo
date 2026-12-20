@@ -59,6 +59,7 @@ class TransaksiRepository {
     required InfoFarmasiInput infoFarmasi,
     required MetodeBayar metodeBayar,
     int diskonNota = 0,
+    int? totalDisetujui,
     int? nominalDiterima,
     String? referensiPembayaran,
     String? namaKasir,
@@ -83,6 +84,7 @@ class TransaksiRepository {
       infoFarmasi: infoFarmasi,
       metodeBayar: metodeBayar,
       diskonNota: diskonNota,
+      totalDisetujui: totalDisetujui,
       nominalDiterima: nominalDiterima,
       referensiPembayaran: referensiPembayaran,
       namaKasir: namaKasir,
@@ -296,9 +298,12 @@ class TransaksiRepository {
         );
 
         final satuan = await _bacaSatuanKasir(txn, obat, req.satuan);
-        if (penyerahan != null && (satuan.hargaJual != req.satuan.hargaJual ||
-            satuan.faktorKeDasar != req.satuan.faktorKeDasar)) {
-          throw const TagihanSwamedikasiBerubah();
+        if (satuan.hargaJual != req.satuan.hargaJual ||
+            satuan.faktorKeDasar != req.satuan.faktorKeDasar) {
+          if (penyerahan != null) throw const TagihanSwamedikasiBerubah();
+          throw const DomainValidationException(
+            'Tagihan berubah. Kembali ke keranjang dan konfirmasi ulang sebelum membayar.',
+          );
         }
         final gross = req.qtyInput * satuan.hargaJual;
         if (req.diskonItem > gross) {
@@ -478,7 +483,10 @@ class TransaksiRepository {
           pratinjau: true,
         );
         if (tagihanKini.totalBayar != totalDisetujui) {
-          throw const TagihanSwamedikasiBerubah();
+          if (penyerahan != null) throw const TagihanSwamedikasiBerubah();
+          throw const DomainValidationException(
+            'Tagihan berubah. Kembali ke keranjang dan konfirmasi ulang sebelum membayar.',
+          );
         }
       }
       final paymentSummary = hitungRingkasanPembayaran(

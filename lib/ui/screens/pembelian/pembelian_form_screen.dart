@@ -184,7 +184,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
         }
       }
 
-      if (_selectedSupplier == null && suppliers.isNotEmpty) {
+      if (_photo == null && _selectedSupplier == null && suppliers.isNotEmpty) {
         _selectedSupplier = suppliers.first;
       }
       final sps = _selectedSupplier == null
@@ -1002,6 +1002,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
             .toList(),
       );
       _draftId = saved.pembelian.id;
+      _photo = null;
       _savedAnyDraft = true;
 
       if (postNow) {

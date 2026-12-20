@@ -1,3 +1,4 @@
+import 'package:apotek_app/domain/models/pembelian.dart';
 import 'package:apotek_app/services/gemini_foto_service.dart';
 import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
@@ -97,7 +98,7 @@ void main() {
     await supplierRepo.saveSupplier(const Supplier(id: 'sup', kodeSupplier: 'SUP-01',
       namaSupplier: 'PBF Sintetis', jenisPemasok: JenisPemasok.pbfResmi,
       noIzinPbf: 'PBF-UJI', createdAt: '2026-12-06T00:00:00Z', updatedAt: '2026-12-06T00:00:00Z'));
-    await seedObat(id: 'uji', sku: 'OBT-0067', nama: 'Produk Uji', nie: nie,
+    final product = await seedObat(id: 'uji', sku: 'OBT-0067', nama: 'Produk Uji', nie: nie,
       golongan: GolonganObat.bebas, jenisSp: JenisSp.reguler);
     final apj = await obatRepo.reviewers.buatPengguna(nama: 'APJ Uji', peran: PeranPengguna.apj,
       nomorSipa: 'SIPA-UJI', pin: '123456', pinIterationsOverride: PinHasher.minIterations);
@@ -155,6 +156,14 @@ void main() {
     expect(audit['detail_json'], contains('4000'));
     expect(await pembelianRepo.matchPhoto('sup', 'FV-1', '2026-12-05'), contains('tanggal berbeda'));
     expect(await pembelianRepo.matchPhoto('sup', 'FV-1', '2026-12-06'), 'Faktur sudah ada.');
+    await expectLater(pembelianRepo.saveDraftPembelian(
+      supplierId: 'sup', nomorFaktur: 'FV-1', tanggalFakturInput: '2026-12-05',
+      tanggalTerimaInput: '2026-12-06', items: [PembelianItemInput(
+        obat: product.obat, satuan: product.satuanList.single, nomorBatch: 'C3',
+        tanggalEdInput: '2030-01-01', qtyBeliInput: 2, hargaBeliSatuan: 1000,
+      )]), throwsA(isA<DomainValidationException>()
+        .having((e) => e.message, 'duplikat lintas tanggal', contains('sudah terdaftar aktif'))));
+    expect(await appDb.db.query('pembelian'), hasLength(1));
     final id = header['id'] as String;
     await appDb.db.update('pembelian', {'total_faktur': 3999, 'verifikasi_fisik_sesuai': 1});
     await expectLater(pembelianRepo.postingPembelian(id), throwsA(isA<DomainValidationException>()

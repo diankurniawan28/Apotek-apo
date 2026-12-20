@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:apotek_app/data/repositories/ai_review.dart';
 import 'package:apotek_app/ui/screens/pembelian/pembelian_detail_screen.dart';
 import 'package:apotek_app/domain/models/pembelian.dart';
@@ -33,10 +35,9 @@ void main() {
   late StokOpnameRepository soRepo;
   final fixedToday = DateTime(2026, 12, 6, 10, 0);
 
-  setUp(() async {
-    appDb = await AppDatabase.openForTesting(
-      factory: databaseFactoryFfiNoIsolate,
-    );
+  Directory? folder;
+
+  void bindRepositories() {
     obatRepo = ObatRepository(appDb, clock: () => fixedToday);
     supplierRepo = SupplierRepository(appDb, clock: () => fixedToday);
     pembelianRepo = PembelianRepository(appDb, clock: () => fixedToday);
@@ -46,10 +47,19 @@ void main() {
       pengaturanRepository: pengaturanRepo,
       clock: () => fixedToday,
     );
+  }
+
+  setUp(() async {
+    appDb = await AppDatabase.openForTesting(
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    bindRepositories();
+    folder = null;
   });
 
   tearDown(() async {
     await appDb.close();
+    folder?.deleteSync(recursive: true);
   });
 
   Future<ObatWithSatuan> seedObat({
@@ -91,7 +101,27 @@ void main() {
     return (await obatRepo.getObatWithSatuan(id))!;
   }
 
-  Future<void> runPhotoInvoice(WidgetTester tester, {required bool retryPosting}) async {
+  Future<void> runPhotoInvoice(WidgetTester tester, {
+    required bool retryPosting,
+    bool reopen = false,
+    bool background = false,
+  }) async {
+    Future<void> connectFile() async {
+      final old = appDb.db;
+      await tester.runAsync(() async {
+        await appDb.close();
+        folder ??= Directory.systemTemp.createTempSync('faktur-');
+        appDb = await AppDatabase.openAtPath(
+          folder!.uri.resolve('uji.db').toFilePath(),
+          factory: databaseFactoryFfiNoIsolate,
+        );
+      });
+      expect(old.isOpen, isFalse);
+      expect(appDb.db.isOpen, isTrue);
+      bindRepositories();
+    }
+
+    if (reopen || background) await connectFile();
     tester.view.physicalSize = const Size(1100, 1800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -131,7 +161,7 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'Total tercetak (Rp)'), '4000');
     for (final n in [1, 2]) {
       await tap(find.textContaining('Pilih ED $n ·'));
-      if (retryPosting) {
+      if (retryPosting || reopen || background) {
         for (var month = 0; month < 7; month++) {
           await tap(find.byTooltip('Next month'));
         }
@@ -158,6 +188,95 @@ void main() {
       expect(tester.widget<FilledButton>(verify).onPressed, isNull);
       await tap(checks.last);
       await tap(verify);
+    }
+
+    Future<void> showDetail(String id) async {
+      await tester.pumpWidget(MaterialApp(
+        key: const ValueKey('detail-foto'),
+        home: PembelianDetailScreen(
+          pembelianId: id,
+          pembelianRepository: pembelianRepo,
+          supplierRepository: supplierRepo,
+          obatRepository: obatRepo,
+          pengaturanRepository: pengaturanRepo,
+          clock: () => fixedToday,
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    if (reopen || background) {
+      await tap(find.textContaining('Fisik kemasan utuh'));
+      await confirm('Simpan Draft', '123456');
+      final id = (await appDb.db.query('pembelian')).single['id'] as String;
+      final audit = (await appDb.db.query('audit_apotek',
+          where: "aksi = 'verifikasi_foto'")).single;
+
+      Future<void> restartDetail() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        await connectFile();
+        await showDetail(id);
+      }
+
+      if (background) {
+        await showDetail(id);
+        final state = tester.state(find.byType(PembelianDetailScreen));
+        for (final event in [
+          AppLifecycleState.inactive, AppLifecycleState.hidden,
+          AppLifecycleState.paused, AppLifecycleState.hidden,
+          AppLifecycleState.inactive, AppLifecycleState.resumed,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(event);
+        }
+        await tester.pumpAndSettle();
+        expect(tester.state(find.byType(PembelianDetailScreen)), same(state));
+      } else {
+        await restartDetail();
+      }
+      expect(find.text('Draf AI, belum diverifikasi'), findsNothing);
+      final saved = (await pembelianRepo.getPembelianDetail(id))!;
+      expect(saved.pembelian.totalFaktur, 4000);
+      expect(saved.pembelian.verifikasiFisikSesuai, isTrue);
+      expect(saved.items.map((i) => i.nomorBatch), unorderedEquals(['A1', 'B2']));
+      await expectLater(pembelianRepo.postingPembelian(id, aktorId: apj.id),
+          throwsA(isA<AuthorizationException>()));
+      await confirm('Posting ke Stok', '654321');
+      expect(find.textContaining('PIN salah untuk APJ Uji'), findsOneWidget);
+      expect(await appDb.db.query('mutasi_stok'), isEmpty);
+      expect(await appDb.db.query('audit_apotek', where: "aksi = 'posting_faktur_pbf'"), isEmpty);
+      expect((await pembelianRepo.getPembelianDetail(id))!.pembelian.statusFaktur, StatusFaktur.draft);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await confirm('Posting ke Stok', '123456');
+
+      Future<List<Map<String, Object?>>> balances() => appDb.db.rawQuery(
+        'SELECT b.nomor_batch, SUM(m.efek_stok_aktif) AS saldo '
+        'FROM mutasi_stok m JOIN batch_obat b ON m.batch_id = b.id '
+        'GROUP BY b.nomor_batch ORDER BY b.nomor_batch',
+      );
+      final movements = await appDb.db.query('mutasi_stok', orderBy: 'id');
+      expect(movements, hasLength(2));
+      final logs = await appDb.db.query('audit_apotek', orderBy: 'id');
+      expect(logs.where((l) => l['aksi'] == 'verifikasi_foto'), [audit]);
+      expect(logs.where((l) => l['aksi'] == 'posting_faktur_pbf').single['aktor_id'], apj.id);
+      final stock = await balances();
+      expect(stock, [
+        {'nomor_batch': 'A1', 'saldo': 3},
+        {'nomor_batch': 'B2', 'saldo': 3},
+      ]);
+      if (background) return;
+
+      await restartDetail();
+      expect(find.text('Posting ke Stok'), findsNothing);
+      expect((await pembelianRepo.getPembelianDetail(id))!.pembelian.statusFaktur, StatusFaktur.diposting);
+      await expectLater(pembelianRepo.postingPembelian(id, aktorId: apj.id),
+          throwsA(isA<DomainValidationException>().having(
+              (e) => e.message, 'status', contains('sudah diposting'))));
+      expect(await appDb.db.query('audit_apotek', orderBy: 'id'), logs);
+      expect(await appDb.db.query('mutasi_stok', orderBy: 'id'), movements);
+      expect(await balances(), stock);
+      return;
     }
 
     if (retryPosting) {
@@ -252,18 +371,7 @@ void main() {
     await appDb.db.update('pembelian_item', {'konfirmasi_ed_dekat': 1});
     await expectLater(pembelianRepo.postingPembelian(id, aktorId: apj.id), throwsA(isA<AuthorizationException>()));
     expect(await appDb.db.query('mutasi_stok'), isEmpty);
-    await tester.pumpWidget(MaterialApp(
-      key: const ValueKey('detail-foto'),
-      home: PembelianDetailScreen(
-        pembelianId: id,
-        pembelianRepository: pembelianRepo,
-        supplierRepository: supplierRepo,
-        obatRepository: obatRepo,
-        pengaturanRepository: pengaturanRepo,
-        clock: () => fixedToday,
-      ),
-    ));
-    await tester.pumpAndSettle();
+    await showDetail(id);
     await confirm('Posting ke Stok', '654321');
     expect(find.textContaining('PIN salah untuk APJ Uji'), findsOneWidget);
     expect(await appDb.db.query('mutasi_stok'), isEmpty);
@@ -276,6 +384,11 @@ void main() {
     expect(await appDb.db.query('audit_apotek', where: "aksi = 'posting_faktur_pbf' AND aktor_id = ?", whereArgs: [apj.id]), hasLength(1));
     expect(await appDb.db.query('mutasi_stok'), hasLength(2));
   }
+
+  testWidgets('SQLite berkas: buka ulang draf dan tolak posting kedua setelah koneksi baru',
+      (tester) => runPhotoInvoice(tester, retryPosting: false, reopen: true));
+  testWidgets('SQLite berkas: kembali dari latar pada detail tetap perlu konfirmasi dan PIN',
+      (tester) => runPhotoInvoice(tester, retryPosting: false, background: true));
 
   testWidgets('Foto faktur: koreksi, ED, konfirmasi per baris, duplikat dan kontrol sebelum mutasi',
       (tester) => runPhotoInvoice(tester, retryPosting: false));

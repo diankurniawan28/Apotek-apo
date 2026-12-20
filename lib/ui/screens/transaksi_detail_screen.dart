@@ -299,10 +299,13 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
     final trx = detail.transaksi;
     final info = detail.infoFarmasi;
     final pengaturan = _pengaturan!;
+    final adaRacikan = detail.items.any((d) => d.isRacikan);
     final canVoid =
-        trx.statusTransaksi == StatusTransaksi.selesai && !detail.hasRetur;
-    final canRetur = trx.statusTransaksi == StatusTransaksi.selesai ||
-        trx.statusTransaksi == StatusTransaksi.returSebagian;
+        trx.statusTransaksi == StatusTransaksi.selesai && !detail.hasRetur &&
+        !adaRacikan;
+    final canRetur = (trx.statusTransaksi == StatusTransaksi.selesai ||
+        trx.statusTransaksi == StatusTransaksi.returSebagian) &&
+        detail.items.any((d) => d.batches.any((b) => d.sisaUntukBatch(b) > 0));
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
@@ -310,6 +313,12 @@ class _TransaksiDetailScreenState extends State<TransaksiDetailScreen> {
         _buildHeaderCard(detail, trx),
         const SizedBox(height: 12),
         _buildPrintSection(),
+        if (adaRacikan)
+          const Padding(
+            padding: EdgeInsets.only(top: 12),
+            child: Text('Nota ini tidak bisa dibatalkan karena bahan racikan sudah dipakai. '
+                'Hanya obat biasa yang bisa diretur. Pisahkan racikan yang kembali untuk ditangani apoteker.'),
+          ),
         if (canVoid || canRetur) ...<Widget>[
           const SizedBox(height: 12),
           _buildAdjustmentActions(canVoid: canVoid, canRetur: canRetur),

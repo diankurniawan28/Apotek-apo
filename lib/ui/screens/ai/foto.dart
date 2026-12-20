@@ -62,7 +62,9 @@ class _FotoState extends State<FotoPage> {
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     if (key == null) throw const AiUnavailableException('Isi kunci di Pengaturan atau lanjut manual.');
     final draft = await reader.read(widget.kind!, png, key);
-    if (mounted) Navigator.pop(context, draft);
+    if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.pop(context, draft);
+    }
   });
 
   @override

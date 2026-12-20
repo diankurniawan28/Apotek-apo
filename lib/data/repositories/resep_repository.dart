@@ -1026,201 +1026,14 @@ class ResepRepository {
     return Racikan.fromDbMap(rows.first);
   }
 
-  /// Membatalkan racikan sebelum diserahkan melalui mutasi balik `pembatalan_racikan` append-only.
   Future<Racikan> batalkanRacikan({
     required String racikanId,
     required String alasan,
     required String aktorId,
   }) async {
-    if (alasan.trim().isEmpty) {
-      throw const DomainValidationException(
-        'Alasan pembatalan racikan wajib diisi.',
-      );
-    }
-    final now = _clock();
-    final nowUtcIso = now.toUtc().toIso8601String();
-    final waktuBatal = formatWaktuMutasi(now);
-
-    await _db.transaction((txn) async {
-      final aktor = await loadPenggunaInExecutor(txn, aktorId);
-      if (aktor == null) {
-        throw const DomainValidationException('Petugas tidak ditemukan.');
-      }
-      RbacEvaluator.assertAllowed(
-        aktor: aktor,
-        aksi: AksiRbac.siapkanEtiketStokEntri,
-        now: now,
-      );
-
-      final racRows = await txn.query(
-        'racikan',
-        where: 'id = ?',
-        whereArgs: <Object?>[racikanId],
-        limit: 1,
-      );
-      if (racRows.isEmpty) {
-        throw const DomainValidationException('Data racikan tidak ditemukan.');
-      }
-      final racikan = Racikan.fromDbMap(racRows.first);
-      if (!racikan.isAktif) {
-        throw const DomainValidationException('Racikan ini sudah dibatalkan.');
-      }
-
-      final itemRows = await txn.query(
-        'resep_item',
-        where: 'id = ?',
-        whereArgs: <Object?>[racikan.resepItemId],
-        limit: 1,
-      );
-      final resepId = itemRows.first['resep_id'] as String;
-      final resepRows = await txn.query(
-        'resep',
-        where: 'id = ?',
-        whereArgs: <Object?>[resepId],
-        limit: 1,
-      );
-      final resep = Resep.fromDbMap(resepRows.first);
-      if (resep.status == StatusResep.diserahkan) {
-        throw const DomainValidationException(
-          'Racikan pada resep yang sudah diserahkan tidak dapat dibatalkan di modul racikan.',
-        );
-      }
-
-      final bahanRows = await txn.query(
-        'racikan_bahan',
-        where: 'racikan_id = ?',
-        whereArgs: <Object?>[racikanId],
-        orderBy: 'urutan_baris ASC',
-      );
-      final hasV5 = await hasV5SyncSchema(txn);
-      final state = await getSyncStateInExecutor(txn);
-      final localDevice = state?.deviceId ?? 'local';
-      final createdMutasi = <Map<String, Object?>>[];
-      String? lastHlc;
-
-      for (final bRow in bahanRows) {
-        final bahan = RacikanBahan.fromDbMap(bRow);
-        final batchRows = await txn.query(
-          'batch_obat',
-          where: 'id = ?',
-          whereArgs: <Object?>[bahan.batchId],
-          limit: 1,
-        );
-        final batch = BatchObat.fromDbMap(batchRows.first);
-        final obatRows = await txn.query(
-          'obat',
-          where: 'id = ?',
-          whereArgs: <Object?>[bahan.obatId],
-          limit: 1,
-        );
-        final obat = Obat.fromDbMap(obatRows.first);
-
-        final saldoBatchRow = await txn.rawQuery(
-          'SELECT COALESCE(SUM(efek_stok_aktif), 0) AS s FROM mutasi_stok WHERE batch_id = ?',
-          <Object?>[bahan.batchId],
-        );
-        final saldoObatRow = await txn.rawQuery(
-          'SELECT COALESCE(SUM(efek_stok_aktif), 0) AS s FROM mutasi_stok WHERE obat_id = ?',
-          <Object?>[bahan.obatId],
-        );
-        final nextBatchSaldo =
-            ((saldoBatchRow.first['s'] as int?) ?? 0) + bahan.qtyDasar;
-        final nextObatSaldo =
-            ((saldoObatRow.first['s'] as int?) ?? 0) + bahan.qtyDasar;
-
-        final hlcMeta = hasV5 ? await allocateNextHlc(txn, now: now) : null;
-        lastHlc = hlcMeta?.hlc ?? lastHlc;
-
-        final mutasi = MutasiStok(
-          id: _uuid.v4(),
-          waktuMutasi: waktuBatal,
-          obatId: obat.id,
-          batchId: batch.id,
-          nomorBatchSnapshot: batch.nomorBatch,
-          tanggalEdSnapshot: batch.tanggalEd,
-          jenisMutasi: JenisMutasi.pembatalanRacikan,
-          qtyMasuk: bahan.qtyDasar,
-          qtyKeluar: 0,
-          efekStokAktif: bahan.qtyDasar,
-          efekStokKarantina: 0,
-          satuanInput: obat.satuanDasar,
-          qtyInput: bahan.qtyDasar,
-          faktorKonversiInput: 1,
-          hargaSatuanDasar: batch.hargaBeliSatuanDasar,
-          saldoAkhirBatch: nextBatchSaldo < 0 ? 0 : nextBatchSaldo,
-          saldoAkhirObat: nextObatSaldo < 0 ? 0 : nextObatSaldo,
-          jenisRef: 'pembatalan_racikan',
-          noDokumenRef: resep.nomorResep,
-          sumberAtauTujuan: 'Batal Racikan $racikanId',
-          petugas: aktor.nama,
-          catatan: 'Pembatalan racikan: ${alasan.trim()}',
-          sourceDeviceId: hlcMeta?.deviceId ?? localDevice,
-          hlcTimestamp: hlcMeta?.hlc,
-        );
-        final mutasiMap = await insertMutasiStok(
-          txn,
-          mutasi,
-          includeV5: hasV5,
-        );
-        createdMutasi.add(mutasiMap);
-      }
-
-      await txn.update(
-        'racikan',
-        <String, Object?>{
-          'status_racikan': 'dibatalkan',
-          'updated_at': nowUtcIso,
-        },
-        where: 'id = ?',
-        whereArgs: <Object?>[racikanId],
-      );
-      await txn.update(
-        'resep_item',
-        const <String, Object?>{'qty_disiapkan_dasar': 0},
-        where: 'id = ?',
-        whereArgs: <Object?>[racikan.resepItemId],
-      );
-
-      await insertAuditApotekInTxn(
-        txn,
-        now: now,
-        aksi: 'racikan_dibatalkan',
-        entitas: 'racikan',
-        entitasId: racikanId,
-        aktor: aktor,
-        detail: <String, Object?>{
-          'resep_id': resepId,
-          'alasan': alasan.trim(),
-        },
-        uuid: _uuid,
-      );
-
-      if (hasV5) {
-        await enqueueOutboxEvent(
-          txn,
-          aggregateType: 'racikan',
-          aggregateId: racikanId,
-          eventType: 'racikan_cancelled',
-          payload: <String, Object?>{
-            'racikan_id': racikanId,
-            'resep_item_id': racikan.resepItemId,
-            'updated_at': nowUtcIso,
-            'mutasi_list': createdMutasi,
-          },
-          now: now,
-          hlcOverride: lastHlc,
-          uuid: _uuid,
-        );
-      }
-    });
-
-    final rows = await _db.query(
-      'racikan',
-      where: 'id = ?',
-      whereArgs: <Object?>[racikanId],
-      limit: 1,
+    throw const DomainValidationException(
+      'Racikan selesai tidak dapat dibatalkan. Bahan yang sudah dipakai tidak bisa dikembalikan ke stok.',
     );
-    return Racikan.fromDbMap(rows.first);
   }
 
   /// Membuat Salinan Resep / Iter resmi (khusus APJ) dengan aturan ketat Bagian 3.5:
@@ -1443,6 +1256,12 @@ class ResepRepository {
     final today = _clock();
     for (final itemDetail in detail.items) {
       final rac = itemDetail.racikan;
+      if (itemDetail.item.isRacikan && (rac == null || !rac.isAktif ||
+          itemDetail.item.qtyDisiapkanDasar != itemDetail.item.qtyDasar)) {
+        throw const DomainValidationException(
+          'Racikan belum lengkap atau sudah dibatalkan. Periksa kembali resep.',
+        );
+      }
       if (rac != null && rac.isAktif && rac.isBudExpiredOn(today)) {
         throw DomainValidationException(
           'Racikan "${itemDetail.namaObat}" telah melewati BUD (${rac.budTanggal}) sehingga tidak boleh diserahkan. Pindahkan batch terkait ke karantina/pemusnahan.',

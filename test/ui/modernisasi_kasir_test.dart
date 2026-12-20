@@ -204,7 +204,7 @@ void main() {
     final bayar = find.byKey(const ValueKey<String>('kasir_bayar'));
     final subtotal = find.text('Rp 100.250');
     await bukaKeyboard(cari);
-    for (final kontrol in [cari, find.text('Scan'), subtotal, bayar]) {
+    for (final kontrol in [cari, find.text('Foto'), find.text('Scan'), subtotal, bayar]) {
       terlihatDiAtasKeyboard(kontrol);
     }
     await tangkap('kasir-keyboard');

@@ -656,9 +656,6 @@ void main() {
         statusTujuan: StatusResep.terskrin,
         apotekerId: apj.id,
       );
-      await resepRepo.catatBuktiRspTersimpan(
-        resepId: draft.resep.id, apotekerId: apj.id,
-      );
       return draft.resep.id;
     }
 
@@ -1757,9 +1754,6 @@ void main() {
         klinis: StatusSkrining.sesuai,
         statusTujuan: StatusResep.terskrin,
         apotekerId: apj.id,
-      );
-      await resepRepo.catatBuktiRspTersimpan(
-        resepId: draft.resep.id, apotekerId: apj.id,
       );
       return draft.resep.id;
     }

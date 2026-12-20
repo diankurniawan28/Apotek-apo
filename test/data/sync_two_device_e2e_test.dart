@@ -8474,9 +8474,6 @@ void main() {
           statusTujuan: StatusResep.terskrin,
           apotekerId: apj.id,
         );
-        await devA.resepRepo.catatBuktiRspTersimpan(
-          resepId: draft.resep.id, apotekerId: apj.id,
-        );
         final salinan = await devA.resepRepo.buatSalinanResep(
           resepId: draft.resep.id,
           jenis: JenisSalinanResep.salinan,

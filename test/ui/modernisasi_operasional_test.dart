@@ -562,9 +562,6 @@ void main() {
       statusTujuan: StatusResep.terskrin,
       apotekerId: apj.id,
     );
-    await resep.catatBuktiRspTersimpan(
-      resepId: draft.resep.id, apotekerId: apj.id,
-    );
     await _tampilkan(
       tester,
       HomeShellScreen(

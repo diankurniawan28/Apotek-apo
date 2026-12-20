@@ -89,8 +89,6 @@ GitHub Actions menjalankan alur sintetis pada layar Android 360 × 640 dp dengan
 
     **Jika aplikasi tertutup sebelum RSP dicatat.** Buka kembali daftar resep dan cari draf yang sudah tersimpan. Jangan langsung membuat draf baru. Minta apoteker mencocokkan resep asli dengan catatan penerimaan, tanggal, pasien, dokter dan isi obat. Jika pasangan dapat dipastikan, salin RSP dari draf yang sama ke penanda pengganti. Jika masih ambigu, jangan serahkan obat. Aplikasi tidak menyimpan bukti bahwa penanda sudah dibuat.
 
-    **Bukti pencatatan RSP.** Setelah skrining selesai dan sebelum resep bisa diserahkan, petugas menekan **RSP sudah dicatat** setelah RSP benar-benar ditulis pada penanda penerimaan. Penanda itu tersimpan bersama skrining, mencatat apoteker dan waktunya, dan menjadi syarat penyerahan. Tanpa penanda itu, resep tunggal maupun senama tidak bisa diserahkan atau dibayar. Resep lama tanpa penanda masuk kondisi perlu konfirmasi ulang sekali tanpa nomor baru. Mengedit draf tidak menghapus penanda; teks bebas pada kolom catatan tidak pernah dianggap bukti.
-
     **Batas pemeriksaan.** Jika hanya satu resep terskrin dan tidak ada resep senama pada tanggal yang sama, konfirmasi identitas tetap diperlukan tanpa mengetik ulang RSP. Untuk resep senama, mengetik nomor dari pilihan yang keliru alih-alih dari penanda bisa meloloskan pilihan itu. Tes menggunakan data sintetis dan simulasi tutup serta buka ulang SQLite, tanpa pengujian lembar fisik atau perangkat yang mati mendadak.
 
 12. Selesaikan setiap racikan sebelum menekan **Bayar**. Racikan belum lengkap, dibatalkan, melewati batas pakai (BUD), atau memiliki jejak bahan yang tidak cocok akan menghentikan penyerahan, termasuk pembayaran tempo. Periksa resep bersama apoteker.

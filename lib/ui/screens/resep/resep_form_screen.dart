@@ -422,14 +422,7 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
       );
       if (!mounted) return;
       if (widget.existing == null) {
-        setState(() {
-          _diterima = detail.resep;
-          if (detail.namaApotekerSkrining == null &&
-              (detail.resep.apotekerSkriningId ?? '').isEmpty &&
-              (_selectedAktorId ?? '').isEmpty) {
-            _error = 'Petugas kefarmasian belum dipilih.';
-          }
-        });
+        setState(() => _diterima = detail.resep);
         return;
       }
       Navigator.of(context).pop(detail.resep.id);
@@ -478,40 +471,11 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
                     'sebelum memilih resep lagi. Untuk resep senama, gunakan penanda ini '
                     'saat menyerahkan ke kasir dan saat membayar.',
                   ),
-                  if (_error != null) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      _error!,
-                      style: const TextStyle(color: Colors.red),
-                    ),
-                  ],
                 ],
               ),
               actions: [
                 FilledButton(
-                  key: const Key('rsp-sudah-dicatat-btn'),
-                  onPressed: _saving
-                      ? null
-                      : () async {
-                          setState(() => _saving = true);
-                          try {
-                            await widget.resepRepository.catatBuktiRspTersimpan(
-                              resepId: diterima.id,
-                              apotekerId: _selectedAktorId ??
-                                  diterima.apotekerSkriningId ??
-                                  widget.existing?.resep.apotekerSkriningId ??
-                                  '',
-                            );
-                            if (!mounted) return;
-                            Navigator.of(context).pop(diterima.id);
-                          } catch (e) {
-                            if (!mounted) return;
-                            setState(() {
-                              _saving = false;
-                              _error = 'Bukti RSP gagal disimpan: $e';
-                            });
-                          }
-                        },
+                  onPressed: () => Navigator.of(context).pop(diterima.id),
                   child: const Text('RSP sudah dicatat'),
                 ),
               ],

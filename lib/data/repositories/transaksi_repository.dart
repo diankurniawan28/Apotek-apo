@@ -506,12 +506,6 @@ class TransaksiRepository {
             'Resep ${linkedResep.nomorResep} berstatus ${linkedResep.status.label}. Hanya resep berstatus Terskrin yang dapat diserahkan.',
           );
         }
-        if (!(linkedResep.catatan ?? '').contains('[RSP tercatat')) {
-          throw const DomainValidationException(
-            'Bukti pencatatan RSP pada penanda penerimaan belum dikonfirmasi. '
-            'Penyerahan diblokir sampai apoteker menekan "RSP sudah dicatat".',
-          );
-        }
         final racRows = await txn.rawQuery('''
           SELECT rc.*
           FROM racikan rc
@@ -959,14 +953,6 @@ class TransaksiRepository {
           'resep',
           <String, Object?>{
             'status': StatusResep.diserahkan.dbValue,
-            // Penanda bukti RSP ikut masuk catatan penyerahan sehingga
-            // jejak tetap terbaca setelah status berubah menjadi diserahkan.
-            'catatan': <String>[
-              if ((infoFarmasi.catatanPenyerahan ?? '').trim().isNotEmpty)
-                infoFarmasi.catatanPenyerahan!.trim(),
-              if ((linkedResep.catatan ?? '').contains('[RSP tercatat'))
-                linkedResep.catatan!,
-            ].join(' | '),
             'updated_at': nowIso,
           },
           where: 'id = ?',

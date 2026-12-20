@@ -199,9 +199,6 @@ void main() {
       );
       expect(terskrin.resep.status, StatusResep.terskrin);
       expect(terskrin.resep.apotekerSkriningId, apj.id);
-      await resepRepo.catatBuktiRspTersimpan(
-        resepId: draft.resep.id, apotekerId: apj.id,
-      );
 
       final racikan = await resepRepo.catatPeracikan(
         resepId: draft.resep.id,
@@ -339,9 +336,6 @@ void main() {
         klinis: StatusSkrining.sesuai,
         statusTujuan: StatusResep.terskrin,
         apotekerId: apj.id,
-      );
-      await resepRepo.catatBuktiRspTersimpan(
-        resepId: draft.resep.id, apotekerId: apj.id,
       );
 
       await expectLater(

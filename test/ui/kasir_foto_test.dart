@@ -1,3 +1,5 @@
+import 'package:apotek_app/ui/screens/kasir_checkout_screen.dart';
+import 'package:apotek_app/ui/widgets/kasir_action_bar.dart';
 import 'package:apotek_app/ui/screens/resep/resep_list_screen.dart';
 import 'package:apotek_app/ui/screens/resep/resep_detail_screen.dart';
 import 'package:apotek_app/ui/screens/transaksi_detail_screen.dart';
@@ -264,8 +266,30 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await foto({'nieBpom': 'UJIC'});
       await tap(find.byKey(const ValueKey('kemasan-uC')));
       await tap(add);
-      final lama = find.text('Subtotal · 1 item', skipOffstage: false);
-      expect(lama, findsOneWidget);
+      List<Object?> keranjang() {
+        final kasir = find.byType(KasirScreen, skipOffstage: false);
+        Finder bagian(Type tipe) => find.descendant(
+          of: kasir,
+          matching: find.byType(tipe, skipOffstage: false),
+          skipOffstage: false,
+        );
+        final bar = tester.widget<KasirActionBar>(bagian(KasirActionBar));
+        final checkout = find.byType(KasirCheckoutScreen, skipOffstage: false);
+        final bayar = checkout.evaluate().isEmpty ? null : tester.widget<KasirCheckoutScreen>(checkout);
+        return [
+          bar.caption, bar.amount,
+          for (final teks in tester.widgetList<Text>(bagian(Text))) teks.data,
+          for (final unit in tester.widgetList<DropdownButtonFormField<String>>(
+              bagian(DropdownButtonFormField<String>))) unit.initialValue,
+          bayar?.resepDetail?.resep.id, bayar?.resepDetail?.resep.nomorResep,
+          if (bayar != null)
+            for (final item in bayar.items)
+              (item.obat.id, item.satuan.id, item.qtyInput, item.satuan.hargaJual,
+               item.diskonItem, item.qtyInput * item.satuan.hargaJual - item.diskonItem),
+        ];
+      }
+      final lama = keranjang();
+      expect(lama, containsAll(['C', 'uC', '1', 'Subtotal · 1 item']));
       String? diteruskan;
       final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
       unawaited(nav.push<void>(MaterialPageRoute(builder: (_) => ResepListScreen(
@@ -286,41 +310,63 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       final serah = find.byKey(const Key('resep_serahkan_kasir_btn'));
       final batal = find.byKey(const Key('identitas-batal'));
       final sesuai = find.byKey(const Key('identitas-sesuai'));
-      void cekDialog() {
+      final sumber = find.byKey(const Key('nomor-sumber'));
+      final periksa = find.byKey(const Key('periksa-rsp'));
+      void cekTertutup() {
+        expect(find.textContaining(pilihan.nomorResep), findsNothing);
+        expect(find.byKey(const ValueKey('nomor-resep')), findsNothing);
+        expect(find.textContaining('tidak terbaca'), findsOneWidget);
+        expect(find.textContaining('hubungi apoteker'), findsOneWidget);
+        expect(sesuai, findsNothing);
+        expect(ModalRoute.of(tester.element(sumber))!.opaque, isTrue);
+      }
+
+      Future<void> ujiPenolakan(Finder buka, List<Object?> sebelum) async {
+        Future<void> tetapUtuh() async {
+          expect(keranjang(), sebelum);
+          if (buka == serah) expect(diteruskan, isNull);
+          await tanpaEfek();
+        }
+        await tap(buka);
+        cekTertutup();
+        expect(tester.widget<TextFormField>(sumber).initialValue, isEmpty);
+        await tap(periksa);
+        expect(find.text('Masukkan RSP dari penanda penerimaan'), findsOneWidget);
+        cekTertutup();
+        await tetapUtuh();
+        await tester.enterText(sumber, lain.nomorResep);
+        await tap(periksa);
+        expect(find.text('Nomor tidak cocok'), findsOneWidget);
+        cekTertutup();
+        await tetapUtuh();
+        await tap(batal);
+        await tetapUtuh();
+      }
+
+      Future<void> cocokkan(Finder buka) async {
+        await tap(buka);
+        cekTertutup();
+        expect(tester.widget<TextFormField>(sumber).initialValue, isEmpty);
+        await tester.enterText(sumber, pilihan.nomorResep);
+        await tap(periksa);
+        expect(sumber, findsNothing);
         for (final teks in [pilihan.nomorResep, 'Pasien: Sintetis', 'Dokter: Uji']) {
           expect(find.descendant(of: find.byType(AlertDialog),
               matching: find.textContaining(teks)), findsOneWidget);
         }
-      }
-      final sumber = find.byKey(const Key('nomor-sumber'));
-      Future<void> ujiPenolakan({required bool sebelumSerah}) async {
-        cekDialog();
-        expect(tester.widget<TextFormField>(sumber).initialValue, isEmpty);
-        await tap(sesuai);
-        expect(find.text('Masukkan nomor dari resep asli'), findsOneWidget);
-        await tanpaEfek();
-        await tester.enterText(sumber, lain.nomorResep);
-        await tap(sesuai);
-        expect(find.text('Nomor tidak cocok'), findsOneWidget);
-        if (sebelumSerah) {
-          expect(diteruskan, isNull);
-          expect(lama, findsOneWidget);
-        }
         await tanpaEfek();
       }
-      await tap(serah);
-      await ujiPenolakan(sebelumSerah: true);
+
+      await ujiPenolakan(serah, lama);
+      await cocokkan(serah);
       await tap(batal);
       expect(diteruskan, isNull);
+      expect(keranjang(), lama);
       await tanpaEfek();
-      expect(lama, findsOneWidget);
-      await tap(serah);
-      await tester.enterText(sumber, pilihan.nomorResep);
+      await cocokkan(serah);
       await tap(sesuai);
       expect(diteruskan, pilihan.id);
       nav.pop();
-      await tester.pumpAndSettle();
-
       await tester.pumpAndSettle();
       await tap(find.byKey(const ValueKey('kasir_bayar')));
       final nomor = find.byKey(const ValueKey('nomor-resep'));
@@ -330,19 +376,24 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await tap(asli);
       await tap(find.byKey(const ValueKey('konfirmasi-resep')));
       final simpan = find.byKey(const ValueKey('bayar_simpan'));
+      final terpilih = keranjang();
+      expect(terpilih, containsAll([
+        pilihan.id, pilihan.nomorResep, ('RX', 'uRX', 2, 5250, 0, 10500),
+      ]));
       if (skenario.endsWith('silang')) {
         await tester.enterText(nomor, r1.nomorResep);
         await tap(simpan);
         expect(find.textContaining('Nomor tidak cocok'), findsOneWidget);
+        expect(keranjang(), terpilih);
         await tanpaEfek();
         return;
       }
-      await tap(simpan);
-      await ujiPenolakan(sebelumSerah: false);
+      await ujiPenolakan(simpan, terpilih);
+      await cocokkan(simpan);
       await tap(batal);
+      expect(keranjang(), terpilih);
       await tanpaEfek();
-      await tap(simpan);
-      await tester.enterText(sumber, pilihan.nomorResep);
+      await cocokkan(simpan);
       await tap(sesuai);
       expect(find.text('Transaksi Selesai'), findsOneWidget);
       await tap(find.text('Cetak Struk Bluetooth'));

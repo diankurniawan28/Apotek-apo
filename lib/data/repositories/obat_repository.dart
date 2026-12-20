@@ -96,6 +96,11 @@ class ObatRepository {
           limit: 1,
         );
         String? baseUpdatedAt;
+        if (existing.isNotEmpty && review != null) {
+          throw const AuthorizationException(
+            'Draf foto hanya untuk obat baru. Gunakan formulir manual untuk perubahan.',
+          );
+        }
         if (existing.isNotEmpty) {
           baseUpdatedAt = existing.first['updated_at'] as String?;
           final hasMutations = await txn.rawQuery(

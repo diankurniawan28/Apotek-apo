@@ -79,7 +79,7 @@ CI menjalankan alur sintetis 360 × 640 dp teks 130% (termasuk area keyboard 300
 Fitur opsional ini memerlukan internet. Input manual tetap tersedia saat luring, kuota habis, atau pembacaan gagal. Alur foto faktur belum terhubung ke formulir pembelian. Rilis v0.15.0 belum memuat fitur foto.
 
 1. Di **Pengaturan → Foto produk dan faktur • Gemini**, gunakan kunci Gemini 3.1 Flash-Lite dari proyek tanpa penagihan. Kunci disimpan di penyimpanan aman perangkat. Proyek berbayar dapat menimbulkan biaya.
-2. Saat menambah obat, pilih **Isi dari foto kemasan**. Pilih gambar atau gunakan kamera di Android. Untuk pengujian gunakan kemasan contoh dengan data sintetis.
+2. Draf foto hanya untuk obat baru. Perubahan obat lama tetap melalui formulir manual. Saat menambah obat, pilih **Isi dari foto kemasan**. Pilih gambar atau gunakan kamera di Android. Untuk pengujian gunakan kemasan contoh dengan data sintetis.
 3. Periksa pratinjau sebelum mencentang persetujuan dan memilih **Kirim ke Gemini**. Jangan kirim resep, data pasien, alamat, telepon, identitas, atau informasi rahasia. Aplikasi memproses gambar dalam memori tanpa menyimpan salinan permanen. Berkas asli tetap di perangkat. Google dapat menggunakan dan meninjau gambar serta hasil pada layanan gratis.
 4. Periksa **Draf AI, belum diverifikasi** terhadap kemasan asli dan cek NIE secara manual. Tentukan sendiri golongan, kewajiban resep, serta status terkendali. Konfirmasikan setiap nilai dan verifikasi dengan PIN apoteker sebelum menyimpan.
 

@@ -1,12 +1,16 @@
 import 'package:apotek_app/data/db/app_database.dart';
+import 'package:apotek_app/data/repositories/ai_review.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
 import 'package:apotek_app/data/seed/dummy_data_seeder.dart';
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
+import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/models/obat.dart';
 import 'package:apotek_app/domain/utils/alert_evaluator.dart';
 import 'package:apotek_app/domain/utils/obat_rules.dart';
+import 'package:apotek_app/domain/utils/pin_hasher.dart';
+import 'package:apotek_app/services/gemini_foto_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -24,6 +28,66 @@ void main() {
 
   tearDown(() async {
     await appDb.close();
+  });
+
+  test('Draf kasir ditolak untuk obat baru dan ID lama dengan NIE berbeda', () async {
+    final users = obatRepo.reviewers;
+    const pin = '123456';
+    final cashier = await users.buatPengguna(
+      nama: 'Kasir sintetis',
+      peran: PeranPengguna.kasir,
+      pin: pin,
+      pinIterationsOverride: PinHasher.minIterations,
+    );
+    final review = AiReview(
+      await users.verifikasiAksesLaporan(penggunaId: cashier.id, pin: pin),
+      const AiDraft({'namaObat': 'Contoh'}, []),
+      const {'Nama': 'Contoh'},
+    );
+    const obat = Obat(
+      id: 'foto-uji',
+      kodeSku: 'OBT-0060',
+      namaObat: 'Contoh',
+      nieBpom: 'ABC1234567890A1',
+      bentukSediaan: 'Tablet',
+      kekuatan: '5 mg',
+      golonganObat: GolonganObat.bebas,
+      jenisSp: JenisSp.reguler,
+      wajibResep: false,
+      lemariKhususNpp: false,
+      satuanDasar: 'Tablet',
+      hargaJualDasar: 500,
+      createdAt: '2026-12-06T00:00:00Z',
+      updatedAt: '2026-12-06T00:00:00Z',
+    );
+    const units = [
+      SatuanObat(
+        id: 'foto-satuan',
+        obatId: 'foto-uji',
+        namaSatuan: 'Tablet',
+        faktorKeDasar: 1,
+        isSatuanDasar: true,
+        hargaJual: 500,
+      ),
+    ];
+    await expectLater(
+      obatRepo.saveObat(obat: obat, satuanList: units, review: review),
+      throwsA(isA<AuthorizationException>()),
+    );
+    expect(await appDb.db.query('obat'), isEmpty);
+    expect(await appDb.db.query('satuan_obat'), isEmpty);
+
+    await obatRepo.saveObat(obat: obat, satuanList: units);
+    final before = await appDb.db.query('obat');
+    await expectLater(
+      obatRepo.saveObat(
+        obat: obat.copyWith(nieBpom: 'ABC1234567890A2'),
+        satuanList: units,
+        review: review,
+      ),
+      throwsA(isA<AuthorizationException>()),
+    );
+    expect(await appDb.db.query('obat'), before);
   });
 
   group('Aturan Golongan/SP/NPP, Soft-Archive, dan Alert ED/Stok', () {

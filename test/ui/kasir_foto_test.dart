@@ -28,7 +28,8 @@ import 'galeri_sintetis.dart';
 
 void main() {
   for (final skenario in ['K2-Bone tanpa barcode, konflik, izin dan batas penjualan',
-      'tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan', 'hapus Strip', 'hapus Strip bersama Tablet']) {
+      'tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan', 'hapus Strip', 'hapus Strip bersama Tablet',
+      'diskon bentrok', 'diskon tunggal', 'diskon minus']) {
     testWidgets('Foto Kasir: $skenario', (tester) async {
       await ujiKasir(tester, skenario);
     }, timeout: const Timeout(Duration(minutes: 2)));
@@ -38,7 +39,8 @@ void main() {
 Future<void> ujiKasir(WidgetTester tester, String skenario) async {
   final bersama = skenario == 'hapus Strip bersama Tablet';
   final hapus = bersama || skenario == 'hapus Strip';
-  final isi = hapus || skenario == 'isi';
+  final diskon = skenario.startsWith('diskon');
+  final isi = diskon || hapus || skenario == 'isi';
   final manual = skenario == 'ketik dan scan';
   final pembayaran = hapus || manual || isi || ['tunai', 'QRIS', 'pembulatan'].contains(skenario);
   const strip = SatuanObat(id: 'strip', obatId: 'A', namaSatuan: 'Strip',
@@ -64,7 +66,8 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
   );
   await shift.bukaShift(penggunaId: kasir.id, modalAwal: 0);
   for (final id in ['A', 'B', 'ED', 'RX', 'STOP']) {
-    final harga = hapus && id == 'A' ? 3000 : 5250;
+    final harga = (hapus || diskon) && id == 'A' ? 3000 :
+        diskon && id == 'B' ? 10000 : 5250;
     final unit = SatuanObat(barcode: manual && id == 'A' ? '8990000080001' : null, id: 'u$id', obatId: id, namaSatuan: 'Tablet',
         faktorKeDasar: 1, isSatuanDasar: true, isSatuanJualDefault: true,
         hargaJual: harga);
@@ -202,6 +205,46 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       expect(printer.printedJobs, isEmpty);
     }
 
+    if (diskon) {
+      final labelStrip = find.text('Strip (Rp 5.250)');
+      Future<void> beriDiskon(String label, int nilai) async {
+        await tap(find.text(label));
+        await tester.enterText(find.widgetWithText(TextField, 'Diskon Item (Rp)'), '$nilai');
+        await tap(find.text('Terapkan'));
+      }
+      Future<void> tablet() async {
+        await tap(labelStrip.first);
+        await tap(find.text('Tablet (Rp 3.000)').last);
+      }
+      if (skenario == 'diskon minus') {
+        await tablet();
+        await tap(find.byTooltip('Tambah').first);
+        await beriDiskon('+ Diskon', 4000);
+        await tap(find.byTooltip('Kurangi'));
+        expect(find.text('Diskon -Rp 3.000'), findsOneWidget);
+        return;
+      }
+      await beriDiskon('+ Diskon', 4000);
+      if (skenario == 'diskon tunggal') {
+        await tablet();
+        expect(find.text('Diskon -Rp 3.000'), findsOneWidget);
+        return;
+      }
+      await foto(cocok);
+      await tap(find.byKey(const ValueKey('kemasan-uA')));
+      await tap(add);
+      await beriDiskon('+ Diskon', 2500);
+      await foto({'nieBpom': 'UJIB'});
+      await tap(find.byKey(const ValueKey('kemasan-uB')));
+      await tap(add);
+      expect(find.text('Rp 11.750'), findsOneWidget);
+      await tablet();
+      expect(find.text('Diskon -Rp 6.000'), findsOneWidget);
+      expect(find.text('Rp 10.000'), findsWidgets);
+      expect(find.byTooltip('Hapus item'), findsNWidgets(2));
+      await tanpaNota();
+      return;
+    }
     if (hapus) {
       expect(find.text('Rp 5.250'), findsWidgets);
       if (bersama) {

@@ -245,6 +245,11 @@ void main() {
       expect(saved.items.map((i) => i.nomorBatch), unorderedEquals(['A1', 'B2']));
       await expectLater(pembelianRepo.postingPembelian(id, aktorId: apj.id),
           throwsA(isA<AuthorizationException>()));
+      expect(await appDb.db.query('mutasi_stok'), isEmpty);
+      expect(await appDb.db.query('audit_apotek',
+          where: "aksi = 'posting_faktur_pbf'"), isEmpty);
+      expect(audit['entitas_id'], id);
+      expect(audit['aktor_id'], apj.id);
       await confirm('Posting ke Stok', '654321');
       expect(find.textContaining('PIN salah untuk APJ Uji'), findsOneWidget);
       expect(await appDb.db.query('mutasi_stok'), isEmpty);

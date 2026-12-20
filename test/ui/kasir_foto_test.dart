@@ -36,7 +36,7 @@ void main() {
       'tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan', 'hapus Strip', 'hapus Strip bersama Tablet',
       'diskon bentrok', 'diskon tunggal', 'diskon minus',
       'resep jumlah', 'resep ganda', 'resep strip', 'resep faktor',
-      'resep tambahan', 'resep berubah']) {
+      'resep tambahan', 'resep berubah', 'resep pasangan']) {
     testWidgets('Foto Kasir: $skenario', (tester) async {
       await ujiKasir(tester, skenario);
     }, timeout: const Timeout(Duration(minutes: 2)));
@@ -249,6 +249,20 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     if (skenario == 'resep faktor') {
       expect(draft.items.single.item.qtyDasar, 10);
       await tolak({'A': 1});
+      return;
+    }
+    if (skenario == 'resep pasangan') {
+      await db.db.update('resep_item', {'satuan_id': 'uB'},
+          where: 'obat_id = ?', whereArgs: ['A']);
+      pending.value = id;
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Satuan resep tidak cocok'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      await tap(bayar);
+      await tap(simpan);
+      expect(find.textContaining('Satuan resep tidak cocok'), findsWidgets);
+      await tetap();
       return;
     }
     if (skenario == 'resep berubah') {

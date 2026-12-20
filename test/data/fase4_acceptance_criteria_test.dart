@@ -1710,12 +1710,12 @@ void main() {
         modalAwal: 0,
       );
 
-      final trx = await trxRepo.simpanPenjualan(
+      Future<TransaksiDetail> jual(int qty) => trxRepo.simpanPenjualan(
         items: <CartItemRequest>[
           CartItemRequest(
             obat: psiko.obat,
             satuan: psiko.satuanList.first,
-            qtyInput: 1,
+            qtyInput: qty,
           ),
         ],
         infoFarmasi: const InfoFarmasiInput(),
@@ -1724,6 +1724,15 @@ void main() {
         petugasId: apj.id,
         resepId: resepId,
       );
+
+      await expectLater(
+        jual(1),
+        throwsA(isA<DomainValidationException>().having(
+          (e) => e.message, 'pesan', contains('tidak sesuai resep'),
+        )),
+      );
+      expect(await appDb.db.query('transaksi'), isEmpty);
+      final trx = await jual(2);
 
       Future<int> hitungBarisNpp() async {
         final rows = await appDb.db.rawQuery(

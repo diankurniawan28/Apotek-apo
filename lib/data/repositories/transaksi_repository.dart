@@ -389,7 +389,10 @@ class TransaksiRepository {
       }
 
       Resep? linkedResep;
-      if (effectiveResepId != null && effectiveResepId.isNotEmpty && hasV7) {
+      if (effectiveResepId != null && effectiveResepId.isNotEmpty) {
+        if (!hasV7) {
+          throw const DomainValidationException('Data resep tidak tersedia. Pembayaran dibatalkan.');
+        }
         final resepRows = await txn.query(
           'resep',
           where: 'id = ?',
@@ -421,11 +424,17 @@ class TransaksiRepository {
             );
           }
         }
-        final barisResep = await txn.query(
-          'resep_item',
-          where: 'resep_id = ?',
-          whereArgs: [linkedResep.id],
-        );
+        final barisResep = await txn.rawQuery('''
+          SELECT ri.*, s.id AS satuan_valid
+          FROM resep_item ri
+          LEFT JOIN satuan_obat s ON s.id = ri.satuan_id AND s.obat_id = ri.obat_id
+          WHERE ri.resep_id = ?
+        ''', [linkedResep.id]);
+        if (barisResep.any((row) => row['satuan_valid'] == null)) {
+          throw const DomainValidationException(
+            'Satuan resep tidak cocok dengan obat. Periksa master obat.',
+          );
+        }
         evaluasi.validasiPenyerahanPenuh(barisResep.map(ResepItem.fromDbMap));
       }
 

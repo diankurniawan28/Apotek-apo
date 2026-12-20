@@ -62,17 +62,44 @@ void main() {
         hargaJual: 500,
       ),
     ];
-    Future<void> save(String id, String pack, int count) => obatRepo.saveObat(
-      obat: obat.copyWith(id: id, kodeSku: 'OBT-$id'),
-      satuanList: [
+    Future<void> save(String id, String pack, int count) {
+      final drug = obat.copyWith(id: id, kodeSku: 'OBT-$id');
+      final packs = [
         units.single.copyWith(id: '$id-base', obatId: id),
         SatuanObat(id: '$id-pack', obatId: id, namaSatuan: pack,
           faktorKeDasar: count, isSatuanDasar: false, isSatuanBeliDefault: true, hargaJual: count * 500),
-      ],
-      review: AiReview(access, AiDraft({'kemasan': pack}, const []), {'Kemasan': pack}),
-    );
-    final source = AiDraft.parse(AiDraftKind.produk, {'kemasan': 'Tablet'});
-    final confirmed = AiReview(access, source, const {'Kemasan': 'Tablet'});
+      ];
+      final draft = AiDraft({'kemasan': pack}, const [], captureId: 'sesi-$id');
+      final review = AiReview(access, draft, AiReview.productValues(drug, packs));
+      expect(identical(draft, review.source), isFalse);
+      return obatRepo.saveObat(obat: drug, satuanList: packs, photoSource: draft, review: review);
+    }
+
+    final source = AiDraft.parse(AiDraftKind.produk, {'kemasan': 'Tablet'}, captureId: 'produk-A');
+    final values = AiReview.productValues(obat, units);
+    final confirmed = AiReview(access, source, values);
+    final queue = await appDb.db.query('sync_outbox');
+    final audit = await appDb.db.query('audit_apotek');
+    Future<void> reject(AiDraft? draft, AiReview? review, {Obat? changed}) async {
+      await expectLater(obatRepo.saveObat(
+        obat: changed ?? obat, satuanList: units, photoSource: draft, review: review,
+      ), throwsA(isA<AuthorizationException>()));
+    }
+
+    await reject(null, confirmed);
+    await reject(source, null);
+    for (final id in <String?>[null, '', '  ']) {
+      final missing = AiDraft(source.fields, const [], captureId: id);
+      await reject(missing, AiReview(access, missing, values));
+    }
+    await reject(AiDraft(source.fields, const [], captureId: 'produk-B'), confirmed);
+    await reject(source, AiReview(access, source, const {'Kemasan': 'Tablet'}));
+    for (final key in values.keys) {
+      await reject(source, AiReview(access, source, {...values}..remove(key)));
+    }
+    await reject(source, confirmed, changed: obat.copyWith(kekuatan: '10 mg'));
+    await reject(source, confirmed, changed: obat.copyWith(hargaBeliReferensi: 123));
+    await reject(source, AiReview(access, source, {...values, 'Kemasan Tablet': '10 Tablet, Rp500'}));
     await expectLater(obatRepo.saveObat(
       obat: obat, satuanList: const [], photoSource: source, review: confirmed,
     ), throwsA(isA<DomainValidationException>()
@@ -85,13 +112,18 @@ void main() {
       expect(await appDb.db.query(table), isEmpty);
     }
     expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), isEmpty);
+    expect(await appDb.db.query('sync_outbox'), queue);
+    expect(await appDb.db.query('audit_apotek'), audit);
     await save('0061', 'Dus', 100);
     await save('0062', 'Blister', 10);
     await expectLater(save('0061', 'Botol', 30), throwsA(isA<AuthorizationException>()));
+    final conflict = obat.copyWith(id: 'conflict', kodeSku: 'OBT-0061');
+    final conflictUnits = [units.single.copyWith(obatId: 'conflict')];
     await expectLater(obatRepo.saveObat(
-      obat: obat.copyWith(id: 'conflict', kodeSku: 'OBT-0061'),
-      satuanList: [units.single.copyWith(obatId: 'conflict')],
-      review: AiReview(access, const AiDraft({'kemasan': 'Tablet'}, []), const {'Kemasan': 'Tablet'}),
+      obat: conflict,
+      satuanList: conflictUnits,
+      photoSource: source,
+      review: AiReview(access, source, AiReview.productValues(conflict, conflictUnits)),
     ), throwsA(isA<DomainValidationException>()
         .having((e) => e.message, 'konflik sesudah audit', contains('Kode SKU'))));
     expect(await appDb.db.query('audit_apotek', where: "entitas_id = 'conflict'"), isEmpty);
@@ -111,11 +143,8 @@ void main() {
       pin: pin,
       pinIterationsOverride: PinHasher.minIterations,
     );
-    final review = AiReview(
-      await users.verifikasiAksesLaporan(penggunaId: cashier.id, pin: pin),
-      const AiDraft({'namaObat': 'Contoh'}, []),
-      const {'Nama': 'Contoh'},
-    );
+    final access = await users.verifikasiAksesLaporan(penggunaId: cashier.id, pin: pin);
+    const draft = AiDraft({'namaObat': 'Contoh'}, [], captureId: 'kasir-A');
     const obat = Obat(
       id: 'foto-uji',
       kodeSku: 'OBT-0060',
@@ -142,12 +171,13 @@ void main() {
         hargaJual: 500,
       ),
     ];
+    final review = AiReview(access, draft, AiReview.productValues(obat, units));
     await expectLater(
       obatRepo.saveObat(obat: obat, satuanList: units, photoSource: review.source, review: null),
       throwsA(isA<AuthorizationException>()),
     );
     await expectLater(
-      obatRepo.saveObat(obat: obat, satuanList: units, review: review),
+      obatRepo.saveObat(obat: obat, satuanList: units, photoSource: draft, review: review),
       throwsA(isA<AuthorizationException>()),
     );
     expect(await appDb.db.query('obat'), isEmpty);
@@ -155,11 +185,13 @@ void main() {
 
     await obatRepo.saveObat(obat: obat, satuanList: units);
     final before = await appDb.db.query('obat');
+    final changed = obat.copyWith(nieBpom: 'ABC1234567890A2');
     await expectLater(
       obatRepo.saveObat(
-        obat: obat.copyWith(nieBpom: 'ABC1234567890A2'),
+        obat: changed,
         satuanList: units,
-        review: review,
+        photoSource: draft,
+        review: AiReview(access, draft, AiReview.productValues(changed, units)),
       ),
       throwsA(isA<AuthorizationException>()),
     );

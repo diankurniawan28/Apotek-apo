@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:sqflite/sqflite.dart';
 import '../../domain/enums/fase4_enums.dart';
+import '../../domain/models/obat.dart';
 import '../../domain/models/domain_exceptions.dart';
 import '../../services/gemini_foto_service.dart';
 import 'fase4_db_helper.dart';
@@ -20,11 +21,12 @@ class AiReview {
 
   static void requireForPhoto(AiDraft? source, AiReview? review) {
     if (source == null && review == null) return;
-    if (review == null || review.checked.isEmpty ||
+    if (source == null || (source.captureId?.trim().isEmpty ?? true) ||
+        source.fields.values.every((value) => value.trim().isEmpty) ||
+        review == null || review.checked.isEmpty ||
         review.checked.values.every((value) => value.trim().isEmpty)) {
       throw const AuthorizationException('Konfirmasi apoteker belum lengkap.');
     }
-    if (source == null) return;
     final original = review.source;
     if (source.captureId != original.captureId ||
         !mapEquals(source.fields, original.fields) ||
@@ -33,6 +35,41 @@ class AiReview {
           (i) => mapEquals(source.items[i], original.items[i]),
         )) {
       throw const AuthorizationException('Draf foto ini belum diverifikasi apoteker.');
+    }
+  }
+
+  static Fields productValues(Obat obat, List<SatuanObat> units) => {
+    'SKU': obat.kodeSku,
+    'Nama': obat.namaObat,
+    'Zat aktif': obat.zatAktif ?? '',
+    'NIE (cek manual BPOM)': obat.nieBpom ?? '',
+    'Kekuatan': obat.kekuatan ?? '',
+    'Bentuk': obat.bentukSediaan ?? '',
+    'Pabrik': obat.pabrikPrinsipal ?? '',
+    'Golongan': obat.golonganObat.label,
+    'Wajib resep': obat.wajibResep ? 'Ya' : 'Tidak',
+    'Status terkendali / SP': obat.jenisSp.label,
+    'Suhu': obat.kondisiSuhu.name,
+    'OWA': obat.isOwa ? 'Ya' : 'Tidak',
+    'Batas OWA': obat.batasMaksOwa?.toString() ?? '',
+    'LASA': obat.isLasa ? 'Ya' : 'Tidak',
+    'Satuan dasar': obat.satuanDasar,
+    'Harga jual dasar': '${obat.hargaJualDasar}',
+    'Harga beli': '${obat.hargaBeliReferensi}',
+    for (final s in units) ...{
+      'Kemasan ${s.namaSatuan}': '${s.faktorKeDasar} ${obat.satuanDasar}, Rp${s.hargaJual}',
+      'Barcode ${s.namaSatuan}': s.barcode ?? '',
+      'Peran satuan ${s.namaSatuan}': [
+        if (s.isSatuanDasar) 'dasar',
+        if (s.isSatuanBeliDefault) 'utama beli',
+        if (s.isSatuanJualDefault) 'utama jual',
+      ].join(', '),
+    },
+  };
+
+  void requireProduct(Obat obat, List<SatuanObat> units) {
+    if (source.items.isNotEmpty || !mapEquals(checked, productValues(obat, units))) {
+      throw const AuthorizationException('Konfirmasi obat tidak lengkap atau nilai berubah. Periksa ulang.');
     }
   }
 

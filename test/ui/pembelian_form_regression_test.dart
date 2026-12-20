@@ -91,7 +91,7 @@ void main() {
     return (await obatRepo.getObatWithSatuan(id))!;
   }
 
-  testWidgets('Foto faktur: koreksi, ED, konfirmasi per baris, duplikat dan kontrol sebelum mutasi', (tester) async {
+  Future<void> runPhotoInvoice(WidgetTester tester, {required bool retryPosting}) async {
     tester.view.physicalSize = const Size(1100, 1800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -131,6 +131,12 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'Total tercetak (Rp)'), '4000');
     for (final n in [1, 2]) {
       await tap(find.textContaining('Pilih ED $n ·'));
+      if (retryPosting) {
+        for (var month = 0; month < 7; month++) {
+          await tap(find.byTooltip('Next month'));
+        }
+        await tap(find.text('7'));
+      }
       await tap(find.text('OK'));
     }
     Future<void> confirm(String action, String pin) async {
@@ -152,6 +158,38 @@ void main() {
       expect(tester.widget<FilledButton>(verify).onPressed, isNull);
       await tap(checks.last);
       await tap(verify);
+    }
+
+    if (retryPosting) {
+      final item = find.textContaining('Batch A1 | ED');
+      await tap(item);
+      final qty = find.widgetWithText(TextField, 'Qty Beli');
+      expect(tester.widget<TextField>(qty).controller!.text, '2');
+      await tester.enterText(qty, '3');
+      await tap(find.text('Batal'));
+      await tap(item);
+      expect(tester.widget<TextField>(qty).controller!.text, '2');
+      await tap(find.text('Batal'));
+
+      final form = tester.state(find.byType(PembelianFormScreen));
+      await confirm('Posting ke Stok', '123456');
+      expect(find.textContaining('Checklist verifikasi fisik'), findsOneWidget);
+      final id = (await appDb.db.query('pembelian')).single['id'] as String;
+      final audit = (await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'")).single;
+      expect(audit['entitas_id'], id);
+      expect((await pembelianRepo.getPembelianDetail(id))!.pembelian.statusFaktur, StatusFaktur.draft);
+      expect(await appDb.db.query('mutasi_stok'), isEmpty);
+      expect(tester.state(find.byType(PembelianFormScreen)), same(form));
+      await tap(find.textContaining('Fisik kemasan utuh'));
+      await confirm('Posting ke Stok', '123456');
+      expect((await appDb.db.query('pembelian')).single['id'], id);
+      final posted = (await pembelianRepo.getPembelianDetail(id))!.pembelian;
+      expect(posted.statusFaktur, StatusFaktur.diposting);
+      expect(posted.totalFaktur, 4000);
+      expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), [audit]);
+      expect(await appDb.db.query('audit_apotek', where: "aksi = 'posting_faktur_pbf'"), hasLength(1));
+      expect(await appDb.db.query('mutasi_stok'), hasLength(2));
+      return;
     }
 
     await confirm('Simpan Draft', '654321');
@@ -227,7 +265,12 @@ void main() {
     expect((await obatRepo.reviewers.getPenggunaById(apj.id))!.pinFailedCount, 0);
     expect(await appDb.db.query('audit_apotek', where: "aksi = 'posting_faktur_pbf' AND aktor_id = ?", whereArgs: [apj.id]), hasLength(1));
     expect(await appDb.db.query('mutasi_stok'), hasLength(2));
-  });
+  }
+
+  testWidgets('Foto faktur: koreksi, ED, konfirmasi per baris, duplikat dan kontrol sebelum mutasi',
+      (tester) => runPhotoInvoice(tester, retryPosting: false));
+  testWidgets('Foto faktur: Batal menjaga jumlah dan ulang posting di formulir yang sama setelah cek fisik',
+      (tester) => runPhotoInvoice(tester, retryPosting: true));
 
   group('Regresi UI PR #3 (Lockout UNIQUE Form Faktur/SP, Filter Obat SP Terkendali, & SO Pilih Obat > 25)', () {
     testWidgets(

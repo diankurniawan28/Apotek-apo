@@ -27,7 +27,9 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'galeri_sintetis.dart';
 
 void main() {
-  testWidgets('Foto Kasir: K2-Bone tanpa barcode, konflik, izin dan batas penjualan', (tester) async {
+  for (final harga in [false, true]) {
+    testWidgets(harga ? 'Foto Kasir: reproduksi harga lama sampai struk' :
+        'Foto Kasir: K2-Bone tanpa barcode, konflik, izin dan batas penjualan', (tester) async {
     final original = FileSelectorPlatform.instance;
     FileSelectorPlatform.instance = GaleriSintetis();
     addTearDown(() => FileSelectorPlatform.instance = original);
@@ -65,6 +67,16 @@ void main() {
           nomorBatch: 'B-$id', tanggalEdInput: id == 'ED' ? '10/2026' : '10/2028',
           satuan: unit, qtyInput: 1, hargaBeliSatuanInput: 2000);
     }
+    final printer = FakeThermalPrinterService();
+    if (harga) {
+      await pengaturan.savePengaturan((await pengaturan.getPengaturan()).copyWith(
+        printerMacAddress: printer.pairedDevices.single.address,
+      ));
+      await stok.catatStokMasuk(obatId: 'A', jenisMutasi: JenisMutasi.saldoAwal,
+          nomorBatch: 'AWAL', tanggalEdInput: '10/2027',
+          satuan: (await obat.getObatWithSatuan('A'))!.satuanList.single,
+          qtyInput: 2, hargaBeliSatuanInput: 2000);
+    }
     final items = (await obat.listObatSummaries()).items;
     const nama = {'namaObat': 'K2-Bone'};
     const cocok = {...nama, 'nieBpom': 'UJIA', 'kekuatan': '10mg',
@@ -87,7 +99,7 @@ void main() {
       obatRepository: obat, stokRepository: stok, penggunaRepository: pengguna,
       shiftRepository: shift, pengaturanRepository: pengaturan,
       transaksiRepository: TransaksiRepository(db, clock: () => now, pengaturanRepository: pengaturan),
-      thermalPrinterService: FakeThermalPrinterService(), clock: () => now,
+      thermalPrinterService: printer, clock: () => now,
     )));
     await tester.pumpAndSettle();
     final add = find.widgetWithText(FilledButton, 'Tambah');
@@ -144,6 +156,28 @@ void main() {
     final one = find.text('Subtotal · 1 item');
     expect(one, findsOneWidget);
 
+    if (harga) {
+      final a = items.singleWhere((item) => item.obat.id == 'A');
+      await obat.saveObat(obat: a.obat.copyWith(hargaJualDasar: 6000),
+          satuanList: [a.satuanList.single.copyWith(hargaJual: 6000)]);
+      await foto(cocok);
+      expect(find.textContaining('Rp 6.000'), findsOneWidget);
+      await tap(find.byKey(const ValueKey('kemasan-uA')));
+      await tap(add);
+      expect(find.text('Subtotal · 2 item'), findsOneWidget);
+      expect(find.text('Rp 10.500'), findsWidgets);
+      await tap(find.byKey(const ValueKey('kasir_bayar')));
+      expect(find.text('Rp 10.500'), findsWidgets);
+      await tester.enterText(find.widgetWithText(TextField, 'Nominal Diterima *'), '15000');
+      await tester.pumpAndSettle();
+      await tap(find.byKey(const ValueKey('bayar_simpan')));
+      expect(find.text('Transaksi Selesai'), findsOneWidget);
+      await tap(find.text('Cetak Struk Bluetooth'));
+      expect((await db.db.query('transaksi')).single['total_bayar'], 12000);
+      expect((await db.db.query('transaksi_item')).single['harga_satuan'], 6000);
+      expect(latin1.decode(printer.printedJobs.single.bytes), contains('12.000'));
+      return;
+    }
     await foto(nama);
     expect(find.byType(ListTile), findsNWidgets(2));
     expect(tester.widget<FilledButton>(add).onPressed, isNull);
@@ -194,4 +228,5 @@ void main() {
     expect(find.textContaining('Katalog berubah'), findsOneWidget);
     expect(one, findsOneWidget);
   }, timeout: const Timeout(Duration(minutes: 2)));
+  }
 }

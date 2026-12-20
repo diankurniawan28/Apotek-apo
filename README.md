@@ -55,7 +55,7 @@ Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/l
 | **Patch Audit Gelombang 3** | `v0.14.1+46` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.14.1) | Uji otomatis **Serahkan ke Kasir** kini membuktikan perpindahan ke tab Kasir tanpa ketukan manual, dan README mengoreksi riwayat dialog PIN yang dapat digulir sejak `v0.13.0`. Tanpa perubahan perilaku, skema `v29`, Rupiah integer, FEFO, atau izin. |
 | **Windows 1** | `v0.15.0+47` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.15.0) | Build Windows x64, SQLite FFI per profil pengguna, serta ekspor CSV dan PDF ke berkas. Pemindaian kamera, cetak thermal Bluetooth, dan Android System Print tetap khusus Android. |
 | **Foto kemasan dan faktur** | `v0.16.0+48` | [Terbit](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.16.0) | Draf Gemini opsional, verifikasi PIN apoteker per dokumen dan pemeriksaan ulang sebelum stok masuk. Skema SQLite tetap `v29`. |
-| **Pemantapan verifikasi foto** | `v0.16.1+49` | [Kandidat QA #58](https://github.com/diankurniawan28/Apotek-apo/pull/58) | Verifikasi sumber, sesi dan nilai obat, perlindungan pratinjau Android serta pesan galat Gemini. Belum dirilis. |
+| **Pemantapan verifikasi foto** | `v0.16.1+49` | [LOLOS QA #58](https://github.com/diankurniawan28/Apotek-apo/pull/58) | Verifikasi sumber, sesi dan nilai obat, perlindungan pratinjau Android serta pesan galat Gemini. Status Penjualan dan Stok Minimal wajib dikonfirmasi. |
 
 ## Beranda, Kasir, dan Bayar
 
@@ -78,7 +78,7 @@ CI menjalankan alur sintetis 360 × 640 dp teks 130% (termasuk area keyboard 300
 
 ## Foto kemasan dan faktur
 
-**Kandidat QA `v0.16.1+49` ditahan untuk audit status penjualan dan stok minimal.** Untuk input foto, sumber dan konfirmasi wajib memiliki sesi yang sama dan tidak kosong. Apoteker mencentang setiap entri dalam daftar berikut, termasuk entri opsional yang kosong.
+**Verifikasi foto sejak `v0.16.1+49`.** Untuk input foto, sumber dan konfirmasi wajib memiliki sesi yang sama dan tidak kosong. Apoteker mencentang setiap entri dalam daftar berikut, termasuk entri opsional yang kosong.
 
 - Identitas obat meliputi SKU, nama, zat aktif, NIE (cek manual BPOM), kekuatan, bentuk dan pabrik.
 - Pemeriksaan farmasi meliputi golongan, wajib resep, status terkendali/SP, suhu, OWA, batas OWA dan LASA.
@@ -126,7 +126,7 @@ GitHub Actions menjalankan pemeriksaan rilis Android dengan JDK 21 karena parser
 ## Windows 1 (`v0.15.0+47`)
 
 1. Pastikan [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) terpasang. Pilih unduhan X64 pada halaman resmi Microsoft. Paket ini menyediakan pustaka yang dibutuhkan aplikasi; jika Windows menyebut `VCRUNTIME140.dll` atau `MSVCP140.dll` tidak ditemukan, pasang atau perbaiki paket tersebut lalu coba lagi.
-2. Unduh `apotek-app-windows.zip` dan `SHA256SUMS.txt` dari [rilis v0.16.0](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.16.0).
+2. Unduh `apotek-app-windows.zip` dan `SHA256SUMS.txt` dari [rilis v0.16.1](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.16.1).
 3. Bandingkan hasil `Get-FileHash .\apotek-app-windows.zip -Algorithm SHA256` di PowerShell dengan `SHA256SUMS.txt` dari rilis yang sama.
 4. Ekstrak seluruh isi ZIP ke satu folder dan jalankan `apotek.exe`. Jangan pindahkan EXE terpisah dari DLL dan folder `data\`.
 

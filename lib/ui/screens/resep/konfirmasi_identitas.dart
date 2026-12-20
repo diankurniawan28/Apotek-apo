@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../domain/models/resep.dart';
+import '../../../domain/utils/tanggal_ed_parser.dart';
 
 Future<bool> konfirmasiIdentitas(BuildContext context, Resep resep, int jumlah) async {
   final form = GlobalKey<FormState>();
@@ -20,6 +21,7 @@ Future<bool> konfirmasiIdentitas(BuildContext context, Resep resep, int jumlah) 
               content: cocok
                   ? Text(
                       'Nomor penerimaan: ${resep.nomorResep}\n'
+                      'Tanggal resep: ${formatTanggalId(resep.tanggalResep)}\n'
                       'Pasien: ${resep.namaPasien}\n'
                       'Dokter: ${resep.namaDokter}\n\n'
                       'Jika identitas berbeda, batalkan dan periksa bersama apoteker.',

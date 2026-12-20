@@ -36,22 +36,34 @@ class ResepRepository {
   Future<int> jumlahSenama(Resep resep) async {
     final rows = await _db.rawQuery('''
       SELECT COUNT(*) AS jumlah FROM resep
-      WHERE tanggal_resep = ? AND LOWER(TRIM(nama_pasien)) = LOWER(TRIM(?))
-    ''', [resep.tanggalResep, resep.namaPasien]);
+      WHERE LOWER(TRIM(nama_pasien)) = LOWER(TRIM(?))
+        AND (tanggal_resep = ? OR (? = 1 AND status = ?))
+    ''', [
+      resep.namaPasien,
+      resep.tanggalResep,
+      resep.status == StatusResep.terskrin ? 1 : 0,
+      StatusResep.terskrin.dbValue,
+    ]);
     return rows.single['jumlah'] as int;
   }
 
   Future<Map<String, int>> jumlahSenamaPerResep() async {
     final rows = await _db.rawQuery('''
-      SELECT r.id, g.jumlah FROM resep r
-      JOIN (
-        SELECT LOWER(TRIM(nama_pasien)) AS nama, tanggal_resep, COUNT(*) AS jumlah
-        FROM resep
-        GROUP BY LOWER(TRIM(nama_pasien)), tanggal_resep
-        HAVING COUNT(*) > 1
-      ) g ON g.nama = LOWER(TRIM(r.nama_pasien))
-         AND g.tanggal_resep = r.tanggal_resep
-    ''');
+      WITH daftar AS (
+        SELECT id, LOWER(TRIM(nama_pasien)) AS nama, tanggal_resep,
+               status = ? AS terskrin FROM resep
+      ), harian AS (
+        SELECT nama, tanggal_resep, COUNT(*) AS jumlah, SUM(terskrin) AS aktif
+        FROM daftar GROUP BY nama, tanggal_resep
+      ), semua AS (
+        SELECT nama, SUM(aktif) AS aktif FROM harian GROUP BY nama
+      )
+      SELECT d.id, h.jumlah + CASE WHEN d.terskrin THEN s.aktif - h.aktif ELSE 0 END AS jumlah
+      FROM daftar d
+      JOIN harian h USING (nama, tanggal_resep)
+      JOIN semua s USING (nama)
+      WHERE h.jumlah > 1 OR (d.terskrin AND s.aktif > 1)
+    ''', [StatusResep.terskrin.dbValue]);
     return {for (final row in rows) row['id'] as String: row['jumlah'] as int};
   }
 

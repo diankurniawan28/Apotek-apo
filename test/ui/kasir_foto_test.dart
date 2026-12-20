@@ -40,7 +40,8 @@ void main() {
   for (final skenario in ['K2-Bone tanpa barcode, konflik, izin dan batas penjualan',
       'tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan', 'hapus Strip', 'hapus Strip bersama Tablet',
       'diskon bentrok', 'diskon tunggal', 'diskon minus',
-      'resep identik beda tanggal salah pilih R2 sampai struk',
+      'resep identik beda tanggal R2 tolak R1 lalu struk',
+      'resep identik beda tanggal kontrol R1',
       'resep identik R2 terkonfirmasi', 'resep identik R2 silang', 'resep identik R1',
       'resep jumlah', 'resep ganda', 'resep strip', 'resep faktor',
       'resep tambahan', 'resep berubah', 'resep pasangan', 'resep racikan',
@@ -310,8 +311,15 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         final kartu = find.byKey(ValueKey('resep_card_${r.id}'));
         expect(kartu, findsOneWidget);
         expect(find.descendant(of: kartu, matching: find.text(r.nomorResep)), findsOneWidget);
-        expect(find.descendant(of: kartu, matching: find.text('2 resep senama')),
-            bedaTanggal ? findsNothing : findsOneWidget);
+        expect(find.descendant(of: kartu, matching: find.text('2 resep senama')), findsOneWidget);
+      }
+      if (bedaTanggal) {
+        final cari = find.descendant(of: find.byType(ResepListScreen), matching: find.byType(TextField));
+        await tester.enterText(cari, pilihan.nomorResep);
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pumpAndSettle();
+        expect(find.byKey(ValueKey('resep_card_${lain.id}')), findsNothing);
+        expect(find.text('2 resep senama'), findsOneWidget);
       }
       await tap(find.byKey(ValueKey('resep_card_${pilihan.id}')));
       final serah = find.byKey(const Key('resep_serahkan_kasir_btn'));
@@ -352,23 +360,22 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
 
       Future<void> cocokkan(Finder buka) async {
         await tap(buka);
-        if (!bedaTanggal) {
-          cekTertutup();
-          expect(tester.widget<TextFormField>(sumber).initialValue, isEmpty);
-          await tester.enterText(sumber, pilihan.nomorResep);
-          await tap(periksa);
-        } else {
-          expect(periksa, findsNothing);
-        }
+        cekTertutup();
+        expect(tester.widget<TextFormField>(sumber).initialValue, isEmpty);
+        await tester.enterText(sumber, pilihan.nomorResep);
+        await tap(periksa);
         expect(sumber, findsNothing);
-        for (final teks in [pilihan.nomorResep, 'Pasien: Sintetis', 'Dokter: Uji']) {
+        for (final teks in [
+          pilihan.nomorResep, 'Pasien: Sintetis', 'Dokter: Uji',
+          bedaTanggal && !benar ? 'Tanggal resep: 15 Des 2026' : 'Tanggal resep: 16 Des 2026',
+        ]) {
           expect(find.descendant(of: find.byType(AlertDialog),
               matching: find.textContaining(teks)), findsOneWidget);
         }
         await tanpaEfek();
       }
 
-      if (!bedaTanggal) await ujiPenolakan(serah, lama);
+      await ujiPenolakan(serah, lama);
       await cocokkan(serah);
       await tap(batal);
       expect(diteruskan, isNull);
@@ -399,7 +406,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         await tanpaEfek();
         return;
       }
-      if (!bedaTanggal) await ujiPenolakan(simpan, terpilih);
+      await ujiPenolakan(simpan, terpilih);
       await cocokkan(simpan);
       await tap(batal);
       expect(keranjang(), terpilih);
@@ -681,6 +688,13 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await tester.pumpAndSettle();
     }
     await tap(simpan);
+    if (senama) {
+      final sumber = find.byKey(const Key('nomor-sumber'));
+      expect(find.textContaining(draft.resep.nomorResep), findsNothing);
+      await tester.enterText(sumber, draft.resep.nomorResep);
+      await tap(find.byKey(const Key('periksa-rsp')));
+      expect(find.textContaining('Tanggal resep: 16 Des 2026'), findsOneWidget);
+    }
     await tap(find.byKey(const Key('identitas-sesuai')));
     expect(find.text('Transaksi Selesai'), findsOneWidget);
     await tap(find.text('Cetak Struk Bluetooth'));

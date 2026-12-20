@@ -19,6 +19,8 @@ import '../../domain/utils/satuan_converter.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'fase4_db_helper.dart';
+import 'ai_review.dart';
+import '../../domain/utils/ai_farmasi_rules.dart';
 import 'jurnal_repository.dart';
 import 'konsinyasi_repository.dart';
 import 'pengaturan_repository.dart';
@@ -548,7 +550,16 @@ class PembelianRepository {
     return results;
   }
 
+  Future<String?> matchPhoto(String supplier, String number, String date) async {
+    final rows = await _db.query('pembelian', columns: ['tanggal_faktur'],
+      where: "supplier_id = ? AND nomor_faktur = ? AND status_faktur != 'dibatalkan'",
+      whereArgs: [supplier, number.trim()], limit: 1);
+    if (rows.isEmpty) return null;
+    return rows.first['tanggal_faktur'] == date ? 'Faktur sudah ada.' : 'Nomor sama, tanggal berbeda. Duplikat diblokir.';
+  }
+
   Future<PembelianDetail> saveDraftPembelian({
+    AiReview? review,
     String? id,
     String? nomorPenerimaan,
     required String nomorFaktur,
@@ -731,6 +742,17 @@ class PembelianRepository {
           items: hppInputs,
           diskonFaktur: diskonFaktur,
         );
+        if (review != null) {
+          checkTotals(items.length, calc.totalFaktur, angkaFoto(review.checked['Jumlah baris']), angkaFoto(review.checked['Total cetak']));
+          for (var i = 0; i < items.length; i++) {
+            regularOnly(resolvedObats[i]);
+            if (masterKey(resolvedObats[i], resolvedSatuans[i]) != review.checked['Produk ${i + 1}'] ||
+                resolvedEdIsos[i].compareTo(formatIsoDate(now)) <= 0 || resolvedEdIsos[i].compareTo(tglTerimaIso) <= 0) {
+              throw const DomainValidationException('Periksa ulang produk dan ED.');
+            }
+          }
+          await review.record(_db, txn, 'pembelian', pembelianId, now);
+        }
         late final List<String?> resolvedSpItemIds;
         if (linkedSpDetail != null) {
           resolvedSpItemIds = _resolveAndValidateLinkedSpItems(

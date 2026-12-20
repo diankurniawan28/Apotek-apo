@@ -10,6 +10,9 @@ import '../../domain/utils/pharmacy_barcode_parser.dart';
 import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'sync_db_helper.dart';
+import 'pengguna_repository.dart';
+import 'ai_review.dart';
+import '../../domain/utils/ai_farmasi_rules.dart';
 
 class ScannedBarcodeLookupResult {
   const ScannedBarcodeLookupResult({
@@ -61,7 +64,10 @@ class ObatRepository {
     return '$prefix${next.toString().padLeft(4, '0')}';
   }
 
+  PenggunaRepository get reviewers => PenggunaRepository(_appDb);
+
   Future<void> saveObat({
+    AiReview? review,
     required Obat obat,
     required List<SatuanObat> satuanList,
   }) async {
@@ -69,6 +75,19 @@ class ObatRepository {
 
     try {
       await _db.transaction((txn) async {
+        if (review != null) {
+          regularOnly(obat);
+          final keys = satuanList.map((s) => masterKey(obat, s)).toSet();
+          final rows = await txn.rawQuery('''SELECT o.kekuatan, o.bentuk_sediaan, s.nama_satuan
+            FROM obat o JOIN satuan_obat s ON o.id = s.obat_id
+            WHERE upper(trim(o.nie_bpom)) = ?''', [normal(obat.nieBpom)]);
+          for (final row in rows) {
+            if (keys.contains(productKey(obat.nieBpom, row['kekuatan'] as String?,
+                row['bentuk_sediaan'] as String?, row['nama_satuan'] as String?))) {
+              throw const DomainValidationException('Produk sudah ada. Periksa NIE, kekuatan, bentuk dan kemasan.');
+            }
+          }
+        }
         final existing = await txn.query(
           'obat',
           columns: <String>['id', 'created_at', 'updated_at', 'satuan_dasar'],
@@ -107,6 +126,7 @@ class ObatRepository {
           dbMap.remove('safety_stock');
         }
         if (existing.isEmpty) {
+          await review?.record(_db, txn, 'obat', obat.id, _clock());
           await txn.insert('obat', dbMap);
         } else {
           dbMap.remove('created_at');

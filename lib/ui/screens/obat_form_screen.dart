@@ -197,7 +197,7 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
     }
     _loadRak();
     final row = widget.invoiceRow;
-    if (row != null && !_isEdit) _applyPhoto(AiDraft(row, const []));
+    if (row != null && !_isEdit) _applyPhoto(AiDraft(row, const [], captureId: _uuid.v4()));
   }
 
   AiDraft? _photo;

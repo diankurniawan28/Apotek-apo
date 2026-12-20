@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
@@ -39,6 +40,28 @@ void main() {
       )),
     );
     expect(calls, 1);
+  });
+
+  test('Dua pembacaan berbeda tetap terpisah saat teks sama', () async {
+    final body = jsonEncode({
+      'candidates': [
+        {
+          'finishReason': 'STOP',
+          'content': {
+            'parts': [
+              {'text': jsonEncode({'namaObat': 'Contoh'})},
+            ],
+          },
+        },
+      ],
+    });
+    final service = GeminiFotoService(client: MockClient((_) async => http.Response(body, 200)));
+    addTearDown(service.dispose);
+    final a = await service.read(AiDraftKind.produk, Uint8List(1), 'uji');
+    final b = await service.read(AiDraftKind.produk, Uint8List(2), 'uji');
+    expect(a.fields, b.fields);
+    expect(a.captureId, isNotNull);
+    expect(b.captureId, isNot(a.captureId));
   });
 
   for (final entry in const {

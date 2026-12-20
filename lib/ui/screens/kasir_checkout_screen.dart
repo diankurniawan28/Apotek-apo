@@ -142,7 +142,6 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
 
     if (resep != null) {
       _verifikasiResepAsli = resep.resepAsliTersimpan;
-
     }
 
     final bill = _computeBillSummary();
@@ -248,6 +247,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
 
   Future<void> _simpanTransaksi() async {
     if (_isSaving || _transactionCommitted) return;
+    FocusScope.of(context).unfocus();
     setState(() => _errorMessage = null);
     try {
       final diskonNota = parseRupiahInput(
@@ -274,8 +274,10 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
       final ev = widget.evaluasi;
       final resep = widget.resepDetail?.resep;
       if (resep != null) {
-        if (_noResepController.text.trim().isEmpty ||
-            _noResepController.text.trim() != resep.nomorResep) {
+        if (_noResepController.text.trim().isEmpty) {
+          throw const DomainValidationException('Nomor resep wajib diisi.');
+        }
+        if (_noResepController.text.trim() != resep.nomorResep) {
           throw const DomainValidationException('Nomor tidak cocok dengan resep terskrin.');
         }
         if (!_itemJumlahSesuaiResep) {
@@ -405,10 +407,12 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         body: Column(
           children: [
             Expanded(
-              child: ListView(
+              child: SingleChildScrollView(
                 controller: _scrollController,
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-                children: <Widget>[
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
                   if (_errorMessage != null) ...<Widget>[
                     InfoBannerBox(
                       text: _errorMessage!,
@@ -424,7 +428,8 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
                   _buildPaymentSection(bill, parsedCash),
                   const SizedBox(height: 14),
                   _buildItemsSummaryCard(),
-                ],
+                  ],
+                ),
               ),
             ),
             KasirActionBar(

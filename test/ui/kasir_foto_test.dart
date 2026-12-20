@@ -399,13 +399,20 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await tetap();
       await tap(centang);
       final nomor = find.byKey(const ValueKey('nomor-resep'));
-      for (final salah in ['', lain.resep.nomorResep]) {
+      Future<void> periksaNomor(String salah, String pesan) async {
+        await tester.ensureVisible(nomor);
         await tester.enterText(nomor, salah);
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(nomor).controller!.text, salah);
         await tap(simpan);
-        expect(find.textContaining('Nomor tidak cocok'), findsWidgets);
         await tetap();
+        expect(find.textContaining(pesan), findsOneWidget,
+            reason: tester.widgetList<Text>(find.byType(Text)).map((t) => t.data).join(' | '));
       }
+      await periksaNomor('', 'Nomor resep wajib diisi');
+      await periksaNomor(lain.resep.nomorResep, 'Nomor tidak cocok');
       await tester.enterText(nomor, draft.resep.nomorResep);
+      await tester.pumpAndSettle();
     }
     await tap(simpan);
     expect(find.text('Transaksi Selesai'), findsOneWidget);

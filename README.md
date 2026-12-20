@@ -74,6 +74,19 @@ Gelombang ini menata ulang layar back-office tanpa mengubah skema SQLite `v29`, 
 
 CI menjalankan alur sintetis 360 × 640 dp teks 130% (termasuk area keyboard 300 dp), memverifikasi Swamedikasi dan PIN pada teks 200%, serta mengunggah minimal enam tangkapan artefak: Keuangan, Laba Rugi, Arus Kas/Neraca, SDM, Pengaturan/Sync, Stok, dan Resep. Pengujian perangkat fisik, printer, dan kamera masih terbuka.
 
+## Foto kemasan (PR #56, dalam pengembangan)
+
+Fitur opsional ini memerlukan internet. Input manual tetap tersedia saat luring, kuota habis, atau pembacaan gagal. Alur foto faktur belum terhubung ke formulir pembelian. Rilis v0.15.0 belum memuat fitur foto.
+
+1. Di **Pengaturan → Foto produk dan faktur • Gemini**, gunakan kunci Gemini 3.1 Flash-Lite dari proyek tanpa penagihan. Kunci disimpan di penyimpanan aman perangkat. Proyek berbayar dapat menimbulkan biaya.
+2. Saat menambah obat, pilih **Isi dari foto kemasan**. Pilih gambar atau gunakan kamera di Android. Untuk pengujian gunakan kemasan contoh dengan data sintetis.
+3. Periksa pratinjau sebelum mencentang persetujuan dan memilih **Kirim ke Gemini**. Jangan kirim resep, data pasien, alamat, telepon, identitas, atau informasi rahasia. Aplikasi memproses gambar dalam memori tanpa menyimpan salinan permanen. Berkas asli tetap di perangkat. Google dapat menggunakan dan meninjau gambar serta hasil pada layanan gratis.
+4. Periksa **Draf AI, belum diverifikasi** terhadap kemasan asli dan cek NIE secara manual. Tentukan sendiri golongan, kewajiban resep, serta status terkendali. Konfirmasikan setiap nilai dan verifikasi dengan PIN apoteker sebelum menyimpan.
+
+### Pemeriksaan otomatis
+
+GitHub Actions menjalankan pemeriksaan rilis Android dengan JDK 21 karena parser JavaDoc pada Android lint menggunakan `List.removeLast()`. Di Windows, setiap skenario migrasi dua perangkat dari v18–v20 dengan transfer konsinyasi mendapat waktu maksimal dua menit untuk migrasi dan sinkronisasi. Semua pemeriksaan hasil tetap dijalankan.
+
 ## Windows 1 (`v0.15.0+47`)
 
 1. Pastikan [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) terpasang. Pilih unduhan X64 pada halaman resmi Microsoft. Paket ini menyediakan pustaka yang dibutuhkan aplikasi; jika Windows menyebut `VCRUNTIME140.dll` atau `MSVCP140.dll` tidak ditemukan, pasang atau perbaiki paket tersebut lalu coba lagi.

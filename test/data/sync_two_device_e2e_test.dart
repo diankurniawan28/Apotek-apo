@@ -4708,7 +4708,7 @@ void main() {
             }
           }
         }
-      });
+      }, timeout: Platform.isWindows ? const Timeout(Duration(minutes: 2)) : null);
     }
 
     for (final (nominalB, aDulu, buktiSudahTiba) in [

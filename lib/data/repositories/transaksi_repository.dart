@@ -421,6 +421,12 @@ class TransaksiRepository {
             );
           }
         }
+        final barisResep = await txn.query(
+          'resep_item',
+          where: 'resep_id = ?',
+          whereArgs: [linkedResep.id],
+        );
+        evaluasi.validasiPenyerahanPenuh(barisResep.map(ResepItem.fromDbMap));
       }
 
       final effectiveInfoFarmasi = linkedResep != null

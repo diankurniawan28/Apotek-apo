@@ -207,11 +207,15 @@ class _KasirScreenState extends State<KasirScreen> {
           itemDetail.item.obatId,
         );
         if (obatWithSatuan == null || obatWithSatuan.satuanList.isEmpty) {
-          continue;
+          throw const DomainValidationException(
+            'Obat atau satuan resep tidak tersedia. Periksa master obat.',
+          );
         }
         final satuan = obatWithSatuan.satuanList.firstWhere(
           (s) => s.id == itemDetail.item.satuanId,
-          orElse: () => obatWithSatuan.satuanList.first,
+          orElse: () => throw const DomainValidationException(
+            'Satuan resep tidak cocok dengan obat. Periksa master obat.',
+          ),
         );
         final batches = await widget.stokRepository.listBatchSummaries(
           obatWithSatuan.obat.id,
@@ -954,9 +958,18 @@ class _KasirScreenState extends State<KasirScreen> {
     } finally {
       _memeriksaKeranjang = false;
     }
-    setState(() => _checkoutOpening = true);
+    final resep = _attachedResep;
     final requests = _cart.map((l) => l.toRequest()).toList();
     final evaluasi = evaluasiKepatuhanKeranjang(requests);
+    if (resep != null) {
+      try {
+        evaluasi.validasiPenyerahanPenuh(resep.items.map((row) => row.item));
+      } on DomainValidationException catch (e) {
+        _showSnack(e.message);
+        return;
+      }
+    }
+    setState(() => _checkoutOpening = true);
     if (_hasActiveUsers &&
         (evaluasi.requiresResep || evaluasi.requiresNppOotKerasCheck)) {
       if (!_shiftHasActiveApoteker) {
@@ -988,7 +1001,7 @@ class _KasirScreenState extends State<KasirScreen> {
             pengaturanRepository: widget.pengaturanRepository,
             thermalPrinterService: widget.thermalPrinterService,
             documentPrinterService: widget.documentPrinterService,
-            resepDetail: _attachedResep,
+            resepDetail: resep,
             activeShift: _activeShift,
             activePetugas: _activePetugas,
             clock: widget.clock,

@@ -2,6 +2,7 @@ import '../enums/farmasi_enums.dart';
 import '../enums/kasir_enums.dart';
 import '../models/domain_exceptions.dart';
 import '../models/obat.dart';
+import '../models/resep.dart';
 import '../models/transaksi.dart';
 import 'satuan_converter.dart';
 import 'tanggal_ed_parser.dart';
@@ -48,6 +49,22 @@ class EvaluasiKepatuhan {
   final bool hasOwaDalamBatas;
   final bool hasKerasResep;
   final bool hasNppOotKeras;
+
+  void validasiPenyerahanPenuh(Iterable<ResepItem> items) {
+    final diminta = <String, int>{};
+    for (final item in items) {
+      diminta[item.obatId] = (diminta[item.obatId] ?? 0) + item.qtyDasar;
+    }
+    if (diminta.isEmpty ||
+        diminta.length != totalQtyDasarPerObat.length ||
+        diminta.entries.any((e) => totalQtyDasarPerObat[e.key] != e.value)) {
+      throw const DomainValidationException(
+        'Obat atau jumlah satuan dasar tidak sesuai resep. '
+        'Periksa isi kemasan dan perbaiki keranjang atau muat ulang resep. '
+        'Proses obat tambahan pada nota terpisah.',
+      );
+    }
+  }
 
   bool get requiresFullOwaResep =>
       owaMelebihiBatas.isNotEmpty || owaTanpaBatas.isNotEmpty;

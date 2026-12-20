@@ -38,7 +38,7 @@ void main() {
   for (final skenario in ['K2-Bone tanpa barcode, konflik, izin dan batas penjualan',
       'tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan', 'hapus Strip', 'hapus Strip bersama Tablet',
       'diskon bentrok', 'diskon tunggal', 'diskon minus',
-      'resep identik R2 otomatis', 'resep identik R2 silang', 'resep identik R1',
+      'resep identik R2 terkonfirmasi', 'resep identik R2 silang', 'resep identik R1',
       'resep jumlah', 'resep ganda', 'resep strip', 'resep faktor',
       'resep tambahan', 'resep berubah', 'resep pasangan', 'resep racikan',
       'resep racikan campuran', 'resep racikan konversi', 'resep racikan batal keranjang',
@@ -261,13 +261,21 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       final pilihan = benar ? r1 : r2;
       final lain = benar ? r2 : r1;
       tester.view.physicalSize = const Size(800, 3600);
+      await foto({'nieBpom': 'UJIC'});
+      await tap(find.byKey(const ValueKey('kemasan-uC')));
+      await tap(add);
+      final lama = find.text('Subtotal · 1 item', skipOffstage: false);
+      expect(lama, findsOneWidget);
       String? diteruskan;
       final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
       unawaited(nav.push<void>(MaterialPageRoute(builder: (_) => ResepListScreen(
         resepRepository: repo, obatRepository: obat, stokRepository: stok,
         penggunaRepository: pengguna, pengaturanRepository: pengaturan,
         shiftRepository: shift, clock: () => now,
-        onSerahkanKeKasir: (nilai) => diteruskan = nilai,
+        onSerahkanKeKasir: (nilai) {
+          diteruskan = nilai;
+          pending.value = nilai;
+        },
       ))));
       await tester.pumpAndSettle();
       for (final r in [r1, r2]) {
@@ -284,17 +292,35 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
               matching: find.textContaining(teks)), findsOneWidget);
         }
       }
+      final sumber = find.byKey(const Key('nomor-sumber'));
+      Future<void> ujiPenolakan({required bool sebelumSerah}) async {
+        cekDialog();
+        expect(tester.widget<TextFormField>(sumber).initialValue, isEmpty);
+        await tap(sesuai);
+        expect(find.text('Masukkan nomor dari resep asli'), findsOneWidget);
+        await tanpaEfek();
+        await tester.enterText(sumber, lain.nomorResep);
+        await tap(sesuai);
+        expect(find.text('Nomor tidak cocok'), findsOneWidget);
+        if (sebelumSerah) {
+          expect(diteruskan, isNull);
+          expect(lama, findsOneWidget);
+        }
+        await tanpaEfek();
+      }
       await tap(serah);
-      cekDialog();
+      await ujiPenolakan(sebelumSerah: true);
       await tap(batal);
       expect(diteruskan, isNull);
       await tanpaEfek();
+      expect(lama, findsOneWidget);
       await tap(serah);
+      await tester.enterText(sumber, pilihan.nomorResep);
       await tap(sesuai);
       expect(diteruskan, pilihan.id);
       nav.pop();
       await tester.pumpAndSettle();
-      pending.value = diteruskan;
+
       await tester.pumpAndSettle();
       await tap(find.byKey(const ValueKey('kasir_bayar')));
       final nomor = find.byKey(const ValueKey('nomor-resep'));
@@ -312,11 +338,11 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         return;
       }
       await tap(simpan);
-      cekDialog();
-      await tanpaEfek();
+      await ujiPenolakan(sebelumSerah: false);
       await tap(batal);
       await tanpaEfek();
       await tap(simpan);
+      await tester.enterText(sumber, pilihan.nomorResep);
       await tap(sesuai);
       expect(find.text('Transaksi Selesai'), findsOneWidget);
       await tap(find.text('Cetak Struk Bluetooth'));

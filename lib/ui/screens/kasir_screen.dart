@@ -1026,6 +1026,7 @@ class _KasirScreenState extends State<KasirScreen> {
             thermalPrinterService: widget.thermalPrinterService,
             documentPrinterService: widget.documentPrinterService,
             resepDetail: resep,
+            resepRepository: widget.resepRepository,
             activeShift: _activeShift,
             activePetugas: _activePetugas,
             clock: widget.clock,

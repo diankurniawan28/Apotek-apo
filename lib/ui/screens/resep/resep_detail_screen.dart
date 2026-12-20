@@ -1103,7 +1103,8 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
     });
     try {
       final detail = await widget.resepRepository.validasiSiapSerahKeKasir(widget.resepId);
-      if (!mounted || !await konfirmasiIdentitas(context, detail.resep)) return;
+      final jumlah = await widget.resepRepository.jumlahSenama(detail.resep);
+      if (!mounted || !await konfirmasiIdentitas(context, detail.resep, jumlah)) return;
       if (!mounted) return;
       widget.onSerahkanKeKasir?.call(widget.resepId);
       Navigator.of(context).pop(true);
@@ -1247,20 +1248,8 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                     minimumSize: const Size.fromHeight(56),
                   ),
                   onPressed: _submitting ? null : _serahkanKeKasir,
-                  icon: _submitting
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              Colors.white,
-                            ),
-                          ),
-                        )
-                      : const Icon(Icons.point_of_sale),
-                  label: Text(
-                    _submitting ? 'Menyerahkan...' : 'Serahkan ke Kasir',
-                  ),
+                  icon: const Icon(Icons.point_of_sale),
+                  label: const Text('Serahkan ke Kasir'),
                 ),
               ],
             ),

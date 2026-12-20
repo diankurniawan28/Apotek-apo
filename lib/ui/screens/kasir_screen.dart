@@ -57,6 +57,8 @@ class _KasirCartLine {
   int diskonItem = 0;
   int satuanDropdownRev = 0;
 
+  bool get satuanHilang => !satuanList.any((s) => s.id == satuan.id);
+
   int get qtyDasar => konversiKeSatuanDasar(
         qtyInput: qtyInput,
         faktorKeDasar: satuan.faktorKeDasar,
@@ -357,13 +359,6 @@ class _KasirScreenState extends State<KasirScreen> {
           } else {
             line.satuan = matched;
           }
-        } else {
-          // Fallback ke satuan dasar yang valid jika satuan lama dihapus di Master Obat.
-          line.satuan = detail.satuanList.firstWhere(
-            (s) => s.isSatuanDasar,
-            orElse: () => detail.satuanList.first,
-          );
-          line.satuanDropdownRev++;
         }
         if (line.diskonItem > line.gross) {
           line.diskonItem = line.gross;
@@ -383,7 +378,6 @@ class _KasirScreenState extends State<KasirScreen> {
           _scanInfoBanner =
               'Item dikeluarkan dari keranjang karena diarsipkan/tidak dijual: ${removedObatNames.join(', ')}.';
         }
-        _deduplicateCartInPlace();
         _companionLocked = companionLocked;
         _hasActiveUsers = hasActiveUsers;
         _activeShift = activeShift;
@@ -440,6 +434,12 @@ class _KasirScreenState extends State<KasirScreen> {
     final lama = line.satuan;
     final awal = line.qtyInput;
     final seq = _loadSeq;
+    bool sudahAda() => lama.id != baru.id && _cart.any((other) =>
+        other.obat.id == line.obat.id && other.satuan.id == baru.id);
+    if (sudahAda()) {
+      _showSnack('Satuan sudah ada di keranjang. Hapus baris lama lalu ubah jumlah pada baris yang sesuai.');
+      return false;
+    }
     final subtotal = jumlah * baru.hargaJual - line.diskonItem;
     if (subtotal < 0) {
       _showSnack('Sesuaikan diskon item sebelum melanjutkan.');
@@ -459,7 +459,8 @@ class _KasirScreenState extends State<KasirScreen> {
 
         return AlertDialog(
           scrollable: true,
-          title: const Text('Harga atau isi berubah'),
+          title: Text(lama.id == baru.id
+              ? 'Harga atau isi berubah' : 'Konfirmasi penggantian satuan'),
           content: Text('${line.obat.namaObat} (${line.obat.kodeSku})\n'
               'Keranjang: ${line.qtyInput} × ${rincian(lama)}\n'
               'Baru: $jumlah × ${rincian(baru)}\n'
@@ -473,7 +474,7 @@ class _KasirScreenState extends State<KasirScreen> {
       },
     );
     bool masihSama() => mounted && seq == _loadSeq && _cart.contains(line) &&
-        line.qtyInput == awal && line.satuan == lama;
+        line.qtyInput == awal && line.satuan == lama && !sudahAda();
     if (ok != true || !masihSama()) return false;
     final batches = await widget.stokRepository.listBatchSummaries(
       line.obat.id, hariIni: _now(),
@@ -509,8 +510,13 @@ class _KasirScreenState extends State<KasirScreen> {
       final detail = await widget.obatRepository.getObatWithSatuan(line.obat.id);
       if (!mounted || seq != _loadSeq || !_cart.contains(line)) return false;
       final baru = detail?.satuanList.where((s) => s.id == line.satuan.id).firstOrNull;
-      if (baru == null || detail == null || !detail.obat.isAktif || !detail.obat.statusDijual) {
+      if (detail == null || !detail.obat.isAktif || !detail.obat.statusDijual) {
         _showSnack('Produk tidak tersedia. Periksa kembali keranjang.');
+        return false;
+      }
+      if (baru == null) {
+        setState(() => line.satuanList = detail.satuanList);
+        _showSnack('Satuan tidak tersedia. Pilih ulang atau hapus item.');
         return false;
       }
       if (_berubah(line.satuan, baru) &&
@@ -1029,7 +1035,8 @@ class _KasirScreenState extends State<KasirScreen> {
     final evaluasi = _cart.isEmpty ? null : evaluasiKepatuhanKeranjang(requests);
     final subtotal = _cart.fold<int>(0, (sum, c) => sum + c.subtotalItem);
     final totalQtyInput = _cart.fold<int>(0, (sum, c) => sum + c.qtyInput);
-    final canCheckout = evaluasi != null && _isCartStockEnough(evaluasi);
+    final canCheckout = evaluasi != null &&
+        !_cart.any((line) => line.satuanHilang) && _isCartStockEnough(evaluasi);
 
     return Scaffold(
       appBar: AppBar(
@@ -1427,7 +1434,19 @@ class _KasirScreenState extends State<KasirScreen> {
                       ],
                     ),
                     const SizedBox(height: 6),
-                    DropdownButtonFormField<String>(
+                    if (line.satuanHilang) ...[
+                      Text('${line.satuan.namaSatuan} (isi ${line.satuan.faktorKeDasar} '
+                          '${obat.satuanDasar}, ${formatRupiah(line.satuan.hargaJual)}) '
+                          'tidak tersedia. Pilih ulang satuan atau hapus item.',
+                          style: const TextStyle(color: AppTheme.dangerRed)),
+                      for (final s in line.satuanList)
+                        OutlinedButton(
+                          onPressed: () => _setujuiPerubahan(line, s, jumlah: line.qtyInput),
+                          child: Text('Pilih ${s.namaSatuan} (isi ${s.faktorKeDasar} '
+                              '${obat.satuanDasar}) · ${formatRupiah(s.hargaJual)}'),
+                        ),
+                    ] else
+                      DropdownButtonFormField<String>(
                       key: ValueKey<String>(
                         '${line.lineKey}_${line.satuan.id}_${line.satuanDropdownRev}',
                       ),

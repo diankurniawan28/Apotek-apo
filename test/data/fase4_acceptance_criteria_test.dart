@@ -321,7 +321,8 @@ void main() {
     });
 
     for (final (stok, kasus) in [
-      (20, 'normal'), (6, 'pas'), (8, 'campuran'), (20, 'lewat BUD'),
+      (20, 'normal'), (6, 'pas'), (8, 'campuran'),
+      (8, 'asal retur ganda'), (20, 'lewat BUD'),
       (20, 'batal'), (20, 'sebagian'), (20, 'ambigu'),
     ]) {
       test('Racikan 6, stok $stok $kasus',
@@ -495,6 +496,31 @@ void main() {
           if (stok == 8) {
             final biasa = ReturItemRequest(transaksiItemId: sale.items.last.item.id,
                 batchId: bahan.batchId, qtyDasar: 1);
+            if (kasus == 'asal retur ganda') {
+              final alokasi = await appDb.db.query(
+                'transaksi_item_batch',
+                where: 'transaksi_item_id = ? AND batch_id = ?',
+                whereArgs: [sale.items.last.item.id, bahan.batchId],
+              );
+              await appDb.db.insert('transaksi_item_batch', {
+                ...alokasi.single,
+                'id': 'alokasi-ganda-uji',
+                'urutan_baris': 2,
+              });
+              final ganda = await keadaan();
+              await expectLater(
+                trxRepo.catatReturPenjualan(
+                  transaksiId: sale.transaksi.id,
+                  alasanRetur: 'Uji asal ganda',
+                  items: [biasa],
+                ),
+                throwsA(isA<DomainValidationException>().having(
+                  (e) => e.message, 'alasan', contains('Asal batch ambigu'),
+                )),
+              );
+              expect(await keadaan(), ganda);
+              return;
+            }
             final racik = ReturItemRequest(transaksiItemId: sale.items.first.item.id,
                 batchId: bahan.batchId, qtyDasar: 1);
             await expectLater(trxRepo.catatReturPenjualan(

@@ -77,13 +77,20 @@ class ObatRepository {
       await _db.transaction((txn) async {
         if (review != null) {
           regularOnly(obat);
-          final keys = satuanList.map((s) => masterKey(obat, s)).toSet();
-          final rows = await txn.rawQuery('''SELECT o.kekuatan, o.bentuk_sediaan, s.nama_satuan
+          final packs = satuanList.where((s) => s.isSatuanBeliDefault);
+          if (packs.length > 1 || (packs.isEmpty && satuanList.length > 1)) {
+            throw const DomainValidationException('Tentukan satu kemasan beli utama.');
+          }
+          final pack = packs.isEmpty ? satuanList.single : packs.single;
+          final key = masterKey(obat, pack);
+          final rows = await txn.rawQuery('''SELECT o.kekuatan, o.bentuk_sediaan, s.nama_satuan, s.faktor_ke_dasar
             FROM obat o JOIN satuan_obat s ON o.id = s.obat_id
-            WHERE upper(trim(o.nie_bpom)) = ?''', [normal(obat.nieBpom)]);
+            WHERE upper(trim(o.nie_bpom)) = ?
+              AND (s.is_satuan_beli_default = 1 OR NOT EXISTS (
+                SELECT 1 FROM satuan_obat u WHERE u.obat_id = o.id AND u.is_satuan_beli_default = 1))''', [normal(obat.nieBpom)]);
           for (final row in rows) {
-            if (keys.contains(productKey(obat.nieBpom, row['kekuatan'] as String?,
-                row['bentuk_sediaan'] as String?, row['nama_satuan'] as String?))) {
+            if (pack.faktorKeDasar == row['faktor_ke_dasar'] && key == productKey(obat.nieBpom, row['kekuatan'] as String?,
+                row['bentuk_sediaan'] as String?, row['nama_satuan'] as String?)) {
               throw const DomainValidationException('Produk sudah ada. Periksa NIE, kekuatan, bentuk dan kemasan.');
             }
           }

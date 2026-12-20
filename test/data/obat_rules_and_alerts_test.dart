@@ -30,6 +30,55 @@ void main() {
     await appDb.close();
   });
 
+  test('Kemasan beli Dus 100 dan Blister 10 terpisah, kemasan identik ditolak', () async {
+    final users = obatRepo.reviewers;
+    final apj = await users.buatPengguna(nama: 'APJ Uji', peran: PeranPengguna.apj,
+      nomorSipa: 'SIPA-UJI', sipaKadaluarsa: '2099-12-31',
+      pin: '123456', pinIterationsOverride: PinHasher.minIterations);
+    final access = await users.verifikasiAksesLaporan(penggunaId: apj.id, pin: '123456');
+    const obat = Obat(
+      id: 'foto-uji',
+      kodeSku: 'OBT-0060',
+      namaObat: 'Contoh',
+      nieBpom: 'ABC1234567890A1',
+      bentukSediaan: 'Tablet',
+      kekuatan: '5 mg',
+      golonganObat: GolonganObat.bebas,
+      jenisSp: JenisSp.reguler,
+      wajibResep: false,
+      lemariKhususNpp: false,
+      satuanDasar: 'Tablet',
+      hargaJualDasar: 500,
+      createdAt: '2026-12-06T00:00:00Z',
+      updatedAt: '2026-12-06T00:00:00Z',
+    );
+    const units = [
+      SatuanObat(
+        id: 'foto-satuan',
+        obatId: 'foto-uji',
+        namaSatuan: 'Tablet',
+        faktorKeDasar: 1,
+        isSatuanDasar: true,
+        hargaJual: 500,
+      ),
+    ];
+    Future<void> save(String id, String pack, int count) => obatRepo.saveObat(
+      obat: obat.copyWith(id: id, kodeSku: 'OBT-$id'),
+      satuanList: [
+        units.single.copyWith(id: '$id-base', obatId: id),
+        SatuanObat(id: '$id-pack', obatId: id, namaSatuan: pack,
+          faktorKeDasar: count, isSatuanDasar: false, isSatuanBeliDefault: true, hargaJual: count * 500),
+      ],
+      review: AiReview(access, AiDraft({'kemasan': pack}, const []), {'Kemasan': pack}),
+    );
+    await save('0061', 'Dus', 100);
+    await save('0062', 'Blister', 10);
+    await expectLater(save('0063', 'dus', 100), throwsA(isA<DomainValidationException>()
+      .having((e) => e.message, 'alasan', contains('Produk sudah ada'))));
+    expect(await appDb.db.query('obat'), hasLength(2));
+    expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), hasLength(2));
+  });
+
   test('Draf kasir ditolak untuk obat baru dan ID lama dengan NIE berbeda', () async {
     final users = obatRepo.reviewers;
     const pin = '123456';

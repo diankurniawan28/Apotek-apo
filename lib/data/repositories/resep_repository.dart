@@ -911,6 +911,7 @@ class ResepRepository {
         );
       }
 
+      await wajibBukti(txn, resep);
       final itemRows = await txn.query(
         'resep_item',
         where: 'id = ? AND resep_id = ?',

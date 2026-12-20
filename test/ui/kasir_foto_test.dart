@@ -450,6 +450,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       return;
     }
     if (skenario == 'resep racikan persiapan') {
+      await db.db.update('resep', {'catatan': null}, where: 'id = ?', whereArgs: [id]);
       final awal = await keadaan();
       tester.view.physicalSize = const Size(800, 3600);
       await tester.pumpWidget(MaterialApp(key: UniqueKey(), home: ResepDetailScreen(
@@ -458,15 +459,31 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         shiftRepository: shift, clock: () => now,
       )));
       await tester.pumpAndSettle();
+      final tombol = find.byKey(Key('racik_btn_${draft.items.first.item.id}'));
+      expect(tester.widget<ElevatedButton>(tombol).onPressed, isNull);
+      expect(find.byKey(const Key('racikan_simpan_btn')), findsNothing);
+      expect(await keadaan(), awal);
+      await tap(find.byKey(const Key('pulihkan-rsp')));
+      expect(find.text(draft.resep.nomorResep), findsNothing);
+      await tester.enterText(find.byKey(const Key('rsp-penanda')), draft.resep.nomorResep);
+      await tester.enterText(find.byKey(const Key('rsp-pin')), '123456');
+      await tap(find.byKey(const Key('rsp-konfirmasi')));
+      final pulih = await keadaan();
+      expect(tester.widget<ElevatedButton>(tombol).onPressed, isNotNull);
       await tap(find.byKey(Key('racik_btn_${draft.items.first.item.id}')));
       expect(find.byKey(const Key('racikan_simpan_btn')), findsOneWidget);
       await tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Batal')));
       expect(find.byType(AlertDialog), findsNothing);
-      expect(await keadaan(), awal);
+      expect(await keadaan(), pulih);
       expect(printer.printedJobs, isEmpty);
       return;
     }
     if (racik) {
+      if (skenario == 'resep racikan') {
+        await db.db.update('resep', {'catatan': null}, where: 'id = ?', whereArgs: [id]);
+        await repo.konfirmasiRsp(resepId: id, nomorPenanda: draft.resep.nomorResep,
+            apotekerId: kasir.id, pin: '123456');
+      }
       await repo.catatPeracikan(
         resepId: id, resepItemId: draft.items.first.item.id,
         bentuk: BentukRacikan.puyer, jumlahSediaan: 6,

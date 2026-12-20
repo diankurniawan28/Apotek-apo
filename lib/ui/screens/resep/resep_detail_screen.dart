@@ -1578,13 +1578,18 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                             const SizedBox(height: 6),
                             ElevatedButton.icon(
                               key: Key('racik_btn_${item.id}'),
-                              onPressed: () => _openPeracikanDialog(itemDetail),
+                              onPressed: _perluRsp || r.status != StatusResep.terskrin
+                                  ? null
+                                  : () => _openPeracikanDialog(itemDetail),
                               icon: const Icon(
                                 Icons.science_outlined,
                                 size: 18,
                               ),
                               label: const Text('Racik Sediaan & Hitung BUD'),
                             ),
+                            if (_perluRsp)
+                              const Text('Gunakan Perlu konfirmasi RSP oleh apoteker '
+                                  'pada resep ini sebelum meracik.'),
                           ],
                         ],
                       ),

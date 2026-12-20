@@ -23,10 +23,18 @@ void main() {
         nama: 'APJ Uji', peran: PeranPengguna.apj, nomorSipa: 'SIPA-UJI',
         sipaKadaluarsa: '2099-12-31', pin: '123456', pinIterationsOverride: PinHasher.minIterations,
       );
+      // Indikator simpan tetap berputar di belakang dialog PIN.
+      Future<void> advance() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
       Future<void> tap(Finder finder) async {
         await tester.ensureVisible(finder);
+        await advance();
         await tester.tap(finder);
-        await tester.pumpAndSettle();
+        await advance();
       }
 
       await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) => Scaffold(
@@ -44,13 +52,13 @@ void main() {
       await tap(find.text(status));
       await tester.enterText(find.widgetWithText(TextField, 'Harga Jual'), '1500');
       await tester.enterText(find.widgetWithText(TextField, 'Stok Minimal'), '7');
-      await tester.pumpAndSettle();
+      await advance();
       await tap(find.text('Simpan'));
       final dialog = find.byType(AlertDialog);
       await tap(find.descendant(of: dialog, matching: find.byType(DropdownButtonFormField<String>)));
       await tap(find.text('APJ Uji').last);
       await tester.enterText(find.widgetWithText(TextField, 'PIN apoteker'), '123456');
-      await tester.pumpAndSettle();
+      await advance();
       final verify = find.widgetWithText(FilledButton, 'Verifikasi PIN');
       final checks = find.descendant(of: dialog, matching: find.byType(CheckboxListTile));
       final sale = find.widgetWithText(CheckboxListTile, 'Status Penjualan: $status');

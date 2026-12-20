@@ -141,11 +141,8 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
     );
     _noIdentitasController = TextEditingController();
     _verifikasiIdentitas18Controller = TextEditingController();
-    // Penanda bukti RSP tidak boleh ikut terkirim sebagai catatan penyerahan.
     _catatanPenyerahanController = TextEditingController(
-      text: (resep?.catatan ?? '').contains('[RSP tercatat')
-          ? ''
-          : resep?.catatan ?? '',
+      text: ResepRepository.catatanPetugas(resep?.catatan),
     );
 
     if (resep != null) {

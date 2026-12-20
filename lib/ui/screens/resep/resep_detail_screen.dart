@@ -1,3 +1,4 @@
+import 'konfirmasi_rsp.dart';
 import 'konfirmasi_identitas.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -65,6 +66,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
   String? _bannerMessage;
   bool _bannerWarning = false;
 
+  bool _perluRsp = true;
   ResepDetail? _detail;
   PengaturanApotek? _pengaturan;
   List<Pengguna> _allActiveUsers = const <Pengguna>[];
@@ -126,6 +128,9 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
           );
         }
       }
+      final perluRsp = d != null && d.resep.status != StatusResep.diserahkan &&
+          d.resep.status != StatusResep.dibatalkan &&
+          !await widget.resepRepository.sudahDicatat(d.resep);
       if (!mounted) return;
       if (d != null) {
         _skrAdmin = d.resep.skriningAdministratif;
@@ -140,6 +145,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
           .where((u) => u.peran.isApoteker && u.hasValidSipaOn(today))
           .toList();
       setState(() {
+        _perluRsp = perluRsp;
         _detail = d;
         _pengaturan = cfg;
         _allActiveUsers = users;
@@ -189,15 +195,6 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
         apotekerId: apotekerId,
       );
       _mutated = true;
-      if (!mounted) return;
-      if (statusTujuan == StatusResep.terskrin) {
-        // Bukti RSP wajib sebelum penyerahan; tombol penerimaan yang
-        // menuliskannya setelah petugas mencatat RSP pada penanda resep.
-        await widget.resepRepository.catatBuktiRspTersimpan(
-          resepId: widget.resepId,
-          apotekerId: apotekerId,
-        );
-      }
       if (!mounted) return;
       await _loadData();
       if (!mounted) return;
@@ -1389,6 +1386,16 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
           ),
         ),
         const SizedBox(height: 12),
+        if (_perluRsp)
+          OutlinedButton(
+            key: const Key('pulihkan-rsp'),
+            onPressed: _submitting ? null : () async {
+              final ok = await konfirmasiPenanda(context, widget.resepRepository,
+                  detail.resep, apotekers);
+              if (mounted && ok) await _loadData();
+            },
+            child: const Text('Perlu konfirmasi RSP oleh apoteker'),
+          ),
         _buildSkriningCard(
           detail,
           isKasirOnly: isKasirOnly,

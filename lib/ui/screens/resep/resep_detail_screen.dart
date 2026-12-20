@@ -740,7 +740,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                 children: <Widget>[
                   const InfoBannerBox(
                     text:
-                        'Pembatalan racikan mencatat mutasi balik append-only (pembatalan_racikan) untuk mengembalikan bahan ke kartu stok tanpa menghapus jejak lama.',
+                        'Bahan racikan yang dibatalkan masuk karantina dan tidak menambah stok layak jual.',
                   ),
                   if (dlgErr != null) ...<Widget>[
                     const SizedBox(height: 8),

@@ -123,6 +123,65 @@ class TransaksiRepository {
         return (items: mutakhir, ringkasan: ringkasan);
       });
 
+  Future<Map<int, List<MutasiStok>>> _bahanTerpakai(
+    DatabaseExecutor db,
+    Resep resep,
+    List<ResepItem> items,
+    List<Racikan> selesai,
+    List<CartItemRequest> cart,
+  ) async {
+    const ambigu = DomainValidationException(
+      'Jejak bahan racikan tidak cocok. Periksa satuan, batch dan mutasi sebelum menyerahkan resep.',
+    );
+    final hasil = <int, List<MutasiStok>>{};
+    final racikan = items.where((item) => item.isRacikan);
+    if (selesai.length != racikan.length) throw ambigu;
+    for (final item in racikan) {
+      final cocok = selesai.where((r) => r.resepItemId == item.id);
+      final baris = [
+        for (var i = 0; i < cart.length; i++)
+          if (cart[i].obat.id == item.obatId && cart[i].satuan.id == item.satuanId) i,
+      ];
+      if (cocok.length != 1 || baris.length != 1 ||
+          item.qtyDisiapkanDasar != item.qtyDasar) throw ambigu;
+      final rows = await db.rawQuery('''
+        SELECT m.*, b.qty_dasar AS dipakai, b.obat_id AS bahan, b.batch_id AS lot,
+          (SELECT COUNT(*) FROM racikan_bahan x WHERE x.mutasi_id = m.id) AS tautan
+        FROM racikan_bahan b
+        LEFT JOIN mutasi_stok m ON m.id = b.mutasi_id
+        WHERE b.racikan_id = ?
+        ORDER BY b.urutan_baris
+      ''', [cocok.single.id]);
+      var jumlah = 0;
+      for (final row in rows) {
+        if (row['tautan'] != 1 || row['bahan'] != item.obatId ||
+            row['obat_id'] != item.obatId || row['lot'] != row['batch_id'] ||
+            row['jenis_mutasi'] != 'pemakaian_racikan' ||
+            row['jenis_ref'] != 'racikan' || row['no_dokumen_ref'] != resep.nomorResep ||
+            row['dipakai'] != row['qty_keluar'] ||
+            row['efek_stok_aktif'] != -(row['dipakai'] as int)) throw ambigu;
+        final mutasi = MutasiStok.fromDbMap(row);
+        jumlah += mutasi.qtyKeluar;
+        (hasil[baris.single] ??= []).add(mutasi);
+      }
+      if (jumlah != item.qtyDasar) throw ambigu;
+    }
+    return hasil;
+  }
+
+  Future<void> _cekPembalikanRacikan(DatabaseExecutor db, TransaksiDetail detail) async {
+    if (detail.transaksi.resepId == null) return;
+    final rows = await db.rawQuery('''
+      SELECT 1 FROM resep_item ri JOIN racikan r ON r.resep_item_id = ri.id
+      WHERE ri.resep_id = ? AND r.status_racikan = 'selesai' LIMIT 1
+    ''', [detail.transaksi.resepId]);
+    if (rows.isNotEmpty) {
+      throw const DomainValidationException(
+        'Nota berisi racikan selesai. Retur dan pembatalan otomatis diblokir agar bahan tidak kembali ke stok.',
+      );
+    }
+  }
+
   Future<SatuanObat> _bacaSatuanKasir(DatabaseExecutor db, Obat obat, SatuanObat input) async {
     final rows = await db.query('satuan_obat',
       where: 'id = ? AND obat_id = ?', whereArgs: [input.id, obat.id], limit: 1,
@@ -388,6 +447,7 @@ class TransaksiRepository {
         }
       }
 
+      var bahanPerBaris = <int, List<MutasiStok>>{};
       Resep? linkedResep;
       if (effectiveResepId != null && effectiveResepId.isNotEmpty) {
         if (!hasV7) {
@@ -435,7 +495,10 @@ class TransaksiRepository {
             'Satuan resep tidak cocok dengan obat. Periksa master obat.',
           );
         }
-        evaluasi.validasiPenyerahanPenuh(barisResep.map(ResepItem.fromDbMap));
+        final resepItems = barisResep.map(ResepItem.fromDbMap).toList();
+        evaluasi.validasiPenyerahanPenuh(resepItems);
+        bahanPerBaris = await _bahanTerpakai(txn, linkedResep, resepItems,
+            racRows.map(Racikan.fromDbMap).toList(), verifiedItems);
         if ((infoFarmasi.noResep ?? '').trim().isEmpty ||
             infoFarmasi.noResep?.trim() != linkedResep.nomorResep ||
             (infoFarmasi.resepId != null && infoFarmasi.resepId != linkedResep.id)) {
@@ -530,7 +593,10 @@ class TransaksiRepository {
         final batches = await _fetchBatchSummaries(txn, req.obat, now);
         batchesByObat[obatId] = batches;
 
-        final totalRequired = evaluasi.totalQtyDasarPerObat[obatId] ?? 0;
+        final terpakai = bahanPerBaris.values.expand((list) => list)
+            .where((m) => m.obatId == obatId).fold<int>(0, (n, m) => n + m.qtyKeluar);
+        final totalRequired = evaluasi.totalQtyDasarPerObat[obatId]! - terpakai;
+        if (totalRequired == 0) continue;
         final precheck = previewFefoAllocation(
           batches: batches,
           qtyDasarDiminta: totalRequired,
@@ -685,122 +751,144 @@ class TransaksiRepository {
         );
         await txn.insert('transaksi_item', trxItem.toDbMap(includeV5: hasV5));
 
-        final currentBatches = batchesByObat[obat.id]!;
-        final preview = previewFefoAllocation(
-          batches: currentBatches,
-          qtyDasarDiminta: qtyDasar,
-          hariIni: now,
-        );
-        if (!preview.cukup) {
-          throw InsufficientStockException(
-            'Alokasi FEFO "${obat.namaObat}" tidak mencukupi.',
-          );
-        }
-
-        // Perbarui saldo batch in-memory agar baris keranjang berikutnya dari obat sama lanjut ke sisa batch yang benar.
-        final sisaByBatchId = <String, int>{
-          for (final alloc in preview.items)
-            alloc.batchSummary.batch.id: alloc.saldoSesudah,
-        };
-        batchesByObat[obat.id] = currentBatches.map((summary) {
-          final updatedSaldo = sisaByBatchId[summary.batch.id];
-          if (updatedSaldo == null) return summary;
-          return BatchStokSummary(
-            batch: summary.batch,
-            saldoAktif: updatedSaldo,
-            saldoKarantina: summary.saldoKarantina,
-            sisaHari: summary.sisaHari,
-            statusEd: summary.statusEd,
-            ditahanRekonsiliasi: summary.ditahanRekonsiliasi,
-          );
-        }).toList();
-
-        // Bug v0.6.3 #2: harga satuan dasar floor (subtotal ~/ qty) membuat
-        // total nilai mutasi item kurang sampai qtyDasar-1 rupiah. Harga dasar
-        // tetap floor untuk semua baris batch, dan sisa pembulatan nilai jual
-        // ditaruh di baris batch terakhir agar total nilai mutasi item
-        // menyamai subtotalItem (kecuali sisa tak habis dibagi qty baris
-        // terakhir, loss maksimal qty baris terakhir - 1).
-        final hargaDasarEff = subtotalItem ~/ qtyDasar;
-        final sisaNilaiJual = subtotalItem - hargaDasarEff * qtyDasar;
         final batchLinks = <TransaksiItemBatch>[];
-
-        for (var bIdx = 0; bIdx < preview.items.length; bIdx++) {
-          final alloc = preview.items[bIdx];
-          final take = alloc.qtyDasarDiambil;
-          final isBarisTerakhir = bIdx == preview.items.length - 1;
-          final hargaBaris = isBarisTerakhir
-              ? hargaDasarEff + sisaNilaiJual ~/ take
-              : hargaDasarEff;
-          final nextObatSaldo = runningObatSaldo[obat.id]! - take;
-          if (alloc.saldoSesudah < 0) {
-            throw const InsufficientStockException(
-              'Stok tidak mencukupi dan ditolak agar tidak negatif.',
-            );
-          }
-          runningObatSaldo[obat.id] = nextObatSaldo;
-
-          final exactPack = take % satuan.faktorKeDasar == 0;
-          final rowSatuanInput =
-              exactPack ? satuan.namaSatuan : obat.satuanDasar;
-          final rowQtyInput = exactPack ? take ~/ satuan.faktorKeDasar : take;
-          final rowFaktor = exactPack ? satuan.faktorKeDasar : 1;
-
-          final hlcAlloc = hasV5 ? await allocateNextHlc(txn, now: now) : null;
-          if (hlcAlloc != null) lastHlc = hlcAlloc.hlc;
-
-          final mutasiId = _uuid.v4();
-          final mutasi = MutasiStok(
-            id: mutasiId,
-            waktuMutasi: waktuStr,
-            obatId: obat.id,
-            batchId: alloc.batchSummary.batch.id,
-            nomorBatchSnapshot: alloc.batchSummary.batch.nomorBatch,
-            tanggalEdSnapshot: alloc.batchSummary.batch.tanggalEd,
-            jenisMutasi: JenisMutasi.penjualanDispensing,
-            qtyMasuk: 0,
-            qtyKeluar: take,
-            efekStokAktif: -take,
-            efekStokKarantina: 0,
-            satuanInput: rowSatuanInput,
-            qtyInput: rowQtyInput,
-            faktorKonversiInput: rowFaktor,
-            hargaSatuanDasar: hargaBaris,
-            saldoAkhirBatch: alloc.saldoSesudah < 0 ? 0 : alloc.saldoSesudah,
-            saldoAkhirObat: nextObatSaldo < 0 ? 0 : nextObatSaldo,
-            jenisRef: 'transaksi',
-            noDokumenRef: nomorNota,
-            sumberAtauTujuan: effectiveInfoFarmasi.namaPasien,
-            petugas: kasirFinal,
-            catatan: 'Penjualan kasir $nomorNota',
-            sourceDeviceId: hlcAlloc?.deviceId,
-            hlcTimestamp: hlcAlloc?.hlc,
-          );
-          final mutasiMap = await insertMutasiStok(
-            txn,
-            mutasi,
-            includeV5: hasV5,
-          );
-          createdMutasiMaps.add(mutasiMap);
-          touchedBatches[alloc.batchSummary.batch.id] =
-              alloc.batchSummary.batch.toDbMap();
-
-          final batchLink = TransaksiItemBatch(
+        var sisa = qtyDasar;
+        for (final m in bahanPerBaris[i] ?? const <MutasiStok>[]) {
+          sisa -= m.qtyKeluar;
+          final link = TransaksiItemBatch(
             id: _uuid.v4(),
             transaksiItemId: itemId,
-            batchId: alloc.batchSummary.batch.id,
-            mutasiStokId: mutasiId,
-            nomorBatchSnapshot: alloc.batchSummary.batch.nomorBatch,
-            tanggalEdSnapshot: alloc.batchSummary.batch.tanggalEd,
-            qtyDasar: take,
-            setoranSatuanDasar: alloc.batchSummary.batch.setoranSatuanDasar,
-            urutanBaris: bIdx + 1,
+            batchId: m.batchId,
+            mutasiStokId: m.id,
+            nomorBatchSnapshot: m.nomorBatchSnapshot,
+            tanggalEdSnapshot: m.tanggalEdSnapshot,
+            qtyDasar: m.qtyKeluar,
+            urutanBaris: batchLinks.length + 1,
           );
-          await txn.insert(
-            'transaksi_item_batch',
-            batchLink.toDbMap(includeV5: hasV5),
+          await txn.insert('transaksi_item_batch', link.toDbMap(includeV5: hasV5));
+          batchLinks.add(link);
+        }
+        if (sisa < 0) {
+          throw const DomainValidationException('Jumlah baris lebih kecil dari bahan racikan.');
+        }
+        if (sisa > 0) {
+          final currentBatches = batchesByObat[obat.id]!;
+          final preview = previewFefoAllocation(
+            batches: currentBatches,
+            qtyDasarDiminta: sisa,
+            hariIni: now,
           );
-          batchLinks.add(batchLink);
+          if (!preview.cukup) {
+            throw InsufficientStockException(
+              'Alokasi FEFO "${obat.namaObat}" tidak mencukupi.',
+            );
+          }
+
+          // Perbarui saldo batch in-memory agar baris keranjang berikutnya dari obat sama lanjut ke sisa batch yang benar.
+          final sisaByBatchId = <String, int>{
+            for (final alloc in preview.items)
+              alloc.batchSummary.batch.id: alloc.saldoSesudah,
+          };
+          batchesByObat[obat.id] = currentBatches.map((summary) {
+            final updatedSaldo = sisaByBatchId[summary.batch.id];
+            if (updatedSaldo == null) return summary;
+            return BatchStokSummary(
+              batch: summary.batch,
+              saldoAktif: updatedSaldo,
+              saldoKarantina: summary.saldoKarantina,
+              sisaHari: summary.sisaHari,
+              statusEd: summary.statusEd,
+              ditahanRekonsiliasi: summary.ditahanRekonsiliasi,
+            );
+          }).toList();
+
+          // Bug v0.6.3 #2: harga satuan dasar floor (subtotal ~/ qty) membuat
+          // total nilai mutasi item kurang sampai qtyDasar-1 rupiah. Harga dasar
+          // tetap floor untuk semua baris batch, dan sisa pembulatan nilai jual
+          // ditaruh di baris batch terakhir agar total nilai mutasi item
+          // menyamai subtotalItem (kecuali sisa tak habis dibagi qty baris
+          // terakhir, loss maksimal qty baris terakhir - 1).
+          final hargaDasarEff = subtotalItem ~/ qtyDasar;
+          final sisaNilaiJual = subtotalItem - hargaDasarEff * qtyDasar;
+
+          for (var bIdx = 0; bIdx < preview.items.length; bIdx++) {
+            final alloc = preview.items[bIdx];
+            final take = alloc.qtyDasarDiambil;
+            final isBarisTerakhir = bIdx == preview.items.length - 1;
+            final hargaBaris = isBarisTerakhir
+                ? hargaDasarEff + sisaNilaiJual ~/ take
+                : hargaDasarEff;
+            final nextObatSaldo = runningObatSaldo[obat.id]! - take;
+            if (alloc.saldoSesudah < 0) {
+              throw const InsufficientStockException(
+                'Stok tidak mencukupi dan ditolak agar tidak negatif.',
+              );
+            }
+            runningObatSaldo[obat.id] = nextObatSaldo;
+
+            final exactPack = take % satuan.faktorKeDasar == 0;
+            final rowSatuanInput =
+                exactPack ? satuan.namaSatuan : obat.satuanDasar;
+            final rowQtyInput = exactPack ? take ~/ satuan.faktorKeDasar : take;
+            final rowFaktor = exactPack ? satuan.faktorKeDasar : 1;
+
+            final hlcAlloc = hasV5 ? await allocateNextHlc(txn, now: now) : null;
+            if (hlcAlloc != null) lastHlc = hlcAlloc.hlc;
+
+            final mutasiId = _uuid.v4();
+            final mutasi = MutasiStok(
+              id: mutasiId,
+              waktuMutasi: waktuStr,
+              obatId: obat.id,
+              batchId: alloc.batchSummary.batch.id,
+              nomorBatchSnapshot: alloc.batchSummary.batch.nomorBatch,
+              tanggalEdSnapshot: alloc.batchSummary.batch.tanggalEd,
+              jenisMutasi: JenisMutasi.penjualanDispensing,
+              qtyMasuk: 0,
+              qtyKeluar: take,
+              efekStokAktif: -take,
+              efekStokKarantina: 0,
+              satuanInput: rowSatuanInput,
+              qtyInput: rowQtyInput,
+              faktorKonversiInput: rowFaktor,
+              hargaSatuanDasar: hargaBaris,
+              saldoAkhirBatch: alloc.saldoSesudah < 0 ? 0 : alloc.saldoSesudah,
+              saldoAkhirObat: nextObatSaldo < 0 ? 0 : nextObatSaldo,
+              jenisRef: 'transaksi',
+              noDokumenRef: nomorNota,
+              sumberAtauTujuan: effectiveInfoFarmasi.namaPasien,
+              petugas: kasirFinal,
+              catatan: 'Penjualan kasir $nomorNota',
+              sourceDeviceId: hlcAlloc?.deviceId,
+              hlcTimestamp: hlcAlloc?.hlc,
+            );
+            final mutasiMap = await insertMutasiStok(
+              txn,
+              mutasi,
+              includeV5: hasV5,
+            );
+            createdMutasiMaps.add(mutasiMap);
+            touchedBatches[alloc.batchSummary.batch.id] =
+                alloc.batchSummary.batch.toDbMap();
+
+            final batchLink = TransaksiItemBatch(
+              id: _uuid.v4(),
+              transaksiItemId: itemId,
+              batchId: alloc.batchSummary.batch.id,
+              mutasiStokId: mutasiId,
+              nomorBatchSnapshot: alloc.batchSummary.batch.nomorBatch,
+              tanggalEdSnapshot: alloc.batchSummary.batch.tanggalEd,
+              qtyDasar: take,
+              setoranSatuanDasar: alloc.batchSummary.batch.setoranSatuanDasar,
+              urutanBaris: batchLinks.length + 1,
+            );
+            await txn.insert(
+              'transaksi_item_batch',
+              batchLink.toDbMap(includeV5: hasV5),
+            );
+            batchLinks.add(batchLink);
+          }
+
         }
 
         itemDetails.add(
@@ -1151,6 +1239,7 @@ class TransaksiRepository {
       if (detail == null) {
         throw const DomainValidationException('Transaksi tidak ditemukan.');
       }
+      await _cekPembalikanRacikan(txn, detail);
       if (detail.transaksi.statusTransaksi != StatusTransaksi.selesai) {
         throw DomainValidationException(
           'Hanya transaksi berstatus Selesai yang dapat di-void (status saat ini: ${detail.transaksi.statusTransaksi.label}).',
@@ -1500,6 +1589,7 @@ class TransaksiRepository {
       if (detail == null) {
         throw const DomainValidationException('Transaksi tidak ditemukan.');
       }
+      await _cekPembalikanRacikan(txn, detail);
       final status = detail.transaksi.statusTransaksi;
       if (status != StatusTransaksi.selesai &&
           status != StatusTransaksi.returSebagian) {

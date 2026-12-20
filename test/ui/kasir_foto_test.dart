@@ -36,7 +36,7 @@ void main() {
       'tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan', 'hapus Strip', 'hapus Strip bersama Tablet',
       'diskon bentrok', 'diskon tunggal', 'diskon minus',
       'resep jumlah', 'resep ganda', 'resep strip', 'resep faktor',
-      'resep tambahan', 'resep berubah', 'resep pasangan']) {
+      'resep tambahan', 'resep berubah', 'resep pasangan', 'resep racikan']) {
     testWidgets('Foto Kasir: $skenario', (tester) async {
       await ujiKasir(tester, skenario);
     }, timeout: const Timeout(Duration(minutes: 2)));
@@ -44,6 +44,7 @@ void main() {
 }
 
 Future<void> ujiKasir(WidgetTester tester, String skenario) async {
+  final racik = skenario == 'resep racikan';
   final resep = skenario.startsWith('resep');
   final denganStrip = skenario == 'resep strip' || skenario == 'resep faktor';
   final bersama = skenario == 'hapus Strip bersama Tablet';
@@ -93,7 +94,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     ), satuanList: [unit, if (isi && id == 'A') strip.copyWith(faktorKeDasar: denganStrip ? 10 : 2)]);
     await stok.catatStokMasuk(obatId: id, jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-$id', tanggalEdInput: id == 'ED' ? '10/2026' : '10/2028',
-        satuan: unit, qtyInput: resep ? 12 : 1, hargaBeliSatuanInput: 2000);
+        satuan: unit, qtyInput: racik ? 6 : resep ? 12 : 1, hargaBeliSatuanInput: 2000);
   }
   final printer = FakeThermalPrinterService();
   if (pembayaran) {
@@ -186,9 +187,13 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       qtyInput: qty, aturanPakai: 'Uji',
     );
     final draft = await repo.simpanDraftResep(
-      tanggalResepInput: '2026-12-16', jenisResep: JenisResep.biasa,
+      tanggalResepInput: '2026-12-16', jenisResep: racik ? JenisResep.racikan : JenisResep.biasa,
+      sipDokter: 'SIP-UJI',
       namaPasien: 'Sintetis', namaDokter: 'Uji', aktorId: kasir.id,
-      items: denganStrip ? [baris('A', 1)] : ganda
+      items: racik ? [const ResepItemInput(
+        obatId: 'RX', satuanId: 'uRX', qtyInput: 6,
+        aturanPakai: 'Uji', isRacikan: true,
+      )] : denganStrip ? [baris('A', 1)] : ganda
           ? [baris('A', 1), baris('A', 1)] : [baris('A', 2), baris('B', 3)],
     );
     final id = draft.resep.id;
@@ -197,6 +202,13 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
       statusTujuan: StatusResep.terskrin, apotekerId: kasir.id,
     );
+    if (racik) {
+      await repo.catatPeracikan(
+        resepId: id, resepItemId: draft.items.single.item.id,
+        bentuk: BentukRacikan.puyer, jumlahSediaan: 6,
+        satuanSediaan: 'Bungkus', aturanPakai: 'Uji', aktorId: kasir.id,
+      );
+    }
     if (skenario == 'resep faktor') {
       final a = items.singleWhere((e) => e.obat.id == 'A');
       await obat.saveObat(obat: a.obat, satuanList: [
@@ -299,7 +311,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await tap(find.byTooltip('Kurangi'));
       await tolak({'A': 1});
       await tap(find.byTooltip('Tambah').first);
-    } else if (!denganStrip) {
+    } else if (!denganStrip && !racik) {
       await tap(find.byTooltip('Kurangi').last);
       await tap(find.byTooltip('Kurangi').last);
       await tolak({'A': 2, 'B': 1});
@@ -334,6 +346,16 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     expect(latin1.decode(printer.printedJobs.single.bytes), contains(draft.resep.nomorResep));
     final detail = (await repo.getResepDetail(id))!;
     expect(detail.resep.status, StatusResep.diserahkan);
+    if (racik) {
+      expect(detail.items.single.item.qtyDiserahkanDasar, 6);
+      expect((await db.db.query('transaksi')).single['total_bayar'], 31500);
+      expect(latin1.decode(printer.printedJobs.single.bytes), contains('31.500'));
+      final keluar = await db.db.query('mutasi_stok', where: 'qty_keluar > 0');
+      expect(keluar.single['qty_keluar'], 6);
+      expect((await db.db.query('transaksi_item_batch')).single['mutasi_stok_id'],
+          keluar.single['id']);
+      return;
+    }
     expect(detail.items.map((e) => e.item.qtyDiserahkanDasar),
         denganStrip ? [10] : ganda ? [1, 1] : [2, 3]);
     final nilai = denganStrip ? 5250 : ganda ? 10500 : 26250;

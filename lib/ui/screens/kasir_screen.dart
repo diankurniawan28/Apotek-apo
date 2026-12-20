@@ -897,9 +897,14 @@ class _KasirScreenState extends State<KasirScreen> {
         result[line.lineKey] = const <FefoAllocationItem>[];
         continue;
       }
+      final sisa = line.qtyDasar - _sudahDiracik(line.obat.id, line.satuan.id);
+      if (sisa <= 0) {
+        result[line.lineKey] = const <FefoAllocationItem>[];
+        continue;
+      }
       final preview = previewFefoAllocation(
         batches: batches,
-        qtyDasarDiminta: line.qtyDasar,
+        qtyDasarDiminta: sisa,
         hariIni: today,
       );
       result[line.lineKey] = preview.items;
@@ -922,15 +927,26 @@ class _KasirScreenState extends State<KasirScreen> {
     return result;
   }
 
+  int _sudahDiracik(String obatId, [String? satuanId]) {
+    final resep = _attachedResep;
+    if (resep == null) return 0;
+    return resep.items.where((r) => r.item.obatId == obatId &&
+        (satuanId == null || r.item.satuanId == satuanId) &&
+        r.item.isRacikan && r.racikan?.isAktif == true)
+        .fold<int>(0, (n, r) => n + r.item.qtyDasar);
+  }
+
   bool _isCartStockEnough(EvaluasiKepatuhan evaluasi) {
     if (_cart.isEmpty) return false;
     final today = _now();
     for (final entry in evaluasi.totalQtyDasarPerObat.entries) {
       final batches = _batchesByObat[entry.key];
       if (batches == null) return false;
+      final sisa = entry.value - _sudahDiracik(entry.key);
+      if (sisa <= 0) continue;
       final preview = previewFefoAllocation(
         batches: batches,
-        qtyDasarDiminta: entry.value,
+        qtyDasarDiminta: sisa,
         hariIni: today,
       );
       if (!preview.cukup) return false;
@@ -952,6 +968,14 @@ class _KasirScreenState extends State<KasirScreen> {
     _memeriksaKeranjang = true;
     try {
       if (!await _periksaKeranjang() || !mounted) return;
+      final terkait = _attachedResep;
+      if (terkait != null) {
+        await widget.resepRepository!.validasiSiapSerahKeKasir(terkait.resep.id);
+        if (!mounted || terkait != _attachedResep) return;
+      }
+    } on DomainValidationException catch (e) {
+      if (mounted) _showSnack(e.message);
+      return;
     } catch (_) {
       if (mounted) _showSnack('Gagal memeriksa keranjang. Coba lagi.');
       return;
@@ -1519,7 +1543,7 @@ class _KasirScreenState extends State<KasirScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'FEFO: ${allocs.isEmpty ? 'Stok kurang' : allocs.map((a) => '${a.batchSummary.batch.nomorBatch} (${a.qtyDasarDiambil})').join(', ')}'
+                      'FEFO: ${allocs.isEmpty ? (_sudahDiracik(line.obat.id, line.satuan.id) > 0 ? 'Bahan sudah diracik' : 'Stok kurang') : allocs.map((a) => '${a.batchSummary.batch.nomorBatch} (${a.qtyDasarDiambil})').join(', ')}'
                       '${(line.obat.lokasiRak ?? '').trim().isEmpty ? '' : ' · Rak ${line.obat.lokasiRak!.trim()}'}',
                       style: const TextStyle(
                         fontSize: 12,

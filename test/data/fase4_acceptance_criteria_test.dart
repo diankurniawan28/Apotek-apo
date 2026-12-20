@@ -319,120 +319,184 @@ void main() {
       await appDb.close();
     });
 
-    for (final stok in [20, 6, 8, 0]) {
-    test('Racikan 6, stok $stok (0 menguji BUD lewat)',
-        () async {
-      final apj = await _buatApj(penggunaRepo);
-      final obat = await _siapkanObatDenganStok(
-        obatRepo,
-        stokRepo,
-        idSuffix: 'f9',
-        nama: 'Obat Racik Sirup F9 (Uji)',
-        golongan: GolonganObat.keras,
-        wajibResep: true,
-        qtyStok: stok == 0 ? 20 : stok,
-      );
+    for (final (stok, kasus) in [
+      (20, 'normal'), (6, 'pas'), (8, 'campuran'), (20, 'lewat BUD'),
+      (20, 'batal'), (20, 'sebagian'), (20, 'ambigu'),
+    ]) {
+      test('Racikan 6, stok $stok $kasus',
+          () async {
+        final apj = await _buatApj(penggunaRepo);
+        final obat = await _siapkanObatDenganStok(
+          obatRepo,
+          stokRepo,
+          idSuffix: 'f9',
+          nama: 'Obat Racik Sirup F9 (Uji)',
+          golongan: GolonganObat.keras,
+          wajibResep: true,
+          qtyStok: stok,
+        );
 
-      final draft = await resepRepo.simpanDraftResep(
-        tanggalResepInput: '2026-12-01',
-        jenisResep: JenisResep.racikan,
-        namaPasien: 'Pasien BUD',
-        namaDokter: 'dr. Uji',
-        sipDokter: 'SIP-UJI',
-        items: <ResepItemInput>[
-          ResepItemInput(
-            obatId: obat.obat.id,
-            satuanId: obat.satuanList.first.id,
-            qtyInput: 6,
-            aturanPakai: '3x sehari 1 sendok',
-            signa: '3x1',
-            isRacikan: true,
-          ),
-          if (stok == 8)
-            ResepItemInput(obatId: obat.obat.id, satuanId: obat.satuanList.first.id,
-                qtyInput: 2, aturanPakai: 'Uji'),
-        ],
-        aktorId: apj.id,
-      );
-      await resepRepo.simpanSkriningResep(
-        resepId: draft.resep.id,
-        administratif: StatusSkrining.sesuai,
-        farmasetik: StatusSkrining.sesuai,
-        klinis: StatusSkrining.sesuai,
-        statusTujuan: StatusResep.terskrin,
-        apotekerId: apj.id,
-      );
-      final racikan = await resepRepo.catatPeracikan(
-        resepId: draft.resep.id,
-        resepItemId: draft.items.first.item.id,
-        bentuk: BentukRacikan.sirup,
-        subtipeCairan: SubtipeCairanRacikan.airTanpaPengawet,
-        jumlahSediaan: 10,
-        satuanSediaan: 'Botol',
-        aturanPakai: '3x sehari 1 sendok',
-        aktorId: apj.id,
-      );
-      expect(racikan.budHari, 7);
-      expect(racikan.budTanggal, '2026-12-08');
-
-      // BUD hari-H: masih boleh diserahkan.
-      clockNow = DateTime(2026, 12, 8, 10, 0);
-      final siap = await resepRepo.validasiSiapSerahKeKasir(draft.resep.id);
-      expect(siap.resep.status, StatusResep.terskrin);
-
-      final shift = await shiftRepo.bukaShift(
-        penggunaId: apj.id,
-        modalAwal: 0,
-      );
-      Future<TransaksiDetail> bayar() => trxRepo.simpanPenjualan(
-          items: <CartItemRequest>[
-            CartItemRequest(
-              obat: obat.obat,
-              satuan: obat.satuanList.first,
-              qtyInput: stok == 8 ? 8 : 6,
+        final draft = await resepRepo.simpanDraftResep(
+          tanggalResepInput: '2026-12-01',
+          jenisResep: JenisResep.racikan,
+          namaPasien: 'Pasien BUD',
+          namaDokter: 'dr. Uji',
+          sipDokter: 'SIP-UJI',
+          items: <ResepItemInput>[
+            ResepItemInput(
+              obatId: obat.obat.id,
+              satuanId: obat.satuanList.first.id,
+              qtyInput: 6,
+              aturanPakai: '3x sehari 1 sendok',
+              signa: '3x1',
+              isRacikan: true,
             ),
+            if (stok == 8 || kasus == 'sebagian')
+              ResepItemInput(obatId: obat.obat.id, satuanId: obat.satuanList.first.id,
+                  qtyInput: 2, aturanPakai: 'Uji', isRacikan: kasus == 'sebagian'),
           ],
-          infoFarmasi: InfoFarmasiInput(noResep: draft.resep.nomorResep, itemJumlahSesuaiResep: true),
-          metodeBayar: MetodeBayar.tunai,
-          nominalDiterima: 50000,
-          shiftId: shift.id,
-          petugasId: apj.id,
+          aktorId: apj.id,
+        );
+        await resepRepo.simpanSkriningResep(
           resepId: draft.resep.id,
+          administratif: StatusSkrining.sesuai,
+          farmasetik: StatusSkrining.sesuai,
+          klinis: StatusSkrining.sesuai,
+          statusTujuan: StatusResep.terskrin,
+          apotekerId: apj.id,
         );
-      if (stok != 0) {
-        await bayar();
-        final rows = await appDb.db.rawQuery(
-          'SELECT SUM(efek_stok_aktif) AS saldo FROM mutasi_stok WHERE obat_id = ?',
-          [obat.obat.id],
+        final shift = await shiftRepo.bukaShift(
+          penggunaId: apj.id,
+          modalAwal: 0,
         );
-        expect(rows.single['saldo'], stok == 20 ? 14 : 0);
-        return;
-      }
-      // Keesokan harinya: ditolak pada validasi pra-penyerahan.
-      clockNow = DateTime(2026, 12, 9, 10, 0);
-      await expectLater(
-        resepRepo.validasiSiapSerahKeKasir(draft.resep.id),
-        throwsA(
-          isA<DomainValidationException>().having(
-            (e) => e.message,
-            'pesan',
-            contains('telah melewati BUD (2026-12-08)'),
-          ),
-        ),
-      );
+        Future<TransaksiDetail> bayar([InfoFarmasiInput? info, MetodeBayar metode = MetodeBayar.tunai]) => trxRepo.simpanPenjualan(
+            items: <CartItemRequest>[
+              CartItemRequest(
+                obat: obat.obat,
+                satuan: obat.satuanList.first,
+                qtyInput: stok == 8 || kasus == 'sebagian' ? 8 : 6,
+              ),
+            ],
+            infoFarmasi: info ?? InfoFarmasiInput(noResep: draft.resep.nomorResep, itemJumlahSesuaiResep: true),
+            metodeBayar: metode,
+            nominalDiterima: metode == MetodeBayar.tunai ? 50000 : null,
+            shiftId: shift.id,
+            petugasId: apj.id,
+            resepId: draft.resep.id,
+          );
+        Future<void> tolakRacikan({bool belumSiap = true}) async {
+          final mutasi = await appDb.db.query('mutasi_stok', orderBy: 'id');
+          if (belumSiap) {
+            await expectLater(resepRepo.validasiSiapSerahKeKasir(draft.resep.id),
+                throwsA(isA<DomainValidationException>()));
+          }
+          for (final metode in [MetodeBayar.tunai, MetodeBayar.tempo]) {
+            await expectLater(bayar(null, metode), throwsA(isA<DomainValidationException>()
+                .having((e) => e.message, 'pesan', contains('racikan'))));
+          }
+          expect(await appDb.db.query('transaksi'), isEmpty);
+          expect(await appDb.db.query('mutasi_stok', orderBy: 'id'), mutasi);
+          final detail = (await resepRepo.getResepDetail(draft.resep.id))!;
+          expect(detail.resep.status, StatusResep.terskrin);
+          expect(detail.items.map((r) => r.item.qtyDiserahkanDasar), everyElement(0));
+        }
+        if (kasus == 'normal') await tolakRacikan();
+        final racikan = await resepRepo.catatPeracikan(
+          resepId: draft.resep.id,
+          resepItemId: draft.items.first.item.id,
+          bahanInputs: kasus == 'ambigu'
+              ? [RacikanBahanInput(obatId: obat.obat.id, qtyDasar: 5)] : null,
+          bentuk: BentukRacikan.sirup,
+          subtipeCairan: SubtipeCairanRacikan.airTanpaPengawet,
+          jumlahSediaan: 10,
+          satuanSediaan: 'Botol',
+          aturanPakai: '3x sehari 1 sendok',
+          aktorId: apj.id,
+        );
+        expect(racikan.budHari, 7);
+        expect(racikan.budTanggal, '2026-12-08');
 
-      // Dan ditolak juga pada jalur penyerahan kasir.
-      await expectLater(
-        bayar(),
-        throwsA(
-          isA<DomainValidationException>().having(
-            (e) => e.message,
-            'pesan',
-            contains('telah melewati BUD (2026-12-08)'),
+        // BUD hari-H: masih boleh diserahkan.
+        clockNow = DateTime(2026, 12, 8, 10, 0);
+        if (kasus == 'batal') {
+          await resepRepo.batalkanRacikan(racikanId: racikan.id, alasan: 'Uji', aktorId: apj.id);
+          final balik = (await appDb.db.query('mutasi_stok',
+              where: "jenis_mutasi = 'pembatalan_racikan'")).single;
+          expect(balik['efek_stok_aktif'], 0);
+          expect(balik['efek_stok_karantina'], 6);
+        }
+        if (['batal', 'sebagian', 'ambigu'].contains(kasus)) {
+          await tolakRacikan(belumSiap: kasus != 'ambigu');
+          return;
+        }
+        final siap = await resepRepo.validasiSiapSerahKeKasir(draft.resep.id);
+        expect(siap.resep.status, StatusResep.terskrin);
+
+        if (kasus != 'lewat BUD') {
+          final awal = await appDb.db.query('mutasi_stok', orderBy: 'id');
+          final bahan = siap.items.singleWhere((e) => e.item.isRacikan).bahanList.single;
+          expect(bahan.qtyDasar, 6);
+          for (final salah in [
+            InfoFarmasiInput(noResep: draft.resep.nomorResep),
+            const InfoFarmasiInput(noResep: '', itemJumlahSesuaiResep: true),
+            const InfoFarmasiInput(noResep: 'R2', itemJumlahSesuaiResep: true),
+          ]) {
+            await expectLater(bayar(salah), throwsA(isA<DomainValidationException>()));
+            expect(await appDb.db.query('transaksi'), isEmpty);
+            expect(await appDb.db.query('mutasi_stok', orderBy: 'id'), awal);
+            expect((await resepRepo.getResepDetail(draft.resep.id))!.resep.status,
+                StatusResep.terskrin);
+          }
+          final sale = await bayar();
+          expect(sale.infoFarmasi.noResep, draft.resep.nomorResep);
+          expect(sale.infoFarmasi.itemJumlahSesuaiResep, isTrue);
+          expect(sale.transaksi.totalBayar, stok == 8 ? 8000 : 6000);
+          final links = sale.items.single.batches;
+          expect(links.first.mutasiStokId, bahan.mutasiId);
+          expect(links.first.batchId, bahan.batchId);
+          expect(links.first.qtyDasar, 6);
+          if (stok == 8) expect(links.last.qtyDasar, 2);
+          await expectLater(trxRepo.batalkanTransaksi(
+            transaksiId: sale.transaksi.id, alasanBatal: 'Uji',
+            konfirmasiFisikBelumKeluar: true, aktorId: apj.id,
+          ), throwsA(isA<DomainValidationException>()));
+          await expectLater(trxRepo.catatReturPenjualan(
+            transaksiId: sale.transaksi.id, alasanRetur: 'Uji',
+            items: [ReturItemRequest(transaksiItemId: sale.items.single.item.id,
+                batchId: bahan.batchId, qtyDasar: 1)],
+          ), throwsA(isA<DomainValidationException>()));
+          final rows = await appDb.db.rawQuery(
+            'SELECT SUM(efek_stok_aktif) AS saldo FROM mutasi_stok WHERE obat_id = ?',
+            [obat.obat.id],
+          );
+          expect(rows.single['saldo'], stok == 20 ? 14 : 0);
+          return;
+        }
+        // Keesokan harinya: ditolak pada validasi pra-penyerahan.
+        clockNow = DateTime(2026, 12, 9, 10, 0);
+        await expectLater(
+          resepRepo.validasiSiapSerahKeKasir(draft.resep.id),
+          throwsA(
+            isA<DomainValidationException>().having(
+              (e) => e.message,
+              'pesan',
+              contains('telah melewati BUD (2026-12-08)'),
+            ),
           ),
-        ),
-      );
-    });
+        );
+
+        // Dan ditolak juga pada jalur penyerahan kasir.
+        await expectLater(
+          bayar(),
+          throwsA(
+            isA<DomainValidationException>().having(
+              (e) => e.message,
+              'pesan',
+              contains('telah melewati BUD (2026-12-08)'),
+            ),
+          ),
+        );
+      });
     }
   });
 

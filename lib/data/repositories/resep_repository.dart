@@ -1124,9 +1124,9 @@ class ResepRepository {
           <Object?>[bahan.obatId],
         );
         final nextBatchSaldo =
-            ((saldoBatchRow.first['s'] as int?) ?? 0) + bahan.qtyDasar;
+            ((saldoBatchRow.first['s'] as int?) ?? 0);
         final nextObatSaldo =
-            ((saldoObatRow.first['s'] as int?) ?? 0) + bahan.qtyDasar;
+            ((saldoObatRow.first['s'] as int?) ?? 0);
 
         final hlcMeta = hasV5 ? await allocateNextHlc(txn, now: now) : null;
         lastHlc = hlcMeta?.hlc ?? lastHlc;
@@ -1141,8 +1141,8 @@ class ResepRepository {
           jenisMutasi: JenisMutasi.pembatalanRacikan,
           qtyMasuk: bahan.qtyDasar,
           qtyKeluar: 0,
-          efekStokAktif: bahan.qtyDasar,
-          efekStokKarantina: 0,
+          efekStokAktif: 0,
+          efekStokKarantina: bahan.qtyDasar,
           satuanInput: obat.satuanDasar,
           qtyInput: bahan.qtyDasar,
           faktorKonversiInput: 1,
@@ -1443,6 +1443,12 @@ class ResepRepository {
     final today = _clock();
     for (final itemDetail in detail.items) {
       final rac = itemDetail.racikan;
+      if (itemDetail.item.isRacikan && (rac == null || !rac.isAktif ||
+          itemDetail.item.qtyDisiapkanDasar != itemDetail.item.qtyDasar)) {
+        throw const DomainValidationException(
+          'Racikan belum lengkap atau sudah dibatalkan. Periksa kembali resep.',
+        );
+      }
       if (rac != null && rac.isAktif && rac.isBudExpiredOn(today)) {
         throw DomainValidationException(
           'Racikan "${itemDetail.namaObat}" telah melewati BUD (${rac.budTanggal}) sehingga tidak boleh diserahkan. Pindahkan batch terkait ke karantina/pemusnahan.',

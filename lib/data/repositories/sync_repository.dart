@@ -7369,6 +7369,26 @@ class SyncRepository {
       limit: 1,
     );
 
+    final items = _asMapList(payload['items']);
+    final draf = resepMap['status'] == 'draft';
+    final ids = items.map((item) => item['id']).toSet();
+    if (draf) {
+      if (items.isEmpty || items.length != (payload['items'] as List).length ||
+          ids.length != items.length || payload['versi_draf'] != versiDraf(resepMap, items) ||
+          DateTime.tryParse(resepMap['updated_at']?.toString() ?? '') == null) {
+        return;
+      }
+      for (final (i, item) in items.indexed) {
+        if (item['id'] is! String || item['resep_id'] != rid ||
+            item['urutan_baris'] != i + 1 || item['qty_disiapkan_dasar'] != 0 ||
+            item['qty_diserahkan_dasar'] != 0 ||
+            (item['qty_input'] as int? ?? 0) <= 0 ||
+            (item['qty_dasar'] as int? ?? 0) <= 0) {
+          return;
+        }
+      }
+    }
+
     if (existing.isEmpty) {
       final resolved = await _resolveUniqueHeaderDocs(
         txn,
@@ -7388,27 +7408,46 @@ class SyncRepository {
         conflictAlgorithm: ConflictAlgorithm.ignore,
       );
     } else {
-      final localStatus = existing.first['status'] as String;
-      // Dokumen resep final (diserahkan / dibatalkan) tidak boleh ditimpa status lebih awal.
-      final localIsFinal =
-          localStatus == 'diserahkan' || localStatus == 'dibatalkan';
-      final localUpd = existing.first['updated_at'] as String;
-      final remoteUpd = (resepMap['updated_at'] as String?) ?? nowIso;
-      if (!localIsFinal && _compareUtcIso(remoteUpd, localUpd) >= 0) {
-        final upd = Map<String, Object?>.from(resepMap)
-          ..remove('id')
-          ..remove('nomor_resep')
-          ..['synced_at'] = nowIso;
-        await txn.update(
-          'resep',
-          upd,
-          where: 'id = ?',
-          whereArgs: <Object?>[rid],
-        );
+      final local = existing.single;
+      final status = local['status'];
+      if (status == 'diserahkan' || status == 'dibatalkan') return;
+      final waktu = DateTime.tryParse(resepMap['updated_at']?.toString() ?? '');
+      final lama = DateTime.tryParse(local['updated_at'] as String);
+      if (waktu == null || lama == null || waktu.isBefore(lama)) return;
+      final sebelumnya = await txn.query('resep_item',
+          where: 'resep_id = ?', whereArgs: [rid], orderBy: 'urutan_baris, id');
+      final sama = items.length == sebelumnya.length &&
+          sebelumnya.every((item) => ids.contains(item['id']));
+      if (draf) {
+        if (status != 'draft' || !waktu.isAfter(lama) ||
+            local['nomor_resep'] != resepMap['nomor_resep'] ||
+            payload['dasar_draf'] != versiDraf(local, sebelumnya) ||
+            sebelumnya.any((row) => row['qty_disiapkan_dasar'] != 0 ||
+                row['qty_diserahkan_dasar'] != 0)) {
+          return;
+        }
+        if (sama) {
+          if (versiDraf(resepMap, sebelumnya) != payload['versi_draf']) return;
+        } else {
+          if (sebelumnya.any((row) => ids.contains(row['id']))) return;
+          final riwayat = await txn.rawQuery('''
+            SELECT 1 FROM racikan r JOIN resep_item i ON i.id = r.resep_item_id
+            WHERE i.resep_id = ? LIMIT 1
+          ''', [rid]);
+          if (riwayat.isNotEmpty) return;
+          await txn.delete('resep_item', where: 'resep_id = ?', whereArgs: [rid]);
+        }
+      } else if (status == 'draft' && !sama) {
+        return;
       }
+      final upd = Map<String, Object?>.from(resepMap)
+        ..remove('id')
+        ..remove('nomor_resep')
+        ..['synced_at'] = nowIso;
+      await txn.update('resep', upd, where: 'id = ?', whereArgs: [rid]);
     }
 
-    for (final itemMap in _asMapList(payload['items'])) {
+    for (final itemMap in items) {
       final canonicalObatId = await _resolveCanonicalId(
         txn,
         'obat',
@@ -7428,6 +7467,14 @@ class SyncRepository {
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,
       );
+    }
+
+    if (draf) {
+      final tersimpan = await txn.query('resep_item',
+          where: 'resep_id = ?', whereArgs: [rid], orderBy: 'urutan_baris, id');
+      if (versiDraf(resepMap, tersimpan) != payload['versi_draf']) {
+        throw const DomainValidationException('Isi draf resep tidak lengkap.');
+      }
     }
 
     for (final komMap in _asMapList(payload['komunikasi_list'])) {

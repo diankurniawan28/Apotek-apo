@@ -8442,6 +8442,43 @@ void main() {
       await cek(3);
       await kirimEventLama([{...lama, 'event_id': 'lama-rsp'}]);
       await cek(3);
+
+      clockA = clockA.add(const Duration(minutes: 2));
+      await simpan(id, 4);
+      final revisi = eventDariOutbox((await devA.appDb.db.query('sync_outbox',
+          where: "event_type = 'resep_synced' AND aggregate_id = ?", whereArgs: [id],
+          orderBy: 'id DESC', limit: 1)).single);
+      final payload = revisi['payload'] as Map<String, Object?>;
+      final items = payload['items'] as List;
+      final db = devB.appDb.db;
+      Future<List<Object>> dataB() async => [
+        for (final table in ['resep', 'resep_item', 'mutasi_stok', 'racikan', 'audit_apotek'])
+          await db.query(table, orderBy: 'id'),
+      ];
+      final sebelum = await dataB();
+      for (final (label, bagian) in [
+        ('kosong', <Object?>[]), ('ganda', [items.single, items.single]),
+      ]) {
+        await kirimEventLama([{
+          ...revisi, 'event_id': 'parsial-$label',
+          'payload': {...payload, 'items': bagian},
+        }]);
+        await devB.syncRepo.syncNow();
+        expect(await dataB(), sebelum);
+      }
+      await db.update('resep_item', {'qty_input': 5, 'qty_dasar': 5},
+          where: 'resep_id = ?', whereArgs: [id]);
+      final konflik = await dataB();
+      await kirimEventLama([{...revisi, 'event_id': 'konflik-draf'}]);
+      await devB.syncRepo.syncNow();
+      expect(await dataB(), konflik);
+      final lokal = (await devB.resepRepo.getResepDetail(id))!;
+      expect(await devB.resepRepo.sudahDicatat(lokal.resep), isFalse);
+      await db.update('resep', {'status': 'dibatalkan'}, where: 'id = ?', whereArgs: [id]);
+      final finalB = await dataB();
+      await kirimEventLama([{...revisi, 'event_id': 'final-draf'}]);
+      await devB.syncRepo.syncNow();
+      expect(await dataB(), finalB);
     });
 
     test(

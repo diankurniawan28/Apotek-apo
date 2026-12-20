@@ -93,6 +93,18 @@ class ResepRepository {
     }
   }
 
+  static String _waktuRevisi(DateTime now, Resep lama) {
+    final t = DateTime.parse(lama.updatedAt).toUtc();
+    return (now.isAfter(t) ? now.toUtc() : t.add(const Duration(microseconds: 1)))
+        .toIso8601String();
+  }
+
+  static Future<String?> _dasarDraf(Transaction txn, Map<String, Object?> row) async {
+    if (row['status'] != 'draft') return null;
+    return versiDraf(row, await txn.query('resep_item',
+        where: 'resep_id = ?', whereArgs: [row['id']], orderBy: 'urutan_baris, id'));
+  }
+
   Future<void> konfirmasiRsp({
     required String resepId,
     required String nomorPenanda,
@@ -128,16 +140,17 @@ class ResepRepository {
       if (audit == null) throw const DomainValidationException('Audit RSP gagal.');
       await txn.update('resep', {
         'catatan': [if (note.isNotEmpty) note, '[RSP:v1:${audit.id}]'].join('\n'),
-        'updated_at': now.toUtc().toIso8601String(),
+        'updated_at': _waktuRevisi(now, resep),
       }, where: 'id = ?', whereArgs: [resepId]);
       await wajibBukti(txn, Resep.fromDbMap((await txn.query(
         'resep', where: 'id = ?', whereArgs: [resepId],
       )).single));
-      await _kirimResep(txn, resepId, now);
+      await _kirimResep(txn, resepId, now, dasar: await _dasarDraf(txn, rows.single));
     });
   }
 
-  Future<void> _kirimResep(Transaction txn, String resepId, DateTime now) async {
+  Future<void> _kirimResep(Transaction txn, String resepId, DateTime now,
+      {String? dasar}) async {
     if (await hasV5SyncSchema(txn)) {
       final refreshedResep = (await txn.query(
         'resep',
@@ -163,6 +176,10 @@ class ResepRepository {
         aggregateId: resepId,
         eventType: 'resep_synced',
         payload: <String, Object?>{
+          if (refreshedResep['status'] == 'draft') ...{
+            'dasar_draf': dasar,
+            'versi_draf': versiDraf(refreshedResep, itemRows),
+          },
           'resep': Map<String, Object?>.from(refreshedResep),
           'items': itemRows.map(Map<String, Object?>.from).toList(),
           'komunikasi_list': komRows.map(Map<String, Object?>.from).toList(),
@@ -479,6 +496,7 @@ class ResepRepository {
             );
           }
 
+          String? dasar;
           if (resepId != null) {
             final existingRows = await txn.query(
               'resep',
@@ -496,6 +514,11 @@ class ResepRepository {
                 'Resep berstatus ${existing.status.label} tidak dapat diubah kembali.',
               );
             }
+            final pernahDikirim = existingRows.single['synced_at'] != null ||
+                (await txn.query('sync_outbox', columns: ['id'],
+                    where: "event_type = 'resep_synced' AND aggregate_id = ?",
+                    whereArgs: [resepId], limit: 1)).isNotEmpty;
+            if (pernahDikirim) dasar = await _dasarDraf(txn, existingRows.single);
             final updated = Resep(
               id: existing.id,
               nomorResep: existing.nomorResep,
@@ -529,7 +552,7 @@ class ResepRepository {
               tuslahEmbalase: tuslahEmbalase,
               catatan: catatan,
               createdAt: existing.createdAt,
-              updatedAt: nowUtcIso,
+              updatedAt: _waktuRevisi(now, existing),
               sourceDeviceId: existing.sourceDeviceId ?? localDevice,
             );
             await txn.update(
@@ -590,6 +613,9 @@ class ResepRepository {
 
           for (final item in resolvedItems) {
             await txn.insert('resep_item', item.toDbMap());
+          }
+          if (dasar != null) {
+            await _kirimResep(txn, targetId, now, dasar: dasar);
           }
         });
         return targetId;
@@ -732,7 +758,6 @@ class ResepRepository {
     }
 
     final now = _clock();
-    final nowUtcIso = now.toUtc().toIso8601String();
     final waktuSkrining = formatWaktuMutasi(now);
 
     await _db.transaction((txn) async {
@@ -804,7 +829,7 @@ class ResepRepository {
           'catatan_klinis': _trimOrNull(catatanKlinis),
           'apoteker_skrining_id': apoteker.id,
           'waktu_skrining': waktuSkrining,
-          'updated_at': nowUtcIso,
+          'updated_at': _waktuRevisi(now, existing),
         },
         where: 'id = ?',
         whereArgs: <Object?>[resepId],

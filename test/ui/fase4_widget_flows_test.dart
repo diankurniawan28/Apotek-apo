@@ -238,6 +238,13 @@ void main() {
     expect(daftar.single.nomorResep, startsWith('RSP'));
     expect(daftar.single.status, StatusResep.draft);
     expect(daftar.single.namaPasien, 'Pasien Widget Form');
+    expect(find.text(daftar.single.nomorResep), findsOneWidget);
+    expect(find.textContaining('penanda penerimaan yang menyertai resep asli'), findsOneWidget);
+    expect(find.text('Simpan Draft Resep'), findsNothing);
+    await tester.tap(find.text('RSP sudah dicatat'));
+    await tester.pumpAndSettle();
+    expect(find.text('Buka Form Resep'), findsOneWidget);
+    expect((await resepRepo.listResep()).single.id, daftar.single.id);
   });
 
   // =======================================================================

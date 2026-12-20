@@ -62,6 +62,7 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
 
   bool _loading = true;
   bool _saving = false;
+  Resep? _diterima;
   String? _error;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
@@ -420,6 +421,10 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
         aktorId: _selectedAktorId,
       );
       if (!mounted) return;
+      if (widget.existing == null) {
+        setState(() => _diterima = detail.resep);
+        return;
+      }
       Navigator.of(context).pop(detail.resep.id);
     } on DomainValidationException catch (e) {
       _onFail(e.message);
@@ -445,6 +450,40 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final diterima = _diterima;
+    if (diterima != null) {
+      return PopScope(
+        canPop: false,
+        child: Scaffold(
+          body: SafeArea(
+            child: AlertDialog(
+              scrollable: true,
+              title: const Text('Resep tersimpan'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Nomor penerimaan dari aplikasi'),
+                  Text(diterima.nomorResep, style: Theme.of(context).textTheme.titleLarge),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Catat nomor RSP ini pada penanda penerimaan yang menyertai resep asli '
+                    'sebelum memilih resep lagi. Untuk resep senama, gunakan penanda ini '
+                    'saat menyerahkan ke kasir dan saat membayar.',
+                  ),
+                ],
+              ),
+              actions: [
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(diterima.id),
+                  child: const Text('RSP sudah dicatat'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return PopScope(
       canPop: !_saving,
       child: Scaffold(

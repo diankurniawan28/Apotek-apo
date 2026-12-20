@@ -14,6 +14,7 @@ import 'package:apotek_app/data/repositories/transaksi_repository.dart';
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
 import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/enums/kasir_enums.dart';
+import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/models/obat.dart';
 import 'package:apotek_app/domain/models/pengguna.dart';
 import 'package:apotek_app/domain/models/resep.dart';
@@ -252,10 +253,12 @@ void main() {
   testWidgets('Form resep: tolak tanggal masa depan lalu simpan draft RSP',
       (tester) async {
     final tersimpan = await simpanSampaiPenanda(tester);
-    await tester.tap(find.text('RSP sudah dicatat'));
+    await tester.tap(find.byKey(const Key('rsp-sudah-dicatat-btn')));
     await tester.pumpAndSettle();
     expect(find.text('Buka Form Resep'), findsOneWidget);
-    expect((await resepRepo.listResep()).single.id, tersimpan.id);
+    final arsip = (await resepRepo.listResep()).single;
+    expect(arsip.id, tersimpan.id);
+    expect(arsip.catatan, contains('[RSP tercatat'));
   });
 
   for (final senama in [false, true]) {
@@ -292,6 +295,7 @@ void main() {
           farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
           statusTujuan: StatusResep.terskrin, apotekerId: apj,
         );
+        await resepRepo.catatBuktiRspTersimpan(resepId: id, apotekerId: apj);
       }
 
       await skrining(pulih.id);
@@ -303,6 +307,26 @@ void main() {
         );
         await skrining(kedua.resep.id);
       }
+
+      // Tanpa bukti RSP, resep terskrin tidak boleh bisa diserahkan.
+      await resepRepo.simpanDraftResep(
+        tanggalResepInput: pulih.tanggalResep, jenisResep: pulih.jenisResep,
+        namaPasien: 'Tanpa Bukti', namaDokter: 'Dokter Tanpa Bukti', aktorId: apj,
+        items: [ResepItemInput(obatId: item.obatId, satuanId: item.satuanId, qtyInput: 1)],
+      );
+      final tanpaBukti = (await resepRepo.listResep(
+        query: 'Tanpa Bukti',
+      )).single;
+      expect(tanpaBukti.status, StatusResep.terskrin);
+      await resepRepo.simpanSkriningResep(
+        resepId: tanpaBukti.id, administratif: StatusSkrining.sesuai,
+        farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+        statusTujuan: StatusResep.terskrin, apotekerId: apj,
+      );
+      await expectLater(
+        resepRepo.validasiSiapSerahKeKasir(tanpaBukti.id),
+        throwsA(isA<DomainValidationException>()),
+      );
 
       final pending = ValueNotifier<String?>(null);
       addTearDown(pending.dispose);

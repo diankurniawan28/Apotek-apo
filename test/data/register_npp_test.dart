@@ -184,6 +184,9 @@ void main() {
         statusTujuan: StatusResep.terskrin,
         apotekerId: apj.id,
       );
+      await resepRepo.catatBuktiRspTersimpan(
+        resepId: draft.resep.id, apotekerId: apj.id,
+      );
 
       now = DateTime(2026, 12, 6, 10, 0);
       final shift = await shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 0);
@@ -341,6 +344,9 @@ void main() {
         klinis: StatusSkrining.sesuai,
         statusTujuan: StatusResep.terskrin,
         apotekerId: apj.id,
+      );
+      await resepRepo.catatBuktiRspTersimpan(
+        resepId: draft.resep.id, apotekerId: apj.id,
       );
 
       now = DateTime(2026, 12, 6, 10, 0);

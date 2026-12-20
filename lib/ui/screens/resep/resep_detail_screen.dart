@@ -190,6 +190,15 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
       );
       _mutated = true;
       if (!mounted) return;
+      if (statusTujuan == StatusResep.terskrin) {
+        // Bukti RSP wajib sebelum penyerahan; tombol penerimaan yang
+        // menuliskannya setelah petugas mencatat RSP pada penanda resep.
+        await widget.resepRepository.catatBuktiRspTersimpan(
+          resepId: widget.resepId,
+          apotekerId: apotekerId,
+        );
+      }
+      if (!mounted) return;
       await _loadData();
       if (!mounted) return;
       setState(() {

@@ -1,3 +1,4 @@
+import 'package:apotek_app/ui/screens/resep/resep_detail_screen.dart';
 import 'package:apotek_app/ui/screens/transaksi_detail_screen.dart';
 import 'package:apotek_app/domain/models/transaksi.dart';
 import 'package:apotek_app/domain/models/resep.dart';
@@ -39,7 +40,7 @@ void main() {
       'resep jumlah', 'resep ganda', 'resep strip', 'resep faktor',
       'resep tambahan', 'resep berubah', 'resep pasangan', 'resep racikan',
       'resep racikan campuran', 'resep racikan konversi', 'resep racikan batal keranjang',
-      'resep racikan batal bayar']) {
+      'resep racikan batal bayar', 'resep racikan persiapan', 'resep racikan senama']) {
     testWidgets('Foto Kasir: $skenario', (tester) async {
       await ujiKasir(tester, skenario);
     }, timeout: const Timeout(Duration(minutes: 2)));
@@ -219,6 +220,29 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
       statusTujuan: StatusResep.terskrin, apotekerId: kasir.id,
     );
+    Future<List<Object>> keadaan() async => [
+      for (final table in ['resep', 'resep_item', 'racikan', 'racikan_bahan',
+          'mutasi_stok', 'jurnal', 'jurnal_baris', 'transaksi', 'transaksi_item',
+          'transaksi_item_batch', 'transaksi_info_farmasi'])
+        await db.db.query(table, orderBy: 'id'),
+    ];
+    if (skenario == 'resep racikan persiapan') {
+      final awal = await keadaan();
+      tester.view.physicalSize = const Size(800, 3600);
+      await tester.pumpWidget(MaterialApp(key: UniqueKey(), home: ResepDetailScreen(
+        resepId: id, resepRepository: repo, obatRepository: obat, stokRepository: stok,
+        penggunaRepository: pengguna, pengaturanRepository: pengaturan,
+        shiftRepository: shift, clock: () => now,
+      )));
+      await tester.pumpAndSettle();
+      await tap(find.byKey(Key('racik_btn_${draft.items.first.item.id}')));
+      expect(find.byKey(const Key('racikan_simpan_btn')), findsOneWidget);
+      await tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Batal')));
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(await keadaan(), awal);
+      expect(printer.printedJobs, isEmpty);
+      return;
+    }
     if (racik) {
       await repo.catatPeracikan(
         resepId: id, resepItemId: draft.items.first.item.id,
@@ -284,6 +308,15 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       return;
     }
     final centang = find.byKey(const ValueKey('konfirmasi-resep'));
+    if (racik && !skenario.contains('batal')) {
+      final awal = await keadaan();
+      await tap(bayar);
+      await tap(centang);
+      await tap(find.byTooltip('Back'));
+      expect(simpan, findsNothing);
+      await tetap();
+      expect(await keadaan(), awal);
+    }
     if (konversi) {
       final rx = (await obat.getObatWithSatuan('RX'))!;
       Future<void> susun(int isi) async {
@@ -387,12 +420,33 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     await tap(bayar);
     expect(tester.widget<CheckboxListTile>(centang).value, isFalse);
     await tap(centang);
+    final senama = skenario == 'resep racikan senama';
+    Future<void> Function()? cekKedua;
     if (ganda || racik) {
       final lain = await repo.simpanDraftResep(
         tanggalResepInput: '2026-12-15', jenisResep: JenisResep.biasa,
-        namaPasien: 'Kedua', namaDokter: 'Dokter Dua', aktorId: kasir.id,
+        namaPasien: senama ? 'Sintetis' : 'Kedua', namaDokter: 'Dokter Dua', aktorId: kasir.id,
         items: [baris('A', 1)],
       );
+      await repo.simpanSkriningResep(
+        resepId: lain.resep.id, administratif: StatusSkrining.sesuai,
+        farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+        statusTujuan: StatusResep.terskrin, apotekerId: kasir.id,
+      );
+      expect(lain.resep.id, isNot(id));
+      expect(lain.resep.nomorResep, isNot(draft.resep.nomorResep));
+      Future<List<Object>> kedua() async => [
+        await db.db.query('resep', where: 'id = ?', whereArgs: [lain.resep.id]),
+        await db.db.query('resep_item', where: 'resep_id = ?', whereArgs: [lain.resep.id]),
+      ];
+      final arsip = await kedua();
+      final awal = await keadaan();
+      cekKedua = () async {
+        expect(await kedua(), arsip);
+        final cetak = latin1.decode(printer.printedJobs.single.bytes);
+        expect(cetak, isNot(contains(lain.resep.nomorResep)));
+        expect(cetak, isNot(contains('Dokter Dua')));
+      };
       await tap(centang);
       await tap(simpan);
       expect(find.textContaining('Konfirmasi kesesuaian'), findsWidgets);
@@ -406,6 +460,21 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         expect(tester.widget<TextField>(nomor).controller!.text, salah);
         await tap(simpan);
         await tetap();
+        expect(await keadaan(), awal);
+        if (senama) {
+          final rx = (await obat.getObatWithSatuan('RX'))!;
+          await expectLater(transaksi.simpanPenjualan(
+            items: [CartItemRequest(obat: rx.obat, qtyInput: 6,
+                satuan: rx.satuanList.singleWhere((s) => s.id == 'uRX'))],
+            infoFarmasi: InfoFarmasiInput(noResep: salah, resepId: id,
+                itemJumlahSesuaiResep: true, namaPasien: 'Sintetis'),
+            metodeBayar: MetodeBayar.tunai, nominalDiterima: 50000,
+            shiftId: aktif.id, petugasId: kasir.id, resepId: id,
+          ), throwsA(isA<DomainValidationException>().having(
+              (e) => e.message, 'alasan', contains('Nomor tidak cocok'))));
+          expect(await keadaan(), awal);
+          await tetap();
+        }
         expect(find.textContaining(pesan), findsOneWidget,
             reason: tester.widgetList<Text>(find.byType(Text)).map((t) => t.data).join(' | '));
       }
@@ -420,7 +489,17 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     expect(latin1.decode(printer.printedJobs.single.bytes), contains(draft.resep.nomorResep));
     final detail = (await repo.getResepDetail(id))!;
     expect(detail.resep.status, StatusResep.diserahkan);
+    if (cekKedua != null) await cekKedua();
     if (racik) {
+      final notaId = (await db.db.query('transaksi')).single['id'] as String;
+      final notaTersimpan = (await transaksi.getTransaksiDetail(notaId))!;
+      expect(notaTersimpan.transaksi.resepId, id);
+      final info = notaTersimpan.infoFarmasi;
+      expect(info.resepId, id);
+      expect(info.noResep, draft.resep.nomorResep);
+      expect(info.namaPasien, draft.resep.namaPasien);
+      expect(info.namaDokter, draft.resep.namaDokter);
+      expect(info.tanggalResep, draft.resep.tanggalResep);
       final struk = latin1.decode(printer.printedJobs.single.bytes);
       expect(struk, contains('Pasien: Sintetis'));
       expect(struk, contains('Dokter: Uji'));
@@ -449,6 +528,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
           thermalPrinterService: printer, clock: () => now,
         )));
         await tester.pumpAndSettle();
+        expect(find.textContaining('Nota ini tidak bisa dibatalkan'), findsOneWidget);
         expect(find.text('Void (Belum Keluar)'), findsNothing);
         await tap(find.text('Retur (Karantina)'));
         expect(find.textContaining('Maks:'), findsOneWidget);

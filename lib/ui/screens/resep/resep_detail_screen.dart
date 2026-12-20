@@ -1528,6 +1528,8 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                             ),
                             const SizedBox(height: 8),
                             Text(
+                              'Bahan sudah dipakai. Racikan tidak bisa dibatalkan. '
+                              'Jika tidak jadi diserahkan, pisahkan untuk ditangani apoteker.\n'
                               'Dasar BUD: ${rac.dasarBud}',
                               style: const TextStyle(
                                 fontSize: 12,

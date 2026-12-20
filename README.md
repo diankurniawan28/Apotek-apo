@@ -74,14 +74,24 @@ Gelombang ini menata ulang layar back-office tanpa mengubah skema SQLite `v29`, 
 
 CI menjalankan alur sintetis 360 × 640 dp teks 130% (termasuk area keyboard 300 dp), memverifikasi Swamedikasi dan PIN pada teks 200%, serta mengunggah minimal enam tangkapan artefak: Keuangan, Laba Rugi, Arus Kas/Neraca, SDM, Pengaturan/Sync, Stok, dan Resep. Pengujian perangkat fisik, printer, dan kamera masih terbuka.
 
-## Foto kemasan (PR #56, dalam pengembangan)
+## Foto kemasan dan faktur (PR #56, dalam pengujian)
 
-Fitur opsional ini memerlukan internet. Input manual tetap tersedia saat luring, kuota habis, atau pembacaan gagal. Alur foto faktur belum terhubung ke formulir pembelian. Rilis v0.15.0 belum memuat fitur foto.
+Fitur opsional ini memerlukan internet. Input manual tetap tersedia saat luring, kuota habis, atau pembacaan gagal. Rilis v0.15.0 belum memuat fitur foto.
 
 1. Di **Pengaturan → Foto produk dan faktur • Gemini**, gunakan kunci Gemini 3.1 Flash-Lite dari proyek tanpa penagihan. Kunci disimpan di penyimpanan aman perangkat. Proyek berbayar dapat menimbulkan biaya.
 2. Draf foto hanya untuk obat baru. Perubahan obat lama tetap melalui formulir manual. Saat menambah obat, pilih **Isi dari foto kemasan**. Pilih gambar atau gunakan kamera di Android. Untuk pengujian gunakan kemasan contoh dengan data sintetis.
 3. Periksa pratinjau sebelum mencentang persetujuan dan memilih **Kirim ke Gemini**. Jangan kirim resep, data pasien, alamat, telepon, identitas, atau informasi rahasia. Aplikasi memproses gambar dalam memori tanpa menyimpan salinan permanen. Berkas asli tetap di perangkat. Google dapat menggunakan dan meninjau gambar serta hasil pada layanan gratis.
 4. Periksa **Draf AI, belum diverifikasi** terhadap kemasan asli dan cek NIE secara manual. Tentukan sendiri golongan, kewajiban resep, serta status terkendali. Konfirmasikan setiap nilai dan verifikasi dengan PIN apoteker sebelum menyimpan.
+
+### Faktur pembelian
+
+1. Buka **Terima Faktur PBF** baru tanpa SP dan tanpa item. Pilih **Isi dari foto faktur**. Gunakan hanya contoh sintetis tanpa identitas. Periksa pratinjau dan persetujuan seperti pada kemasan.
+2. Cocokkan pemasok, nomor dan tanggal. Nomor aktif yang sama dari pemasok yang sama tetap diblokir meskipun tanggal berbeda. Periksa jumlah baris dan total tercetak dalam Rupiah bulat.
+3. Periksa NIE, kekuatan, bentuk dan kemasan beli utama. Produk yang satuan dasarnya sama dapat memiliki kemasan berbeda, misalnya Dus isi 100 atau Blister isi 10. Bila pencocokan gagal, periksa draf produk baru dengan apoteker sebelum menambahkan baris secara manual. Untuk obat terkendali gunakan penerimaan manual dan Register NPP.
+4. Pilih ED tiap baris lewat kalender. Ketuk item untuk mengoreksi batch, harga, jumlah beli, bonus, diskon dan PPN. ED lewat ditolak. Penerimaan ED dekat tetap memerlukan konfirmasi tersendiri.
+5. Pilih **Simpan Draft** atau **Posting ke Stok**, lalu cocokkan setiap nilai dan masukkan PIN apoteker. Audit lokal mencatat nilai awal, koreksi, aktor dan waktu. Menyimpan draf belum menambah stok. Saat posting, aplikasi memeriksa ulang baris dan total terhadap konfirmasi. Jika nilai terverifikasi berubah, batalkan draf dan periksa ulang dari awal.
+
+Uji sintetis menggunakan respons tiruan di layar pembelian. Kamera, kuota layanan nyata dan hasil pembacaan foto fisik masih perlu uji perangkat.
 
 ### Pemeriksaan otomatis
 

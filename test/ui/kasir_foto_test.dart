@@ -28,7 +28,7 @@ import 'galeri_sintetis.dart';
 
 void main() {
   for (final skenario in ['K2-Bone tanpa barcode, konflik, izin dan batas penjualan',
-      'tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan']) {
+      'tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan', 'hapus Strip']) {
     testWidgets('Foto Kasir: $skenario', (tester) async {
       await ujiKasir(tester, skenario);
     }, timeout: const Timeout(Duration(minutes: 2)));
@@ -36,9 +36,10 @@ void main() {
 }
 
 Future<void> ujiKasir(WidgetTester tester, String skenario) async {
-  final isi = skenario == 'isi';
+  final hapus = skenario == 'hapus Strip';
+  final isi = hapus || skenario == 'isi';
   final manual = skenario == 'ketik dan scan';
-  final pembayaran = ['tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan'].contains(skenario);
+  final pembayaran = ['tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan', 'hapus Strip'].contains(skenario);
   const strip = SatuanObat(id: 'strip', obatId: 'A', namaSatuan: 'Strip',
       faktorKeDasar: 2, hargaJual: 5250);
   final original = FileSelectorPlatform.instance;
@@ -62,16 +63,17 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
   );
   await shift.bukaShift(penggunaId: kasir.id, modalAwal: 0);
   for (final id in ['A', 'B', 'ED', 'RX', 'STOP']) {
+    final harga = hapus && id == 'A' ? 3000 : 5250;
     final unit = SatuanObat(barcode: manual && id == 'A' ? '8990000080001' : null, id: 'u$id', obatId: id, namaSatuan: 'Tablet',
         faktorKeDasar: 1, isSatuanDasar: true, isSatuanJualDefault: true,
-        hargaJual: 5250);
+        hargaJual: harga);
     await obat.saveObat(obat: Obat(
       id: id, kodeSku: 'UJI-$id', namaObat: ['A', 'B'].contains(id) ? 'K2 Bone' : id,
       kekuatan: id == 'B' ? '20 mg' : '10 mg', bentukSediaan: 'Tablet',
       nieBpom: 'UJI$id', statusDijual: id != 'STOP',
       golonganObat: id == 'RX' ? GolonganObat.keras : GolonganObat.bebas,
       jenisSp: JenisSp.reguler, wajibResep: id == 'RX', lemariKhususNpp: false,
-      satuanDasar: 'Tablet', hargaJualDasar: 5250,
+      satuanDasar: 'Tablet', hargaJualDasar: harga,
       createdAt: now.toIso8601String(), updatedAt: now.toIso8601String(),
     ), satuanList: [unit, if (isi && id == 'A') strip]);
     await stok.catatStokMasuk(obatId: id, jenisMutasi: JenisMutasi.saldoAwal,
@@ -86,7 +88,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     await stok.catatStokMasuk(obatId: 'A', jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'AWAL', tanggalEdInput: '10/2027',
         satuan: (await obat.getObatWithSatuan('A'))!.satuanList.firstWhere((s) => s.isSatuanDasar),
-        qtyInput: isi ? 6 : 2, hargaBeliSatuanInput: 2000);
+        qtyInput: isi && !hapus ? 6 : 2, hargaBeliSatuanInput: 2000);
   }
   final items = (await obat.listObatSummaries()).items;
   const nama = {'namaObat': 'K2-Bone'};
@@ -199,6 +201,27 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       expect(printer.printedJobs, isEmpty);
     }
 
+    if (hapus) {
+      expect(find.text('Rp 5.250'), findsWidgets);
+      await obat.saveObat(obat: a.obat, satuanList: [dasar]);
+      await tap(bayar);
+      expect(find.textContaining('Produk tidak tersedia'), findsOneWidget);
+      await tanpaNota();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.enterText(find.widgetWithText(TextField, 'Cari obat'), 'UJI-A');
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(find.text('Rp 3.000'), findsWidgets);
+      await tap(bayar);
+      expect(find.text('Rp 3.000'), findsWidgets);
+      await tap(simpan);
+      expect(find.text('Transaksi Selesai'), findsOneWidget);
+      await tap(find.text('Cetak Struk Bluetooth'));
+      expect((await db.db.query('transaksi')).single['total_bayar'], 3000);
+      expect((await db.db.query('transaksi_item')).single['qty_dasar'], 1);
+      expect(latin1.decode(printer.printedJobs.single.bytes), contains('3.000'));
+      return;
+    }
     if (skenario == 'pembulatan') {
       await tap(bayar);
       expect(find.text('Rp 5.250'), findsWidgets);

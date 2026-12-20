@@ -194,6 +194,64 @@ void main() {
       ), throwsA(isA<DomainValidationException>()));
     });
 
+    for (final kasus in ['tanpa bukti', 'bukti silang', 'isi berubah']) {
+      test('Peracikan terskrin menolak $kasus tanpa efek, pulih sekali', () async {
+        Future<ResepDetail> buat() => resepRepo.simpanDraftResep(
+          tanggalResepInput: '2026-12-05', jenisResep: JenisResep.racikan,
+          namaPasien: 'Pasien Uji', namaDokter: 'Dokter Uji', aktorId: apj.id,
+          items: [ResepItemInput(obatId: obat.obat.id, satuanId: obat.satuanList.first.id,
+              qtyInput: 6, isRacikan: true, signa: '3x1', aturanPakai: 'Uji')],
+        );
+        final r1 = await buat();
+        final id = r1.resep.id;
+        Future<void> catat(Resep r) => resepRepo.konfirmasiRsp(
+          resepId: r.id, nomorPenanda: r.nomorResep, apotekerId: apj.id, pin: '123456',
+        );
+        final db = appDb.db;
+        await db.update('resep', {'status': 'terskrin'}, where: 'id = ?', whereArgs: [id]);
+        if (kasus == 'bukti silang') {
+          final r2 = await buat();
+          await catat(r2.resep);
+          final lain = (await resepRepo.getResepDetail(r2.resep.id))!.resep;
+          await db.update('resep', {'catatan': lain.catatan}, where: 'id = ?', whereArgs: [id]);
+        } else if (kasus == 'isi berubah') {
+          await catat(r1.resep);
+          await db.update('resep_item', {'signa': '2x1'}, where: 'resep_id = ?', whereArgs: [id]);
+        }
+        Future<List<Object>> keadaan() async => [
+          for (final table in ['resep', 'resep_item', 'racikan', 'racikan_bahan',
+              'batch_obat', 'mutasi_stok', 'audit_apotek', 'sync_outbox', 'transaksi', 'jurnal'])
+            await db.query(table, orderBy: 'id'),
+        ];
+        Future<Racikan> racik() => resepRepo.catatPeracikan(
+          resepId: id, resepItemId: r1.items.single.item.id, bentuk: BentukRacikan.puyer,
+          jumlahSediaan: 6, satuanSediaan: 'Bungkus', aturanPakai: 'Uji', aktorId: apj.id,
+        );
+        Future<int> saldo() async => (await db.rawQuery(
+          'SELECT SUM(efek_stok_aktif) AS s FROM mutasi_stok WHERE obat_id = ?', [obat.obat.id],
+        )).single['s'] as int;
+        final awal = await keadaan();
+        expect(await saldo(), 20);
+        String? pesan;
+        try {
+          await racik();
+        } on DomainValidationException catch (e) {
+          pesan = e.message;
+        }
+        expect(await saldo(), 20, reason: 'Stok sebelum pemulihan RSP');
+        expect(pesan, contains('konfirmasi RSP'));
+        expect(await keadaan(), awal);
+        await catat(r1.resep);
+        await racik();
+        expect(await saldo(), 14);
+        expect(await db.query('racikan'), hasLength(1));
+        final selesai = await keadaan();
+        await expectLater(racik(), throwsA(isA<DomainValidationException>().having(
+          (e) => e.message, 'alasan', contains('sudah memiliki'))));
+        expect(await keadaan(), selesai);
+      });
+    }
+
     test('Draft resep, skrining APJ, dan peracikan FEFO', () async {
       final draft = await resepRepo.simpanDraftResep(
         tanggalResepInput: '2026-12-05',

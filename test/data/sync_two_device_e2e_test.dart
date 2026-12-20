@@ -8399,6 +8399,51 @@ void main() {
       },
     );
 
+    test('RSP dua perangkat: edit draf 2 ke 3, replay dan versi lama', () async {
+      await pairAandB();
+      await buatStokPatch();
+      final apj = await devA.penggunaRepo.buatPengguna(
+        nama: 'APJ Uji', peran: PeranPengguna.apj, pin: '123456',
+        nomorSipa: 'SIPA-UJI', sipaKadaluarsa: '2028-12-31',
+        pinIterationsOverride: PinHasher.minIterations,
+      );
+      await syncBothDirections();
+      Future<ResepDetail> simpan(String? id, int qty) => devA.resepRepo.simpanDraftResep(
+        resepId: id, tanggalResepInput: '2026-12-05', jenisResep: JenisResep.biasa,
+        namaPasien: 'Pasien Uji', namaDokter: 'Dokter Uji', aktorId: apj.id,
+        items: [ResepItemInput(obatId: obatPatch.id, satuanId: satuanObatPatch.first.id,
+            qtyInput: qty, aturanPakai: 'Uji')],
+      );
+      final awal = await simpan(null, 2);
+      final id = awal.resep.id;
+      Future<Map<String, Object?>> konfirmasi() async {
+        await devA.resepRepo.konfirmasiRsp(resepId: id,
+            nomorPenanda: awal.resep.nomorResep, apotekerId: apj.id, pin: '123456');
+        final rows = await devA.appDb.db.query('sync_outbox',
+            where: "event_type = 'resep_synced' AND aggregate_id = ?", whereArgs: [id],
+            orderBy: 'id DESC', limit: 1);
+        return eventDariOutbox(rows.single);
+      }
+      final stok = await devB.appDb.db.query('mutasi_stok', orderBy: 'id');
+      Future<void> cek(int qty) async {
+        await syncBothDirections();
+        final b = (await devB.resepRepo.getResepDetail(id))!;
+        expect(b.items.map((r) => r.item.qtyInput), [qty]);
+        expect(await devB.resepRepo.sudahDicatat(b.resep), isTrue);
+        expect(await devB.appDb.db.query('mutasi_stok', orderBy: 'id'), stok);
+      }
+      final lama = await konfirmasi();
+      await cek(2);
+      clockA = clockA.add(const Duration(minutes: 2));
+      await simpan(id, 3);
+      final baru = await konfirmasi();
+      await cek(3);
+      await kirimEventLama([{...baru, 'event_id': 'ulang-rsp'}]);
+      await cek(3);
+      await kirimEventLama([{...lama, 'event_id': 'lama-rsp'}]);
+      await cek(3);
+    });
+
     test(
       'QA #19b: Resep dan salinan resep tersinkron 2 perangkat, idempoten tanpa duplikasi',
       () async {

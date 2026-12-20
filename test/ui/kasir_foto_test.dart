@@ -27,206 +27,297 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'galeri_sintetis.dart';
 
 void main() {
-  for (final harga in [false, true]) {
-    testWidgets(harga ? 'Foto Kasir: reproduksi harga lama sampai struk' :
-        'Foto Kasir: K2-Bone tanpa barcode, konflik, izin dan batas penjualan', (tester) async {
-    final original = FileSelectorPlatform.instance;
-    FileSelectorPlatform.instance = GaleriSintetis();
-    addTearDown(() => FileSelectorPlatform.instance = original);
-    tester.view.physicalSize = const Size(800, 1400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final db = await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate);
-    addTearDown(db.close);
-    final now = DateTime(2026, 12, 16, 10);
-    final obat = ObatRepository(db, clock: () => now);
-    final stok = StokRepository(db, clock: () => now);
-    final pengguna = PenggunaRepository(db, clock: () => now);
-    final shift = ShiftRepository(db, clock: () => now);
-    final pengaturan = PengaturanRepository(db, clock: () => now);
-    final kasir = await pengguna.buatPengguna(
-      nama: 'Kasir Uji', peran: PeranPengguna.kasir,
-      pin: '123456', pinIterationsOverride: PinHasher.minIterations,
-    );
-    await shift.bukaShift(penggunaId: kasir.id, modalAwal: 0);
-    for (final id in ['A', 'B', 'ED', 'RX', 'STOP']) {
-      final unit = SatuanObat(id: 'u$id', obatId: id, namaSatuan: 'Tablet',
-          faktorKeDasar: 1, isSatuanDasar: true, isSatuanJualDefault: true,
-          hargaJual: 5250);
-      await obat.saveObat(obat: Obat(
-        id: id, kodeSku: 'UJI-$id', namaObat: ['A', 'B'].contains(id) ? 'K2 Bone' : id,
-        kekuatan: id == 'B' ? '20 mg' : '10 mg', bentukSediaan: 'Tablet',
-        nieBpom: 'UJI$id', statusDijual: id != 'STOP',
-        golonganObat: id == 'RX' ? GolonganObat.keras : GolonganObat.bebas,
-        jenisSp: JenisSp.reguler, wajibResep: id == 'RX', lemariKhususNpp: false,
-        satuanDasar: 'Tablet', hargaJualDasar: 5250,
-        createdAt: now.toIso8601String(), updatedAt: now.toIso8601String(),
-      ), satuanList: [unit]);
-      await stok.catatStokMasuk(obatId: id, jenisMutasi: JenisMutasi.saldoAwal,
-          nomorBatch: 'B-$id', tanggalEdInput: id == 'ED' ? '10/2026' : '10/2028',
-          satuan: unit, qtyInput: 1, hargaBeliSatuanInput: 2000);
-    }
-    final printer = FakeThermalPrinterService();
-    if (harga) {
-      await pengaturan.savePengaturan((await pengaturan.getPengaturan()).copyWith(
-        printerMacAddress: printer.pairedDevices.single.address,
-      ));
-      await stok.catatStokMasuk(obatId: 'A', jenisMutasi: JenisMutasi.saldoAwal,
-          nomorBatch: 'AWAL', tanggalEdInput: '10/2027',
-          satuan: (await obat.getObatWithSatuan('A'))!.satuanList.single,
-          qtyInput: 2, hargaBeliSatuanInput: 2000);
-    }
-    final items = (await obat.listObatSummaries()).items;
-    const nama = {'namaObat': 'K2-Bone'};
-    const cocok = {...nama, 'nieBpom': 'UJIA', 'kekuatan': '10mg',
-        'bentukSediaan': 'Tablet', 'kemasan': 'Tablet'};
-    expect(cocokkanFoto(cocok, items).single.satuan.barcode, isNull);
-    expect(cocokkanFoto(nama, items), hasLength(2));
-    expect(cocokkanFoto({'nieBpom': 'UJIA'}, items).single.produk.obat.id, 'A');
-    for (final field in cocok.keys) {
-      expect(cocokkanFoto({...cocok, field: 'konflik'}, items), isEmpty, reason: field);
-    }
-    expect(cocokkanFoto({'kemasan': 'Tablet'}, items), isEmpty);
-    expect(cocokkanFoto({'namaObat': 'STOP'}, items), isEmpty);
+  for (final skenario in ['K2-Bone tanpa barcode, konflik, izin dan batas penjualan',
+      'tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan']) {
+    testWidgets('Foto Kasir: $skenario', (tester) async {
+      await ujiKasir(tester, skenario);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+  }
+}
 
-    Future<List<Object>> snapshot() async => [
-      for (final table in ['obat', 'satuan_obat', 'batch_obat', 'mutasi_stok'])
-        await db.db.query(table, orderBy: 'id'),
-    ];
-    final before = await snapshot();
-    await tester.pumpWidget(MaterialApp(home: KasirScreen(
-      obatRepository: obat, stokRepository: stok, penggunaRepository: pengguna,
-      shiftRepository: shift, pengaturanRepository: pengaturan,
-      transaksiRepository: TransaksiRepository(db, clock: () => now, pengaturanRepository: pengaturan),
-      thermalPrinterService: printer, clock: () => now,
-    )));
+Future<void> ujiKasir(WidgetTester tester, String skenario) async {
+  final isi = skenario == 'isi';
+  final manual = skenario == 'ketik dan scan';
+  final pembayaran = ['tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan'].contains(skenario);
+  const strip = SatuanObat(id: 'strip', obatId: 'A', namaSatuan: 'Strip',
+      faktorKeDasar: 2, hargaJual: 5250);
+  final original = FileSelectorPlatform.instance;
+  FileSelectorPlatform.instance = GaleriSintetis();
+  addTearDown(() => FileSelectorPlatform.instance = original);
+  tester.view.physicalSize = const Size(800, 1400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final db = await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate);
+  addTearDown(db.close);
+  final now = DateTime(2026, 12, 16, 10);
+  final obat = ObatRepository(db, clock: () => now);
+  final stok = StokRepository(db, clock: () => now);
+  final pengguna = PenggunaRepository(db, clock: () => now);
+  final shift = ShiftRepository(db, clock: () => now);
+  final pengaturan = PengaturanRepository(db, clock: () => now);
+  final kasir = await pengguna.buatPengguna(
+    nama: 'Kasir Uji', peran: PeranPengguna.kasir,
+    pin: '123456', pinIterationsOverride: PinHasher.minIterations,
+  );
+  await shift.bukaShift(penggunaId: kasir.id, modalAwal: 0);
+  for (final id in ['A', 'B', 'ED', 'RX', 'STOP']) {
+    final unit = SatuanObat(barcode: manual && id == 'A' ? '8990000080001' : null, id: 'u$id', obatId: id, namaSatuan: 'Tablet',
+        faktorKeDasar: 1, isSatuanDasar: true, isSatuanJualDefault: true,
+        hargaJual: 5250);
+    await obat.saveObat(obat: Obat(
+      id: id, kodeSku: 'UJI-$id', namaObat: ['A', 'B'].contains(id) ? 'K2 Bone' : id,
+      kekuatan: id == 'B' ? '20 mg' : '10 mg', bentukSediaan: 'Tablet',
+      nieBpom: 'UJI$id', statusDijual: id != 'STOP',
+      golonganObat: id == 'RX' ? GolonganObat.keras : GolonganObat.bebas,
+      jenisSp: JenisSp.reguler, wajibResep: id == 'RX', lemariKhususNpp: false,
+      satuanDasar: 'Tablet', hargaJualDasar: 5250,
+      createdAt: now.toIso8601String(), updatedAt: now.toIso8601String(),
+    ), satuanList: [unit, if (isi && id == 'A') strip]);
+    await stok.catatStokMasuk(obatId: id, jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'B-$id', tanggalEdInput: id == 'ED' ? '10/2026' : '10/2028',
+        satuan: unit, qtyInput: 1, hargaBeliSatuanInput: 2000);
+  }
+  final printer = FakeThermalPrinterService();
+  if (pembayaran) {
+    await pengaturan.savePengaturan((await pengaturan.getPengaturan()).copyWith(
+      printerMacAddress: printer.pairedDevices.single.address,
+    ));
+    await stok.catatStokMasuk(obatId: 'A', jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'AWAL', tanggalEdInput: '10/2027',
+        satuan: (await obat.getObatWithSatuan('A'))!.satuanList.firstWhere((s) => s.isSatuanDasar),
+        qtyInput: isi ? 6 : 2, hargaBeliSatuanInput: 2000);
+  }
+  final items = (await obat.listObatSummaries()).items;
+  const nama = {'namaObat': 'K2-Bone'};
+  const cocok = {...nama, 'nieBpom': 'UJIA', 'kekuatan': '10mg',
+      'bentukSediaan': 'Tablet', 'kemasan': 'Tablet'};
+  if (!manual) expect(cocokkanFoto(cocok, items).single.satuan.barcode, isNull);
+  expect(cocokkanFoto(nama, items), hasLength(isi ? 3 : 2));
+  if (!isi) expect(cocokkanFoto({'nieBpom': 'UJIA'}, items).single.produk.obat.id, 'A');
+  for (final field in cocok.keys) {
+    expect(cocokkanFoto({...cocok, field: 'konflik'}, items), isEmpty, reason: field);
+  }
+  expect(cocokkanFoto({'kemasan': 'Tablet'}, items), isEmpty);
+  expect(cocokkanFoto({'namaObat': 'STOP'}, items), isEmpty);
+
+  Future<List<Object>> snapshot() async => [
+    for (final table in ['obat', 'satuan_obat', 'batch_obat', 'mutasi_stok'])
+      await db.db.query(table, orderBy: 'id'),
+  ];
+  final before = await snapshot();
+  await tester.pumpWidget(MaterialApp(home: KasirScreen(
+    obatRepository: obat, stokRepository: stok, penggunaRepository: pengguna,
+    shiftRepository: shift, pengaturanRepository: pengaturan,
+    transaksiRepository: TransaksiRepository(db, clock: () => now, pengaturanRepository: pengaturan),
+    barcodeScanner: (context, {String title = ''}) async => '8990000080001',
+    thermalPrinterService: printer, clock: () => now,
+  )));
+  await tester.pumpAndSettle();
+  final add = find.widgetWithText(FilledButton, 'Tambah');
+  Future<void> tap(Finder target) async {
+    await tester.ensureVisible(target);
+    await tester.tap(target);
     await tester.pumpAndSettle();
-    final add = find.widgetWithText(FilledButton, 'Tambah');
-    Future<void> tap(Finder target) async {
-      await tester.ensureVisible(target);
-      await tester.tap(target);
+  }
+
+  http.Response response(Map<String, Object> fields) => http.Response(jsonEncode({
+    'candidates': [{'finishReason': 'STOP', 'content': {'parts': [{'text': jsonEncode(fields)}]}}],
+  }), 200);
+
+  Future<void> foto(Map<String, Object> fields, {String? error, Completer<http.Response>? delayed}) async {
+    FlutterSecureStorage.setMockInitialValues(error == 'key' ? {} : {'gemini.free.v1': 'uji'});
+    var calls = 0;
+    await http.runWithClient(() async {
+      await tester.tap(find.text('Foto'));
       await tester.pumpAndSettle();
+    }, () => MockClient((request) async {
+      calls++;
+      if (error == 'offline') throw http.ClientException('offline');
+      if (error == 'quota') return http.Response('', 429);
+      if (delayed != null) return delayed.future;
+      return response(fields);
+    }));
+    await tester.tap(find.text('Pilih gambar'));
+    final check = find.byType(CheckboxListTile);
+    for (var i = 0; i < 100 && check.evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
     }
-
-    http.Response response(Map<String, Object> fields) => http.Response(jsonEncode({
-      'candidates': [{'finishReason': 'STOP', 'content': {'parts': [{'text': jsonEncode(fields)}]}}],
-    }), 200);
-
-    Future<void> foto(Map<String, Object> fields, {String? error, Completer<http.Response>? delayed}) async {
-      FlutterSecureStorage.setMockInitialValues(error == 'key' ? {} : {'gemini.free.v1': 'uji'});
-      var calls = 0;
-      await http.runWithClient(() async {
-        await tester.tap(find.text('Foto'));
-        await tester.pumpAndSettle();
-      }, () => MockClient((request) async {
-        calls++;
-        if (error == 'offline') throw http.ClientException('offline');
-        if (error == 'quota') return http.Response('', 429);
-        if (delayed != null) return delayed.future;
-        return response(fields);
-      }));
-      await tester.tap(find.text('Pilih gambar'));
-      final check = find.byType(CheckboxListTile);
-      for (var i = 0; i < 100 && check.evaluate().isEmpty; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-        await tester.pump();
-      }
+    await tester.pumpAndSettle();
+    final send = find.widgetWithText(FilledButton, 'Kirim ke Gemini');
+    expect(tester.widget<FilledButton>(send).onPressed, isNull);
+    await tap(check);
+    expect(calls, 0);
+    await tester.tap(send);
+    if (delayed == null) {
       await tester.pumpAndSettle();
-      final send = find.widgetWithText(FilledButton, 'Kirim ke Gemini');
-      expect(tester.widget<FilledButton>(send).onPressed, isNull);
-      await tap(check);
-      expect(calls, 0);
-      await tester.tap(send);
-      if (delayed == null) {
-        await tester.pumpAndSettle();
-      } else {
-        await tester.pump();
-      }
-      expect(calls, error == 'key' ? 0 : 1);
+    } else {
+      await tester.pump();
     }
+    expect(calls, error == 'key' ? 0 : 1);
+  }
 
-    await foto({...cocok, 'hargaJual': 1, 'stok': 999});
+  final kemasan = {...cocok, if (isi) 'kemasan': 'Strip'};
+  final pilih = find.byKey(ValueKey(isi ? 'kemasan-strip' : 'kemasan-uA'));
+  if (manual) {
+    await tester.enterText(find.widgetWithText(TextField, 'Cari obat'), 'UJI-A');
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    await tap(find.text('+ Tambah'));
+  } else {
+    await foto({...kemasan, 'hargaJual': 1, 'stok': 999});
     expect(tester.widget<FilledButton>(add).onPressed, isNull);
     expect(find.textContaining('Rp 5.250'), findsOneWidget);
-    await tap(find.byKey(const ValueKey('kemasan-uA')));
+    await tap(pilih);
     await tester.tap(add);
     await tester.tap(add, warnIfMissed: false);
     await tester.pumpAndSettle();
-    final one = find.text('Subtotal · 1 item');
-    expect(one, findsOneWidget);
+  }
+  final one = find.text('Subtotal · 1 item');
+  expect(one, findsOneWidget);
 
-    if (harga) {
-      final a = items.singleWhere((item) => item.obat.id == 'A');
-      await obat.saveObat(obat: a.obat.copyWith(hargaJualDasar: 6000),
-          satuanList: [a.satuanList.single.copyWith(hargaJual: 6000)]);
-      await foto(cocok);
-      expect(find.textContaining('Rp 6.000'), findsOneWidget);
-      await tap(find.byKey(const ValueKey('kemasan-uA')));
-      await tap(add);
-      expect(find.text('Subtotal · 2 item'), findsOneWidget);
-      expect(find.text('Rp 10.500'), findsWidgets);
-      await tap(find.byKey(const ValueKey('kasir_bayar')));
-      expect(find.text('Rp 10.500'), findsWidgets);
-      await tester.enterText(find.widgetWithText(TextField, 'Nominal Diterima *'), '15000');
-      await tester.pumpAndSettle();
-      await tap(find.byKey(const ValueKey('bayar_simpan')));
-      expect(find.text('Transaksi Selesai'), findsOneWidget);
-      await tap(find.text('Cetak Struk Bluetooth'));
-      expect((await db.db.query('transaksi')).single['total_bayar'], 12000);
-      expect((await db.db.query('transaksi_item')).single['harga_satuan'], 6000);
-      expect(latin1.decode(printer.printedJobs.single.bytes), contains('12.000'));
+  if (pembayaran) {
+    final a = items.singleWhere((item) => item.obat.id == 'A');
+    final dasar = a.satuanList.firstWhere((s) => s.isSatuanDasar);
+    Future<void> ubah(int nilai) => obat.saveObat(
+      obat: a.obat.copyWith(hargaJualDasar: isi ? 5250 : nilai),
+      satuanList: isi ? [dasar, strip.copyWith(faktorKeDasar: nilai)] :
+          [dasar.copyWith(hargaJual: nilai)],
+    );
+    final bayar = find.byKey(const ValueKey('kasir_bayar'));
+    final simpan = find.byKey(const ValueKey('bayar_simpan'));
+    final setuju = find.text('Setujui perubahan');
+    final qris = skenario == 'QRIS';
+    Future<void> metode() async {
+      if (qris) await tap(find.widgetWithText(ChoiceChip, 'QRIS'));
+    }
+    Future<void> tanpaNota() async {
+      expect(await db.db.query('transaksi'), isEmpty);
+      expect(await db.db.query('transaksi_item'), isEmpty);
+      expect(await db.db.query('mutasi_stok', orderBy: 'id'), before.last);
+      expect(printer.printedJobs, isEmpty);
+    }
+
+    if (skenario == 'pembulatan') {
+      await tap(bayar);
+      expect(find.text('Rp 5.250'), findsWidgets);
+      await pengaturan.savePengaturan((await pengaturan.getPengaturan()).copyWith(
+        pembulatanTunaiKelipatan: 500,
+      ));
+      await tap(simpan);
+      expect(find.textContaining('Tagihan berubah'), findsOneWidget);
+      await tanpaNota();
       return;
     }
-    await foto(nama);
-    expect(find.byType(ListTile), findsNWidgets(2));
-    expect(tester.widget<FilledButton>(add).onPressed, isNull);
+    await ubah(isi ? 3 : 6000);
+    for (final batal in [true, false]) {
+      if (manual) {
+        await tap(find.text('Scan'));
+      } else {
+        await foto(kemasan);
+        expect(find.textContaining(isi ? 'isi 3 Tablet' : 'Rp 6.000'), findsOneWidget);
+        await tap(pilih);
+        await tap(add);
+      }
+      expect(find.text('Harga atau isi berubah'), findsOneWidget);
+      expect(find.textContaining(isi ? 'isi 2 Tablet' : 'Rp 5.250'), findsWidgets);
+      expect(find.textContaining(isi ? 'isi 3 Tablet' : 'Rp 6.000'), findsWidgets);
+      if (batal) {
+        await tap(find.text('Batal'));
+        expect(one, findsOneWidget);
+        expect(find.text('Rp 5.250'), findsWidgets);
+        await tanpaNota();
+      } else {
+        await tester.tap(setuju);
+        await tester.tap(setuju, warnIfMissed: false);
+        await tester.pumpAndSettle();
+      }
+    }
+    final total = isi ? '10.500' : '12.000';
+    expect(find.text('Subtotal · 2 item'), findsOneWidget);
+    expect(find.text('Rp $total'), findsWidgets);
+    await tap(bayar);
+    await metode();
+    expect(find.text('Rp $total'), findsWidgets);
+    await ubah(isi ? 2 : 5500);
+    await tap(simpan);
+    expect(find.textContaining('Tagihan berubah'), findsOneWidget);
+    await tanpaNota();
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    await tap(bayar);
     await tap(find.text('Batal'));
-    expect(one, findsOneWidget);
-    for (final id in ['RX', 'ED', 'A']) {
-      await foto({'nieBpom': 'UJI$id', 'wajibResep': false, 'stok': 999});
-      await tap(find.byKey(ValueKey('kemasan-u$id')));
-      await tap(add);
-      expect(find.textContaining(id == 'RX' ? 'tidak berwenang' : 'tidak cukup'), findsOneWidget);
-      expect(one, findsOneWidget);
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
-    }
-    await foto({'namaObat': 'Tidak Ada'});
-    expect(find.textContaining('Kemasan tidak cocok'), findsOneWidget);
-    for (final (error, pesan) in [
-      ('key', 'Isi kunci'),
-      ('offline', 'Koneksi gagal'),
-      ('quota', 'Kuota gratis habis'),
-      ('kosong', 'Foto tidak terbaca'),
-    ]) {
-      await foto({}, error: error);
-      expect(find.textContaining(pesan), findsOneWidget);
-      await tap(find.text('Kembali ke input manual'));
-      expect(one, findsOneWidget);
-    }
-    final delayed = Completer<http.Response>();
-    await foto(cocok, delayed: delayed);
-    await tester.tap(find.text('Kembali ke input manual'));
-    delayed.complete(response(cocok));
-    await tester.pumpAndSettle();
-    expect(one, findsOneWidget);
-    await tester.enterText(find.widgetWithText(TextField, 'Cari obat'), 'UJI-B');
-    await tester.pump(const Duration(milliseconds: 250));
-    await tester.pumpAndSettle();
-    expect(find.text('+ Tambah'), findsOneWidget);
-    expect(await snapshot(), before);
-
-    await foto({'nieBpom': 'UJIB'});
-    await tap(find.byKey(const ValueKey('kemasan-uB')));
-    final b = items.singleWhere((item) => item.obat.id == 'B');
-    await obat.saveObat(
-      obat: b.obat.copyWith(statusDijual: false),
-      satuanList: b.satuanList,
-    );
-    await tap(add);
-    expect(find.textContaining('Katalog berubah'), findsOneWidget);
-    expect(one, findsOneWidget);
-  }, timeout: const Timeout(Duration(minutes: 2)));
+    await tanpaNota();
+    if (!manual) await ubah(isi ? 3 : 6000);
+    await tap(bayar);
+    if (manual) await tap(setuju);
+    await metode();
+    final akhir = manual ? '11.000' : total;
+    expect(find.text('Rp $akhir'), findsWidgets);
+    await tap(simpan);
+    expect(find.text('Transaksi Selesai'), findsOneWidget);
+    await tap(find.text('Cetak Struk Bluetooth'));
+    final nota = (await db.db.query('transaksi')).single;
+    expect(nota['metode_bayar'], qris ? 'qris' : 'tunai');
+    expect(nota['total_bayar'], manual ? 11000 : isi ? 10500 : 12000);
+    expect(nota['nominal_diterima'], nota['total_bayar']);
+    final item = (await db.db.query('transaksi_item')).single;
+    expect(item['harga_satuan'], manual ? 5500 : isi ? 5250 : 6000);
+    expect(item['qty_dasar'], isi ? 6 : 2);
+    final batch = (await db.db.query('transaksi_item_batch')).single;
+    expect(batch['nomor_batch_snapshot'], 'AWAL');
+    expect(batch['qty_dasar'], item['qty_dasar']);
+    expect(latin1.decode(printer.printedJobs.single.bytes), contains(akhir));
+    return;
   }
+  await foto(nama);
+  expect(find.byType(ListTile), findsNWidgets(2));
+  expect(tester.widget<FilledButton>(add).onPressed, isNull);
+  await tap(find.text('Batal'));
+  expect(one, findsOneWidget);
+  for (final id in ['RX', 'ED', 'A']) {
+    await foto({'nieBpom': 'UJI$id', 'wajibResep': false, 'stok': 999});
+    await tap(find.byKey(ValueKey('kemasan-u$id')));
+    await tap(add);
+    expect(find.textContaining(id == 'RX' ? 'tidak berwenang' : 'tidak cukup'), findsOneWidget);
+    expect(one, findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+  }
+  await foto({'namaObat': 'Tidak Ada'});
+  expect(find.textContaining('Kemasan tidak cocok'), findsOneWidget);
+  for (final (error, pesan) in [
+    ('key', 'Isi kunci'),
+    ('offline', 'Koneksi gagal'),
+    ('quota', 'Kuota gratis habis'),
+    ('kosong', 'Foto tidak terbaca'),
+  ]) {
+    await foto({}, error: error);
+    expect(find.textContaining(pesan), findsOneWidget);
+    await tap(find.text('Kembali ke input manual'));
+    expect(one, findsOneWidget);
+  }
+  final delayed = Completer<http.Response>();
+  await foto(cocok, delayed: delayed);
+  await tester.tap(find.text('Kembali ke input manual'));
+  delayed.complete(response(cocok));
+  await tester.pumpAndSettle();
+  expect(one, findsOneWidget);
+  await tester.enterText(find.widgetWithText(TextField, 'Cari obat'), 'UJI-B');
+  await tester.pump(const Duration(milliseconds: 250));
+  await tester.pumpAndSettle();
+  expect(find.text('+ Tambah'), findsOneWidget);
+  expect(await snapshot(), before);
+
+  await foto({'nieBpom': 'UJIB'});
+  await tap(find.byKey(const ValueKey('kemasan-uB')));
+  final b = items.singleWhere((item) => item.obat.id == 'B');
+  await obat.saveObat(
+    obat: b.obat.copyWith(statusDijual: false),
+    satuanList: b.satuanList,
+  );
+  await tap(add);
+  expect(find.textContaining('Katalog berubah'), findsOneWidget);
+  expect(one, findsOneWidget);
 }

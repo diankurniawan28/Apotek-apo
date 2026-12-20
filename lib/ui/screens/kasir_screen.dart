@@ -514,7 +514,9 @@ class _KasirScreenState extends State<KasirScreen> {
         return false;
       }
       if (_berubah(line.satuan, baru) &&
-          !await _setujuiPerubahan(line, baru, jumlah: line.qtyInput)) return false;
+          !await _setujuiPerubahan(line, baru, jumlah: line.qtyInput)) {
+        return false;
+      }
     }
     return mounted && _cart.isNotEmpty && seq == _loadSeq;
   }
@@ -931,28 +933,26 @@ class _KasirScreenState extends State<KasirScreen> {
   }
 
   bool _checkoutOpening = false;
+  bool _memeriksaKeranjang = false;
 
   Future<void> _lanjutCheckout() async {
-    if (_checkoutOpening || _cart.isEmpty) return;
+    if (_memeriksaKeranjang || _checkoutOpening || _cart.isEmpty) return;
     if (_hasActiveUsers && _activeShift == null) {
       _showSnack(
         'Belum ada shift kasir yang dibuka. Buka shift terlebih dahulu di tab Shift & Pengguna sebelum mencatat penjualan.',
       );
       return;
     }
-    setState(() => _checkoutOpening = true);
+    _memeriksaKeranjang = true;
     try {
-      if (!await _periksaKeranjang() || !mounted) {
-        if (mounted) setState(() => _checkoutOpening = false);
-        return;
-      }
+      if (!await _periksaKeranjang() || !mounted) return;
     } catch (_) {
-      if (mounted) {
-        setState(() => _checkoutOpening = false);
-        _showSnack('Gagal memeriksa keranjang. Coba lagi.');
-      }
+      if (mounted) _showSnack('Gagal memeriksa keranjang. Coba lagi.');
       return;
+    } finally {
+      _memeriksaKeranjang = false;
     }
+    setState(() => _checkoutOpening = true);
     final requests = _cart.map((l) => l.toRequest()).toList();
     final evaluasi = evaluasiKepatuhanKeranjang(requests);
     if (_hasActiveUsers &&

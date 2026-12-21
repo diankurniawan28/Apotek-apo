@@ -7296,16 +7296,18 @@ void main() {
       },
     );
 
-    for (final urutan in ['jurnal dahulu', 'batal dahulu', 'sah terlambat']) {
+    for (final urutan in ['jurnal dahulu', 'batal dahulu', 'sah terlambat',
+        'v29 sah', 'v29 duplikat', 'v29 applied sah', 'v29 applied duplikat']) {
       test('Faktur lama tanpa referensi: $urutan', () async {
         final dir = await createDatabaseDirectory('jurnal-pbf-');
-        Future<void> buka() async {
+        final migrasi = urutan.startsWith('v29');
+        Future<void> buka([int versi = AppDatabase.schemaVersion]) async {
           await devA.close();
           devA = _DeviceEnv(appDb: await AppDatabase.openAtPath(
-              '${dir.path}/a.db', factory: databaseFactoryFfiNoIsolate),
+              '${dir.path}/a.db', factory: databaseFactoryFfiNoIsolate, version: versi),
               clock: () => clockA);
         }
-        await buka();
+        await buka(migrasi ? 29 : AppDatabase.schemaVersion);
         await pairAandB();
         await buatStokPatch();
         const sup = Supplier(id: 'sup-pbf', kodeSupplier: 'SUP-A-0020',
@@ -7316,7 +7318,7 @@ void main() {
         Future<String> posting(_DeviceEnv dev, String nomor) async {
           final draft = await dev.pembelianRepo.saveDraftPembelian(
             supplierId: sup.id, nomorFaktur: nomor,
-            tanggalFakturInput: '2026-12-06', tanggalTerimaInput: '2026-12-06',
+            tanggalFakturInput: dev == devB && urutan.endsWith(' sah') ? '2026-12-05' : '2026-12-06', tanggalTerimaInput: '2026-12-06',
             metodePembayaran: MetodePembayaranPembelian.tempo,
             tanggalJatuhTempoInput: '2026-12-30', verifikasiFisikSesuai: true,
             items: [PembelianItemInput(obat: obatPatch, satuan: satuanObatPatch.first,
@@ -7331,7 +7333,7 @@ void main() {
         final b = await posting(devB, sah ? 'PBF-2' : 'PBF-1');
         expect(a, isNot(b));
         await devA.syncRepo.syncNow();
-        if (!sah) {
+        if (!sah && !migrasi) {
           await devB.pembelianRepo.batalkanPembelian(
               pembelianId: b, alasanBatal: 'Uji pembatalan');
         }
@@ -7354,6 +7356,92 @@ void main() {
               'jurnal', 'jurnal_baris'])
             await devA.appDb.db.query(tabel, orderBy: 'id'),
         ];
+        Future<void> cekJurnal(int jumlah) async {
+          final rows = await devA.appDb.db.rawQuery('''
+            SELECT j.id, j.sumber_id, SUM(b.debit) AS d, SUM(b.kredit) AS k
+            FROM jurnal j LEFT JOIN jurnal_baris b ON b.jurnal_id = j.id
+            WHERE j.tipe_sumber = 'pembelian' GROUP BY j.id
+          ''');
+          expect(rows.map((r) => r['sumber_id']), unorderedEquals([a, if (jumlah == 2) b]));
+          for (final row in rows) {
+            expect(row['d'], 2000, reason: row['id'].toString());
+            expect(row['k'], row['d'], reason: row['id'].toString());
+          }
+        }
+        void kirim(String nama, String id) {
+          final event = paket[nama]!;
+          server.injectRawEvent(eventId: id, sourceDeviceId: 'hp-b',
+              aggregateType: event['aggregate_type'] as String,
+              aggregateId: event['aggregate_id'] as String,
+              eventType: event['event_type'] as String,
+              hlcTimestamp: event['hlc_timestamp'] as String,
+              payload: event['payload'] as Map<String, Object?>);
+        }
+        if (migrasi) {
+          const nomor = 'PBF-1-KONFLIK-B';
+          final isi = paket['pembelian_posted']!['payload'] as Map;
+          (isi['pembelian'] as Map)['nomor_faktur'] = nomor;
+          kirim('pembelian_posted', 'lama-b');
+          await devA.syncRepo.syncNow();
+          final db = devA.appDb.db;
+          expect(await db.getVersion(), 29);
+          expect(await db.query('pembelian'), hasLength(2));
+          await db.insert('sync_konflik', {
+            'id': 'lama', 'tipe_konflik': 'duplikat_faktur_pbf', 'tingkat': 'sedang',
+            'status': 'terbuka', 'entitas_id': b, 'ringkasan': 'Nomor lama',
+            'created_at': clockA.toIso8601String(), 'detail_json': jsonEncode({
+              'pembelian_id': b, 'original_nomor_faktur': 'PBF-1', 'resolved_nomor_faktur': nomor,
+            }),
+          });
+          await devA.syncRepo.selesaikanKonflikNonStok(
+              konflikId: 'lama', alasanRekonsiliasi: 'Pemeriksaan fisik sintetis');
+          final sudah = urutan.contains('applied');
+          final beda = urutan.endsWith(' sah');
+          if (sudah) {
+            kirim('pembelian', 'lama-j');
+            await db.insert('sync_applied_events', {
+              'event_id': 'lama-j', 'source_device_id': 'hp-b', 'event_type': 'jurnal_posted',
+              'server_seq': server._events.last['server_seq'], 'status': 'applied',
+              'applied_at': clockA.toIso8601String(),
+            });
+          }
+          Future<void> cekJejakB() async {
+            final row = (await devA.appDb.db.rawQuery('''
+              SELECT p.nomor_faktur, p.tanggal_faktur, p.status_faktur, p.status_pembayaran,
+                     p.total_faktur, m.qty_masuk
+              FROM pembelian p JOIN pembelian_item i ON i.pembelian_id = p.id
+              JOIN mutasi_stok m ON m.id = i.mutasi_stok_id WHERE p.id = ?
+            ''', [b])).single;
+            expect(row, {
+              'nomor_faktur': nomor, 'tanggal_faktur': beda ? '2026-12-05' : '2026-12-06',
+              'status_faktur': 'diposting', 'status_pembayaran': 'belum_lunas',
+              'total_faktur': 2000, 'qty_masuk': 5,
+            });
+          }
+          await cekJejakB();
+          await cekJurnal(1);
+          final sebelum = await saldo();
+          final tiket = await db.query('sync_konflik', where: "id = 'lama'");
+          expect(jsonDecode(tiket.single['detail_json'] as String)['original_nomor_faktur'], 'PBF-1');
+          expect(tiket.single['status'], 'selesai');
+          await buka();
+          if (!sudah) kirim('pembelian', 'lama-j');
+          for (var n = 0; n < 2; n++) {
+            await devA.syncRepo.syncNow();
+            await buka();
+            final baru = devA.appDb.db;
+            expect(await baru.getVersion(), 30);
+            expect(await baru.query('sync_konflik', where: "id = 'lama'"), tiket);
+            expect((await baru.query('sync_applied_events', where: "event_id = 'lama-j'"))
+                .single['status'], sudah || beda ? 'applied' : 'skipped_duplicate');
+            await cekJejakB();
+            await cekJurnal(!sudah && beda ? 2 : 1);
+            final akhir = await saldo();
+            expect(akhir.take(3), sebelum.take(3));
+            if (sudah || !beda) expect(akhir, sebelum);
+          }
+          return;
+        }
         final awal = await saldo();
         final tahap = [
           if (urutan == 'batal dahulu') ...['pembelian_reversed', 'batal_faktur_pbf'],
@@ -7364,14 +7452,8 @@ void main() {
         final dikirim = <String>[];
         for (var putaran = 0; putaran < 2; putaran++) {
           for (final nama in tahap) {
-            final event = paket[nama]!;
             dikirim.add('uji-$nama-$putaran');
-            server.injectRawEvent(eventId: 'uji-$nama-$putaran', sourceDeviceId: 'hp-b',
-                aggregateType: event['aggregate_type'] as String,
-                aggregateId: event['aggregate_id'] as String,
-                eventType: event['event_type'] as String,
-                hlcTimestamp: event['hlc_timestamp'] as String,
-                payload: event['payload'] as Map<String, Object?>);
+            kirim(nama, dikirim.last);
             await devA.syncRepo.syncNow();
             if (nama == 'pembelian_posted') diterima = true;
             if (putaran == 0 && ((sah && !diterima) || (!sah && nama == 'pembelian_posted'))) {
@@ -7398,6 +7480,7 @@ void main() {
               expect(tunggu.single['status'], sah || diterima ? 'selesai' : 'terbuka');
               if (!sah || !diterima) expect(await saldo(), awal, reason: nama);
               final jumlah = sah && diterima ? 2 : 1;
+              await cekJurnal(jumlah);
               expect(await db.query('pembelian'), hasLength(jumlah));
               expect(await db.query('mutasi_stok', where: "jenis_ref = 'faktur_pbf'"),
                   hasLength(jumlah));

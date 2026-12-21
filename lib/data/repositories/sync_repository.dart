@@ -5477,11 +5477,35 @@ class SyncRepository {
     }
   }
 
-  Future<bool> _fakturDitahan(Transaction txn, String id) async =>
-      (await txn.query('sync_konflik', columns: ['id'],
-          where: "tipe_konflik = 'duplikat_faktur_pbf' AND entitas_id = ? "
-              "AND NOT EXISTS (SELECT 1 FROM pembelian p WHERE p.id = sync_konflik.entitas_id)",
-          whereArgs: [id], limit: 1)).isNotEmpty;
+  Future<bool> _fakturDitahan(Transaction txn, String id) async {
+    final tiket = await txn.query('sync_konflik', columns: ['status', 'detail_json'],
+        where: "tipe_konflik = 'duplikat_faktur_pbf' AND entitas_id = ?", whereArgs: [id]);
+    if (tiket.isEmpty) return false;
+    // Sebelum v30, nomor sama pada tanggal berbeda juga diberi akhiran KONFLIK.
+    final sumber = await txn.query('pembelian', where: 'id = ?', whereArgs: [id]);
+    if (sumber.isEmpty) return true;
+    final faktur = sumber.single;
+    for (final t in tiket) {
+      if (t['status'] != 'selesai') return true;
+      final raw = t['detail_json'] as String?;
+      if (raw == null) return true;
+      try {
+        final data = jsonDecode(raw);
+        if (data is! Map || data['pembelian_id'] != id ||
+            data['resolved_nomor_faktur'] != faktur['nomor_faktur']) return true;
+        final nomor = data['original_nomor_faktur'];
+        if (nomor is! String || nomor.trim().isEmpty) return true;
+        final pembanding = await txn.query('pembelian', columns: ['tanggal_faktur'],
+            where: 'supplier_id = ? AND nomor_faktur = ? AND id != ?',
+            whereArgs: [faktur['supplier_id'], nomor.trim(), id]);
+        if (pembanding.isEmpty ||
+            pembanding.any((p) => p['tanggal_faktur'] == faktur['tanggal_faktur'])) return true;
+      } on FormatException {
+        return true;
+      }
+    }
+    return false;
+  }
 
   Future<String?> _fakturKembar(Transaction txn, String id, Map<String, Object?> header) async {
     final rows = await txn.rawQuery('''

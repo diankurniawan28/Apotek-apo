@@ -43,4 +43,4 @@ jobs:
         run: flutter pub get
 
       - name: Uji kegagalan berkas dan tiket setelah serah
-        run: flutter test test/data/sync_two_device_e2e_test.dart --name 'Gagal hapus izin|Gagal rename hak|Tiket B aktif|Pemulihan lengkap profil|Batas offline: pulihkan|Gagal commit setelah hak' --reporter expanded
+        run: flutter test test/data/sync_two_device_e2e_test.dart --name 'Gagal hapus izin|Gagal rename hak|Tiket B aktif|Pemulihan lengkap profil|pulihkan izin di antara|Gagal commit setelah hak' --reporter expanded

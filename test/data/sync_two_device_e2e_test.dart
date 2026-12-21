@@ -7523,8 +7523,14 @@ void main() {
                   where: 'entitas_id = ? AND tipe_konflik = ?',
                   whereArgs: sah ? [dikirim.first, 'jurnal_beracun'] : [b, 'duplikat_faktur_pbf'])).single;
               expect(tiket['status'], 'terbuka');
-              await devA.syncRepo.selesaikanKonflikNonStok(
+              final tutup = devA.syncRepo.selesaikanKonflikNonStok(
                   konflikId: tiket['id'] as String, alasanRekonsiliasi: 'Pemeriksaan sintetis');
+              if (balik) {
+                await expectLater(tutup, throwsA(isA<DomainValidationException>().having(
+                    (e) => e.message, 'peran', contains('Perangkat Utama'))));
+              } else {
+                await tutup;
+              }
             }
             await devA.syncRepo.syncNow();
             for (final ulang in [false, true]) {
@@ -7542,7 +7548,7 @@ void main() {
               if (normal) {
                 expect(tunggu, isEmpty);
               } else {
-                expect(tunggu.single['status'], sah || diterima ? 'selesai' : 'terbuka');
+                expect(tunggu.single['status'], (sah && !balik) || diterima ? 'selesai' : 'terbuka');
               }
               expect(await db.rawQuery('''
                 SELECT b.jurnal_id FROM jurnal_baris b JOIN akun a ON a.id = b.akun_id
@@ -7570,7 +7576,7 @@ void main() {
               if (diterima && !sah) {
                 expect(await db.query('sync_konflik',
                     where: "tipe_konflik = 'duplikat_faktur_pbf' AND entitas_id = ?",
-                    whereArgs: [b]).then((rows) => rows.single['status']), 'selesai');
+                    whereArgs: [b]).then((rows) => rows.single['status']), balik ? 'terbuka' : 'selesai');
               }
             }
           }

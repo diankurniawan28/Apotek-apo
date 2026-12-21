@@ -8517,6 +8517,11 @@ void main() {
       await syncBothDirections();
       expect((await devA.resepRepo.getResepDetail(tunda.id))!.items.single.item.qtyInput, 3);
       expect(await versiTunda(), tetap);
+      await expectLater(devB.resepRepo.simpanSkriningResep(
+        resepId: tunda.id, administratif: StatusSkrining.sesuai,
+        farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+        statusTujuan: StatusResep.terskrin, apotekerId: apj.id,
+      ), throwsA(isA<DomainValidationException>()));
 
     });
 

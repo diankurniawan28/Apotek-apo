@@ -8972,7 +8972,7 @@ void main() {
           '${dir.path}/a.db', factory: databaseFactoryFfiNoIsolate,
         ), clock: () => clockA);
       }
-      if (offline || jumlahA != null) await bukaA();
+      if (offline || duaTiket || jumlahA != null) await bukaA();
       await bukaB();
       await pairAandB();
       await buatStokPatch();
@@ -9277,9 +9277,24 @@ void main() {
       await bukaB();
       expect(await sah(), isTrue);
       if (duaTiket) {
+        await bukaA();
         for (final dev in [devA, devB]) {
+          final db = dev.appDb.db;
+          final jejak = (await db.query('audit_apotek',
+              where: "entitas_id = ? AND aksi = 'penyelesaian_konflik_rsp'",
+              whereArgs: [r.id])).single;
+          expect(jejak['aktor_id'], apj.id);
+          expect(jejak['waktu'], isNotEmpty);
+          final pilihan = jsonDecode(jejak['detail_json'] as String) as Map;
+          expect(pilihan['pilihan'], 'lokal');
+          expect((pilihan['baris'] as List).single['qty_input'], dev == devA ? 5 : 4);
+          expect(await db.query('audit_apotek',
+              where: "entitas_id = ? AND aksi = 'penyerahan_resep'", whereArgs: [r.id]), isEmpty);
           final d = (await dev.resepRepo.getResepDetail(r.id))!;
           expect(d.items.single.item.qtyInput, dev == devA ? 5 : 4);
+          final peringatan = await dev.resepRepo.alasanTahan(d.resep);
+          expect(peringatan, contains('memilih isi lokal'));
+          expect(peringatan, contains('resep asli dan riwayat pengambilan'));
           expect(await dev.resepRepo.sudahDicatat(d.resep), isTrue);
           await expectLater(dev.resepRepo.validasiSiapSerahKeKasir(r.id), ditolak('keselarasan'));
           expect(await dev.appDb.db.query('transaksi'), isEmpty);
@@ -9316,6 +9331,7 @@ void main() {
           await expectLater(bayar(devA, 5, shiftA.id, versi: keranjang.versiDiperiksa),
               ditolak('Muat ulang'));
           await bayar(devA, 5, shiftA.id);
+          await expectLater(catat(devA), ditolak('Resep sudah final'));
           await expectLater(bayar(devA, 5, shiftA.id), ditolak('Hanya resep'));
         } else {
           try {

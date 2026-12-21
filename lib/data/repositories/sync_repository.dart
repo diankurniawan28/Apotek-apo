@@ -8705,7 +8705,9 @@ class SyncRepository {
       final id = j['sumber_id'] as String?;
       final faktur = _asMap(payload['faktur']);
       if (id != null && (await _fakturDitahan(txn, id) ||
-          (faktur != null && await _fakturKembar(txn, id, faktur) != null))) return;
+          (faktur != null && await _fakturKembar(txn, id, faktur) != null))) {
+        return;
+      }
     }
 
     final byId = await txn.query(

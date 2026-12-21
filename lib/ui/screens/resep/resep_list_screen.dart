@@ -49,7 +49,7 @@ class ResepListScreen extends StatefulWidget {
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
   final VoidCallback? onDataMutated;
-  final void Function(String resepId)? onSerahkanKeKasir;
+  final void Function(ResepDetail detail)? onSerahkanKeKasir;
 
   @override
   State<ResepListScreen> createState() => _ResepListScreenState();

@@ -1,20 +1,102 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../domain/models/domain_exceptions.dart';
 import '../../domain/utils/hlc_clock.dart';
 import '../repositories/putusan_sengketa_retur.dart';
 import '../repositories/retur_luar_shift.dart';
 import 'schema.dart';
 
 class AppDatabase {
-  AppDatabase._(this.db);
+  AppDatabase._(this.db, this.instalasiResep, [this._ruangPerangkat]);
+
+  final Directory? _ruangPerangkat;
 
   final Database db;
+  final String instalasiResep;
 
-  static const int schemaVersion = 29;
+  static Future<String> _identitasInstalasi(String path) async {
+    if (path == inMemoryDatabasePath) return const Uuid().v4();
+    final file = File('$path.instalasi');
+    if (!await file.exists()) {
+      await file.create(exclusive: true);
+      await file.writeAsString('${const Uuid().v4()}\n', flush: true);
+    }
+    final id = (await file.readAsLines()).firstOrNull ?? '';
+    if (id.length != 36) throw StateError('Identitas instalasi resep tidak valid.');
+    return id;
+  }
+
+  File? _hakSerah(String resepId) {
+    if (db.path == inMemoryDatabasePath) return null;
+    final nama = sha256.convert(utf8.encode('$instalasiResep:$resepId'));
+    return File(p.join('${db.path}.serah', '$nama'));
+  }
+
+  File _izinPerangkat(File hak) {
+    final ruang = _ruangPerangkat ?? Directory(p.join(p.dirname(db.path), 'izin-perangkat'));
+    return File(p.join(ruang.path, p.basename(hak.path)));
+  }
+
+  // Jangan menunggu event loop saat koneksi SQLite lain menunggu kunci penulis.
+  void buatHakSerah(String resepId) {
+    final hak = _hakSerah(resepId);
+    if (hak == null) return;
+    hak.parent.createSync(recursive: true);
+    hak.createSync(exclusive: true);
+    final izin = _izinPerangkat(hak);
+    izin.parent.createSync(recursive: true);
+    izin.createSync(exclusive: true);
+  }
+
+  File get _penanda => File('${db.path}.instalasi');
+
+  bool _belumDicoba(String resepId) {
+    final baris = _penanda.readAsLinesSync();
+    return baris.firstOrNull == instalasiResep &&
+        baris.skip(1).every((id) => id.length == 36 && id != resepId);
+  }
+
+  bool hakSerahTersedia(String resepId) {
+    final hak = _hakSerah(resepId);
+    if (hak == null) return true;
+    try {
+      return hak.existsSync() && _izinPerangkat(hak).existsSync() &&
+          !File('${hak.path}.terpakai').existsSync() && _belumDicoba(resepId);
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  // Jika commit SQLite gagal sesudah ini, tahan penyerahan untuk pemeriksaan.
+  void gunakanHakSerah(String resepId) {
+    final hak = _hakSerah(resepId);
+    if (hak == null) return;
+    try {
+      if (!_belumDicoba(resepId)) {
+        throw const DomainValidationException(
+          'Riwayat hak serah tidak pasti. Minta apoteker memeriksa nota asli.',
+        );
+      }
+      // Penanda lama hanya berisi UUID tanpa akhir baris. Jejak ini mendahului COMMIT.
+      final pemisah = _penanda.readAsStringSync().endsWith('\n') ? '' : '\n';
+      _penanda.writeAsStringSync('$pemisah$resepId\n', mode: FileMode.append, flush: true);
+      // Izin di luar profil hanya dibuat saat resep lahir, tidak saat pemulihan.
+      _izinPerangkat(hak).deleteSync();
+      hak.renameSync('${hak.path}.terpakai');
+    } on FileSystemException {
+      throw const DomainValidationException(
+        'Tidak dapat memastikan hak serah. Minta apoteker memeriksa riwayat pengambilan.',
+      );
+    }
+  }
+
+  static const int schemaVersion = 30;
 
   static Future<bool> hasShiftRefundSchema(DatabaseExecutor db) async {
     return await readSchemaVersion(db) >= 22;
@@ -34,14 +116,25 @@ class AppDatabase {
     }
     final dbFolder = await getDatabasesPath();
     final dbPath = p.join(dbFolder, defaultDbFileName);
-    return openAtPath(dbPath);
+    return openAtPath(dbPath, ruangPerangkat: Directory(p.join(
+        p.dirname(dbFolder), 'no_backup', 'izin-resep')));
   }
 
   static Future<AppDatabase> openAtPath(
     String dbPath, {
     DatabaseFactory? factory,
+    Directory? ruangPerangkat,
     int version = schemaVersion,
   }) async {
+    Future<AppDatabase> selesai(Database database) async {
+      try {
+        return AppDatabase._(database, await _identitasInstalasi(dbPath), ruangPerangkat);
+      } catch (_) {
+        await database.close();
+        rethrow;
+      }
+    }
+
     if (factory != null) {
       final database = await factory.openDatabase(
         dbPath,
@@ -54,7 +147,7 @@ class AppDatabase {
           onOpen: _onOpen,
         ),
       );
-      return AppDatabase._(database);
+      return selesai(database);
     }
     final database = await openDatabase(
       dbPath,
@@ -64,7 +157,7 @@ class AppDatabase {
       onUpgrade: _onUpgrade,
       onOpen: _onOpen,
     );
-    return AppDatabase._(database);
+    return selesai(database);
   }
 
   static Future<AppDatabase> openForTesting({
@@ -83,7 +176,7 @@ class AppDatabase {
         onOpen: _onOpen,
       ),
     );
-    return AppDatabase._(database);
+    return AppDatabase._(database, const Uuid().v4());
   }
 
   // Foreign keys diaktifkan di onOpen (setelah migrasi tabel v5 selesai) agar rebuild tabel batch_obat aman.
@@ -101,6 +194,11 @@ class AppDatabase {
     final userVersion = versionRows.isEmpty
         ? 0
         : ((versionRows.first.values.first as int?) ?? 0);
+    if (userVersion >= 7) {
+      await db.execute('''CREATE TABLE IF NOT EXISTS asal_resep_lokal (
+        resep_id TEXT PRIMARY KEY, perangkat TEXT NOT NULL, instalasi TEXT NOT NULL
+      )''');
+    }
     if (userVersion < schemaVersion) return;
     final needsV7Columns = await _needsV7CompatColumns(db);
     final needsStatusBayar = await _needsStatusBayarCompat(db);
@@ -238,6 +336,7 @@ class AppDatabase {
     if (version >= 26) await _applyV26Schema(db);
     if (version >= versiOtorisasiSengketa) await pasangOtorisasiSengketa(db);
     if (version >= 29) await _applyV29Swamedikasi(db);
+    if (version >= 30) await _indeksFaktur(db);
   }
 
   static Future<void> _onUpgrade(
@@ -311,6 +410,12 @@ class AppDatabase {
       await pasangOtorisasiSengketa(db);
     }
     if (oldVersion < 29 && newVersion >= 29) await _applyV29Swamedikasi(db);
+    if (oldVersion < 30 && newVersion >= 30) await _indeksFaktur(db);
+  }
+
+  static Future<void> _indeksFaktur(DatabaseExecutor db) async {
+    await db.execute('DROP INDEX IF EXISTS idx_pembelian_supplier_faktur_aktif');
+    await db.execute(indeksFakturAktif);
   }
 
   static Future<void> _applyV29Swamedikasi(DatabaseExecutor db) async {

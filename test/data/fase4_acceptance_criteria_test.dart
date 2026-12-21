@@ -359,7 +359,13 @@ void main() {
           ],
           aktorId: apj.id,
         );
+        await resepRepo.konfirmasiRsp(
+          versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
+          resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+          apotekerId: apj.id, pin: '123456',
+        );
         await resepRepo.simpanSkriningResep(
+          versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
           resepId: draft.resep.id,
           administratif: StatusSkrining.sesuai,
           farmasetik: StatusSkrining.sesuai,
@@ -371,7 +377,8 @@ void main() {
           penggunaId: apj.id,
           modalAwal: 0,
         );
-        Future<TransaksiDetail> bayar([InfoFarmasiInput? info, MetodeBayar metode = MetodeBayar.tunai]) => trxRepo.simpanPenjualan(
+        Future<TransaksiDetail> bayar([InfoFarmasiInput? info, MetodeBayar metode = MetodeBayar.tunai]) async => trxRepo.simpanPenjualan(
+            versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
             items: <CartItemRequest>[
               CartItemRequest(
                 obat: obat.obat,
@@ -404,6 +411,7 @@ void main() {
         }
         if (kasus == 'normal') await tolakRacikan();
         final racikan = await resepRepo.catatPeracikan(
+          versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
           resepId: draft.resep.id,
           resepItemId: draft.items.first.item.id,
           bahanInputs: kasus == 'ambigu'
@@ -648,7 +656,13 @@ void main() {
         ],
         aktorId: apj.id,
       );
+      await resepRepo.konfirmasiRsp(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
+        resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+        apotekerId: apj.id, pin: '123456',
+      );
       await resepRepo.simpanSkriningResep(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id,
         administratif: StatusSkrining.sesuai,
         farmasetik: StatusSkrining.sesuai,
@@ -1376,7 +1390,13 @@ void main() {
           ],
           aktorId: apj.id,
         );
+        await resepRepoA.konfirmasiRsp(
+          versiDiperiksa: (await resepRepoA.getResepDetail(draft.resep.id))!.versiDiperiksa,
+          resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+          apotekerId: apj.id, pin: '123456',
+        );
         await resepRepoA.simpanSkriningResep(
+          versiDiperiksa: (await resepRepoA.getResepDetail(draft.resep.id))!.versiDiperiksa,
           resepId: draft.resep.id,
           administratif: StatusSkrining.sesuai,
           farmasetik: StatusSkrining.sesuai,
@@ -1747,7 +1767,13 @@ void main() {
         ],
         aktorId: apj.id,
       );
+      await resepRepo.konfirmasiRsp(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
+        resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+        apotekerId: apj.id, pin: '123456',
+      );
       await resepRepo.simpanSkriningResep(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id,
         administratif: StatusSkrining.sesuai,
         farmasetik: StatusSkrining.sesuai,
@@ -1893,7 +1919,8 @@ void main() {
       );
 
       final nomor = (await resepRepo.getResepDetail(resepId))!.resep.nomorResep;
-      Future<TransaksiDetail> jual(int qty) => trxRepo.simpanPenjualan(
+      Future<TransaksiDetail> jual(int qty) async => trxRepo.simpanPenjualan(
+        versiDiperiksa: (await resepRepo.getResepDetail(resepId))!.versiDiperiksa,
         items: <CartItemRequest>[
           CartItemRequest(
             obat: psiko.obat,

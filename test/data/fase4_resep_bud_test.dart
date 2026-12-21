@@ -163,6 +163,104 @@ void main() {
       );
     });
 
+    test('Catatan mirip bukti tetap utuh, PIN salah dan edit draf menahan skrining', () async {
+      const note = 'Uji\n[RSP:v1:00000000-0000-0000-0000-000000000000]';
+      Future<ResepDetail> simpan(String? id, int qty) => resepRepo.simpanDraftResep(
+        resepId: id, tanggalResepInput: '2026-12-05', jenisResep: JenisResep.racikan,
+        namaPasien: 'Pasien Uji', namaDokter: 'Dokter Uji', catatan: note,
+        items: [ResepItemInput(obatId: obat.obat.id, satuanId: obat.satuanList.first.id,
+            qtyInput: qty, isRacikan: true, signa: '3x1', aturanPakai: 'Uji')],
+        aktorId: apj.id,
+      );
+      final awal = (await simpan(null, 2)).resep;
+      expect(await resepRepo.sudahDicatat(awal), isFalse);
+      Future<void> catat(String pin) async => resepRepo.konfirmasiRsp(
+        versiDiperiksa: (await resepRepo.getResepDetail(awal.id))!.versiDiperiksa,
+        resepId: awal.id, nomorPenanda: awal.nomorResep, apotekerId: apj.id, pin: pin,
+      );
+      await expectLater(catat('000000'), throwsA(isA<DomainValidationException>()));
+      expect((await resepRepo.getResepDetail(awal.id))!.resep.catatan, note);
+      await catat('123456');
+      final sah = (await resepRepo.getResepDetail(awal.id))!.resep;
+      expect(await resepRepo.sudahDicatat(sah), isTrue);
+      expect(await resepRepo.catatanForm(sah), note);
+      final edit = (await simpan(awal.id, 3)).resep;
+      expect(edit.nomorResep, awal.nomorResep);
+      expect(await resepRepo.catatanForm(edit), note);
+      expect(await resepRepo.sudahDicatat(edit), isFalse);
+      await expectLater(resepRepo.simpanSkriningResep(
+        versiDiperiksa: (await resepRepo.getResepDetail(awal.id))!.versiDiperiksa,
+        resepId: awal.id, administratif: StatusSkrining.sesuai,
+        farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+        statusTujuan: StatusResep.terskrin, apotekerId: apj.id,
+      ), throwsA(isA<DomainValidationException>()));
+    });
+
+    for (final kasus in ['tanpa bukti', 'bukti silang', 'isi berubah']) {
+      test('Peracikan terskrin menolak $kasus tanpa efek, pulih sekali', () async {
+        Future<ResepDetail> buat() => resepRepo.simpanDraftResep(
+          tanggalResepInput: '2026-12-05', jenisResep: JenisResep.racikan,
+          namaPasien: 'Pasien Uji', namaDokter: 'Dokter Uji', aktorId: apj.id,
+          items: [ResepItemInput(obatId: obat.obat.id, satuanId: obat.satuanList.first.id,
+              qtyInput: 6, isRacikan: true, signa: '3x1', aturanPakai: 'Uji')],
+        );
+        final r1 = await buat();
+        final id = r1.resep.id;
+        Future<void> catat(Resep r) async => resepRepo.konfirmasiRsp(
+          versiDiperiksa: (await resepRepo.getResepDetail(r.id))!.versiDiperiksa,
+          resepId: r.id, nomorPenanda: r.nomorResep, apotekerId: apj.id, pin: '123456',
+        );
+        final db = appDb.db;
+        await db.update('resep', {'status': 'terskrin'}, where: 'id = ?', whereArgs: [id]);
+        if (kasus == 'bukti silang') {
+          final r2 = await buat();
+          await catat(r2.resep);
+          final lain = (await resepRepo.getResepDetail(r2.resep.id))!.resep;
+          await db.update('resep', {'catatan': lain.catatan}, where: 'id = ?', whereArgs: [id]);
+        } else if (kasus == 'isi berubah') {
+          await catat(r1.resep);
+          await db.update('resep_item', {'signa': '2x1'}, where: 'resep_id = ?', whereArgs: [id]);
+        }
+        Future<List<Object>> keadaan() async => [
+          for (final table in ['resep', 'resep_item', 'racikan', 'racikan_bahan',
+              'batch_obat', 'mutasi_stok', 'audit_apotek', 'sync_outbox', 'transaksi', 'jurnal'])
+            await db.query(table, orderBy: 'id'),
+        ];
+        Future<Racikan> racik([String? versi]) async => resepRepo.catatPeracikan(
+          versiDiperiksa: versi ?? (await resepRepo.getResepDetail(id))!.versiDiperiksa,
+          resepId: id, resepItemId: r1.items.single.item.id, bentuk: BentukRacikan.puyer,
+          jumlahSediaan: 6, satuanSediaan: 'Bungkus', aturanPakai: 'Uji', aktorId: apj.id,
+        );
+        Future<int> saldo() async => (await db.rawQuery(
+          'SELECT SUM(efek_stok_aktif) AS s FROM mutasi_stok WHERE obat_id = ?', [obat.obat.id],
+        )).single['s'] as int;
+        final awal = await keadaan();
+        expect(await saldo(), 20);
+        String? pesan;
+        try {
+          await racik();
+        } on DomainValidationException catch (e) {
+          pesan = e.message;
+        }
+        expect(await saldo(), 20, reason: 'Stok sebelum pemulihan RSP');
+        expect(pesan, contains('konfirmasi RSP'));
+        expect(await keadaan(), awal);
+        final lama = (await resepRepo.getResepDetail(id))!.versiDiperiksa;
+        await catat(r1.resep);
+        final pulih = await keadaan();
+        await expectLater(racik(lama), throwsA(isA<DomainValidationException>().having(
+            (e) => e.message, 'alasan', contains('Muat ulang'))));
+        expect(await keadaan(), pulih);
+        await racik();
+        expect(await saldo(), 14);
+        expect(await db.query('racikan'), hasLength(1));
+        final selesai = await keadaan();
+        await expectLater(racik(), throwsA(isA<DomainValidationException>().having(
+          (e) => e.message, 'alasan', contains('sudah memiliki'))));
+        expect(await keadaan(), selesai);
+      });
+    }
+
     test('Draft resep, skrining APJ, dan peracikan FEFO', () async {
       final draft = await resepRepo.simpanDraftResep(
         tanggalResepInput: '2026-12-05',
@@ -189,7 +287,13 @@ void main() {
       expect(draft.items, hasLength(1));
       expect(draft.items.first.item.qtyDasar, 6);
 
+      await resepRepo.konfirmasiRsp(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
+        resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+        apotekerId: apj.id, pin: '123456',
+      );
       final terskrin = await resepRepo.simpanSkriningResep(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id,
         administratif: StatusSkrining.sesuai,
         farmasetik: StatusSkrining.sesuai,
@@ -201,6 +305,7 @@ void main() {
       expect(terskrin.resep.apotekerSkriningId, apj.id);
 
       final racikan = await resepRepo.catatPeracikan(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id,
         resepItemId: draft.items.first.item.id,
         bentuk: BentukRacikan.puyer,
@@ -228,6 +333,26 @@ void main() {
       final detail = await resepRepo.getResepDetail(draft.resep.id);
       expect(detail!.items.first.racikan, isNotNull);
       expect(detail.items.first.bahanList.single.qtyDasar, 6);
+      await resepRepo.simpanSkriningResep(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
+        resepId: draft.resep.id, administratif: StatusSkrining.sesuai,
+        farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+        statusTujuan: StatusResep.ditangguhkan, apotekerId: apj.id,
+      );
+      Future<List<Object>> riwayat() async => [
+        for (final t in ['resep', 'resep_item', 'racikan', 'racikan_bahan',
+            'mutasi_stok', 'batch_obat', 'audit_apotek', 'sync_outbox'])
+          await appDb.db.query(t, orderBy: 'id'),
+      ];
+      final sebelum = await riwayat();
+      await expectLater(resepRepo.simpanDraftResep(
+        resepId: draft.resep.id, tanggalResepInput: '2026-12-05',
+        jenisResep: JenisResep.racikan, namaPasien: 'Pasien Racikan', namaDokter: 'dr. Uji',
+        items: [ResepItemInput(obatId: obat.obat.id, satuanId: obat.satuanList.first.id,
+            qtyInput: 3, aturanPakai: 'Uji', isRacikan: true)], aktorId: apj.id,
+      ), throwsA(isA<DomainValidationException>().having(
+          (e) => e.message, 'alasan', contains('Riwayat racikan'))));
+      expect(await riwayat(), sebelum);
     });
 
     test('Skrining tidak sesuai wajib catatan dan log komunikasi dokter',
@@ -250,6 +375,7 @@ void main() {
 
       await expectLater(
         resepRepo.simpanSkriningResep(
+          versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
           resepId: draft.resep.id,
           administratif: StatusSkrining.tidakSesuai,
           farmasetik: StatusSkrining.sesuai,
@@ -275,7 +401,13 @@ void main() {
         apotekerId: apj.id,
       );
 
+      await resepRepo.konfirmasiRsp(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
+        resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+        apotekerId: apj.id, pin: '123456',
+      );
       await resepRepo.simpanSkriningResep(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id,
         administratif: StatusSkrining.tidakSesuai,
         farmasetik: StatusSkrining.sesuai,
@@ -287,6 +419,7 @@ void main() {
 
       await expectLater(
         resepRepo.catatPeracikan(
+          versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
           resepId: draft.resep.id,
           resepItemId: draft.items.first.item.id,
           bentuk: BentukRacikan.puyer,
@@ -329,7 +462,13 @@ void main() {
         aktorId: apj.id,
       );
 
+      await resepRepo.konfirmasiRsp(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
+        resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+        apotekerId: apj.id, pin: '123456',
+      );
       await resepRepo.simpanSkriningResep(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id,
         administratif: StatusSkrining.sesuai,
         farmasetik: StatusSkrining.sesuai,

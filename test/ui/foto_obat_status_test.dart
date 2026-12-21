@@ -78,14 +78,44 @@ void main() {
       expect(await db.db.query('obat'), isEmpty);
       await tap(minimum);
       expect(tester.widget<FilledButton>(verify).onPressed, isNotNull);
+      Future<List<Object>> perubahan() async => [
+        for (final tabel in ['obat', 'satuan_obat', 'pembelian', 'pembelian_item',
+            'mutasi_stok', 'batch_obat', 'jurnal', 'audit_apotek', 'sync_outbox'])
+          await db.db.query(tabel, orderBy: 'id'),
+      ];
+      final semula = await perubahan();
+      for (var i = 0; i < checks.evaluate().length; i++) {
+        await tap(checks.at(i));
+        expect(tester.widgetList<CheckboxListTile>(checks).where((c) => c.value == false),
+            hasLength(1));
+        expect(tester.widget<FilledButton>(verify).onPressed, isNull, reason: 'kolom $i');
+        expect(await perubahan(), semula);
+        await tap(checks.at(i));
+        expect(tester.widget<FilledButton>(verify).onPressed, isNotNull);
+      }
+      await tap(find.text('Koreksi'));
+      await tester.enterText(find.widgetWithText(TextField, 'Stok Minimal'), '8');
+      await advance();
+      await tap(find.text('Simpan'));
+      expect(find.widgetWithText(CheckboxListTile, 'Stok Minimal: 8'), findsOneWidget);
+      expect(tester.widgetList<CheckboxListTile>(checks).every((c) => c.value == false), isTrue);
+      expect(tester.widget<FilledButton>(verify).onPressed, isNull);
+      expect(await perubahan(), semula);
+      for (var i = 0; i < checks.evaluate().length; i++) {
+        await tap(checks.at(i));
+      }
+      await tap(find.descendant(of: dialog, matching: find.byType(DropdownButtonFormField<String>)));
+      await tap(find.text('APJ Uji').last);
+      await tester.enterText(find.widgetWithText(TextField, 'PIN apoteker'), '123456');
+      await advance();
       await tap(verify);
       final drug = (await db.db.query('obat')).single;
       expect(drug['status_dijual'], status == 'Dijual' ? 1 : 0);
-      expect(drug['stok_minimal'], 7);
+      expect(drug['stok_minimal'], 8);
       final log = (await db.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'")).single;
       final checked = jsonDecode(log['detail_json'] as String)['konfirmasi'];
       expect(checked['Status Penjualan'], status);
-      expect(checked['Stok Minimal'], '7');
+      expect(checked['Stok Minimal'], '8');
       expect(await db.db.query('mutasi_stok'), isEmpty);
     });
   }

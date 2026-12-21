@@ -105,7 +105,7 @@ class KasirScreen extends StatefulWidget {
   final PenggunaRepository? penggunaRepository;
   final ShiftRepository? shiftRepository;
   final ResepRepository? resepRepository;
-  final ValueNotifier<String?>? pendingResepIdNotifier;
+  final ValueNotifier<ResepDetail?>? pendingResepIdNotifier;
   final DocumentPrinterService? documentPrinterService;
   final BarcodeScanLauncher? barcodeScanner;
   final DateTime Function()? clock;
@@ -160,7 +160,7 @@ class _KasirScreenState extends State<KasirScreen> {
     widget.pendingResepIdNotifier?.addListener(_onPendingResepChanged);
     _loadCatalog();
     final initialResepId = widget.pendingResepIdNotifier?.value;
-    if (initialResepId != null && initialResepId.isNotEmpty) {
+    if (initialResepId != null) {
       _loadPendingResep(initialResepId);
     }
   }
@@ -189,17 +189,18 @@ class _KasirScreenState extends State<KasirScreen> {
 
   void _onPendingResepChanged() {
     final resepId = widget.pendingResepIdNotifier?.value;
-    if (resepId != null && resepId.isNotEmpty) {
+    if (resepId != null) {
       _loadPendingResep(resepId);
     }
   }
 
-  Future<void> _loadPendingResep(String resepId) async {
+  Future<void> _loadPendingResep(ResepDetail pilihan) async {
     final resepRepo = widget.resepRepository;
     if (resepRepo == null) return;
     widget.pendingResepIdNotifier?.value = null;
     try {
-      final detail = await resepRepo.validasiSiapSerahKeKasir(resepId);
+      final detail = await resepRepo.validasiSiapSerahKeKasir(pilihan.resep.id,
+          versiDiperiksa: pilihan.versiDiperiksa);
       final newLines = <_KasirCartLine>[];
       final today = _now();
       for (final itemDetail in detail.items) {
@@ -970,7 +971,8 @@ class _KasirScreenState extends State<KasirScreen> {
       if (!await _periksaKeranjang() || !mounted) return;
       final terkait = _attachedResep;
       if (terkait != null) {
-        await widget.resepRepository!.validasiSiapSerahKeKasir(terkait.resep.id);
+        await widget.resepRepository!.validasiSiapSerahKeKasir(terkait.resep.id,
+            versiDiperiksa: terkait.versiDiperiksa);
         if (!mounted || terkait != _attachedResep) return;
       }
     } on DomainValidationException catch (e) {

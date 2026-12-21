@@ -549,6 +549,7 @@ class ResepItemDetail {
 
 class ResepDetail {
   const ResepDetail({
+    required this.versiDiperiksa,
     required this.resep,
     required this.items,
     this.komunikasiList = const <ResepKomunikasi>[],
@@ -557,6 +558,7 @@ class ResepDetail {
     this.sipaApotekerSkrining,
   });
 
+  final String versiDiperiksa;
   final Resep resep;
   final List<ResepItemDetail> items;
   final List<ResepKomunikasi> komunikasiList;

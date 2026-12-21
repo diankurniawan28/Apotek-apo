@@ -3007,3 +3007,9 @@ const List<String> kSchemaV13TablesStatements = <String>[
   ON member_poin_mutasi(member_id, waktu)
   ''',
 ];
+
+const indeksFakturAktif = '''
+  CREATE UNIQUE INDEX idx_pembelian_supplier_faktur_aktif
+  ON pembelian(supplier_id, nomor_faktur, tanggal_faktur)
+  WHERE status_faktur != 'dibatalkan'
+''';

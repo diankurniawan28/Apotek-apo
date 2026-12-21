@@ -85,6 +85,7 @@ class _DelayedTransaksiRepository extends TransaksiRepository {
     String? shiftId,
     String? petugasId,
     String? resepId,
+    String? versiDiperiksa,
     DateTime? waktuTransaksiOverride,
   }) async {
     saveCalls++;
@@ -105,6 +106,7 @@ class _DelayedTransaksiRepository extends TransaksiRepository {
       shiftId: shiftId,
       petugasId: petugasId,
       resepId: resepId,
+      versiDiperiksa: versiDiperiksa,
       waktuTransaksiOverride: waktuTransaksiOverride,
     );
   }

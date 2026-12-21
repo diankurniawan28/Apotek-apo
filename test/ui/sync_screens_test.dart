@@ -31,6 +31,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 class _FakeSyncClient implements SyncApiClient {
+  _FakeSyncClient({this.jurnal});
+  final SyncPullEvent? jurnal;
+
   @override
   Future<SyncHealthResponse> checkHealth(String serverUrl) async {
     return const SyncHealthResponse(status: 'ok', latestServerSeq: 3);
@@ -105,6 +108,9 @@ class _FakeSyncClient implements SyncApiClient {
     required int sinceSeq,
     int limit = 100,
   }) async {
+    if (jurnal != null && sinceSeq == 0) {
+      return SyncPullResponse(events: [jurnal!], nextSeq: 1, latestServerSeq: 1, hasMore: false);
+    }
     return SyncPullResponse(
       events: const <SyncPullEvent>[],
       nextSeq: sinceSeq,
@@ -181,6 +187,37 @@ void main() {
     tearDown(() async {
       await appDb.close();
     });
+
+    for (final kasus in ['tanpa bukti', 'isi berbeda']) {
+      testWidgets('Konflik jurnal di layar rekonsiliasi setelah tarik biasa: $kasus',
+          (tester) async {
+        final lama = kasus == 'tanpa bukti';
+        const waktu = '2026-12-06T10:00:00Z';
+        final client = _FakeSyncClient(jurnal: const SyncPullEvent(
+          eventId: 'jurnal-lama', serverSeq: 1, eventType: 'jurnal_posted',
+          sourceDeviceId: 'pendamping', aggregateType: 'jurnal', aggregateId: 'j-1',
+          hlcTimestamp: '1796551200000-0-B', createdAt: waktu, receivedAt: waktu,
+          payload: {'jurnal': {'id': 'j-1', 'total_debit': 3000, 'total_kredit': 3000}},
+        ));
+        final repo = SyncRepository(appDb, client: client, clock: () => fixedToday);
+        await repo.bootstrapAsPrimary(serverUrl: 'https://apotek-sync.tailnet.ts.net',
+            bootstrapSecret: 'uji', deviceName: 'Utama sintetis');
+        await appDb.db.insert('sync_konflik', {
+          'id': 'lama', 'tipe_konflik': 'jurnal_beracun', 'entitas_id': 'jurnal-lama',
+          'tingkat': 'sedang', 'status': lama ? 'selesai' : 'terbuka', 'is_obat_terkendali': 0,
+          'ringkasan': lama ? 'Riwayat sintetis' : 'Jurnal sintetis tertunda',
+          'detail_json': lama ? '{}' : jsonEncode({'jurnal_sha256': '0' * 64}),
+          'created_at': waktu,
+        });
+        await repo.syncNow();
+        await repo.syncNow();
+        await tester.pumpWidget(MaterialApp(home: SyncReconciliationScreen(syncRepository: repo)));
+        await settleDb(tester);
+        expect(find.text('Konflik Terbuka (1)'), findsOneWidget);
+        expect(find.textContaining('Periksa paket jurnal asli sebelum pembukuan.').hitTestable(), findsOneWidget);
+        expect(find.text('Riwayat sintetis'), findsNothing);
+      });
+    }
 
     Future<String> seedCriticalConflict() async {
       const obat = Obat(

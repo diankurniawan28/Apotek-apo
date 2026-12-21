@@ -206,12 +206,18 @@ class JurnalRepository {
     // Jurnal ikut sync append-only. Baris disertakan utuh supaya perangkat
     // penerima menulis angka yang sama tanpa menghitung ulang HPP/PPN.
     if (await hasV5SyncSchema(txn)) {
+      // Jurnal bisa tiba sebelum paket stok faktur.
+      final faktur = tipeSumber == 'pembelian' || tipeSumber == 'batal_faktur_pbf'
+          ? await txn.query('pembelian', columns: ['supplier_id', 'nomor_faktur', 'tanggal_faktur'],
+              where: 'id = ?', whereArgs: [sumberId])
+          : null;
       await enqueueOutboxEvent(
         txn,
         aggregateType: 'jurnal',
         aggregateId: jurnalId,
         eventType: 'jurnal_posted',
         payload: <String, Object?>{
+          if (faktur != null && faktur.isNotEmpty) 'faktur': faktur.single,
           'jurnal': <String, Object?>{
             'id': jurnalId,
             'nomor_jurnal': nomorJurnal,

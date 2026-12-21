@@ -161,7 +161,7 @@ void main() {
   });
 
   test('Dua golongan layak, FEFO, buka ulang dan retry konkuren mempertahankan satu nota', () async {
-    expect(await db.db.getVersion(), 29);
+    expect(await db.db.getVersion(), 30);
     final bebas = await siapkanObat('bebas', GolonganObat.bebas, jumlah: 3);
     final obt = await siapkanObat('obt', GolonganObat.bebasTerbatas);
     final layanan = await draf('layanan-1');

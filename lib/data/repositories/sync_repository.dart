@@ -5492,14 +5492,18 @@ class SyncRepository {
       try {
         final data = jsonDecode(raw);
         if (data is! Map || data['pembelian_id'] != id ||
-            data['resolved_nomor_faktur'] != faktur['nomor_faktur']) return true;
+            data['resolved_nomor_faktur'] != faktur['nomor_faktur']) {
+          return true;
+        }
         final nomor = data['original_nomor_faktur'];
         if (nomor is! String || nomor.trim().isEmpty) return true;
         final pembanding = await txn.query('pembelian', columns: ['tanggal_faktur'],
             where: 'supplier_id = ? AND nomor_faktur = ? AND id != ?',
             whereArgs: [faktur['supplier_id'], nomor.trim(), id]);
         if (pembanding.isEmpty ||
-            pembanding.any((p) => p['tanggal_faktur'] == faktur['tanggal_faktur'])) return true;
+            pembanding.any((p) => p['tanggal_faktur'] == faktur['tanggal_faktur'])) {
+          return true;
+        }
       } on FormatException {
         return true;
       }

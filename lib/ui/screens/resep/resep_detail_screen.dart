@@ -48,7 +48,7 @@ class ResepDetailScreen extends StatefulWidget {
   final ThermalPrinterService? thermalPrinterService;
   final DocumentPrinterService? documentPrinterService;
   final DateTime Function()? clock;
-  final void Function(String resepId)? onSerahkanKeKasir;
+  final void Function(ResepDetail detail)? onSerahkanKeKasir;
 
   @override
   State<ResepDetailScreen> createState() => _ResepDetailScreenState();
@@ -1126,7 +1126,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
       await widget.resepRepository.validasiSiapSerahKeKasir(widget.resepId,
           versiDiperiksa: detail.versiDiperiksa);
       if (!mounted) return;
-      widget.onSerahkanKeKasir?.call(widget.resepId);
+      widget.onSerahkanKeKasir?.call(detail);
       Navigator.of(context).pop(true);
     } on DomainValidationException catch (e) {
       if (!mounted) return;
@@ -1152,7 +1152,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
     final canHandoff =
         r != null &&
         r.status == StatusResep.terskrin &&
-        widget.onSerahkanKeKasir != null;
+        _alasanTahan == null && widget.onSerahkanKeKasir != null;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {

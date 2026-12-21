@@ -362,7 +362,7 @@ void main() {
       await bukaUlang();
       expect((await resepRepo.validasiSiapSerahKeKasir(pulih.id)).resep.catatan,
           startsWith('[RSP tercatat palsu]'));
-      final pending = ValueNotifier<String?>(null);
+      final pending = ValueNotifier<ResepDetail?>(null);
       addTearDown(pending.dispose);
       final printer = FakeThermalPrinterService();
       Future<void> tap(Finder target) async {
@@ -401,7 +401,7 @@ void main() {
 
       await tap(find.byKey(const Key('resep_serahkan_kasir_btn')));
       await verifikasi();
-      expect(pending.value, awal.id);
+      expect(pending.value?.resep.id, awal.id);
       final terpilih = pending.value;
       pending.value = null;
       await tester.pumpWidget(MaterialApp(key: UniqueKey(), home: KasirScreen(

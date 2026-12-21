@@ -226,8 +226,8 @@ void main() {
               'batch_obat', 'mutasi_stok', 'audit_apotek', 'sync_outbox', 'transaksi', 'jurnal'])
             await db.query(table, orderBy: 'id'),
         ];
-        Future<Racikan> racik() async => resepRepo.catatPeracikan(
-          versiDiperiksa: (await resepRepo.getResepDetail(id))!.versiDiperiksa,
+        Future<Racikan> racik([String? versi]) async => resepRepo.catatPeracikan(
+          versiDiperiksa: versi ?? (await resepRepo.getResepDetail(id))!.versiDiperiksa,
           resepId: id, resepItemId: r1.items.single.item.id, bentuk: BentukRacikan.puyer,
           jumlahSediaan: 6, satuanSediaan: 'Bungkus', aturanPakai: 'Uji', aktorId: apj.id,
         );
@@ -245,7 +245,12 @@ void main() {
         expect(await saldo(), 20, reason: 'Stok sebelum pemulihan RSP');
         expect(pesan, contains('konfirmasi RSP'));
         expect(await keadaan(), awal);
+        final lama = (await resepRepo.getResepDetail(id))!.versiDiperiksa;
         await catat(r1.resep);
+        final pulih = await keadaan();
+        await expectLater(racik(lama), throwsA(isA<DomainValidationException>().having(
+            (e) => e.message, 'alasan', contains('Muat ulang'))));
+        expect(await keadaan(), pulih);
         await racik();
         expect(await saldo(), 14);
         expect(await db.query('racikan'), hasLength(1));

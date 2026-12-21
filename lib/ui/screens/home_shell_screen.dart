@@ -1,3 +1,4 @@
+import '../../domain/models/resep.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/absensi_repository.dart';
@@ -124,7 +125,7 @@ class HomeShellScreen extends StatefulWidget {
 class _HomeShellScreenState extends State<HomeShellScreen> {
   late int _currentIndex;
   final ValueNotifier<int> _refreshSignal = ValueNotifier<int>(0);
-  final ValueNotifier<String?> _pendingResepId = ValueNotifier<String?>(null);
+  final ValueNotifier<ResepDetail?> _pendingResepId = ValueNotifier<ResepDetail?>(null);
   late final ThermalPrinterService _printerService;
   late final DocumentPrinterService _documentPrinterService;
 

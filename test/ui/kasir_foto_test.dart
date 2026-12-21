@@ -48,7 +48,7 @@ void main() {
       'resep tambahan', 'resep berubah', 'resep pasangan', 'resep racikan',
       'resep racikan campuran', 'resep racikan konversi', 'resep racikan batal keranjang',
       'resep racikan batal bayar', 'resep racikan persiapan', 'resep racikan persiapan silang',
-      'resep racikan persiapan simpan', 'resep racikan persiapan berubah', 'resep racikan senama']) {
+      'resep racikan persiapan simpan', 'resep racikan persiapan konflik', 'resep racikan persiapan berubah', 'resep racikan senama']) {
     testWidgets('Foto Kasir: $skenario', (tester) async {
       await ujiKasir(tester, skenario);
     }, timeout: const Timeout(Duration(minutes: 2)));
@@ -151,7 +151,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await db.db.query(table, orderBy: 'id'),
   ];
   final before = await snapshot();
-  final pending = ValueNotifier<String?>(null);
+  final pending = ValueNotifier<ResepDetail?>(null);
   addTearDown(pending.dispose);
   final repo = ResepRepository(db, clock: () => now);
   final transaksi = TransaksiRepository(db, clock: () => now, pengaturanRepository: pengaturan);
@@ -244,7 +244,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     final id = draft.resep.id;
     Future<List<Object>> keadaan() async => [
       for (final table in ['resep', 'resep_item', 'racikan', 'racikan_bahan',
-          'batch_obat', 'audit_apotek', 'sync_outbox', 'mutasi_stok', 'jurnal', 'jurnal_baris', 'transaksi', 'transaksi_item',
+          'sync_konflik', 'batch_obat', 'audit_apotek', 'sync_outbox', 'mutasi_stok', 'jurnal', 'jurnal_baris', 'transaksi', 'transaksi_item',
           'transaksi_item_batch', 'transaksi_info_farmasi', 'retur_penjualan', 'retur_penjualan_item'])
         await db.db.query(table, orderBy: 'id'),
     ];
@@ -394,7 +394,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         penggunaRepository: pengguna, pengaturanRepository: pengaturan,
         shiftRepository: shift, clock: () => now,
         onSerahkanKeKasir: (nilai) {
-          diteruskan = nilai;
+          diteruskan = nilai.resep.id;
           pending.value = nilai;
         },
       ))));
@@ -520,7 +520,14 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       return;
     }
     if (skenario.startsWith('resep racikan persiapan')) {
-      if (skenario.endsWith('silang')) {
+      final konflik = skenario.endsWith('konflik');
+      if (konflik) {
+        await db.db.insert('sync_konflik', {
+          'id': 'rsp:uji', 'entitas_id': id, 'tipe_konflik': 'konflik_kode_unik',
+          'tingkat': 'sedang', 'status': 'terbuka', 'created_at': now.toIso8601String(),
+          'ringkasan': 'Konflik resep', 'detail_json': '{}', 'source_device_id': 'B',
+        });
+      } else if (skenario.endsWith('silang')) {
         final lain = await siapkan();
         await db.db.update('resep', {'catatan': lain.resep.catatan},
             where: 'id = ?', whereArgs: [id]);
@@ -544,9 +551,21 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       expect(await keadaan(), awal);
       await tap(find.byKey(const Key('pulihkan-rsp')));
       expect(find.text(draft.resep.nomorResep), findsNothing);
+      if (konflik) {
+        await tap(find.text('Batal'));
+        expect(await keadaan(), awal);
+        await tap(find.byKey(const Key('pulihkan-rsp')));
+        await tester.enterText(find.byKey(const Key('alasan-konflik')), 'Sesuai resep asli');
+      }
       await tester.enterText(find.byKey(const Key('rsp-penanda')), draft.resep.nomorResep);
       await tester.enterText(find.byKey(const Key('rsp-pin')), '123456');
       await tap(find.byKey(const Key('rsp-konfirmasi')));
+      if (konflik) {
+        expect((await db.db.query('sync_konflik')).single['status'], 'selesai');
+        expect(find.textContaining('memilih isi lokal'), findsOneWidget);
+        expect(tester.widget<ElevatedButton>(tombol).onPressed, isNull);
+        return;
+      }
       final pulih = await keadaan();
       expect(tester.widget<ElevatedButton>(tombol).onPressed, isNotNull);
       await tap(find.byKey(Key('racik_btn_${draft.items.first.item.id}')));
@@ -600,7 +619,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       ]);
     }
     Future<void> muat() async {
-      pending.value = id;
+      pending.value = await repo.getResepDetail(id);
       await tester.pumpAndSettle();
       expect(find.textContaining('Resep Terskrin:'), findsOneWidget);
     }
@@ -714,16 +733,28 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         versiDiperiksa: (await repo.getResepDetail(id))!.versiDiperiksa,
         resepId: id, nomorPenanda: draft.resep.nomorResep,
           apotekerId: kasir.id, pin: '123456');
-      pending.value = id;
+      pending.value = await repo.getResepDetail(id);
       await tester.pumpAndSettle();
       expect(find.textContaining('Satuan resep tidak cocok'), findsOneWidget);
       await tester.pump(const Duration(seconds: 6));
       await tester.pumpAndSettle();
       await tap(bayar);
-      await tap(centang);
-      await tap(simpan);
-      await tap(find.byKey(const Key('identitas-sesuai')));
-      expect(find.textContaining('Satuan resep tidak cocok'), findsWidgets);
+      expect(find.textContaining('Muat ulang dan cocokkan'), findsWidgets);
+      expect(find.byKey(const ValueKey('bayar_simpan')), findsNothing);
+      final permintaan = <CartItemRequest>[];
+      for (final item in draft.items) {
+        final data = (await obat.getObatWithSatuan(item.item.obatId))!;
+        permintaan.add(CartItemRequest(obat: data.obat, qtyInput: item.item.qtyInput,
+            satuan: data.satuanList.firstWhere((s) => s.isSatuanDasar)));
+      }
+      await expectLater(transaksi.simpanPenjualan(
+        versiDiperiksa: (await repo.getResepDetail(id))!.versiDiperiksa,
+        items: permintaan, infoFarmasi: InfoFarmasiInput(
+            itemJumlahSesuaiResep: true, noResep: draft.resep.nomorResep),
+        shiftId: aktif.id, petugasId: kasir.id, resepId: id,
+        metodeBayar: MetodeBayar.tunai, nominalDiterima: 100000,
+      ), throwsA(isA<DomainValidationException>().having(
+          (e) => e.message, 'alasan', contains('Satuan resep tidak cocok'))));
       await tetap();
       return;
     }

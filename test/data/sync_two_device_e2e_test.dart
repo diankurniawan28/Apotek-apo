@@ -8615,6 +8615,7 @@ void main() {
           await syncBothDirections();
           final diterima = await devA.resepRepo.validasiSiapSerahKeKasir(r.id);
           expect(diterima.resep.catatan, baru.resep.catatan);
+          expect(diterima.resep.sourceDeviceId, (await devA.syncRepo.getSyncState()).deviceId);
           await bukaB();
           final b = devB.resepRepo;
           expect(await b.sudahDicatat((await b.getResepDetail(r.id))!.resep), isTrue);
@@ -8629,11 +8630,95 @@ void main() {
               throwsA(isA<DomainValidationException>().having(
                 (e) => e.message, 'alasan', contains('konfirmasi RSP'))));
           expect(await keadaan(), sebelum);
+          final row = (await devA.appDb.db.query('resep', where: 'id = ?', whereArgs: [r.id])).single;
+          final idB = (await devB.syncRepo.getSyncState()).deviceId;
+          final items = await devA.appDb.db.query('resep_item', where: 'resep_id = ?', whereArgs: [r.id]);
+          final kiriman = eventDariOutbox((await devA.appDb.db.query('sync_outbox',
+              where: "event_type = 'resep_synced' AND aggregate_id = ?", whereArgs: [r.id],
+              orderBy: 'id DESC', limit: 1)).single);
+          await kirimEventLama([{
+            ...kiriman, 'event_id': 'ubah-asal-rsp',
+            'payload': {'resep': {...row, 'source_device_id': idB}, 'items': items},
+          }]);
+          await devB.syncRepo.syncNow();
+          final tetap = (await b.getResepDetail(r.id))!.resep;
+          expect(tetap.sourceDeviceId, diterima.resep.sourceDeviceId);
+          expect(await b.konflikRsp(tetap), isNotNull);
         }
       });
     }
 
-    Future<void> ujiSiklusRsp({required bool offline, bool bDulu = false}) async {
+    test('Hak serah sebelum pairing, salinan SQLite dan asal lama tanpa klaim', () async {
+      final dir = await createDatabaseDirectory('asal-resep-');
+      final path = '${dir.path}/asal.db';
+      Future<_DeviceEnv> buka(String file, {int versi = AppDatabase.schemaVersion}) async =>
+          _DeviceEnv(appDb: await AppDatabase.openAtPath(file,
+              factory: databaseFactoryFfiNoIsolate, version: versi), clock: () => clockA);
+      await devA.close();
+      devA = await buka(path, versi: 28);
+      final asal = (await devA.syncRepo.getSyncState()).deviceId;
+      expect(asal, isNot(anyOf('', 'local', (await devB.syncRepo.getSyncState()).deviceId)));
+      await buatStokPatch();
+      final apj = await devA.penggunaRepo.buatPengguna(
+        nama: 'APJ Uji', peran: PeranPengguna.apj, pin: '123456',
+        nomorSipa: 'SIPA-UJI', sipaKadaluarsa: '2028-12-31',
+        pinIterationsOverride: PinHasher.minIterations,
+      );
+      Future<ResepDetail> buat([String? id]) => devA.resepRepo.simpanDraftResep(
+        resepId: id, tanggalResepInput: '2026-12-05', jenisResep: JenisResep.biasa,
+        namaPasien: 'Uji', namaDokter: 'Dokter Uji', aktorId: apj.id,
+        items: [ResepItemInput(obatId: obatPatch.id, satuanId: satuanObatPatch.first.id,
+            qtyInput: 2, aturanPakai: 'Uji')],
+      );
+      final lama = await buat();
+      await devA.appDb.db.execute('DROP TABLE asal_resep_lokal');
+      await devA.close();
+      devA = await buka(path);
+      expect((await devA.syncRepo.getSyncState()).deviceId, asal);
+      expect(await devA.resepRepo.alasanTahan(lama.resep), contains('hak serah'));
+      for (final nilai in [null, '', 'local']) {
+        await devA.appDb.db.update('resep', {'source_device_id': nilai},
+            where: 'id = ?', whereArgs: [lama.resep.id]);
+        final edit = await buat(lama.resep.id);
+        expect(edit.resep.sourceDeviceId, isNot(asal));
+        expect(await devA.resepRepo.alasanTahan(edit.resep), contains('hak serah'));
+      }
+      final baru = await buat();
+      final r = baru.resep;
+      await devA.resepRepo.konfirmasiRsp(versiDiperiksa: baru.versiDiperiksa,
+          resepId: r.id, nomorPenanda: r.nomorResep, apotekerId: apj.id, pin: '123456');
+      await devA.resepRepo.simpanSkriningResep(
+        versiDiperiksa: (await devA.resepRepo.getResepDetail(r.id))!.versiDiperiksa,
+        resepId: r.id, administratif: StatusSkrining.sesuai,
+        farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+        statusTujuan: StatusResep.terskrin, apotekerId: apj.id,
+      );
+      await devA.close();
+      final salinan = await File(path).copy('${dir.path}/pulih.db');
+      devA = await buka(path);
+      await devB.close();
+      devB = await buka(salinan.path);
+      expect((await devB.syncRepo.getSyncState()).deviceId, asal);
+      await devA.resepRepo.validasiSiapSerahKeKasir(r.id);
+      final b = (await devB.resepRepo.getResepDetail(r.id))!;
+      expect(await devB.resepRepo.sudahDicatat(b.resep), isTrue);
+      final tolak = throwsA(isA<DomainValidationException>().having(
+          (e) => e.message, 'alasan', contains('hak serah')));
+      await expectLater(devB.resepRepo.validasiSiapSerahKeKasir(r.id), tolak);
+      final shift = await devB.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
+      await expectLater(devB.trxRepo.simpanPenjualan(
+        versiDiperiksa: b.versiDiperiksa,
+        items: [CartItemRequest(obat: obatPatch, satuan: satuanObatPatch.first, qtyInput: 2)],
+        infoFarmasi: InfoFarmasiInput(resepId: r.id, noResep: r.nomorResep,
+            itemJumlahSesuaiResep: true, verifikasiResepAsli: true),
+        resepId: r.id, metodeBayar: MetodeBayar.tunai, nominalDiterima: 1000,
+        shiftId: shift.id, petugasId: apj.id,
+      ), tolak);
+      expect(await devB.appDb.db.query('transaksi'), isEmpty);
+      expect(await devB.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 20, 'karantina': 0}]);
+    });
+
+    Future<void> ujiSiklusRsp({required bool offline, bool bDulu = false, bool duaTiket = false}) async {
       final dir = await createDatabaseDirectory('apotek-rsp-b-');
       Future<void> bukaB() async {
         await devB.close();
@@ -8731,6 +8816,31 @@ void main() {
           ), ditolak('konfirmasi RSP'));
           expect(await devB.appDb.db.query('mutasi_stok', orderBy: 'id'), stok);
         }
+        final batal = await keadaan();
+        final tokenB = await devB.resepRepo.konflikRsp((await detail()).resep);
+        expect(tokenB, isNotNull);
+        expect(await keadaan(), batal);
+        await catat(devB, tiket: tokenB);
+        await bukaB();
+        expect((await tiket()).single['status'], 'selesai');
+        expect(await sah(), isFalse);
+        await catat(devB);
+        await skrining(devB, StatusResep.terskrin);
+        await expectLater(devB.resepRepo.validasiSiapSerahKeKasir(r.id), ditolak('keselarasan'));
+        await syncBothDirections();
+        await ulang();
+        await bukaB();
+        expect((await tiket()).single['status'], 'selesai');
+        expect(await status(kiriman), 'gagal');
+        expect((await detail()).resep.catatan, isNot(awal.resep.catatan));
+        for (final dev in [devA, devB]) {
+          final lokal = (await dev.resepRepo.getResepDetail(r.id))!.resep;
+          expect(await dev.resepRepo.alasanTahan(lokal), isNotNull);
+          await expectLater(dev.resepRepo.validasiSiapSerahKeKasir(r.id),
+              throwsA(isA<DomainValidationException>()));
+          expect(await dev.appDb.db.query('transaksi'), isEmpty);
+          expect(await dev.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 20, 'karantina': 0}]);
+        }
         return;
       }
       await skrining(devA, StatusResep.ditangguhkan);
@@ -8799,6 +8909,15 @@ void main() {
         shiftId: shift.id, petugasId: apj.id,
       ), ditolak('Ditangguhkan'));
       expect(await keadaan(), awal);
+      if (duaTiket) {
+        await devA.syncRepo.syncNow();
+        final a = (await devA.resepRepo.getResepDetail(r.id))!.resep;
+        final tokenA = await devA.resepRepo.konflikRsp(a);
+        expect(tokenA, isNotNull);
+        await catat(devA, tiket: tokenA);
+        await catat(devA);
+        await skrining(devA, StatusResep.terskrin);
+      }
       await catat(devB, tiket: token);
       await expectLater(catat(devB, tiket: token), ditolak('Muat ulang'));
       await bukaB();
@@ -8819,7 +8938,17 @@ void main() {
       await skrining(devB, StatusResep.terskrin);
       await bukaB();
       expect(await sah(), isTrue);
-      await ulang();
+      if (duaTiket) {
+        for (final dev in [devA, devB]) {
+          final d = (await dev.resepRepo.getResepDetail(r.id))!;
+          expect(d.items.single.item.qtyInput, dev == devA ? 5 : 4);
+          expect(await dev.resepRepo.sudahDicatat(d.resep), isTrue);
+          await expectLater(dev.resepRepo.validasiSiapSerahKeKasir(r.id), ditolak('keselarasan'));
+          expect(await dev.appDb.db.query('transaksi'), isEmpty);
+          expect(await dev.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 20, 'karantina': 0}]);
+        }
+        return;
+      }
       expect((await tiket()).single['status'], 'selesai');
       expect(await status(bentrok), 'gagal');
       expect(await devB.appDb.db.query('mutasi_stok', orderBy: 'id'), stok);
@@ -8865,6 +8994,8 @@ void main() {
       await syncBothDirections();
       await ulang();
       await bukaB();
+      expect((await tiket()).where((t) => t['status'] == 'selesai'), hasLength(1));
+      expect(await status(bentrok), 'gagal');
       for (final dev in [devA, devB]) {
         expect(await jumlah(dev), 1);
         expect(await dev.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 15, 'karantina': 0}]);
@@ -8874,6 +9005,8 @@ void main() {
 
     test('RSP Ditangguhkan: bukti baru, edit, konflik, interupsi dan putar ulang',
         () => ujiSiklusRsp(offline: false));
+    test('RSP dua tiket ditutup offline tetap menahan jumlah berbeda',
+        () => ujiSiklusRsp(offline: false, duaTiket: true));
     test('RSP Ditangguhkan bayar perangkat B dahulu saat offline',
         () => ujiSiklusRsp(offline: false, bDulu: true));
     test('RSP Terskrin ke Terskrin menahan skrining offline dari siklus lama',

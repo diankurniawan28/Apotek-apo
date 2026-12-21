@@ -8931,7 +8931,13 @@ void main() {
           if (sama) await File('$path.instalasi').copy('$tujuan.instalasi');
           devB = await buka(tujuan);
           expect((await devB.syncRepo.getSyncState()).deviceId, asal);
+          expect(devB.appDb.instalasiResep == devA.appDb.instalasiResep, sama);
           final db = devB.appDb.db;
+          expect(await db.query('sync_konflik', where: 'entitas_id = ?', whereArgs: [r.id]),
+              hasLength(snapshot == konflik ? 1 : 0));
+          expect(await db.query('audit_apotek',
+              where: "entitas_id = ? AND aksi = 'penyerahan_resep'", whereArgs: [r.id]),
+              hasLength(snapshot == sesudah ? 1 : 0));
           if (snapshot == sesudah) {
             await cekTertahan(devB, shiftA.id, 'Hanya resep');
             expect(await db.query('transaksi'), hasLength(1));

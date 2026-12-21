@@ -47,7 +47,7 @@ void main() {
       'resep tambahan', 'resep berubah', 'resep pasangan', 'resep racikan',
       'resep racikan campuran', 'resep racikan konversi', 'resep racikan batal keranjang',
       'resep racikan batal bayar', 'resep racikan persiapan', 'resep racikan persiapan silang',
-      'resep racikan persiapan berubah', 'resep racikan senama']) {
+      'resep racikan persiapan simpan', 'resep racikan persiapan berubah', 'resep racikan senama']) {
     testWidgets('Foto Kasir: $skenario', (tester) async {
       await ujiKasir(tester, skenario);
     }, timeout: const Timeout(Duration(minutes: 2)));
@@ -55,6 +55,7 @@ void main() {
 }
 
 Future<void> ujiKasir(WidgetTester tester, String skenario) async {
+  final simpanRacik = skenario == 'resep racikan persiapan simpan';
   final racik = skenario.startsWith('resep racikan');
   final konversi = skenario == 'resep racikan konversi';
   final campuran = konversi || skenario == 'resep racikan campuran';
@@ -112,7 +113,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       if (isi && id == 'A') strip.copyWith(faktorKeDasar: denganStrip ? 10 : 2)]);
     await stok.catatStokMasuk(obatId: id, jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-$id', tanggalEdInput: id == 'ED' ? '10/2026' : '10/2028',
-        satuan: unit, qtyInput: konversi ? 20 : racik ? 6 : resep ? 12 : 1, hargaBeliSatuanInput: 2000);
+        satuan: unit, qtyInput: konversi || simpanRacik ? 20 : racik ? 6 : resep ? 12 : 1, hargaBeliSatuanInput: 2000);
   }
   final printer = FakeThermalPrinterService();
   if (pembayaran) {
@@ -240,7 +241,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     final id = draft.resep.id;
     Future<List<Object>> keadaan() async => [
       for (final table in ['resep', 'resep_item', 'racikan', 'racikan_bahan',
-          'mutasi_stok', 'jurnal', 'jurnal_baris', 'transaksi', 'transaksi_item',
+          'batch_obat', 'audit_apotek', 'sync_outbox', 'mutasi_stok', 'jurnal', 'jurnal_baris', 'transaksi', 'transaksi_item',
           'transaksi_item_batch', 'transaksi_info_farmasi', 'retur_penjualan', 'retur_penjualan_item'])
         await db.db.query(table, orderBy: 'id'),
     ];
@@ -482,6 +483,26 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       expect(tester.widget<ElevatedButton>(tombol).onPressed, isNotNull);
       await tap(find.byKey(Key('racik_btn_${draft.items.first.item.id}')));
       expect(find.byKey(const Key('racikan_simpan_btn')), findsOneWidget);
+      if (simpanRacik) {
+        Future<int> saldo() async => (await db.db.rawQuery(
+          "SELECT SUM(efek_stok_aktif) AS jumlah FROM mutasi_stok WHERE obat_id = 'RX'",
+        )).single['jumlah'] as int;
+        expect(await saldo(), 20);
+        await tester.enterText(find.byKey(const Key('racikan_jumlah_field')), '6');
+        await tester.enterText(find.byKey(const Key('racikan_aturan_field')), 'Uji');
+        final simpan = find.byKey(const Key('racikan_simpan_btn'));
+        await tester.ensureVisible(simpan);
+        await tester.tap(simpan);
+        await tester.tap(simpan);
+        await tester.pumpAndSettle();
+        expect(simpan, findsNothing);
+        expect(await saldo(), 14);
+        expect(await db.db.query('racikan'), hasLength(1));
+        expect(await db.db.query('mutasi_stok',
+            where: "obat_id = 'RX' AND qty_keluar > 0"), hasLength(1));
+        expect(printer.printedJobs, isEmpty);
+        return;
+      }
       await tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Batal')));
       expect(find.byType(AlertDialog), findsNothing);
       expect(await keadaan(), pulih);

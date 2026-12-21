@@ -655,6 +655,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                     onPressed: isSubmitting
                         ? null
                         : () async {
+                            if (isSubmitting) return;
                             final jumlah =
                                 int.tryParse(jumlahCtrl.text.trim()) ?? 0;
                             final satuan = satuanCtrl.text;

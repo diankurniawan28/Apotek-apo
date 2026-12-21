@@ -2393,7 +2393,7 @@ void main() {
         retur: jamTutupPecahan.toUtc(), tutup: jamTutupMundur, pratinjau: null,
       )),
     ]) {
-      test('Retur sinkron tanpa tautan laci: $label', () async {
+      Future<void> ujiRetur(List<int> penerimaLama) async {
         final dir = await createDatabaseDirectory('apotek-retur-terlambat-');
         Future<_DeviceEnv> buka(String nama, int versi, DateTime Function() clock) async =>
             _DeviceEnv(
@@ -2570,7 +2570,7 @@ void main() {
 
           final jalurLama = <(int, String)>[];
           DateTime waktuBukaLama() => DateTime(2026, 12, 7, 0, 1, 0, 900);
-          for (final versiLama in [21, 24, 25]) {
+          for (final versiLama in penerimaLama) {
             final nama = 'penerima-v$versiLama';
             var legacy = await buka(nama, versiLama == 25 ? 24 : versiLama, waktuBukaLama);
             try {
@@ -2666,7 +2666,26 @@ void main() {
             expect((await devB.syncRepo.syncNow()).failedCount, 0);
           }
         }
-      });
+      }
+
+      const versiLama = [21, 24, 25];
+      final pisah = Platform.isWindows && versiPengirim >= 26;
+      final jalur = pisah ? [for (final v in versiLama) [v]] : [versiLama];
+      for (final penerima in jalur) {
+        final tujuan = pisah ? ' ke v${penerima.single}' : '';
+        test('Retur sinkron tanpa tautan laci: $label$tujuan', () async {
+          final berjalan = ujiRetur(penerima);
+          var selesai = false;
+          addTearDown(() async {
+            if (!selesai) await berjalan;
+          });
+          try {
+            await berjalan;
+          } finally {
+            selesai = true;
+          }
+        });
+      }
     }
 
     test('Bukti Luar Shift yang pulih membuka sengketa atas konfirmasi v26', () async {

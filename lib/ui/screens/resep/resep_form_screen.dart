@@ -1,3 +1,4 @@
+import 'konfirmasi_rsp.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../data/repositories/obat_repository.dart';
@@ -62,7 +63,7 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
 
   bool _loading = true;
   bool _saving = false;
-  Resep? _diterima;
+  ResepDetail? _diterima;
   String? _error;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
@@ -93,7 +94,6 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
       _resepAsliTersimpan = ex.resepAsliTersimpan;
       _iterDokterCtrl.text = '${ex.jumlahIterDokter}';
       _tuslahCtrl.text = '${ex.tuslahEmbalase}';
-      _catatanCtrl.text = ex.catatan ?? '';
     }
     _initData();
   }
@@ -110,6 +110,9 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
           .where((u) => u.peran.isTenagaKefarmasian)
           .toList();
       if (widget.existing != null) {
+        final note = await widget.resepRepository.catatanForm(widget.existing!.resep);
+        if (!mounted) return;
+        _catatanCtrl.text = note;
         for (final itemDetail in widget.existing!.items) {
           final ob = await widget.obatRepository.getObatWithSatuan(
             itemDetail.item.obatId,
@@ -422,7 +425,7 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
       );
       if (!mounted) return;
       if (widget.existing == null) {
-        setState(() => _diterima = detail.resep);
+        setState(() => _diterima = detail);
         return;
       }
       Navigator.of(context).pop(detail.resep.id);
@@ -464,7 +467,7 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text('Nomor penerimaan dari aplikasi'),
-                  Text(diterima.nomorResep, style: Theme.of(context).textTheme.titleLarge),
+                  Text(diterima.resep.nomorResep, style: Theme.of(context).textTheme.titleLarge),
                   const SizedBox(height: 12),
                   const Text(
                     'Catat nomor RSP ini pada penanda penerimaan yang menyertai resep asli '
@@ -474,8 +477,14 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
                 ],
               ),
               actions: [
+                TextButton(onPressed: () => Navigator.of(context).pop(diterima.resep.id),
+                  child: const Text('Tunda konfirmasi')),
                 FilledButton(
-                  onPressed: () => Navigator.of(context).pop(diterima.id),
+                  onPressed: () async {
+                    final ok = await konfirmasiPenanda(context, widget.resepRepository,
+                        diterima, _kefarmasianUsers);
+                    if (context.mounted && ok) Navigator.of(context).pop(diterima.resep.id);
+                  },
                   child: const Text('RSP sudah dicatat'),
                 ),
               ],

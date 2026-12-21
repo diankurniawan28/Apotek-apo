@@ -206,19 +206,25 @@ Paket `v0.16.0+48` yang sudah terbit belum memuat pemantapan ini. Konfirmasi men
 3. Saat kamera dan pratinjau aplikasi terbuka, pindah ke daftar aplikasi terkini. Pastikan gambar tidak terlihat dan tangkapan layar diblokir. Kembali ke pratinjau, periksa orientasi dan keterbacaan. Pemilih galeri sistem berada di luar kendali aplikasi.
 4. Pastikan kirim terkunci sebelum persetujuan dan persetujuan hilang saat mengganti gambar. Tanpa kunci, coba kirim setelah menyetujui. Pastikan ada arahan input manual dan stok tetap kosong. Tutup pratinjau lalu periksa layar biasa kembali normal. Pastikan hasil kamera tidak muncul di galeri. Catat perangkat, versi Android, sumber dan hasil tiap langkah.
 
+### Batas privasi foto
+
+Persetujuan diberikan sebelum mengirim setiap gambar. Centang merupakan pernyataan pengguna. Aplikasi tidak menjamin penyaringan atau penyamaran rahasia yang terlihat pada gambar. Keluar sebelum mengirim berbeda dari membatalkan setelah gambar terkirim. Menutup layar tidak menarik kembali kiriman. Pengujian cache Flutter dan log aplikasi tidak membuktikan penghapusan berkas asli, salinan sementara kamera, cache sistem operasi atau data pada penyedia.
+
+Uji sintetis produk dan faktur menghitung permintaan pada layanan tiruan. Tanpa centang atau saat kembali ke input manual setelah mencentang, jumlah kiriman harus nol. Sesudah persetujuan dan tombol kirim, uji membandingkan piksel PNG permintaan dengan gambar bertuliskan PIN fiktif. Penanda yang tetap terbaca menunjukkan risiko jika pengguna salah menyetujui. Tidak ada gambar yang dikirim ke Google dalam uji ini.
+
 ### Cara menggunakan fitur
 
 Fitur opsional ini memerlukan internet. Input manual tetap tersedia saat luring, kuota habis, atau pembacaan gagal. Rilis v0.15.0 belum memuat fitur foto.
 
 1. Di **Pengaturan → Foto produk dan faktur • Gemini**, gunakan kunci Gemini 3.1 Flash-Lite dari proyek tanpa penagihan. Kunci disimpan di penyimpanan aman perangkat. Proyek berbayar dapat menimbulkan biaya.
 2. Draf foto hanya untuk obat baru. Perubahan obat lama tetap melalui formulir manual. Saat menambah obat, pilih **Isi dari foto kemasan**. Pilih gambar atau gunakan kamera di Android. Untuk pengujian gunakan kemasan contoh dengan data sintetis.
-3. Periksa pratinjau sebelum mencentang persetujuan dan memilih **Kirim ke Gemini**. Jangan kirim resep, data pasien, alamat, telepon, identitas, atau informasi rahasia. Aplikasi memproses gambar dalam memori tanpa menyimpan salinan permanen. Berkas asli tetap di perangkat. Google dapat menggunakan dan meninjau gambar serta hasil pada layanan gratis.
+3. Jangan memotret rahasia, PIN, resep, data pasien, alamat, telepon atau identitas. Periksa seluruh gambar termasuk latar belakang. Jika ragu, pilih **Kembali ke input manual**. Hanya jika gambar aman, centang persetujuan untuk gambar tersebut lalu pilih **Kirim ke Gemini**. Google dapat menggunakan dan meninjau gambar serta hasil pada layanan gratis.
 4. Periksa **Draf AI, belum diverifikasi** terhadap kemasan asli dan cek NIE secara manual. Tentukan sendiri golongan, kewajiban resep, serta status terkendali. Konfirmasikan setiap nilai dan verifikasi dengan PIN apoteker sebelum menyimpan.
 
 ### Faktur pembelian
 
 1. Buka **Terima Faktur PBF** baru tanpa SP dan tanpa item. Pilih **Isi dari foto faktur**. Gunakan hanya contoh sintetis tanpa identitas. Periksa pratinjau dan persetujuan seperti pada kemasan.
-2. Cocokkan pemasok, nomor dan tanggal. Nomor aktif yang sama dari pemasok yang sama tetap diblokir meskipun tanggal berbeda. Periksa jumlah baris dan total tercetak dalam Rupiah bulat.
+2. Cocokkan pemasok, nomor dan tanggal. Di formulir manual maupun foto, faktur aktif dengan pemasok, nomor dan tanggal identik ditolak. Jika pemasok dan nomor sama tetapi tanggal berbeda, cocokkan tanggal dengan faktur fisik dan konfirmasikan sebelum melanjutkan. Periksa jumlah baris dan total tercetak dalam Rupiah bulat.
 3. Periksa NIE, kekuatan, bentuk dan kemasan beli utama. Produk yang satuan dasarnya sama dapat memiliki kemasan berbeda, misalnya Dus isi 100 atau Blister isi 10. Bila pencocokan gagal, periksa draf produk baru dengan apoteker sebelum menambahkan baris secara manual. Untuk obat terkendali gunakan penerimaan manual dan Register NPP.
 4. Pilih ED tiap baris lewat kalender. Ketuk item untuk mengoreksi batch, harga, jumlah beli, bonus, diskon dan PPN. ED lewat ditolak. Penerimaan ED dekat tetap memerlukan konfirmasi tersendiri.
 5. Pilih **Simpan Draft** atau **Posting ke Stok**, lalu cocokkan setiap nilai dan masukkan PIN apoteker. Audit lokal mencatat nilai awal, koreksi, aktor dan waktu. Menyimpan draf belum menambah stok. Jika posting tertahan karena verifikasi fisik belum dicentang, periksa barang, centang verifikasi di formulir yang sama dan ulangi **Posting ke Stok** dengan PIN. Draf yang sama dipakai kembali. Saat membuka kembali draf foto untuk posting, verifikasi ulang dengan PIN apoteker. Saat posting, aplikasi memeriksa ulang baris dan total terhadap konfirmasi. Jika nilai terverifikasi berubah, batalkan draf dan periksa ulang dari awal.

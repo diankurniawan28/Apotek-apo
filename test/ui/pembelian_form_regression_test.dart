@@ -483,6 +483,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        final antrean = await appDb.db.query('sync_outbox', orderBy: 'id');
         await tester.tap(find.text('Isi dari foto faktur'));
         await tester.pumpAndSettle();
         expect(find.text(GeminiFotoService.blokir), findsOneWidget);
@@ -490,6 +491,7 @@ void main() {
         await tester.ensureVisible(manual);
         await tester.tap(manual);
         await tester.pumpAndSettle();
+        expect(await appDb.db.query('sync_outbox', orderBy: 'id'), antrean);
         expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), isEmpty);
 
         // Isi nomor faktur.

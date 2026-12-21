@@ -207,7 +207,7 @@ Dalam eksperimen ini tombol **Kirim ke Gemini** tetap nonaktif meski kotak pemer
 
 **Cara kerja luring.** Pilih **Kembali ke input manual**. Ketik data obat atau faktur dan periksa sebelum menyimpan. Foto Kasir memakai layanan produk yang sama. Cari nama atau pindai kode untuk melanjutkan transaksi.
 
-**Cakupan uji.** Uji produk dan faktur memakai gambar sintetis, PNG dengan metadata teks, konfigurasi tiruan serta simulasi latar belakang dan sambung ulang. Periksa nol permintaan dan konfigurasi tetap sama. Uji formulir menyimpan obat dan faktur manual di SQLite. Untuk memeriksa aturan kasir dan draf lama, tes memasukkan draf sintetis langsung tanpa Gemini.
+**Cakupan uji.** Uji produk dan faktur memakai gambar sintetis, PNG dengan metadata teks, konfigurasi tiruan serta simulasi latar belakang dan sambung ulang. Periksa nol permintaan dan konfigurasi tetap sama. Uji formulir membandingkan isi antrean SQLite sebelum dan sesudah keluar dari pratinjau, lalu menyimpan obat dan faktur manual. Uji layar menyimulasikan jaringan kembali saat aplikasi aktif, membuka kembali halaman dan memajukan waktu lima menit untuk memeriksa kiriman tertunda. Untuk memeriksa aturan kasir dan draf lama, tes memasukkan draf sintetis langsung tanpa Gemini.
 
 **Batas.** Verifikasi pada perangkat Android fisik masih diperlukan untuk kamera, galeri, layar aplikasi terkini, penghentian proses dan sambung ulang jaringan nyata. Blokir aplikasi tidak menghapus salinan sistem operasi atau data yang pernah dikirim ke penyedia. Tidak ada klaim penyaringan isi foto.
 

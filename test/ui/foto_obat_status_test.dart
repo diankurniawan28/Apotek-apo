@@ -23,10 +23,14 @@ void main() {
         builder: (_) => ObatFormScreen(obatRepository: repo),
       )), child: const Text('Mulai')),
     ))));
-    for (final label in ['Mulai', 'Isi dari foto kemasan', 'Kembali ke input manual']) {
-      await tester.tap(find.text(label));
-      await tester.pumpAndSettle();
-    }
+    await tester.tap(find.text('Mulai'));
+    await tester.pumpAndSettle();
+    final antrean = await db.db.query('sync_outbox', orderBy: 'id');
+    await tester.tap(find.text('Isi dari foto kemasan'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Kembali ke input manual'));
+    await tester.pumpAndSettle();
+    expect(await db.db.query('sync_outbox', orderBy: 'id'), antrean);
     await tester.enterText(find.widgetWithText(TextFormField, 'Nama Obat *'), 'Tablet Sintetis');
     await tester.enterText(find.widgetWithText(TextField, 'Harga Jual'), '1500');
     await tester.pumpAndSettle();

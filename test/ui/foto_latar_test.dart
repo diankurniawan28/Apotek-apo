@@ -192,50 +192,60 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
 
       var requests = 0;
-      await http.runWithClient(
-        () => tester.pumpWidget(MaterialApp(home: FotoPage(kind))),
-        () => MockClient((request) async {
-          requests++;
-          return http.Response('', 429);
-        }),
-      );
-      await tester.tap(find.text('Pilih gambar'));
-      final check = find.byType(CheckboxListTile);
-      // Dekode PNG memakai mesin Flutter di luar jam virtual tes.
-      for (var i = 0; i < 100 && check.evaluate().isEmpty; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-        await tester.pump();
-      }
-      await tester.pumpAndSettle();
-      final preview = find.descendant(
-        of: find.byType(InteractiveViewer), matching: find.byType(Image),
-      );
-      final photo = tester.widget<Image>(preview).image as MemoryImage;
-      final send = find.widgetWithText(FilledButton, 'Kirim ke Gemini');
-      expect(tester.widget<FilledButton>(send).onPressed, isNull);
-      await tester.tap(check);
-      await tester.pumpAndSettle();
-      expect(tester.widget<CheckboxListTile>(check).value, isTrue);
-      expect(requests, 0);
-
-      for (final event in [
-        AppLifecycleState.inactive, AppLifecycleState.hidden,
-        AppLifecycleState.paused, AppLifecycleState.hidden,
-        AppLifecycleState.inactive, AppLifecycleState.resumed,
-      ]) {
-        tester.binding.handleAppLifecycleStateChanged(event);
-        await tester.pump(const Duration(seconds: 1));
+      var online = false;
+      await http.runWithClient(() async {
+        await tester.pumpWidget(MaterialApp(home: FotoPage(kind)));
+        await tester.tap(find.text('Pilih gambar'));
+        final check = find.byType(CheckboxListTile);
+        // Dekode PNG memakai mesin Flutter di luar jam virtual tes.
+        for (var i = 0; i < 100 && check.evaluate().isEmpty; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+        final preview = find.descendant(
+          of: find.byType(InteractiveViewer), matching: find.byType(Image),
+        );
+        final photo = tester.widget<Image>(preview).image as MemoryImage;
+        final send = find.widgetWithText(FilledButton, 'Kirim ke Gemini');
+        expect(tester.widget<FilledButton>(send).onPressed, isNull);
+        await tester.tap(check);
+        await tester.pumpAndSettle();
+        expect(tester.widget<CheckboxListTile>(check).value, isTrue);
         expect(requests, 0);
-      }
-      await tester.pumpAndSettle();
-      expect(tester.widget<Image>(preview).image, photo);
-      expect(tester.widget<CheckboxListTile>(check).value, isTrue);
-      expect(tester.widget<FilledButton>(send).onPressed, isNull);
-      expect(requests, 0);
 
-      await tester.tap(send);
-      await tester.pumpAndSettle();
-      await tester.pump(const Duration(minutes: 5));
+        for (final event in [
+          AppLifecycleState.inactive, AppLifecycleState.hidden,
+          AppLifecycleState.paused, AppLifecycleState.hidden,
+          AppLifecycleState.inactive, AppLifecycleState.resumed,
+        ]) {
+          if (event == AppLifecycleState.resumed) online = true;
+          tester.binding.handleAppLifecycleStateChanged(event);
+          await tester.pump(const Duration(seconds: 1));
+          expect(requests, 0);
+        }
+        await tester.pumpAndSettle();
+        expect(tester.widget<Image>(preview).image, photo);
+        expect(tester.widget<CheckboxListTile>(check).value, isTrue);
+        expect(tester.widget<FilledButton>(send).onPressed, isNull);
+        expect(requests, 0);
+
+        await tester.tap(send);
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(minutes: 5));
+        expect(requests, 0);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpWidget(MaterialApp(home: FotoPage(kind)));
+        await tester.pumpAndSettle();
+        expect(find.byType(InteractiveViewer), findsNothing);
+        expect(find.text(GeminiFotoService.blokir), findsOneWidget);
+        await tester.pump(const Duration(minutes: 5));
+      }, () => MockClient((request) async {
+        requests++;
+        if (!online) throw http.ClientException('offline');
+        return http.Response('', 200);
+      }));
+      expect(online, isTrue);
       expect(requests, 0);
       expect(await AiSettingsStore().load(), 'uji');
     });

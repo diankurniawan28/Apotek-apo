@@ -143,7 +143,7 @@ class ResepRepository {
       final lokal = await db.query('asal_resep_lokal',
           where: 'resep_id = ? AND perangkat = ? AND instalasi = ?',
           whereArgs: [resep.id, asal, _appDb.instalasiResep]);
-      if (lokal.isNotEmpty && await _appDb.hakSerahTersedia(resep.id)) return null;
+      if (lokal.isNotEmpty && _appDb.hakSerahTersedia(resep.id)) return null;
     }
     return 'Tidak ada hak serah di instalasi ini. Gunakan perangkat pembuat yang '
         'terverifikasi. Jika asal tidak jelas, minta apoteker memeriksa resep asli dan riwayat pengambilan.';
@@ -763,7 +763,7 @@ class ResepRepository {
               sourceDeviceId: localDevice,
             );
             await txn.insert('resep', created.toDbMap());
-            await _appDb.buatHakSerah(targetId);
+            _appDb.buatHakSerah(targetId);
             await txn.insert('asal_resep_lokal', {
               'resep_id': targetId, 'perangkat': localDevice,
               'instalasi': _appDb.instalasiResep,

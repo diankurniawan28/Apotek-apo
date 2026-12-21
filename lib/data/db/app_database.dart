@@ -36,25 +36,26 @@ class AppDatabase {
     return File(p.join('${db.path}.serah', '$nama'));
   }
 
-  Future<void> buatHakSerah(String resepId) async {
+  // Jangan menunggu event loop saat koneksi SQLite lain menunggu kunci penulis.
+  void buatHakSerah(String resepId) {
     final hak = _hakSerah(resepId);
     if (hak == null) return;
-    await hak.parent.create(recursive: true);
-    await hak.create(exclusive: true);
+    hak.parent.createSync(recursive: true);
+    hak.createSync(exclusive: true);
   }
 
-  Future<bool> hakSerahTersedia(String resepId) async {
+  bool hakSerahTersedia(String resepId) {
     final hak = _hakSerah(resepId);
     if (hak == null) return true;
-    return await hak.exists() && !await File('${hak.path}.terpakai').exists();
+    return hak.existsSync() && !File('${hak.path}.terpakai').existsSync();
   }
 
   // Jika commit SQLite gagal sesudah ini, tahan penyerahan untuk pemeriksaan.
-  Future<void> gunakanHakSerah(String resepId) async {
+  void gunakanHakSerah(String resepId) {
     final hak = _hakSerah(resepId);
     if (hak == null) return;
     try {
-      await hak.rename('${hak.path}.terpakai');
+      hak.renameSync('${hak.path}.terpakai');
     } on FileSystemException {
       throw const DomainValidationException(
         'Tidak dapat memastikan hak serah. Minta apoteker memeriksa riwayat pengambilan.',

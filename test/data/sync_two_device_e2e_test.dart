@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:apotek_app/data/db/app_database.dart';
+import 'package:path/path.dart' as p;
 import 'package:apotek_app/data/repositories/absensi_repository.dart';
 import 'package:apotek_app/data/repositories/buku_kas_repository.dart';
 import 'package:apotek_app/data/repositories/akuntansi_repository.dart';
@@ -9250,12 +9251,17 @@ void main() {
         final izinLokal = File('${izin.path}/$nama');
         final terpakai = File('${aktif.path}.terpakai');
         final sasaran = _BerkasGagal(gagalHapus ? izinLokal : aktif);
+        // Windows memakai pemisah dan huruf besar/kecil berbeda dari path uji.
+        final sasaranPath = p.normalize(p.absolute(sasaran.path)).toLowerCase();
         final asal = Zone.current;
         final awal = await efek(devA);
         expect(devA.appDb.hakSerahTersedia(r.id), isTrue);
         await expectLater(IOOverrides.runZoned(
           () => bayar(devA, shiftA.id),
-          createFile: (path) => path == sasaran.path ? sasaran : asal.run(() => File(path)),
+          createFile: (path) =>
+              p.normalize(p.absolute(path)).toLowerCase() == sasaranPath
+                  ? sasaran
+                  : asal.run(() => File(path)),
         ), throwsA(isA<DomainValidationException>().having(
             (e) => e.message, 'arahan', contains('Minta apoteker memeriksa riwayat pengambilan'))));
         expect(sasaran.percobaan, 1);

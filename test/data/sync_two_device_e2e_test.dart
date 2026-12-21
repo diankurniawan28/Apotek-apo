@@ -10681,6 +10681,180 @@ void main() {
       await server.stop();
     });
 
+    test(
+      'Pemulihan cadangan penuh: dua perangkat membayar nota sama, hanya satu diterima',
+      () async {
+        await pairAandB();
+
+        const obat = Obat(
+          id: 'o-bayar-ganda',
+          kodeSku: 'OBT-A-0090',
+          namaObat: 'Parasetamol Bayar Ganda Uji',
+          golonganObat: GolonganObat.bebas,
+          jenisSp: JenisSp.reguler,
+          wajibResep: false,
+          lemariKhususNpp: false,
+          satuanDasar: 'Tablet',
+          hargaJualDasar: 20000,
+          hargaBeliReferensi: 4000,
+          createdAt: '2026-12-12T09:00:00Z',
+          updatedAt: '2026-12-12T09:00:00Z',
+        );
+        const sat = SatuanObat(
+          id: 's-bayar-ganda',
+          obatId: 'o-bayar-ganda',
+          namaSatuan: 'Tablet',
+          faktorKeDasar: 1,
+          isSatuanDasar: true,
+          hargaJual: 20000,
+          isSatuanJualDefault: true,
+        );
+        await devA.obatRepo.saveObat(obat: obat, satuanList: const [sat]);
+        await devA.stokRepo.catatStokMasuk(
+          obatId: obat.id,
+          jenisMutasi: JenisMutasi.saldoAwal,
+          nomorBatch: 'B-BG-01',
+          tanggalEdInput: '12/2028',
+          satuan: sat,
+          qtyInput: 30,
+          hargaBeliSatuanInput: 4000,
+        );
+        await syncBothWays();
+
+        // Nota Tempo Rp100.000 dengan piutang.
+        final trx = await devA.trxRepo.simpanPenjualan(
+          items: const [CartItemRequest(obat: obat, satuan: sat, qtyInput: 5)],
+          infoFarmasi: const InfoFarmasiInput(),
+          metodeBayar: MetodeBayar.tempo,
+        );
+        final piutang = await devA.keuanganRepo.buatPiutangDariTransaksi(
+          transaksiId: trx.transaksi.id,
+          namaDebitur: 'Debitur Bayar Ganda',
+          noHpDebitur: '081200000090',
+          alamatDebitur: 'Jl. Uji No. 1',
+          jatuhTempoInput: '2026-12-31',
+        );
+        await syncBothWays();
+        await syncBothWays();
+
+        // Simulasi pemulihan cadangan penuh: B dibangun ulang dari salinan
+        // lengkap profil A (SQLite + WAL) sebelum pembayaran tercatat.
+        await devB.close();
+        // Ambil seluruh isi basis A lewat ekspor SQL per tabel pada transaksi
+        // baca tunggal sehingga snapshot konsisten seperti cadangan penuh.
+        final tables = <String>[
+          'pengaturan_apotek', 'pengguna', 'shift_kasir', 'obat',
+          'satuan_obat', 'batch_obat', 'mutasi_stok', 'transaksi',
+          'transaksi_item', 'transaksi_item_batch', 'transaksi_info_farmasi',
+          'piutang', 'piutang_pembayaran', 'jurnal', 'jurnal_baris',
+          'sync_applied_events', 'sync_outbox', 'sync_id_alias',
+        ];
+        final snapshot = <String, List<Map<String, Object?>>>{};
+        for (final t in tables) {
+          snapshot[t] = await devA.appDb.db.query(t);
+        }
+        final dbBBaru = await AppDatabase.openForTesting(
+          factory: databaseFactoryFfiNoIsolate,
+        );
+        await dbBBaru.db.transaction((txn) async {
+          for (final t in tables) {
+            for (final row in snapshot[t]!) {
+              await txn.insert(t, row,
+                  conflictAlgorithm: ConflictAlgorithm.replace);
+            }
+          }
+        });
+        devB = _DeviceEnv(appDb: dbBBaru, clock: () => DateTime(2026, 12, 12, 9, 20));
+        await pairAandB();
+        await syncBothWays();
+
+        // Salinan penuh membawa nota dan piutang; belum ada pembayaran.
+        final piutangDiSalinan = await devB.keuanganRepo.getPiutangDetail(
+          piutang.piutang.id,
+        );
+        expect(piutangDiSalinan, isNotNull);
+        expect(piutangDiSalinan!.piutang.sisaPiutang, 100000);
+        expect(piutangDiSalinan.riwayat, hasLength(0));
+
+        // B (salinan pemulihan) membayar penuh Rp100.000.
+        final pembayaranB = await devB.keuanganRepo.catatPembayaranPiutang(
+          piutangId: piutang.piutang.id,
+          tanggalInput: '2026-12-12',
+          nominal: 100000,
+          metode: MetodeBayar.tunai,
+          nomorReferensi: 'BUKTI-B-PULIH',
+        );
+        expect(pembayaranB.piutang.sisaPiutang, 0);
+        expect(pembayaranB.piutang.status, StatusPiutang.lunas);
+
+        // A (salinan asal) belum tahu, membayar penuh Rp100.000 juga.
+        final pembayaranA = await devA.keuanganRepo.catatPembayaranPiutang(
+          piutangId: piutang.piutang.id,
+          tanggalInput: '2026-12-12',
+          nominal: 100000,
+          metode: MetodeBayar.tunai,
+          nomorReferensi: 'BUKTI-A-GANDA',
+        );
+        expect(pembayaranA.piutang.sisaPiutang, 0);
+
+        // Tarik pemulihan dua arah: event B dulu lalu A, berulang.
+        await devB.syncRepo.syncNow();
+        await devA.syncRepo.syncNow();
+        await devB.syncRepo.syncNow();
+        await devA.syncRepo.syncNow();
+
+        for (final env in <_DeviceEnv>[devA, devB]) {
+          final p = await env.keuanganRepo.getPiutangDetail(piutang.piutang.id);
+          expect(p!.riwayat, hasLength(2),
+              reason: 'kedua bukti pembayaran tetap tercatat append-only');
+          expect(p.totalDibayar, 200000,
+              reason: 'kas di buku dobel: harus terdeteksi');
+          // Satu temuan jurnal beracun per nota, terbuka, memuat kedua bukti.
+          final temuan = await env.syncRepo.listConflicts();
+          final tiket = temuan
+              .where((k) =>
+                  k.tipeKonflik == TipeKonflikSync.jurnalBeracun &&
+                  k.status == StatusKonflikSync.terbuka)
+              .toList();
+          expect(tiket, hasLength(1),
+              reason: 'pembayaran ganda harus terlihat sebagai temuan');
+          final detail =
+              jsonDecode(tiket.single.detailJson!) as Map<String, Object?>;
+          expect(detail['total_dibayar'], 200000);
+          expect(detail['tagihan_awal'], 100000);
+          expect((detail['pembayaran'] as List).length, 2);
+          // Status piutang tetap lunas, kas tercatat Rp200.000 di jurnal.
+          expect(p.piutang.status, StatusPiutang.lunas);
+          final jurnalRows = await env.appDb.db.query('jurnal',
+              where: 'tipe_sumber = ?',
+              whereArgs: ['pelunasan_piutang']);
+          expect(jurnalRows, hasLength(2),
+              reason: 'dua jurnal pelunasan terbukti dobel di buku');
+          var kasMasuk = 0;
+          for (final j in jurnalRows) {
+            final baris = await env.appDb.db.query('jurnal_baris',
+                where: 'jurnal_id = ?', whereArgs: [j['id']]);
+            kasMasuk += baris.fold<int>(
+                0, (sum, b) => sum + (b['debit'] as int? ?? 0));
+          }
+          expect(kasMasuk, 200000, reason: 'kas dobel terdeteksi oleh uji');
+        }
+
+        // Putaran sync tambahan tidak membuat temuan berlipat.
+        await syncBothWays();
+        await syncBothWays();
+        for (final env in <_DeviceEnv>[devA, devB]) {
+          final temuan = await env.syncRepo.listConflicts();
+          final tiket = temuan
+              .where((k) =>
+                  k.tipeKonflik == TipeKonflikSync.jurnalBeracun &&
+                  k.status == StatusKonflikSync.terbuka)
+              .toList();
+          expect(tiket, hasLength(1), reason: 'temuan idempoten');
+        }
+      },
+    );
+
     test('Member, poin, absensi, dan jadwal sampai di perangkat B', () async {
       final apjA = await devA.penggunaRepo.buatPengguna(
         nama: 'Apt. SDM Sync',

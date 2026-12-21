@@ -642,6 +642,21 @@ void main() {
       );
     }
 
+    test('INSERT kedua batch milik dengan obat, nomor dan ED sama ditolak', () async {
+      await buatStokPatch();
+      final db = devA.appDb.db;
+      final awal = await db.query('batch_obat', where: 'obat_id = ?', whereArgs: [obatPatch.id]);
+      final milik = awal.single;
+      expect(milik['supplier_konsinyasi_id'], isNull);
+      final mutasi = await db.query('mutasi_stok', orderBy: 'id');
+      await expectLater(db.insert('batch_obat', {...milik, 'id': 'batch-milik-kedua'}),
+          throwsA(isA<DatabaseException>().having((e) => e.toString(), 'kunci unik',
+              contains('UNIQUE constraint failed: batch_obat.obat_id, batch_obat.nomor_batch, batch_obat.tanggal_ed'))));
+      expect(await db.query('batch_obat', where: 'obat_id = ?', whereArgs: [obatPatch.id]), awal);
+      expect(await db.query('mutasi_stok', orderBy: 'id'), mutasi);
+      expect((await devA.stokRepo.listBatchSummaries(obatPatch.id)).single.saldoAktif, 20);
+    });
+
     Future<TransaksiDetail> jualLimaUnit([
       _DeviceEnv? perangkat,
       MetodeBayar metode = MetodeBayar.tunai,

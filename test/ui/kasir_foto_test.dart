@@ -1,3 +1,7 @@
+import 'package:apotek_app/data/repositories/konsinyasi_repository.dart';
+import 'package:apotek_app/data/repositories/supplier_repository.dart';
+import 'package:apotek_app/domain/enums/pembelian_enums.dart';
+import 'package:apotek_app/domain/models/supplier.dart';
 import 'package:apotek_app/ui/screens/kasir_checkout_screen.dart';
 import 'package:apotek_app/ui/widgets/kasir_action_bar.dart';
 import 'package:apotek_app/ui/screens/resep/resep_list_screen.dart';
@@ -40,7 +44,7 @@ import 'galeri_sintetis.dart';
 
 void main() {
   for (final skenario in ['K2-Bone tanpa barcode, konflik, izin dan batas penjualan',
-      'Strip senama', 'tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan', 'hapus Strip', 'hapus Strip bersama Tablet',
+      'Strip senama', 'titipan dan milik satu batch', 'tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan', 'hapus Strip', 'hapus Strip bersama Tablet',
       'diskon bentrok', 'diskon tunggal', 'diskon minus',
       'resep identik beda tanggal R2 tolak R1 lalu struk',
       'resep identik beda tanggal kontrol R1',
@@ -72,7 +76,8 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
   final senama = skenario == 'Strip senama';
   final isi = senama || denganStrip || diskon || hapus || skenario == 'isi';
   final manual = skenario == 'ketik dan scan';
-  final pembayaran = resep || hapus || manual || isi || ['tunai', 'QRIS', 'pembulatan'].contains(skenario);
+  final titipan = skenario == 'titipan dan milik satu batch';
+  final pembayaran = titipan || resep || hapus || manual || isi || ['tunai', 'QRIS', 'pembulatan'].contains(skenario);
   const strip = SatuanObat(id: 'strip', obatId: 'A', namaSatuan: 'Strip',
       faktorKeDasar: 2, hargaJual: 5250);
   final original = FileSelectorPlatform.instance;
@@ -132,6 +137,61 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         nomorBatch: 'B-$id', tanggalEdInput: id == 'ED' ? '10/2026' : '10/2028',
         satuan: unit, qtyInput: konversi || simpanRacik ? 20 : racik ? 6 : resep ? 12 : 1, hargaBeliSatuanInput: 2000);
   }
+  late final Future<void> Function() cekTitipan;
+  if (titipan) {
+    final apj = await pengguna.buatPengguna(
+      nama: 'APJ Uji', peran: PeranPengguna.apj, nomorSipa: 'SIPA-UJI',
+      sipaKadaluarsa: '2028-12-31', pin: '654321', pinIterationsOverride: PinHasher.minIterations,
+    );
+    final akses = await pengguna.verifikasiAksesLaporan(penggunaId: apj.id, pin: '654321');
+    const penitip = 'penitip-foto';
+    await SupplierRepository(db, clock: () => now).saveSupplier(Supplier(
+      id: penitip, kodeSupplier: 'TITIP-UJI', namaSupplier: 'Penitip Foto',
+      jenisPemasok: JenisPemasok.nonPbfLainnya,
+      createdAt: now.toIso8601String(), updatedAt: now.toIso8601String(),
+    ));
+    final konsinyasi = KonsinyasiRepository(db, clock: () => now);
+    final masuk = await konsinyasi.terima(
+      akses: akses, supplierId: penitip, obatId: 'A', satuanId: 'uA',
+      qty: 2, nomorBatch: 'B-A', ed: '10/2028',
+      setoranSatuanDasar: 3500, bukti: 'TERIMA-FOTO',
+    );
+    final rows = await db.db.query('batch_obat', where: "obat_id = 'A'");
+    final milik = rows.singleWhere((r) => r['supplier_konsinyasi_id'] == null);
+    final lain = rows.singleWhere((r) => r['id'] == masuk);
+    expect(lain['supplier_konsinyasi_id'], penitip);
+    for (final kolom in ['obat_id', 'nomor_batch', 'tanggal_ed']) {
+      expect(lain[kolom], milik[kolom]);
+    }
+    final sendiri = milik['id'] as String;
+    Future<Map<String, int>> saldo() async => {
+      for (final b in await stok.listBatchSummaries('A')) b.batch.id: b.saldoAktif,
+    };
+    expect(await saldo(), {sendiri: 1, masuk: 2});
+    cekTitipan = () async {
+      expect((await db.db.query('transaksi')).single['total_bayar'], 15750);
+      final item = (await db.db.query('transaksi_item')).single;
+      expect(item['qty_dasar'], 3);
+      final links = await db.db.query('transaksi_item_batch');
+      expect(links.map((r) => (r['transaksi_item_id'], r['batch_id'],
+          r['qty_dasar'], r['setoran_satuan_dasar'])), unorderedEquals([
+        (item['id'], sendiri, 1, null), (item['id'], masuk, 2, 3500),
+      ]));
+      expect(await saldo(), {sendiri: 0, masuk: 0});
+      final hasil = await konsinyasi.ringkasan(penitip, akses);
+      expect(hasil.batch.single['terjual'], 2);
+      expect(hasil.nilaiTerjual, 7000);
+      expect(hasil.totalSetor, 0);
+      Future<String> setor(int nominal) => konsinyasi.setor(akses: akses,
+          supplierId: penitip, nominal: nominal, bukti: 'SETOR-FOTO', lewatBank: false);
+      await expectLater(setor(7001), throwsA(isA<DomainValidationException>().having(
+          (e) => e.message, 'batas', contains('sisa setoran'))));
+      await setor(7000);
+      expect((await konsinyasi.ringkasan(penitip, akses)).totalSetor, 7000);
+      expect((await shift.hitungRingkasanShift(aktif.id)).totalSetoranKonsinyasiTunai, 7000);
+      expect(await saldo(), {sendiri: 0, masuk: 0});
+    };
+  }
   final printer = FakeThermalPrinterService();
   if (pembayaran) {
     if (campuran) {
@@ -144,10 +204,12 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       tampilkanBatchEdStruk: racik,
       printerMacAddress: printer.pairedDevices.single.address,
     ));
-    await stok.catatStokMasuk(obatId: 'A', jenisMutasi: JenisMutasi.saldoAwal,
-        nomorBatch: 'AWAL', tanggalEdInput: '10/2027',
-        satuan: (await obat.getObatWithSatuan('A'))!.satuanList.firstWhere((s) => s.isSatuanDasar),
-        qtyInput: isi && !hapus && !diskon ? 6 : 2, hargaBeliSatuanInput: 2000);
+    if (!titipan) {
+      await stok.catatStokMasuk(obatId: 'A', jenisMutasi: JenisMutasi.saldoAwal,
+          nomorBatch: 'AWAL', tanggalEdInput: '10/2027',
+          satuan: (await obat.getObatWithSatuan('A'))!.satuanList.firstWhere((s) => s.isSatuanDasar),
+          qtyInput: isi && !hapus && !diskon ? 6 : 2, hargaBeliSatuanInput: 2000);
+    }
   }
   final items = (await obat.listObatSummaries()).items;
   const nama = {'namaObat': 'K2-Bone'};
@@ -1592,6 +1654,20 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       expect(baris['satuan_id'], dasar.id);
       expect((await db.db.query('transaksi_item_batch')).single['nomor_batch_snapshot'], 'AWAL');
       expect(latin1.decode(printer.printedJobs.single.bytes), contains('3.000'));
+      return;
+    }
+    if (titipan) {
+      for (var n = 0; n < 2; n++) {
+        await foto(kemasan);
+        await tap(pilih);
+        await tap(add);
+      }
+      expect(find.text('Subtotal · 3 item'), findsOneWidget);
+      await tap(bayar);
+      expect(find.text('Rp 15.750'), findsWidgets);
+      await tap(simpan);
+      expect(find.text('Transaksi Selesai'), findsOneWidget);
+      await cekTitipan();
       return;
     }
     if (skenario == 'pembulatan') {

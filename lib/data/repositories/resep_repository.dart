@@ -74,18 +74,30 @@ class ResepRepository {
   Future<String> catatanForm(Resep resep) async =>
       await _audit(_db, resep) == null ? resep.catatan ?? '' : catatanPetugas(resep.catatan);
 
+  static Future<String?> _siklus(DatabaseExecutor db, String id) async {
+    final rows = await db.rawQuery('''
+      SELECT id FROM audit_apotek
+      WHERE entitas = 'resep' AND entitas_id = ?
+        AND aksi IN ('skrining_resep_ditangguhkan', 'penyelesaian_konflik_rsp')
+      ORDER BY id
+    ''', [id]);
+    if (rows.isEmpty) return null;
+    return sha256.convert(utf8.encode(jsonEncode([for (final row in rows) row['id']]))).toString();
+  }
+
   static Future<bool> buktiValid(DatabaseExecutor db, Resep resep) async {
     if (await konflikResepAktif(db, resep.id) != null) return false;
     final audit = await _audit(db, resep);
     if (audit == null) return false;
     try {
       final data = jsonDecode(audit);
-      if (resep.status == StatusResep.ditangguhkan &&
-          (data is! Map || resep.waktuSkrining == null ||
-           data['siklus_tunda'] != resep.waktuSkrining)) {
+      if (data is! Map || data['siklus_rsp'] != await _siklus(db, resep.id)) {
         return false;
       }
-      return data is Map && data['nomor'] == resep.nomorResep &&
+      if (resep.status == StatusResep.ditangguhkan && data['setelah_tunda'] != true) {
+        return false;
+      }
+      return data['nomor'] == resep.nomorResep &&
           data['versi'] == await _versi(db, resep, catatanPetugas(resep.catatan));
     } on FormatException {
       return false;
@@ -131,7 +143,10 @@ class ResepRepository {
       List<Map<String, Object?>> items) async {
     final bukti = await _audit(db, Resep.fromDbMap(row));
     final konflik = await konflikResepAktif(db, row['id'] as String);
-    final data = [versiDraf(row, items), bukti, konflik?['id'], konflik?['detail_json']];
+    final data = [
+      versiDraf(row, items), bukti, await _siklus(db, row['id'] as String),
+      konflik?['id'], konflik?['detail_json'],
+    ];
     return sha256.convert(utf8.encode(jsonEncode(data))).toString();
   }
 
@@ -208,14 +223,12 @@ class ResepRepository {
         entitasId: resepId, aktor: aktor, uuid: _uuid,
         detail: {
           'nomor': resep.nomorResep, 'versi': await _versi(txn, resep, note),
-          if (resep.status == StatusResep.ditangguhkan)
-            'siklus_tunda': resep.waktuSkrining ?? _waktuRevisi(now, resep),
+          'siklus_rsp': await _siklus(txn, resepId),
+          'setelah_tunda': resep.status == StatusResep.ditangguhkan,
         },
       );
       if (audit == null) throw const DomainValidationException('Audit RSP gagal.');
       await txn.update('resep', {
-        if (resep.status == StatusResep.ditangguhkan && resep.waktuSkrining == null)
-          'waktu_skrining': _waktuRevisi(now, resep),
         'catatan': [if (note.isNotEmpty) note, '[RSP:v1:${audit.id}]'].join('\n'),
         'updated_at': _waktuRevisi(now, resep),
       }, where: 'id = ?', whereArgs: [resepId]);
@@ -926,8 +939,7 @@ class ResepRepository {
           'catatan_farmasetik': _trimOrNull(catatanFarmasetik),
           'catatan_klinis': _trimOrNull(catatanKlinis),
           'apoteker_skrining_id': apoteker.id,
-          'waktu_skrining': statusTujuan == StatusResep.ditangguhkan
-              ? _waktuRevisi(now, existing) : waktuSkrining,
+          'waktu_skrining': waktuSkrining,
           'updated_at': _waktuRevisi(now, existing),
         },
         where: 'id = ?',
@@ -948,7 +960,7 @@ class ResepRepository {
           'klinis': klinis.dbValue,
           'status': statusTujuan.dbValue,
           if (statusTujuan == StatusResep.ditangguhkan) ...{
-            'siklus_tunda': _waktuRevisi(now, existing),
+            'revisi': _waktuRevisi(now, existing),
             'alasan': [catatanAdministratif, catatanFarmasetik, catatanKlinis],
           },
         },

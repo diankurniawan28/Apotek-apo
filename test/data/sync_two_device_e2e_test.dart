@@ -8521,6 +8521,14 @@ void main() {
 
     for (final kasus in ['jumlah', 'siklus', 'skrining']) {
       test('RSP dua perangkat menolak layar lama $kasus', () async {
+        final dir = await createDatabaseDirectory('apotek-layar-rsp-');
+        Future<void> bukaB() async {
+          await devB.close();
+          devB = _DeviceEnv(appDb: await AppDatabase.openAtPath(
+            '${dir.path}/b.db', factory: databaseFactoryFfiNoIsolate,
+          ), clock: () => clockB);
+        }
+        await bukaB();
         await pairAandB();
         await buatStokPatch();
         final apj = await devA.penggunaRepo.buatPengguna(
@@ -8544,11 +8552,18 @@ void main() {
           );
         }
         await tunda();
+        if (kasus == 'skrining') {
+          await devA.resepRepo.konfirmasiRsp(
+            versiDiperiksa: (await devA.resepRepo.getResepDetail(r.id))!.versiDiperiksa,
+            resepId: r.id, nomorPenanda: r.nomorResep, apotekerId: apj.id, pin: '123456',
+          );
+        }
         await syncBothDirections();
         final repo = devB.resepRepo;
         Future<ResepDetail> baca() async => (await repo.getResepDetail(r.id))!;
         final lama = await baca();
         expect(lama.items.single.item.qtyInput, 2);
+        expect(await repo.sudahDicatat(lama.resep), kasus == 'skrining');
         if (kasus == 'jumlah') {
           await ubah(r.id, 3);
         } else {
@@ -8594,6 +8609,25 @@ void main() {
         expect(await keadaan(), akhir);
         expect((await repo.validasiSiapSerahKeKasir(r.id)).items.single.item.qtyInput,
             kasus == 'jumlah' ? 3 : 2);
+        if (kasus == 'skrining') {
+          await syncBothDirections();
+          final diterima = await devA.resepRepo.validasiSiapSerahKeKasir(r.id);
+          expect(diterima.resep.catatan, baru.resep.catatan);
+          await bukaB();
+          final b = devB.resepRepo;
+          expect(await b.sudahDicatat((await b.getResepDetail(r.id))!.resep), isTrue);
+          expect(lama.resep.catatan, isNot(baru.resep.catatan));
+          await devB.appDb.db.update('resep', {'catatan': lama.resep.catatan},
+              where: 'id = ?', whereArgs: [r.id]);
+          final sebelum = await keadaan();
+          final usang = (await b.getResepDetail(r.id))!.resep;
+          expect(usang.status, StatusResep.terskrin);
+          expect(await b.sudahDicatat(usang), isFalse);
+          await expectLater(b.validasiSiapSerahKeKasir(r.id),
+              throwsA(isA<DomainValidationException>().having(
+                (e) => e.message, 'alasan', contains('konfirmasi RSP'))));
+          expect(await keadaan(), sebelum);
+        }
       });
     }
 

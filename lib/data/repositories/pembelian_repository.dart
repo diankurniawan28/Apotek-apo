@@ -612,15 +612,25 @@ class PembelianRepository {
     return true;
   }
 
+  Future<String?> tanggalAktif(String supplier, String number, String date,
+      {String? kecuali, DatabaseExecutor? executor}) async {
+    final rows = await (executor ?? _db).rawQuery('''
+      SELECT tanggal_faktur FROM pembelian
+      WHERE supplier_id = ? AND nomor_faktur = ? AND status_faktur != 'dibatalkan'
+        AND (? IS NULL OR id != ?)
+      ORDER BY tanggal_faktur = ? DESC, tanggal_faktur DESC LIMIT 1
+    ''', [supplier, number.trim(), kecuali, kecuali, date]);
+    return rows.isEmpty ? null : rows.single['tanggal_faktur'] as String;
+  }
+
   Future<String?> matchPhoto(String supplier, String number, String date) async {
-    final rows = await _db.query('pembelian', columns: ['tanggal_faktur'],
-      where: "supplier_id = ? AND nomor_faktur = ? AND status_faktur != 'dibatalkan'",
-      whereArgs: [supplier, number.trim()], limit: 1);
-    if (rows.isEmpty) return null;
-    return rows.first['tanggal_faktur'] == date ? 'Faktur sudah ada.' : 'Nomor sama, tanggal berbeda. Duplikat diblokir.';
+    final lain = await tanggalAktif(supplier, number, date);
+    if (lain == null) return null;
+    return lain == date ? 'Faktur sudah ada.' : 'Nomor sama, tanggal berbeda. Periksa faktur asli.';
   }
 
   Future<PembelianDetail> saveDraftPembelian({
+    String? tanggalPembanding,
     AiDraft? photoSource,
     AiReview? review,
     String? id,
@@ -667,6 +677,14 @@ class PembelianRepository {
 
     try {
       await _db.transaction((txn) async {
+        final lain = await tanggalAktif(supplierId, cleanNomorFaktur, tglFakturIso,
+            kecuali: id, executor: txn);
+        if (lain == tglFakturIso) {
+          throw const DomainValidationException('Faktur sudah terdaftar aktif untuk pemasok, nomor dan tanggal ini.');
+        }
+        if (lain != null && tanggalPembanding != lain) {
+          throw const DomainValidationException('Nomor sama, tanggal berbeda. Konfirmasi ulang tanggal faktur.');
+        }
         String createdAt = nowIso;
         String resolvedNomorPenerimaan;
         if (id != null) {

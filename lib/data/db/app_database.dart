@@ -63,7 +63,7 @@ class AppDatabase {
     }
   }
 
-  static const int schemaVersion = 29;
+  static const int schemaVersion = 30;
 
   static Future<bool> hasShiftRefundSchema(DatabaseExecutor db) async {
     return await readSchemaVersion(db) >= 22;
@@ -292,6 +292,7 @@ class AppDatabase {
     if (version >= 26) await _applyV26Schema(db);
     if (version >= versiOtorisasiSengketa) await pasangOtorisasiSengketa(db);
     if (version >= 29) await _applyV29Swamedikasi(db);
+    if (version >= 30) await _indeksFaktur(db);
   }
 
   static Future<void> _onUpgrade(
@@ -365,6 +366,12 @@ class AppDatabase {
       await pasangOtorisasiSengketa(db);
     }
     if (oldVersion < 29 && newVersion >= 29) await _applyV29Swamedikasi(db);
+    if (oldVersion < 30 && newVersion >= 30) await _indeksFaktur(db);
+  }
+
+  static Future<void> _indeksFaktur(DatabaseExecutor db) async {
+    await db.execute('DROP INDEX IF EXISTS idx_pembelian_supplier_faktur_aktif');
+    await db.execute(indeksFakturAktif);
   }
 
   static Future<void> _applyV29Swamedikasi(DatabaseExecutor db) async {

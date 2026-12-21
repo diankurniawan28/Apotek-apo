@@ -105,6 +105,7 @@ void main() {
     required bool retryPosting,
     bool reopen = false,
     bool background = false,
+    bool lintasTanggal = false,
   }) async {
     Future<void> connectFile() async {
       final old = appDb.db;
@@ -143,6 +144,15 @@ void main() {
         'nomorBatch': batch, 'qtyBeli': '2', 'qtyBonus': '1', 'hargaSatuan': '1000',
       }],
     }, captureId: 'sesi-A');
+    if (lintasTanggal) {
+      await pembelianRepo.saveDraftPembelian(
+        supplierId: 'sup', nomorFaktur: 'FV-1', tanggalFakturInput: '2026-12-05',
+        tanggalTerimaInput: '2026-12-06', items: [PembelianItemInput(
+          obat: product.obat, satuan: product.satuanList.single, nomorBatch: 'C3',
+          tanggalEdInput: '2030-01-01', qtyBeliInput: 2, hargaBeliSatuan: 1000,
+        )],
+      );
+    }
     await tester.pumpWidget(MaterialApp(home: PembelianFormScreen(
       pembelianRepository: pembelianRepo, supplierRepository: supplierRepo,
       obatRepository: obatRepo, pengaturanRepository: pengaturanRepo,
@@ -160,8 +170,14 @@ void main() {
     await tap(find.text('Isi dari foto faktur'));
     expect(find.text('Draf AI, belum diverifikasi'), findsOneWidget);
     await tap(find.text('Simpan Draft'));
-    expect(find.textContaining('Jumlah baris atau total berbeda'), findsOneWidget);
-    expect(await appDb.db.query('pembelian'), isEmpty);
+    if (lintasTanggal) {
+      await tap(find.text('Batal').last);
+      expect(await appDb.db.query('pembelian'), hasLength(1));
+      expect(await appDb.db.query('mutasi_stok'), isEmpty);
+    } else {
+      expect(find.textContaining('Jumlah baris atau total berbeda'), findsOneWidget);
+      expect(await appDb.db.query('pembelian'), isEmpty);
+    }
     await tester.enterText(find.widgetWithText(TextField, 'Total tercetak (Rp)'), '4000');
     for (final n in [1, 2]) {
       await tap(find.textContaining('Pilih ED $n ·'));
@@ -175,6 +191,7 @@ void main() {
     }
     Future<void> confirm(String action, String pin) async {
       await tap(find.text(action));
+      if (lintasTanggal) await tap(find.text('Tanggal sudah sesuai'));
       expect(find.text('Batch 1: A1'), findsOneWidget);
       expect(find.text('Batch 2: B2'), findsOneWidget);
       final checks = find.descendant(of: find.byType(AlertDialog), matching: find.byType(CheckboxListTile));
@@ -192,6 +209,14 @@ void main() {
       expect(tester.widget<FilledButton>(verify).onPressed, isNull);
       await tap(checks.last);
       await tap(verify);
+    }
+
+    if (lintasTanggal) {
+      await confirm('Simpan Draft', '123456');
+      expect(await appDb.db.query('pembelian'), hasLength(2));
+      expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), hasLength(1));
+      expect(await appDb.db.query('mutasi_stok'), isEmpty);
+      return;
     }
 
     Future<void> showDetail(String id) async {
@@ -341,7 +366,7 @@ void main() {
           review: review,
           supplierId: 'sup',
           nomorFaktur: number,
-          tanggalFakturInput: '2026-12-05',
+          tanggalFakturInput: number == 'FV-1' ? '2026-12-06' : '2026-12-05',
           tanggalTerimaInput: '2026-12-06',
           items: [PembelianItemInput(
             obat: product.obat, satuan: product.satuanList.single, nomorBatch: 'C3',
@@ -362,7 +387,7 @@ void main() {
       await expectLater(attempt('FV-2', wrong), throwsA(isA<AuthorizationException>()));
     }
     await expectLater(attempt('FV-1', review), throwsA(isA<DomainValidationException>()
-        .having((e) => e.message, 'duplikat lintas tanggal', contains('sudah terdaftar aktif'))));
+        .having((e) => e.message, 'duplikat tiga unsur', contains('sudah terdaftar aktif'))));
     await expectLater(attempt('FV-2', review), throwsA(isA<DomainValidationException>()
         .having((e) => e.message, 'baris hilang', contains('Jumlah baris atau total berbeda'))));
     expect(await appDb.db.query('pembelian'), hasLength(1));
@@ -400,6 +425,8 @@ void main() {
   testWidgets('SQLite berkas: kembali dari latar pada detail tetap perlu konfirmasi dan PIN',
       (tester) => runPhotoInvoice(tester, retryPosting: false, background: true));
 
+  testWidgets('Foto faktur: nomor sama beda tanggal perlu persetujuan',
+      (tester) => runPhotoInvoice(tester, retryPosting: false, lintasTanggal: true));
   testWidgets('Foto faktur: koreksi, ED, konfirmasi per baris, duplikat dan kontrol sebelum mutasi',
       (tester) => runPhotoInvoice(tester, retryPosting: false));
   testWidgets('Foto faktur: Batal menjaga jumlah dan ulang posting di formulir yang sama setelah cek fisik',

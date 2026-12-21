@@ -43,6 +43,7 @@ void main() {
       'resep identik beda tanggal R2 tolak R1 lalu struk',
       'resep identik beda tanggal kontrol R1',
       'resep identik R2 terkonfirmasi', 'resep identik R2 silang', 'resep identik R1',
+      'resep layar lama jumlah', 'resep layar lama siklus', 'resep layar lama skrining',
       'resep jumlah', 'resep ganda', 'resep strip', 'resep faktor',
       'resep tambahan', 'resep berubah', 'resep pasangan', 'resep racikan',
       'resep racikan campuran', 'resep racikan konversi', 'resep racikan batal keranjang',
@@ -245,6 +246,69 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
           'transaksi_item_batch', 'transaksi_info_farmasi', 'retur_penjualan', 'retur_penjualan_item'])
         await db.db.query(table, orderBy: 'id'),
     ];
+    if (skenario.startsWith('resep layar lama')) {
+      final skrining = skenario.endsWith('skrining');
+      final jumlah = skenario.endsWith('jumlah');
+      Future<void> tunda() async {
+        await repo.simpanSkriningResep(
+          resepId: id, administratif: StatusSkrining.sesuai,
+          farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+          statusTujuan: StatusResep.ditangguhkan, apotekerId: kasir.id,
+        );
+      }
+      Future<void> tampil() async {
+        tester.view.physicalSize = const Size(800, 3600);
+        await tester.pumpWidget(MaterialApp(key: UniqueKey(), home: ResepDetailScreen(
+          resepId: id, resepRepository: repo, obatRepository: obat, stokRepository: stok,
+          penggunaRepository: pengguna, pengaturanRepository: pengaturan,
+          shiftRepository: shift, clock: () => now,
+        )));
+        await tester.pumpAndSettle();
+      }
+      Future<void> buka() async {
+        await tap(find.byKey(const Key('pulihkan-rsp')));
+        await tester.enterText(find.byKey(const Key('rsp-penanda')), draft.resep.nomorResep);
+        await tester.enterText(find.byKey(const Key('rsp-pin')), '123456');
+      }
+      await tunda();
+      await tampil();
+      if (!skrining) await buka();
+      if (jumlah) {
+        await repo.simpanDraftResep(
+          resepId: id, tanggalResepInput: draft.resep.tanggalResep,
+          jenisResep: JenisResep.biasa, namaPasien: 'Sintetis', namaDokter: 'Uji',
+          sipDokter: 'SIP-UJI', aktorId: kasir.id, items: [baris('A', 3), baris('B', 3)],
+        );
+      } else {
+        await tunda();
+      }
+      if (skrining) {
+        await repo.konfirmasiRsp(
+          resepId: id, nomorPenanda: draft.resep.nomorResep, apotekerId: kasir.id, pin: '123456',
+        );
+      }
+      final sebelum = await keadaan();
+      final simpan = find.byKey(const Key('resep_simpan_terskrin_btn'));
+      final konfirmasi = find.byKey(const Key('rsp-konfirmasi'));
+      await tap(skrining ? simpan : konfirmasi);
+      expect(find.textContaining('Muat ulang dan cocokkan'), findsOneWidget);
+      expect(await keadaan(), sebelum);
+      expect(printer.printedJobs, isEmpty);
+      if (!skrining) await tap(find.text('Batal').last);
+      await tampil();
+      if (!skrining) {
+        await buka();
+        await tap(konfirmasi);
+      }
+      await tap(simpan);
+      final hasil = await repo.validasiSiapSerahKeKasir(id);
+      expect(hasil.items.first.item.qtyInput, jumlah ? 3 : 2);
+      expect(await db.db.query('audit_apotek',
+          where: "entitas_id = ? AND aksi = 'konfirmasi_rsp'", whereArgs: [id]), hasLength(2));
+      expect(await db.db.query('audit_apotek',
+          where: "entitas_id = ? AND aksi = 'skrining_resep_terskrin'", whereArgs: [id]), hasLength(2));
+      return;
+    }
     if (identik) {
       final r1 = draft.resep;
       final r2 = (await siapkan(tanggal: bedaTanggal ? '2026-12-15' : r1.tanggalResep)).resep;

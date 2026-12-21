@@ -8517,6 +8517,80 @@ void main() {
       expect(await dataB(), finalB);
     });
 
+    for (final kasus in ['jumlah', 'siklus', 'skrining']) {
+      test('RSP dua perangkat menolak layar lama $kasus', () async {
+        await pairAandB();
+        await buatStokPatch();
+        final apj = await devA.penggunaRepo.buatPengguna(
+          nama: 'APJ Uji', peran: PeranPengguna.apj, pin: '123456',
+          nomorSipa: 'SIPA-UJI', sipaKadaluarsa: '2028-12-31',
+          pinIterationsOverride: PinHasher.minIterations,
+        );
+        Future<ResepDetail> ubah(String? id, int qty) => devA.resepRepo.simpanDraftResep(
+          resepId: id, tanggalResepInput: '2026-12-05', jenisResep: JenisResep.biasa,
+          namaPasien: 'Pasien Uji', namaDokter: 'Dokter Uji', aktorId: apj.id,
+          items: [ResepItemInput(obatId: obatPatch.id, satuanId: satuanObatPatch.first.id,
+              qtyInput: qty, aturanPakai: 'Uji')],
+        );
+        final r = (await ubah(null, 2)).resep;
+        Future<void> tunda() async {
+          await devA.resepRepo.simpanSkriningResep(
+            resepId: r.id, administratif: StatusSkrining.sesuai,
+            farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+            statusTujuan: StatusResep.ditangguhkan, apotekerId: apj.id,
+          );
+        }
+        await tunda();
+        await syncBothDirections();
+        final repo = devB.resepRepo;
+        Future<ResepDetail> baca() async => (await repo.getResepDetail(r.id))!;
+        final lama = await baca();
+        expect(lama.items.single.item.qtyInput, 2);
+        if (kasus == 'jumlah') {
+          await ubah(r.id, 3);
+        } else {
+          await tunda();
+        }
+        if (kasus == 'skrining') {
+          await devA.resepRepo.konfirmasiRsp(
+            resepId: r.id, nomorPenanda: r.nomorResep, apotekerId: apj.id, pin: '123456',
+          );
+        }
+        await syncBothDirections();
+        final baru = await baca();
+        expect(baru.items.single.item.qtyInput, kasus == 'jumlah' ? 3 : 2);
+        expect(baru.resep.updatedAt, isNot(lama.resep.updatedAt));
+        expect(await repo.sudahDicatat(baru.resep), kasus == 'skrining');
+        Future<List<Object>> keadaan() async => [
+          for (final t in ['resep', 'resep_item', 'mutasi_stok', 'batch_obat', 'racikan',
+              'audit_apotek', 'sync_outbox', 'transaksi', 'jurnal', 'sync_konflik'])
+            await devB.appDb.db.query(t, orderBy: 'id'),
+        ];
+        Future<void> catat(ResepDetail layar) => repo.konfirmasiRsp(
+          resepId: layar.resep.id, nomorPenanda: layar.resep.nomorResep,
+          apotekerId: apj.id, pin: '123456',
+        );
+        Future<ResepDetail> skrining(ResepDetail layar) => repo.simpanSkriningResep(
+          resepId: layar.resep.id, administratif: StatusSkrining.sesuai,
+          farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+          statusTujuan: StatusResep.terskrin, apotekerId: apj.id,
+        );
+        final awal = await keadaan();
+        final ditolak = throwsA(isA<DomainValidationException>()
+            .having((e) => e.message, 'alasan', contains('Muat ulang dan cocokkan')));
+        await expectLater(kasus == 'skrining' ? skrining(lama) : catat(lama), ditolak);
+        expect(await keadaan(), awal);
+        if (kasus != 'skrining') await catat(baru);
+        final siap = await baca();
+        await skrining(siap);
+        final akhir = await keadaan();
+        await expectLater(skrining(siap), ditolak);
+        expect(await keadaan(), akhir);
+        expect((await repo.validasiSiapSerahKeKasir(r.id)).items.single.item.qtyInput,
+            kasus == 'jumlah' ? 3 : 2);
+      });
+    }
+
     test('RSP Ditangguhkan: bukti baru, edit, konflik, interupsi dan putar ulang', () async {
       final dir = await createDatabaseDirectory('apotek-rsp-b-');
       Future<void> bukaB() async {

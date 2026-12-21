@@ -67,6 +67,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
   bool _bannerWarning = false;
 
   bool _perluRsp = true;
+  String? _alasanTahan;
   String? _konflikRsp;
   ResepDetail? _detail;
   PengaturanApotek? _pengaturan;
@@ -129,6 +130,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
           );
         }
       }
+      final tahan = d == null ? null : await widget.resepRepository.alasanTahan(d.resep);
       final konflik = d == null ? null : await widget.resepRepository.konflikRsp(d.resep);
       final perluRsp = d != null && d.resep.status != StatusResep.diserahkan &&
           d.resep.status != StatusResep.dibatalkan &&
@@ -148,6 +150,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
           .toList();
       setState(() {
         _perluRsp = perluRsp;
+        _alasanTahan = tahan;
         _konflikRsp = konflik;
         _detail = d;
         _pengaturan = cfg;
@@ -388,6 +391,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
   }
 
   Future<void> _openPeracikanDialog(ResepItemDetail itemDetail) async {
+    final versiRacik = _detail!.versiDiperiksa;
     final actors = _kefarmasianList;
     if (actors.isEmpty) {
       setState(() {
@@ -675,6 +679,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                             });
                             try {
                               await widget.resepRepository.catatPeracikan(
+                                versiDiperiksa: versiRacik,
                                 resepId: widget.resepId,
                                 resepItemId: itemDetail.item.id,
                                 bentuk: bentuk,
@@ -1113,9 +1118,13 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
       _bannerMessage = null;
     });
     try {
-      final detail = await widget.resepRepository.validasiSiapSerahKeKasir(widget.resepId);
+      final detail = await widget.resepRepository.validasiSiapSerahKeKasir(widget.resepId,
+          versiDiperiksa: _detail!.versiDiperiksa);
       final jumlah = await widget.resepRepository.jumlahSenama(detail.resep);
       if (!mounted || !await konfirmasiIdentitas(context, detail.resep, jumlah)) return;
+      if (!mounted) return;
+      await widget.resepRepository.validasiSiapSerahKeKasir(widget.resepId,
+          versiDiperiksa: detail.versiDiperiksa);
       if (!mounted) return;
       widget.onSerahkanKeKasir?.call(widget.resepId);
       Navigator.of(context).pop(true);
@@ -1391,6 +1400,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
           ),
         ),
         const SizedBox(height: 12),
+        if (_alasanTahan != null) Text(_alasanTahan!),
         if (_konflikRsp != null)
           const Text('Konflik resep. Skrining dan transaksi ditahan. Apoteker harus '
               'mencocokkan resep asli dengan kedua perangkat. Jika ragu, jangan lanjutkan.'),
@@ -1587,7 +1597,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                             const SizedBox(height: 6),
                             ElevatedButton.icon(
                               key: Key('racik_btn_${item.id}'),
-                              onPressed: _perluRsp || r.status != StatusResep.terskrin
+                              onPressed: _alasanTahan != null || _perluRsp || r.status != StatusResep.terskrin
                                   ? null
                                   : () => _openPeracikanDialog(itemDetail),
                               icon: const Icon(

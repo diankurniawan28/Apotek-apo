@@ -586,6 +586,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
             apotekerId: kasir.id, pin: '123456');
       }
       await repo.catatPeracikan(
+        versiDiperiksa: (await repo.getResepDetail(id))!.versiDiperiksa,
         resepId: id, resepItemId: draft.items.first.item.id,
         bentuk: BentukRacikan.puyer, jumlahSediaan: 6,
         satuanSediaan: 'Bungkus', aturanPakai: 'Uji', aktorId: kasir.id,
@@ -635,6 +636,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         ));
       }
       await expectLater(transaksi.simpanPenjualan(
+        versiDiperiksa: (await repo.getResepDetail(id))!.versiDiperiksa,
         items: requests, infoFarmasi: const InfoFarmasiInput(itemJumlahSesuaiResep: true),
         metodeBayar: MetodeBayar.tunai, nominalDiterima: 5250 * total,
         shiftId: aktif.id, petugasId: kasir.id, resepId: id,
@@ -676,6 +678,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         obat: rx.obat, satuan: rx.satuanList.singleWhere((s) => s.id == unit), qtyInput: qty,
       );
       await expectLater(transaksi.simpanPenjualan(
+        versiDiperiksa: (await repo.getResepDetail(id))!.versiDiperiksa,
         items: [bagian('uRX', 5), bagian('rx3', 1)],
         infoFarmasi: InfoFarmasiInput(noResep: draft.resep.nomorResep, itemJumlahSesuaiResep: true),
         metodeBayar: MetodeBayar.tunai, nominalDiterima: 42000,
@@ -821,6 +824,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         if (senama) {
           final rx = (await obat.getObatWithSatuan('RX'))!;
           await expectLater(transaksi.simpanPenjualan(
+            versiDiperiksa: (await repo.getResepDetail(id))!.versiDiperiksa,
             items: [CartItemRequest(obat: rx.obat, qtyInput: 6,
                 satuan: rx.satuanList.singleWhere((s) => s.id == 'uRX'))],
             infoFarmasi: InfoFarmasiInput(noResep: salah, resepId: id,

@@ -226,7 +226,8 @@ void main() {
               'batch_obat', 'mutasi_stok', 'audit_apotek', 'sync_outbox', 'transaksi', 'jurnal'])
             await db.query(table, orderBy: 'id'),
         ];
-        Future<Racikan> racik() => resepRepo.catatPeracikan(
+        Future<Racikan> racik() async => resepRepo.catatPeracikan(
+          versiDiperiksa: (await resepRepo.getResepDetail(id))!.versiDiperiksa,
           resepId: id, resepItemId: r1.items.single.item.id, bentuk: BentukRacikan.puyer,
           jumlahSediaan: 6, satuanSediaan: 'Bungkus', aturanPakai: 'Uji', aktorId: apj.id,
         );
@@ -299,6 +300,7 @@ void main() {
       expect(terskrin.resep.apotekerSkriningId, apj.id);
 
       final racikan = await resepRepo.catatPeracikan(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id,
         resepItemId: draft.items.first.item.id,
         bentuk: BentukRacikan.puyer,
@@ -412,6 +414,7 @@ void main() {
 
       await expectLater(
         resepRepo.catatPeracikan(
+          versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
           resepId: draft.resep.id,
           resepItemId: draft.items.first.item.id,
           bentuk: BentukRacikan.puyer,

@@ -114,6 +114,39 @@ class ResepRepository {
     }
   }
 
+  Future<String?> alasanTahan(Resep resep) => _alasanTahan(_db, resep);
+
+  Future<String?> _alasanTahan(DatabaseExecutor db, Resep resep) async {
+    final tutup = await db.rawQuery('''
+      SELECT 1 FROM sync_konflik WHERE id LIKE 'rsp:%' AND entitas_id = ?
+      UNION ALL SELECT 1 FROM audit_apotek WHERE entitas_id = ?
+      AND aksi = 'penyelesaian_konflik_rsp' LIMIT 1
+    ''', [resep.id, resep.id]);
+    if (tutup.isNotEmpty) {
+      return 'Belum ada bukti keselarasan isi dan status serah. Menutup konflik hanya '
+          'memilih isi lokal. Minta apoteker memeriksa resep asli dan riwayat pengambilan di kedua perangkat.';
+    }
+    final asal = resep.sourceDeviceId;
+    if (asal != null && asal.trim().isNotEmpty && asal != 'local' &&
+        (await getSyncStateInExecutor(db))?.deviceId == asal) {
+      final lokal = await db.query('asal_resep_lokal',
+          where: 'resep_id = ? AND perangkat = ? AND instalasi = ?',
+          whereArgs: [resep.id, asal, await _appDb.instalasiResep]);
+      if (lokal.isNotEmpty) return null;
+    }
+    return 'Tidak ada hak serah di instalasi ini. Gunakan perangkat pembuat yang '
+        'terverifikasi. Jika asal tidak jelas, minta apoteker memeriksa resep asli dan riwayat pengambilan.';
+  }
+
+  Future<void> periksaSerah(DatabaseExecutor db, Map<String, Object?> row,
+      String? versiDiperiksa) async {
+    final resep = Resep.fromDbMap(row);
+    await wajibBukti(db, resep);
+    final alasan = await _alasanTahan(db, resep);
+    if (alasan != null) throw DomainValidationException(alasan);
+    await _periksaLayar(db, row, versiDiperiksa ?? '');
+  }
+
   static String _waktuRevisi(DateTime now, Resep lama) {
     final t = DateTime.parse(lama.updatedAt).toUtc();
     return (now.isAfter(t) ? now.toUtc() : t.add(const Duration(microseconds: 1)))
@@ -150,7 +183,7 @@ class ResepRepository {
     return sha256.convert(utf8.encode(jsonEncode(data))).toString();
   }
 
-  static Future<void> _periksaLayar(Transaction txn, Map<String, Object?> row,
+  static Future<void> _periksaLayar(DatabaseExecutor txn, Map<String, Object?> row,
       String versiDiperiksa) async {
     final items = await txn.query('resep_item', where: 'resep_id = ?',
         whereArgs: [row['id']], orderBy: 'urutan_baris, id');
@@ -201,7 +234,10 @@ class ResepRepository {
         final bukti = await insertAuditApotekInTxn(
           txn, now: now, aksi: 'penyelesaian_konflik_rsp', entitas: 'resep',
           entitasId: resepId, aktor: aktor, uuid: _uuid,
-          detail: {'tiket': tiket['id'], 'alasan': alasan, 'versi': await _versi(txn, resep, note)},
+          detail: {'tiket': tiket['id'], 'alasan': alasan, 'pilihan': 'lokal',
+              'versi': await _versi(txn, resep, note),
+              'baris': await txn.query('resep_item', columns: ['id', 'qty_input'],
+                  where: 'resep_id = ?', whereArgs: [resepId])},
         );
         if (bukti == null) throw const DomainValidationException('Audit konflik RSP gagal.');
         await txn.update('sync_konflik', {
@@ -533,7 +569,10 @@ class ResepRepository {
           }
 
           final state = await getSyncStateInExecutor(txn);
-          final localDevice = state?.deviceId ?? 'local';
+          final localDevice = state?.deviceId;
+          if (localDevice == null || localDevice.trim().isEmpty || localDevice == 'local') {
+            throw const DomainValidationException('Identitas perangkat belum tersedia.');
+          }
 
           var golonganArsip = GolonganArsipResep.reguler;
           final resolvedItems = <ResepItem>[];
@@ -657,7 +696,7 @@ class ResepRepository {
               catatan: catatan,
               createdAt: existing.createdAt,
               updatedAt: _waktuRevisi(now, existing),
-              sourceDeviceId: existing.sourceDeviceId ?? localDevice,
+              sourceDeviceId: existing.sourceDeviceId,
             );
             await txn.update(
               'resep',
@@ -713,6 +752,10 @@ class ResepRepository {
               sourceDeviceId: localDevice,
             );
             await txn.insert('resep', created.toDbMap());
+            await txn.insert('asal_resep_lokal', {
+              'resep_id': targetId, 'perangkat': localDevice,
+              'instalasi': await _appDb.instalasiResep,
+            });
           }
 
           for (final item in resolvedItems) {
@@ -977,6 +1020,7 @@ class ResepRepository {
   /// Mengurangi stok bahan secara FEFO lewat `mutasi_stok` (`pemakaian_racikan`) append-only,
   /// memblokir bentuk steril, dan menghitung BUD terpendek.
   Future<Racikan> catatPeracikan({
+    String? versiDiperiksa,
     required String resepId,
     required String resepItemId,
     required BentukRacikan bentuk,
@@ -1051,7 +1095,7 @@ class ResepRepository {
         );
       }
 
-      await wajibBukti(txn, resep);
+      await periksaSerah(txn, resepRows.first, versiDiperiksa);
       final itemRows = await txn.query(
         'resep_item',
         where: 'id = ? AND resep_id = ?',
@@ -1530,7 +1574,7 @@ class ResepRepository {
   }
 
   /// Memvalidasi apakah resep siap diserahkan ke Kasir (harus `terskrin` & tidak ada racikan lewat BUD).
-  Future<ResepDetail> validasiSiapSerahKeKasir(String resepId) async {
+  Future<ResepDetail> validasiSiapSerahKeKasir(String resepId, {String? versiDiperiksa}) async {
     final detail = await getResepDetail(resepId);
     if (detail == null) {
       throw const DomainValidationException('Resep tidak ditemukan.');
@@ -1540,7 +1584,10 @@ class ResepRepository {
         'Resep ${detail.resep.nomorResep} berstatus ${detail.resep.status.label}. Hanya resep Terskrin yang boleh diserahkan ke Kasir.',
       );
     }
-    await wajibBukti(_db, detail.resep);
+    await _db.transaction((txn) async {
+      final row = (await txn.query('resep', where: 'id = ?', whereArgs: [resepId])).single;
+      await periksaSerah(txn, row, versiDiperiksa ?? detail.versiDiperiksa);
+    });
     final today = _clock();
     for (final itemDetail in detail.items) {
       final rac = itemDetail.racikan;

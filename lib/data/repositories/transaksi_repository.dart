@@ -70,6 +70,7 @@ class TransaksiRepository {
     String? shiftId,
     String? petugasId,
     String? resepId,
+    String? versiDiperiksa,
     DateTime? waktuTransaksiOverride,
   }) async {
     if (items.isEmpty) {
@@ -95,6 +96,7 @@ class TransaksiRepository {
       shiftId: shiftId,
       petugasId: petugasId,
       resepId: resepId,
+      versiDiperiksa: versiDiperiksa,
       now: now,
       waktuStr: waktuStr,
       nowIso: nowIso,
@@ -282,6 +284,7 @@ class TransaksiRepository {
     required String? shiftId,
     required String? petugasId,
     required String? resepId,
+    String? versiDiperiksa,
     required DateTime now,
     required String waktuStr,
     required String nowIso,
@@ -486,6 +489,7 @@ class TransaksiRepository {
 
       var bahanPerBaris = <int, List<MutasiStok>>{};
       Resep? linkedResep;
+      late Map<String, Object?> barisResepAsli;
       if (effectiveResepId != null && effectiveResepId.isNotEmpty) {
         if (!hasV7) {
           throw const DomainValidationException('Data resep tidak tersedia. Pembayaran dibatalkan.');
@@ -501,7 +505,8 @@ class TransaksiRepository {
             'Resep yang ditautkan ke transaksi tidak ditemukan.',
           );
         }
-        linkedResep = Resep.fromDbMap(resepRows.first);
+        barisResepAsli = resepRows.first;
+        linkedResep = Resep.fromDbMap(barisResepAsli);
         if (linkedResep.status != StatusResep.terskrin) {
           throw DomainValidationException(
             'Resep ${linkedResep.nomorResep} berstatus ${linkedResep.status.label}. Hanya resep berstatus Terskrin yang dapat diserahkan.',
@@ -556,7 +561,7 @@ class TransaksiRepository {
       }
 
       if (linkedResep != null) {
-        await ResepRepository.wajibBukti(txn, linkedResep);
+        await ResepRepository(_appDb).periksaSerah(txn, barisResepAsli, versiDiperiksa);
       }
       final effectiveInfoFarmasi = linkedResep != null
           ? InfoFarmasiInput(
@@ -975,6 +980,9 @@ class TransaksiRepository {
           aktor: petugas,
           detail: <String, Object?>{
             'nomor_resep': linkedResep.nomorResep,
+            'apoteker_skrining_id': linkedResep.apotekerSkriningId,
+            'jumlah_dasar': await txn.query('resep_item', columns: ['id', 'qty_diserahkan_dasar'],
+                where: 'resep_id = ?', whereArgs: [linkedResep.id]),
             'nomor_nota': nomorNota,
             'transaksi_id': transaksiId,
           },

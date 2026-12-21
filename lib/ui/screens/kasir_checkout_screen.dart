@@ -338,6 +338,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         shiftId: widget.activeShift?.id,
         petugasId: widget.activePetugas?.id,
         resepId: widget.resepDetail?.resep.id,
+        versiDiperiksa: widget.resepDetail?.versiDiperiksa,
       );
       _transactionCommitted = true;
       PengaturanApotek latestPengaturan = widget.pengaturan;

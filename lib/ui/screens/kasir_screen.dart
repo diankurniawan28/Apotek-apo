@@ -970,7 +970,8 @@ class _KasirScreenState extends State<KasirScreen> {
       if (!await _periksaKeranjang() || !mounted) return;
       final terkait = _attachedResep;
       if (terkait != null) {
-        await widget.resepRepository!.validasiSiapSerahKeKasir(terkait.resep.id);
+        await widget.resepRepository!.validasiSiapSerahKeKasir(terkait.resep.id,
+            versiDiperiksa: terkait.versiDiperiksa);
         if (!mounted || terkait != _attachedResep) return;
       }
     } on DomainValidationException catch (e) {

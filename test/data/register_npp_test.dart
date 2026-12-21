@@ -194,6 +194,7 @@ void main() {
       now = DateTime(2026, 12, 6, 10, 0);
       final shift = await shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 0);
       final trx = await trxRepo.simpanPenjualan(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         items: <CartItemRequest>[
           CartItemRequest(
             obat: narkotika.obat,
@@ -358,6 +359,7 @@ void main() {
       now = DateTime(2026, 12, 6, 10, 0);
       final shift = await shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 0);
       final trx = await trxRepo.simpanPenjualan(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         items: <CartItemRequest>[
           CartItemRequest(
             obat: obat.obat,

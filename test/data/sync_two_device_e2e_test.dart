@@ -8607,8 +8607,10 @@ void main() {
         final akhir = await keadaan();
         await expectLater(skrining(siap), ditolak);
         expect(await keadaan(), akhir);
-        expect((await repo.validasiSiapSerahKeKasir(r.id)).items.single.item.qtyInput,
-            kasus == 'jumlah' ? 3 : 2);
+        expect((await baca()).items.single.item.qtyInput, kasus == 'jumlah' ? 3 : 2);
+        await expectLater(repo.validasiSiapSerahKeKasir(r.id),
+            throwsA(isA<DomainValidationException>().having(
+              (e) => e.message, 'alasan', contains('hak serah'))));
         if (kasus == 'skrining') {
           await syncBothDirections();
           final diterima = await devA.resepRepo.validasiSiapSerahKeKasir(r.id);
@@ -8824,8 +8826,9 @@ void main() {
 
       final shiftA = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
       await skrining(devA, StatusResep.terskrin);
-      Future<TransaksiDetail> bayar(_DeviceEnv dev, int qty, String shiftId) =>
+      Future<TransaksiDetail> bayar(_DeviceEnv dev, int qty, String shiftId, {String? versi}) async =>
           dev.trxRepo.simpanPenjualan(
+            versiDiperiksa: versi ?? (await dev.resepRepo.getResepDetail(r.id))!.versiDiperiksa,
             items: [CartItemRequest(obat: obatPatch, satuan: satuanObatPatch.first, qtyInput: qty)],
             infoFarmasi: InfoFarmasiInput(resepId: r.id, noResep: r.nomorResep,
                 itemJumlahSesuaiResep: true, verifikasiResepAsli: true),
@@ -8836,8 +8839,15 @@ void main() {
       String? alasan;
       for (final dev in bDulu ? [devB, devA] : [devA, devB]) {
         if (dev == devA) {
-          await devA.resepRepo.validasiSiapSerahKeKasir(r.id);
+          final keranjang = await devA.resepRepo.validasiSiapSerahKeKasir(r.id);
+          clockA = clockA.add(const Duration(minutes: 1));
+          await skrining(devA, StatusResep.terskrin);
+          await expectLater(devA.resepRepo.validasiSiapSerahKeKasir(r.id,
+              versiDiperiksa: keranjang.versiDiperiksa), ditolak('Muat ulang'));
+          await expectLater(bayar(devA, 5, shiftA.id, versi: keranjang.versiDiperiksa),
+              ditolak('Muat ulang'));
           await bayar(devA, 5, shiftA.id);
+          await expectLater(bayar(devA, 5, shiftA.id), ditolak('Hanya resep'));
         } else {
           try {
             await bayar(devB, 4, shift.id);
@@ -8849,8 +8859,8 @@ void main() {
       Future<int> jumlah(_DeviceEnv d) async => (await d.appDb.db.query('transaksi')).length;
       expect([await jumlah(devA), await jumlah(devB)], [1, 0],
           reason: 'Hanya pembuat A boleh menyerahkan, B dulu = $bDulu');
-      expect(alasan, contains('hak serah'));
-      await expectLater(devB.resepRepo.validasiSiapSerahKeKasir(r.id), ditolak('hak serah'));
+      expect(alasan, contains('keselarasan'));
+      await expectLater(devB.resepRepo.validasiSiapSerahKeKasir(r.id), ditolak('keselarasan'));
       expect(await keadaan(), sebelumBayar);
       await syncBothDirections();
       await ulang();

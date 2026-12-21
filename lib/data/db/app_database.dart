@@ -13,6 +13,19 @@ class AppDatabase {
   AppDatabase._(this.db);
 
   final Database db;
+  late final Future<String> instalasiResep = _identitasInstalasi();
+
+  Future<String> _identitasInstalasi() async {
+    if (db.path == inMemoryDatabasePath) return const Uuid().v4();
+    final file = File('${db.path}.instalasi');
+    if (!await file.exists()) {
+      await file.create(exclusive: true);
+      await file.writeAsString(const Uuid().v4(), flush: true);
+    }
+    final id = await file.readAsString();
+    if (id.length != 36) throw StateError('Identitas instalasi resep tidak valid.');
+    return id;
+  }
 
   static const int schemaVersion = 29;
 
@@ -101,6 +114,11 @@ class AppDatabase {
     final userVersion = versionRows.isEmpty
         ? 0
         : ((versionRows.first.values.first as int?) ?? 0);
+    if (userVersion >= 7) {
+      await db.execute('''CREATE TABLE IF NOT EXISTS asal_resep_lokal (
+        resep_id TEXT PRIMARY KEY, perangkat TEXT NOT NULL, instalasi TEXT NOT NULL
+      )''');
+    }
     if (userVersion < schemaVersion) return;
     final needsV7Columns = await _needsV7CompatColumns(db);
     final needsStatusBayar = await _needsStatusBayarCompat(db);

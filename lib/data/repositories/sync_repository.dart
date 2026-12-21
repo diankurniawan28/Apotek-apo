@@ -7467,6 +7467,10 @@ class SyncRepository {
     } else {
       final local = existing.single;
       final status = local['status'];
+      if (local['source_device_id'] != resepMap['source_device_id']) {
+        if (aktif) throw _KonflikResep(rid);
+        return;
+      }
       if (status == 'diserahkan' || status == 'dibatalkan') return;
       final waktu = DateTime.tryParse(resepMap['updated_at']?.toString() ?? '');
       final lama = DateTime.tryParse(local['updated_at'] as String);

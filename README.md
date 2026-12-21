@@ -183,6 +183,17 @@ Uji layar mengosongkan satu centang bergantian pada obat dan faktur, memeriksa t
 
 **Pemeriksaan faktur lama sebelum rilis (TAHAN).** Sebelum v30, faktur kedua bisa tersimpan dengan akhiran KONFLIK beserta mutasi dan utangnya. Akhiran saja tidak menentukan duplikat. Uji memakai basis v29 sintetis dengan format tiket lama dan membukanya di v30. Jurnal yang baru tiba untuk ID B dengan tiket selesai dan nomor asal yang terbukti berbeda tanggal dari A dapat masuk sekali. Nomor asal dengan pemasok dan tanggal yang sama tetap ditahan. Migrasi tidak membalik stok atau utang lama.
 
+**Simulasi v29 dalam dua arah.** Uji menyiapkan tiket yang sudah selesai sejak awal. Untuk dua kasus berstatus `applied`, uji juga menyiapkan penanda lama tanpa jurnal B meskipun paket masih tersedia. Ini simulasi isi arsip, bukan bukti aplikasi menutup tiket atau menghasilkan penanda tersebut. Sebelum migrasi, kedua tagihan tempo berjumlah Rp4.000 dan buku besar baru mencatat Rp2.000. Setelah migrasi, uji menjalankan dua sinkronisasi dan membuka ulang basis data setiap kali tanpa mengubah status secara manual.
+
+| Kondisi awal B | Hasil yang diuji | Utang buku besar | Selisih terhadap tagihan |
+|---|---|---:|---:|
+| Sah, jurnal baru tiba | Masuk sekali | Rp4.000 | Rp0 |
+| Duplikat, jurnal baru tiba | Ditolak sebagai duplikat | Rp2.000 | −Rp2.000 |
+| Sah, sudah `applied` tanpa jurnal | Tidak dicoba ulang | Rp2.000 | −Rp2.000 |
+| Duplikat, sudah `applied` tanpa jurnal | Tidak dicoba ulang | Rp2.000 | −Rp2.000 |
+
+Uji membedakan status sinkronisasi dari pemeriksaan keuangan. Sinkronisasi dapat berstatus sukses tanpa tiket terbuka meski diagnostik **Utang PBF** menunjukkan selisih di luar ambang. Pemeriksaan ini membaca hasil laporan dan status tersimpan, tanpa menguji notifikasi layar. Selisih pada baris duplikat mencakup tagihan lama yang masih tersimpan. Jangan membukukan jurnal tambahan untuk menutup selisih tersebut.
+
 1. Cocokkan faktur fisik dengan pemasok, nomor asli di detail tiket, nomor tersimpan, tanggal dan ID pembelian. Periksa status tiket dan bandingkan kedua perangkat.
 2. Telusuri mutasi tiap baris lewat mutasi_stok_id, batch, ED, jumlah, nilai utang dan pelunasan. Pisahkan selisih yang sudah ada sebelum pembaruan dari perubahan sesudah sinkronisasi.
 3. Cocokkan sumber jurnal dengan ID pembelian. Jumlahkan debit dan kredit per ID jurnal dan periksa jurnal balik. Status applied pada kiriman lama tidak membuktikan jurnal ada. Kiriman berstatus itu tidak diproses ulang otomatis sekalipun jurnal hilang.

@@ -7372,7 +7372,7 @@ void main() {
       for (final jalur in paketLama)
         for (final arah in [false, true]) (jalur, arah),
       for (final jalur in ['v29 sah', 'v29 duplikat', 'v29 applied sah', 'v29 applied duplikat'])
-        (jalur, false),
+        for (final arah in [false, true]) (jalur, arah),
     ]) {
       final arah = balik ? 'utama ke pendamping' : 'pendamping ke utama';
       test('Faktur lama tanpa referensi: $urutan ($arah)', () async {
@@ -7474,21 +7474,22 @@ void main() {
           final db = devA.appDb.db;
           expect(await db.getVersion(), 29);
           expect(await db.query('pembelian'), hasLength(2));
+          // Arsip v29 sudah memuat keputusan lama, termasuk pada salinan pendamping.
           await db.insert('sync_konflik', {
             'id': 'lama', 'tipe_konflik': 'duplikat_faktur_pbf', 'tingkat': 'sedang',
-            'status': 'terbuka', 'entitas_id': b, 'ringkasan': 'Nomor lama',
+            'status': 'selesai', 'entitas_id': b, 'ringkasan': 'Nomor lama',
+            'diselesaikan_oleh': 'APJ sintetis', 'diselesaikan_pada': clockA.toIso8601String(),
+            'alasan_rekonsiliasi': 'Pemeriksaan fisik sintetis',
             'created_at': clockA.toIso8601String(), 'detail_json': jsonEncode({
               'pembelian_id': b, 'original_nomor_faktur': 'PBF-1', 'resolved_nomor_faktur': nomor,
             }),
           });
-          await devA.syncRepo.selesaikanKonflikNonStok(
-              konflikId: 'lama', alasanRekonsiliasi: 'Pemeriksaan fisik sintetis');
           final sudah = urutan.contains('applied');
           final beda = urutan.endsWith(' sah');
           if (sudah) {
             kirim('pembelian', 'lama-j');
             await db.insert('sync_applied_events', {
-              'event_id': 'lama-j', 'source_device_id': 'hp-b', 'event_type': 'jurnal_posted',
+              'event_id': 'lama-j', 'source_device_id': asal.deviceId, 'event_type': 'jurnal_posted',
               'server_seq': server._events.last['server_seq'], 'status': 'applied',
               'applied_at': clockA.toIso8601String(),
             });
@@ -7506,8 +7507,18 @@ void main() {
               'total_faktur': 2000, 'qty_masuk': 5,
             });
           }
+          Future<void> cekUtang(int nilaiJurnal) async {
+            final laporan = await LaporanRepository(devA.appDb).diagnostikSubledger(
+                tanggal: '2026-12-06', ambangPersen: 2);
+            final utang = laporan.baris.singleWhere((r) => r.nama == 'Utang PBF');
+            expect(utang.nilaiSubledger, 4000);
+            expect(utang.nilaiJurnal, nilaiJurnal);
+            expect(utang.selisih, nilaiJurnal - 4000);
+            expect(utang.dalamAmbang, nilaiJurnal == 4000);
+          }
           await cekJejakB();
           await cekJurnal(1);
+          await cekUtang(2000);
           final sebelum = await saldo();
           final tiket = await db.query('sync_konflik', where: "id = 'lama'");
           expect(jsonDecode(tiket.single['detail_json'] as String)['original_nomor_faktur'], 'PBF-1');
@@ -7515,9 +7526,17 @@ void main() {
           await buka();
           if (!sudah) kirim('pembelian', 'lama-j');
           for (var n = 0; n < 2; n++) {
-            await devA.syncRepo.syncNow();
+            final hasil = await devA.syncRepo.syncNow();
+            expect(hasil.failedCount, 0);
+            expect(hasil.openConflictCount, 0);
             await buka();
             final baru = devA.appDb.db;
+            expect((await devA.syncRepo.getSyncState()).deviceRole,
+                balik ? DeviceRole.pendamping : DeviceRole.utama);
+            expect((await baru.query('sync_state')).single['last_sync_status'],
+                SyncStatus.sukses.dbValue);
+            expect(await devA.syncRepo.countOpenConflicts(), 0);
+            await cekUtang(!sudah && beda ? 4000 : 2000);
             expect(await baru.getVersion(), 30);
             expect(await baru.query('sync_konflik', where: "id = 'lama'"), tiket);
             expect((await baru.query('sync_applied_events', where: "event_id = 'lama-j'"))

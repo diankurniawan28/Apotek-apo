@@ -25,9 +25,9 @@ class AppDatabase {
     final file = File('$path.instalasi');
     if (!await file.exists()) {
       await file.create(exclusive: true);
-      await file.writeAsString(const Uuid().v4(), flush: true);
+      await file.writeAsString('${const Uuid().v4()}\n', flush: true);
     }
-    final id = await file.readAsString();
+    final id = (await file.readAsLines()).firstOrNull ?? '';
     if (id.length != 36) throw StateError('Identitas instalasi resep tidak valid.');
     return id;
   }
@@ -54,10 +54,23 @@ class AppDatabase {
     izin.createSync(exclusive: true);
   }
 
+  File get _penanda => File('${db.path}.instalasi');
+
+  bool _belumDicoba(String resepId) {
+    final baris = _penanda.readAsLinesSync();
+    return baris.firstOrNull == instalasiResep &&
+        baris.skip(1).every((id) => id.length == 36 && id != resepId);
+  }
+
   bool hakSerahTersedia(String resepId) {
     final hak = _hakSerah(resepId);
     if (hak == null) return true;
-    return hak.existsSync() && _izinPerangkat(hak).existsSync() && !File('${hak.path}.terpakai').existsSync();
+    try {
+      return hak.existsSync() && _izinPerangkat(hak).existsSync() &&
+          !File('${hak.path}.terpakai').existsSync() && _belumDicoba(resepId);
+    } on FileSystemException {
+      return false;
+    }
   }
 
   // Jika commit SQLite gagal sesudah ini, tahan penyerahan untuk pemeriksaan.
@@ -65,6 +78,14 @@ class AppDatabase {
     final hak = _hakSerah(resepId);
     if (hak == null) return;
     try {
+      if (!_belumDicoba(resepId)) {
+        throw const DomainValidationException(
+          'Riwayat hak serah tidak pasti. Minta apoteker memeriksa nota asli.',
+        );
+      }
+      // Penanda lama hanya berisi UUID tanpa akhir baris. Jejak ini mendahului COMMIT.
+      final pemisah = _penanda.readAsStringSync().endsWith('\n') ? '' : '\n';
+      _penanda.writeAsStringSync('$pemisah$resepId\n', mode: FileMode.append, flush: true);
       // Izin di luar profil hanya dibuat saat resep lahir, tidak saat pemulihan.
       _izinPerangkat(hak).deleteSync();
       hak.renameSync('${hak.path}.terpakai');

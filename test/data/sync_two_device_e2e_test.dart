@@ -9026,6 +9026,11 @@ void main() {
       }
       final r = await siapkan();
       await devA.close();
+      final identitasAwal = devA.appDb.instalasiResep;
+      expect(identitasAwal, hasLength(36));
+      if (kasus == 'lama') {
+        await File('$path.instalasi').writeAsString(identitasAwal, flush: true);
+      }
       final sebelum = await File(path).copy('${dir.path}/sebelum.db');
       final sebelumInstalasi = await File('$path.instalasi').copy('${dir.path}/sebelum.instalasi');
       final konflik = await sebelum.copy('${dir.path}/konflik.db');
@@ -9105,7 +9110,7 @@ void main() {
         expect(await devA.appDb.db.query('transaksi'), hasLength(2));
         await devA.close();
         await data.copy(path);
-        await profil.copy('$path.instalasi');
+        expect(await File('$path.instalasi').readAsLines(), [identitasAwal, r.id, kedua.id]);
         await hak.rename('${dir.path}/hak-akhir');
         await hakAwal.rename(hak.path);
         await izin.rename('${dir.path}/izin-akhir');
@@ -9113,6 +9118,16 @@ void main() {
         devA = await buka(path);
         expect(await efek(devA), antara);
         expect(devA.appDb.hakSerahTersedia(r.id), isFalse);
+        expect(devA.appDb.hakSerahTersedia(kedua.id), isFalse);
+        final ditahan = throwsA(isA<DomainValidationException>()
+            .having((e) => e.message, 'alasan', contains('hak serah')));
+        await expectLater(devA.resepRepo.validasiSiapSerahKeKasir(kedua.id), ditahan);
+        await expectLater(bayarResep(devA, shiftA.id, kedua), ditahan);
+        expect(await efek(devA), antara);
+        await devA.close();
+        await profil.copy('$path.instalasi');
+        devA = await buka(path);
+        expect(await File('$path.instalasi').readAsLines(), [identitasAwal, r.id]);
         expect(devA.appDb.hakSerahTersedia(kedua.id), isTrue);
         clockA = clockA.add(const Duration(days: 1));
         final ulang = await bayarResep(devA, shiftA.id, kedua);
@@ -9124,7 +9139,24 @@ void main() {
         return;
       }
 
-      if (kasus == 'putus' || kasus == 'lunas' || kasus == 'bukti') {
+      if (kasus == 'jejak') {
+        final awal = await efek(devA);
+        final penanda = File('$path.instalasi');
+        for (final id in [r.id.substring(0, 12), r.id]) {
+          await devA.close();
+          await penanda.writeAsString('$identitasAwal\n$id', flush: true);
+          devA = await buka(path);
+          for (var i = 0; i < 2; i++) {
+            if (i == 1) await bukaUlang();
+            expect(await efek(devA), awal);
+            await cekTertahan(devA, shiftA.id, 'hak serah');
+            expect(await penanda.readAsLines(), [identitasAwal, id]);
+          }
+        }
+        return;
+      }
+
+      if (kasus == 'putus' || kasus == 'lama' || kasus == 'lunas' || kasus == 'bukti') {
         final nama = sha256.convert(utf8.encode('${devA.appDb.instalasiResep}:${r.id}'));
         final izinLokal = File('${izin.path}/$nama');
         final aktif = File('${hak.path}/$nama');
@@ -9147,8 +9179,10 @@ void main() {
           devA = await buka(path);
           expect(await efek(devA), keadaan);
           expect(await devA.appDb.db.query('transaksi'), hasLength(lunas ? 1 : 0));
-          expect(terpakai.existsSync(), kasus == 'lunas');
-          expect(devA.appDb.hakSerahTersedia(r.id), kasus == 'bukti');
+          expect(devA.appDb.instalasiResep, identitasAwal);
+          expect(await File('$path.instalasi').readAsLines(), [identitasAwal, if (lunas) r.id]);
+          expect(terpakai.existsSync(), lunas && kasus != 'bukti');
+          expect(devA.appDb.hakSerahTersedia(r.id), isFalse);
           await cekTertahan(devA, shiftA.id, lunas ? 'Hanya resep' : 'hak serah');
           if (i == 0) await devA.close();
         }
@@ -9190,6 +9224,7 @@ void main() {
           await bukaUlang();
           if (i == 0) await devA.appDb.db.execute('DROP TRIGGER uji_gagal');
           expect(await devA.appDb.db.query('transaksi'), isEmpty);
+          expect(await File('$path.instalasi').readAsLines(), [identitasAwal, r.id]);
           expect(await efek(devA), awal);
           await cekTertahan(devA, shiftA.id, 'hak serah');
         }
@@ -9238,6 +9273,7 @@ void main() {
       expect(await devA.appDb.db.query('transaksi'), hasLength(1));
       expect(await devA.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 18, 'karantina': 0}]);
       await devA.close();
+      final sesudahInstalasi = await File('$path.instalasi').copy('${dir.path}/sesudah.instalasi');
       final sesudah = await File(path).copy('${dir.path}/sesudah.db');
       await sebelum.copy(path);
       devA = await buka(path);
@@ -9282,11 +9318,12 @@ void main() {
         await devA.close();
         await snapshot.copy(path);
         final pulihInstalasi = snapshot == sesudah
-            ? await File('$path.instalasi').copy('${dir.path}/sesudah.instalasi')
+            ? sesudahInstalasi
             : sebelumInstalasi;
         await pulihInstalasi.copy('$path.instalasi');
         devA = await buka(path);
-        expect(devA.appDb.instalasiResep, await File('$path.instalasi').readAsString());
+        expect(devA.appDb.instalasiResep, identitasAwal);
+        expect(await File('$path.instalasi').readAsLines(), [identitasAwal, if (snapshot == sesudah) r.id]);
         // Salinan pra-bayar memuat shift lama yang masih terbuka di basis asal;
         // tutup agar shift pemulihan bisa dibuka.
         for (final sisa in await devA.appDb.db.query('shift_kasir',
@@ -9311,6 +9348,8 @@ void main() {
     }
 
     test('Putus setelah izin dihapus tetap menahan bayar dan serah', () => ujiHakSerah('putus'));
+    test('Jejak terpotong atau utuh sebelum izin dihapus menahan Serah', () => ujiHakSerah('jejak'));
+    test('UUID lama tanpa akhir baris tetap utuh setelah bayar', () => ujiHakSerah('lama'));
     test('Sesudah commit satu nota dan satu penanda bertahan', () => ujiHakSerah('lunas'));
     test('Hak dan izin mundur bersama tanpa SQLite tetap menolak bayar', () => ujiHakSerah('bukti'));
     test('Identitas instalasi terpotong tidak dibuat ulang', () => ujiHakSerah('terpotong'));

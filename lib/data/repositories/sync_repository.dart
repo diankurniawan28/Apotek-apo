@@ -48,6 +48,11 @@ class _PiutangRecoveryConflict extends DomainValidationException {
   final String localId;
 }
 
+class _KonflikResep implements Exception {
+  final String id;
+  const _KonflikResep(this.id);
+}
+
 class SyncRepository {
   SyncRepository(
     this._appDb, {
@@ -684,6 +689,8 @@ class SyncRepository {
             aggregateId: rid,
             eventType: 'resep_synced',
             payload: <String, Object?>{
+              if (const {'draft', 'ditangguhkan'}.contains(rRow['status']))
+                'versi_draf': versiDraf(rRow, rItems),
               'resep': Map<String, Object?>.from(rRow),
               'items': rItems.map(Map<String, Object?>.from).toList(),
               'komunikasi_list': rKom.map(Map<String, Object?>.from).toList(),
@@ -1387,7 +1394,7 @@ class SyncRepository {
       // 10. Konflik yang sudah diselesaikan, beserta seluruh koreksi aktif dan karantina.
       final recRows = await txn.query(
         'sync_konflik',
-        where: "status = 'selesai'",
+        where: "status = 'selesai' AND id NOT LIKE 'rsp:%'",
         orderBy: 'created_at ASC, id ASC',
       );
       for (final recRow in recRows) {
@@ -1810,6 +1817,8 @@ class SyncRepository {
                 );
                 if (outcome == 'applied') {
                   trackApplied(event, eventTouched);
+                } else if (outcome == 'gagal') {
+                  failedInPull.add(event.eventId);
                 } else {
                   skippedCount++;
                 }
@@ -2310,6 +2319,9 @@ class SyncRepository {
         throw const DomainValidationException(
           'Tiket konflik ini sudah diselesaikan.',
         );
+      }
+      if (konflik.id.startsWith('rsp:')) {
+        throw const DomainValidationException('Selesaikan konflik di detail resep dengan PIN apoteker.');
       }
       if (!konflik.isTerbuka || konflik.menungguBuktiRefund ||
           konflik.menungguBuktiRetur) {
@@ -2993,13 +3005,34 @@ class SyncRepository {
               event.eventType == 'transaksi_voided' ? event.payload : null,
         );
       }
-      await _dispatchRemoteEvent(
-        txn,
-        event: event,
-        remoteCode: remoteCode,
-        nowIso: nowIso,
-        touchedBatchIds: touchedBatchIds,
-      );
+      var hasil = 'applied';
+      try {
+        await _dispatchRemoteEvent(
+          txn, event: event, remoteCode: remoteCode, nowIso: nowIso,
+          touchedBatchIds: touchedBatchIds,
+        );
+      } on _KonflikResep catch (konflik) {
+        hasil = 'gagal';
+        final tiket = await konflikResepAktif(txn, konflik.id);
+        final data = {
+          'ringkasan': 'Konflik versi resep. Periksa kedua perangkat di detail resep.',
+          'detail_json': jsonEncode({
+            'event_id': event.eventId,
+            'jumlah_masuk': [for (final i in _asMapList(event.payload['items'])) i['qty_input']],
+            'versi': event.payload['versi_draf'],
+          }),
+          'source_device_id': event.sourceDeviceId,
+        };
+        if (tiket == null) {
+          await txn.insert('sync_konflik', {
+            ...data, 'id': 'rsp:${_uuid.v4()}', 'entitas_id': konflik.id,
+            'tipe_konflik': 'konflik_kode_unik', 'tingkat': 'sedang',
+            'status': 'terbuka', 'created_at': nowIso,
+          });
+        } else {
+          await txn.update('sync_konflik', data, where: 'id = ?', whereArgs: [tiket['id']]);
+        }
+      }
 
       if (deferNegativeCheck) {
         for (final batchId in touchedBatchIds) {
@@ -3040,11 +3073,11 @@ class SyncRepository {
           'source_device_id': event.sourceDeviceId,
           'event_type': event.eventType,
           'applied_at': nowIso,
-          'status': 'applied',
+          'status': hasil,
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,
       );
-      return 'applied';
+      return hasil;
     });
     if (creationRecovered) onRecoveredPiutang?.call(legacyPiutang!);
     return outcome;
@@ -7372,19 +7405,27 @@ class SyncRepository {
     final items = _asMapList(payload['items']);
     final statusMasuk = resepMap['status'];
     if (!StatusResep.values.any((s) => s.dbValue == statusMasuk)) return;
-    final draf = statusMasuk == 'draft';
+    final tunda = statusMasuk == 'ditangguhkan';
+    final draf = statusMasuk == 'draft' || tunda;
+    final lokalTunda = existing.isNotEmpty && existing.single['status'] == 'ditangguhkan';
+    final aktif = existing.isNotEmpty &&
+        !const {'diserahkan', 'dibatalkan'}.contains(existing.single['status']);
+    void tahan() {
+      if (aktif && (tunda || lokalTunda)) throw _KonflikResep(rid);
+    }
+    if (aktif && await konflikResepAktif(txn, rid) != null) throw _KonflikResep(rid);
     final ids = items.map((item) => item['id']).toSet();
     if (items.isEmpty || items.length != (payload['items'] as List).length ||
         ids.length != items.length || items.any((i) => i['resep_id'] != rid)) {
-      return;
+      tahan(); return;
     }
     if (!draf && (payload.containsKey('versi_draf') || payload.containsKey('dasar_draf'))) {
-      return;
+      tahan(); return;
     }
     if (draf) {
       if (payload['versi_draf'] != versiDraf(resepMap, items) ||
           DateTime.tryParse(resepMap['updated_at']?.toString() ?? '') == null) {
-        return;
+        tahan(); return;
       }
       for (final (i, item) in items.indexed) {
         if (item['id'] is! String || item['resep_id'] != rid ||
@@ -7392,7 +7433,7 @@ class SyncRepository {
             item['qty_diserahkan_dasar'] != 0 ||
             (item['qty_input'] as int? ?? 0) <= 0 ||
             (item['qty_dasar'] as int? ?? 0) <= 0) {
-          return;
+          tahan(); return;
         }
       }
     }
@@ -7421,31 +7462,48 @@ class SyncRepository {
       if (status == 'diserahkan' || status == 'dibatalkan') return;
       final waktu = DateTime.tryParse(resepMap['updated_at']?.toString() ?? '');
       final lama = DateTime.tryParse(local['updated_at'] as String);
-      if (waktu == null || lama == null || waktu.isBefore(lama)) return;
+      if (waktu == null || lama == null) {
+        tahan();
+        return;
+      }
+      if (waktu.isBefore(lama) && !tunda) return;
       final sebelumnya = await txn.query('resep_item',
           where: 'resep_id = ?', whereArgs: [rid], orderBy: 'urutan_baris, id');
       final sama = items.length == sebelumnya.length &&
           sebelumnya.every((item) => ids.contains(item['id']));
       if (draf) {
-        if (status != 'draft' || !waktu.isAfter(lama) ||
+        final versi = versiDraf(local, sebelumnya);
+        if (versi == payload['versi_draf']) return;
+        if ((status != 'draft' && !(tunda && lokalTunda)) || !waktu.isAfter(lama) ||
             local['nomor_resep'] != resepMap['nomor_resep'] ||
-            payload['dasar_draf'] != versiDraf(local, sebelumnya) ||
+            payload['dasar_draf'] != versi ||
             sebelumnya.any((row) => row['qty_disiapkan_dasar'] != 0 ||
                 row['qty_diserahkan_dasar'] != 0)) {
+          tahan();
           return;
         }
         if (sama) {
-          if (versiDraf(resepMap, sebelumnya) != payload['versi_draf']) return;
+          if (versiDraf(resepMap, sebelumnya) != payload['versi_draf']) {
+            tahan();
+            return;
+          }
         } else {
-          if (sebelumnya.any((row) => ids.contains(row['id']))) return;
+          if (sebelumnya.any((row) => ids.contains(row['id']))) {
+            tahan();
+            return;
+          }
           final riwayat = await txn.rawQuery('''
             SELECT 1 FROM racikan r JOIN resep_item i ON i.id = r.resep_item_id
             WHERE i.resep_id = ? LIMIT 1
           ''', [rid]);
-          if (riwayat.isNotEmpty) return;
+          if (riwayat.isNotEmpty) {
+            tahan();
+            return;
+          }
           await txn.delete('resep_item', where: 'resep_id = ?', whereArgs: [rid]);
         }
       } else if (!sama) {
+        tahan();
         return;
       }
       final upd = Map<String, Object?>.from(resepMap)

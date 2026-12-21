@@ -42,12 +42,15 @@ class ResepRepository {
       (text ?? '').replaceFirst(_marker, '');
 
   static Future<String> _versi(DatabaseExecutor db, Resep resep, String note) async {
-    final header = resep.toDbMap()
-      ..removeWhere((k, _) => k.startsWith('skrining_') ||
-          k.startsWith('catatan_') || k.endsWith('_skrining') ||
-          ['status', 'apoteker_skrining_id', 'updated_at', 'source_device_id',
-           'synced_at'].contains(k))
-      ..['catatan'] = note;
+    final row = resep.toDbMap();
+    const kolom = [
+      'id', 'nomor_resep', 'nomor_urut_golongan', 'golongan_arsip', 'tanggal_resep',
+      'waktu_terima', 'jenis_resep', 'nama_pasien', 'usia_tahun', 'jenis_kelamin',
+      'berat_badan_gram', 'alamat_pasien', 'no_hp_pasien', 'nama_dokter', 'sip_dokter',
+      'alamat_dokter', 'telp_dokter', 'paraf_dokter_ada', 'jumlah_iter_dokter',
+      'resep_asli_tersimpan', 'tuslah_embalase', 'catatan', 'created_at',
+    ];
+    final header = {for (final k in kolom) k: k == 'catatan' ? note : row[k]};
     final items = await db.rawQuery('''
       SELECT id, urutan_baris, obat_id, satuan_id, qty_input, qty_dasar,
              signa, aturan_pakai, is_racikan
@@ -72,10 +75,14 @@ class ResepRepository {
       await _audit(_db, resep) == null ? resep.catatan ?? '' : catatanPetugas(resep.catatan);
 
   static Future<bool> buktiValid(DatabaseExecutor db, Resep resep) async {
+    if (await konflikResepAktif(db, resep.id) != null) return false;
     final audit = await _audit(db, resep);
     if (audit == null) return false;
     try {
       final data = jsonDecode(audit);
+      if (resep.status == StatusResep.ditangguhkan &&
+          (data is! Map || resep.waktuSkrining == null ||
+           data['siklus_tunda'] != resep.waktuSkrining)) return false;
       return data is Map && data['nomor'] == resep.nomorResep &&
           data['versi'] == await _versi(db, resep, catatanPetugas(resep.catatan));
     } on FormatException {
@@ -100,16 +107,27 @@ class ResepRepository {
   }
 
   static Future<String?> _dasarDraf(Transaction txn, Map<String, Object?> row) async {
-    if (row['status'] != 'draft') return null;
-    return versiDraf(row, await txn.query('resep_item',
-        where: 'resep_id = ?', whereArgs: [row['id']], orderBy: 'urutan_baris, id'));
+    if (!const {'draft', 'ditangguhkan'}.contains(row['status'])) return null;
+    return versiResepLokal(txn, row);
   }
+
+  Future<String?> konflikRsp(Resep resep) async {
+    final tiket = await konflikResepAktif(_db, resep.id);
+    if (tiket == null) return null;
+    return _tokenKonflik(_db, resep.toDbMap(), tiket);
+  }
+
+  static Future<String> _tokenKonflik(DatabaseExecutor db, Map<String, Object?> row,
+      Map<String, Object?> tiket) async =>
+      jsonEncode([tiket['id'], tiket['detail_json'], await versiResepLokal(db, row)]);
 
   Future<void> konfirmasiRsp({
     required String resepId,
     required String nomorPenanda,
     required String apotekerId,
     required String pin,
+    String? konfirmasiKonflik,
+    String? alasanKonflik,
   }) async {
     final user = await PenggunaRepository(_appDb, clock: _clock)
         .verifikasiPin(penggunaId: apotekerId, pin: pin);
@@ -129,13 +147,41 @@ class ResepRepository {
           nomorPenanda.trim().isEmpty || nomorPenanda.trim() != resep.nomorResep) {
         throw const DomainValidationException('Resep sudah final atau RSP tidak cocok.');
       }
-      if (await buktiValid(txn, resep)) return;
+      final tiket = await konflikResepAktif(txn, resepId);
       final note = await _audit(txn, resep) == null
           ? resep.catatan ?? '' : catatanPetugas(resep.catatan);
+      if (tiket != null) {
+        final alasan = alasanKonflik?.trim() ?? '';
+        if (alasan.isEmpty || konfirmasiKonflik != await _tokenKonflik(txn, rows.single, tiket)) {
+          throw const DomainValidationException('Konflik resep. Periksa ulang kedua perangkat.');
+        }
+        final revisi = _waktuRevisi(now, resep);
+        await insertAuditApotekInTxn(
+          txn, now: now, aksi: 'penyelesaian_konflik_rsp', entitas: 'resep',
+          entitasId: resepId, aktor: aktor, uuid: _uuid,
+          detail: {'tiket': tiket['id'], 'alasan': alasan, 'versi': await _versi(txn, resep, note)},
+        );
+        await txn.update('sync_konflik', {
+          'status': 'selesai', 'diselesaikan_pada': now.toIso8601String(),
+          'diselesaikan_oleh': aktor.id, 'alasan_rekonsiliasi': alasan,
+        }, where: 'id = ?', whereArgs: [tiket['id']]);
+        await txn.update('resep', {
+          'status': 'ditangguhkan', 'catatan': note, 'updated_at': revisi,
+          'waktu_skrining': revisi, 'apoteker_skrining_id': aktor.id,
+        }, where: 'id = ?', whereArgs: [resepId]);
+        return;
+      } else if (konfirmasiKonflik != null) {
+        throw const DomainValidationException('Muat ulang resep sebelum konfirmasi.');
+      } else if (await buktiValid(txn, resep)) {
+        return;
+      }
       final audit = await insertAuditApotekInTxn(
         txn, now: now, aksi: 'konfirmasi_rsp', entitas: 'resep',
         entitasId: resepId, aktor: aktor, uuid: _uuid,
-        detail: {'nomor': resep.nomorResep, 'versi': await _versi(txn, resep, note)},
+        detail: {
+          'nomor': resep.nomorResep, 'versi': await _versi(txn, resep, note),
+          if (resep.status == StatusResep.ditangguhkan) 'siklus_tunda': resep.waktuSkrining,
+        },
       );
       if (audit == null) throw const DomainValidationException('Audit RSP gagal.');
       await txn.update('resep', {
@@ -176,7 +222,7 @@ class ResepRepository {
         aggregateId: resepId,
         eventType: 'resep_synced',
         payload: <String, Object?>{
-          if (refreshedResep['status'] == 'draft') ...{
+          if (const {'draft', 'ditangguhkan'}.contains(refreshedResep['status'])) ...{
             'dasar_draf': dasar,
             'versi_draf': versiDraf(refreshedResep, itemRows),
           },
@@ -781,6 +827,10 @@ class ResepRepository {
         throw const DomainValidationException('Resep tidak ditemukan.');
       }
       final existing = Resep.fromDbMap(rows.first);
+      if (await konflikResepAktif(txn, resepId) != null) {
+        throw const DomainValidationException('Konflik resep. Perlu konfirmasi RSP oleh apoteker.');
+      }
+      final dasar = await _dasarDraf(txn, rows.first);
       if (existing.status == StatusResep.diserahkan ||
           existing.status == StatusResep.dibatalkan) {
         throw DomainValidationException(
@@ -819,7 +869,8 @@ class ResepRepository {
       await txn.update(
         'resep',
         <String, Object?>{
-          'catatan': existing.catatan,
+          'catatan': statusTujuan == StatusResep.ditangguhkan && await _audit(txn, existing) != null
+              ? catatanPetugas(existing.catatan) : existing.catatan,
           'status': statusTujuan.dbValue,
           'skrining_administratif': administratif.dbValue,
           'skrining_farmasetik': farmasetik.dbValue,
@@ -828,7 +879,8 @@ class ResepRepository {
           'catatan_farmasetik': _trimOrNull(catatanFarmasetik),
           'catatan_klinis': _trimOrNull(catatanKlinis),
           'apoteker_skrining_id': apoteker.id,
-          'waktu_skrining': waktuSkrining,
+          'waktu_skrining': statusTujuan == StatusResep.ditangguhkan
+              ? _waktuRevisi(now, existing) : waktuSkrining,
           'updated_at': _waktuRevisi(now, existing),
         },
         where: 'id = ?',
@@ -848,11 +900,15 @@ class ResepRepository {
           'farmasetik': farmasetik.dbValue,
           'klinis': klinis.dbValue,
           'status': statusTujuan.dbValue,
+          if (statusTujuan == StatusResep.ditangguhkan) ...{
+            'siklus_tunda': _waktuRevisi(now, existing),
+            'alasan': [catatanAdministratif, catatanFarmasetik, catatanKlinis],
+          },
         },
         uuid: _uuid,
       );
 
-      await _kirimResep(txn, resepId, now);
+      await _kirimResep(txn, resepId, now, dasar: dasar);
     });
 
     return (await getResepDetail(resepId))!;

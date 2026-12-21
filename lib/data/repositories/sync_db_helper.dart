@@ -19,6 +19,17 @@ String versiDraf(Map<String, Object?> resep, List<Map<String, Object?>> items) {
   return sha256.convert(utf8.encode(jsonEncode(data))).toString();
 }
 
+Future<Map<String, Object?>?> konflikResepAktif(DatabaseExecutor db, String id) async {
+  final rows = await db.query('sync_konflik',
+      where: "id LIKE 'rsp:%' AND entitas_id = ? AND status = 'terbuka'",
+      whereArgs: [id]);
+  return rows.isEmpty ? null : rows.single;
+}
+
+Future<String> versiResepLokal(DatabaseExecutor db, Map<String, Object?> row) async =>
+    versiDraf(row, await db.query('resep_item',
+        where: 'resep_id = ?', whereArgs: [row['id']], orderBy: 'urutan_baris, id'));
+
 const List<String> kBatchHoldConflictTypes = <String>[
   'stok_negatif_gabungan',
   'konflik_batch_identik',

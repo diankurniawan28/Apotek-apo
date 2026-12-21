@@ -7364,7 +7364,8 @@ void main() {
       },
     );
 
-    const gangguan = ['paket hilang', 'ID berubah', 'urutan berubah', 'isi berubah'];
+    const gangguan = ['paket hilang', 'ID berubah', 'urutan berubah', 'isi berubah',
+        'akun berubah', 'tanpa bukti awal'];
     const paketLama = ['jurnal dahulu', 'batal dahulu', 'sah terlambat',
         'tanggal sah', 'normal sah', 'normal kembar'];
     for (final (urutan, balik) in [
@@ -7546,7 +7547,7 @@ void main() {
               ''', [kode])).single['saldo'] as int;
           final kasAwal = await saldoAkun(AkunKode.kas);
           final persediaanAwal = await saldoAkun(AkunKode.persediaan);
-          final isiBerubah = urutan == 'isi berubah';
+          final tanpaBukti = urutan == 'tanpa bukti awal';
           const id = 'jurnal-tertunda';
           kirim('pembelian', id);
           final seq = server._events.last['server_seq'] as int;
@@ -7555,13 +7556,20 @@ void main() {
           Future<List<Map<String, Object?>>> tiket() => devA.appDb.db.query(
               'sync_konflik', where: "tipe_konflik = 'jurnal_beracun' AND entitas_id = ?",
               whereArgs: [id]);
+          if (tanpaBukti) {
+            // Simulasikan tiket versi lama tanpa sidik jari, dengan paket asli tersedia.
+            final detail = jsonDecode((await tiket()).single['detail_json'] as String) as Map;
+            expect(detail.remove('jurnal_sha256'), isNotNull);
+            await devA.appDb.db.update('sync_konflik', {'detail_json': jsonEncode(detail)},
+                where: 'entitas_id = ?', whereArgs: [id]);
+          }
           final terbuka = await tiket();
           expect(terbuka.single['status'], 'terbuka');
           final awalGagal = (await devA.appDb.db.query('sync_applied_events',
               where: 'event_id = ?', whereArgs: [id])).single;
           expect(awalGagal['status'], 'gagal');
           expect(awalGagal['server_seq'], seq);
-          if (isiBerubah) {
+          if (urutan == 'isi berubah' || urutan == 'akun berubah') {
             // Hanya jawaban pengambilan ulang yang berubah. Arsip asli tetap Rp2.000.
             final asli = server._events[seq - 1]['payload'] as Map;
             final salinan = jsonDecode(jsonEncode(asli)) as Map<String, dynamic>;
@@ -7569,17 +7577,25 @@ void main() {
             expect(kepala['sumber_id'], b);
             expect(kepala['total_debit'], 2000);
             expect(kepala['total_kredit'], 2000);
-            kepala['total_debit'] = 3000;
-            kepala['total_kredit'] = 3000;
-            for (final baris in (salinan['baris'] as List).cast<Map>()) {
-              for (final sisi in ['debit', 'kredit']) {
-                if (baris[sisi] == 2000) baris[sisi] = 3000;
+            if (urutan == 'akun berubah') {
+              final debit = (salinan['baris'] as List).cast<Map>().singleWhere((r) => r['debit'] == 2000);
+              final kas = (await devA.appDb.db.query('akun',
+                  where: 'kode = ?', whereArgs: [AkunKode.kas])).single['id'];
+              expect(debit['akun_id'], isNot(kas));
+              debit['akun_id'] = kas;
+            } else {
+              kepala['total_debit'] = 3000;
+              kepala['total_kredit'] = 3000;
+              for (final baris in (salinan['baris'] as List).cast<Map>()) {
+                for (final sisi in ['debit', 'kredit']) {
+                  if (baris[sisi] == 2000) baris[sisi] = 3000;
+                }
               }
             }
             server.replayOverrides[id] = {'payload': salinan};
           } else if (urutan == 'paket hilang') {
             server.unavailableForReplay.add(id);
-          } else {
+          } else if (!tanpaBukti) {
             server.replayOverrides[id] = urutan == 'ID berubah'
                 ? {'event_id': 'jurnal-pengganti'}
                 : {'server_seq': seq + 1};
@@ -7593,13 +7609,13 @@ void main() {
             final db = devA.appDb.db;
             final event = (await db.query('sync_applied_events',
                 where: 'event_id = ?', whereArgs: [id])).single;
-            expect(event['status'], isiBerubah ? 'applied' : 'gagal');
+            expect(event['status'], 'gagal');
             expect(event['server_seq'], seq);
             final sekarang = await tiket();
             expect(sekarang.single['id'], terbuka.single['id']);
-            expect(sekarang.single['status'], isiBerubah ? 'selesai' : 'terbuka');
-            expect(await devA.syncRepo.countOpenConflicts(), isiBerubah ? 0 : 1);
-            final status = isiBerubah ? SyncStatus.sukses : SyncStatus.peringatanKonflik;
+            expect(sekarang.single['status'], 'terbuka');
+            expect(await devA.syncRepo.countOpenConflicts(), 1);
+            const status = SyncStatus.peringatanKonflik;
             expect((await db.query('sync_state')).single['last_sync_status'], status.dbValue);
             expect(await db.query('sync_applied_events',
                 where: "event_id = 'jurnal-pengganti'"), isEmpty);
@@ -7610,45 +7626,60 @@ void main() {
                 {'total_faktur': 2000, 'status_pembayaran': 'belum_lunas'});
             expect((await devA.stokRepo.listBatchSummaries(obatPatch.id))
                 .single.saldoAktif, 30);
-            if (isiBerubah) {
-              // Reproduksi penyimpangan, bukan syarat penerimaan rilis.
-              final baris = await db.rawQuery('''
-                SELECT j.sumber_id, j.total_debit, j.total_kredit,
-                       SUM(r.debit) AS d, SUM(r.kredit) AS k
-                FROM jurnal j JOIN jurnal_baris r ON j.id = r.jurnal_id
-                WHERE j.tipe_sumber = 'pembelian' GROUP BY j.id
-              ''');
-              expect(baris.map((r) => (r['sumber_id'], r['total_debit'], r['total_kredit'],
-                  r['d'], r['k'])), unorderedEquals([
-                (a, 2000, 2000, 2000, 2000), (b, 3000, 3000, 3000, 3000),
-              ]));
-            } else {
-              expect(sekarang, terbuka);
-              await cekJurnal(1);
-              expect((await saldo()).skip(3), awal.skip(3));
-            }
+            expect(sekarang.single['ringkasan'], contains('Periksa paket jurnal asli'));
+            expect(sekarang.single['detail_json'], terbuka.single['detail_json']);
+            await cekJurnal(1);
+            expect((await saldo()).skip(3), awal.skip(3));
             expect(await saldoAkun(AkunKode.kas), kasAwal);
-            expect(await saldoAkun(AkunKode.persediaan),
-                persediaanAwal - (isiBerubah ? 3000 : 0));
+            expect(await saldoAkun(AkunKode.persediaan), persediaanAwal);
             final utang = await saldoAkun(AkunKode.utangPbf);
-            expect(utang, isiBerubah ? 5000 : 2000);
+            expect(utang, 2000);
             final laporan = await LaporanRepository(devA.appDb).diagnostikSubledger(
                 tanggal: '2026-12-06', ambangPersen: 2);
             final pbf = laporan.baris.singleWhere((r) => r.nama == 'Utang PBF');
             expect(pbf.nilaiSubledger, 4000);
             expect(pbf.nilaiJurnal, utang);
-            expect(pbf.selisih, isiBerubah ? 1000 : -2000);
+            expect(pbf.selisih, -2000);
             expect(pbf.dalamAmbang, isFalse);
           }
           await devA.syncRepo.syncNow();
           await periksa();
           final setelahSumber = await saldo();
           await devA.syncRepo.syncNow();
-          expect(percobaan, isiBerubah ? 1 : 2);
+          expect(percobaan, 2);
           await periksa();
           await buka();
           await periksa();
           expect(await saldo(), setelahSumber);
+          if (!tanpaBukti) {
+            server.unavailableForReplay.remove(id);
+            server.replayOverrides.remove(id);
+            Future<void> lengkap() async {
+              final db = devA.appDb.db;
+              expect((await tiket()).single['status'], 'selesai');
+              expect(await devA.syncRepo.countOpenConflicts(), 0);
+              expect((await db.query('sync_applied_events', where: 'event_id = ?',
+                  whereArgs: [id])).single['status'], 'applied');
+              expect((await db.query('sync_state')).single['last_sync_status'],
+                  SyncStatus.sukses.dbValue);
+              await cekJurnal(2);
+              expect((await saldo()).take(3), setelahSumber.take(3));
+              expect(await saldoAkun(AkunKode.kas), kasAwal);
+              expect(await saldoAkun(AkunKode.persediaan), persediaanAwal - 2000);
+              expect(await saldoAkun(AkunKode.utangPbf), 4000);
+              expect((await db.query('jurnal', where: 'sumber_id = ?',
+                  whereArgs: [a])).single, jurnalLokal);
+            }
+            await devA.syncRepo.syncNow();
+            await lengkap();
+            final pulih = await saldo();
+            await devA.syncRepo.syncNow();
+            await lengkap();
+            await buka();
+            await lengkap();
+            expect(await saldo(), pulih);
+            expect(percobaan, 3);
+          }
           return;
         }
         final tahap = [

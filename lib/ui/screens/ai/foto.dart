@@ -15,7 +15,6 @@ class FotoPage extends StatefulWidget {
 
 class _FotoState extends State<FotoPage> {
   final store = AiSettingsStore();
-  final reader = GeminiFotoService();
   final keyInput = TextEditingController();
   Uint8List? image;
   bool consent = false;
@@ -25,7 +24,6 @@ class _FotoState extends State<FotoPage> {
   @override
   void dispose() {
     if (widget.kind != null) tutupPratinjau();
-    reader.dispose();
     keyInput.dispose();
     final old = image;
     if (old != null) MemoryImage(old).evict();
@@ -54,24 +52,12 @@ class _FotoState extends State<FotoPage> {
     image = await pilihFoto(camera);
   });
 
-  void send() => run(() async {
-    final png = image;
-    if (!consent || png == null) return;
-    consent = false;
-    final key = await store.load();
-    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-    if (key == null) throw const AiUnavailableException('Isi kunci di Pengaturan atau lanjut manual.');
-    final draft = await reader.read(widget.kind!, png, key);
-    if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-      Navigator.pop(context, draft);
-    }
-  });
-
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(widget.kind == null ? 'Pengaturan AI' : 'Periksa foto')),
     body: ListView(padding: const EdgeInsets.all(16), children: [
-      const Text('Gemini 3.1 Flash-Lite • Hanya proyek tanpa penagihan. Kunci proyek berbayar bisa menimbulkan biaya. Google dapat memakai dan meninjau gambar serta hasil untuk pengembangan layanan.'),
+      const Text(GeminiFotoService.blokir),
+      if (widget.kind == null) const Text('Gemini 3.1 Flash-Lite • Hanya proyek tanpa penagihan. Kunci proyek berbayar bisa menimbulkan biaya. Google dapat memakai dan meninjau gambar serta hasil untuk pengembangan layanan.'),
       const SizedBox(height: 12),
       if (widget.kind == null) ...[
         TextField(controller: keyInput, obscureText: true, autocorrect: false, enableSuggestions: false,
@@ -92,14 +78,14 @@ class _FotoState extends State<FotoPage> {
           message = 'Kunci dihapus.';
         }), child: const Text('Hapus kunci lokal')),
       ] else ...[
-        const Text('Jangan kirim data pribadi atau rahasia. Tutupi identitas terlebih dahulu. Foto tidak disimpan oleh aplikasi.'),
+        const Text('Pratinjau lokal saja. Jangan memotret rahasia atau data pribadi.'),
         if (Platform.isAndroid) OutlinedButton(onPressed: busy ? null : () => pick(true), child: const Text('Ambil foto')),
         OutlinedButton(onPressed: busy ? null : () => pick(false), child: const Text('Pilih gambar')),
         if (image != null) ...[
           SizedBox(height: 320, child: InteractiveViewer(maxScale: 8, child: Image.memory(image!))),
           CheckboxListTile(value: consent, onChanged: busy ? null : (v) => setState(() => consent = v == true),
-            title: const Text('Saya sudah memeriksa gambar ini. Tidak ada pasien, resep, alamat, telepon, identitas atau data rahasia. Saya setuju mengirim ke Google.')),
-          FilledButton(onPressed: busy || !consent ? null : send, child: const Text('Kirim ke Gemini')),
+            title: const Text('Saya sudah memeriksa gambar ini. Unggahan tetap dinonaktifkan.')),
+          const FilledButton(onPressed: null, child: Text('Kirim ke Gemini')),
         ],
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Kembali ke input manual')),
       ],

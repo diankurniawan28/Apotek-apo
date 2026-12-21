@@ -9114,11 +9114,61 @@ void main() {
         expect(await efek(devA), antara);
         expect(devA.appDb.hakSerahTersedia(r.id), isFalse);
         expect(devA.appDb.hakSerahTersedia(kedua.id), isTrue);
+        clockA = clockA.add(const Duration(days: 1));
         final ulang = await bayarResep(devA, shiftA.id, kedua);
+        expect(ulang.transaksi.nomorNota, isNot(asli.transaksi.nomorNota));
         expect(ulang.transaksi.id, isNot(asli.transaksi.id));
         expect(await devA.appDb.db.query('transaksi'), hasLength(2));
         expect(await devA.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 16, 'karantina': 0}]);
         expect(server._events.length, terakhir);
+        return;
+      }
+
+      if (kasus == 'putus' || kasus == 'lunas' || kasus == 'bukti') {
+        final nama = sha256.convert(utf8.encode('${devA.appDb.instalasiResep}:${r.id}'));
+        final izinLokal = File('${izin.path}/$nama');
+        final aktif = File('${hak.path}/$nama');
+        final terpakai = File('${aktif.path}.terpakai');
+        final lunas = kasus != 'putus';
+        if (lunas) {
+          await bayar(devA, shiftA.id);
+          expect(terpakai.existsSync(), isTrue);
+        }
+        final keadaan = await efek(devA);
+        await devA.close();
+        if (!lunas) {
+          // Keadaan sesudah izin dihapus, sebelum hak berganti nama dan SQLite commit.
+          await izinLokal.delete();
+        } else if (kasus == 'bukti') {
+          await terpakai.rename(aktif.path);
+          await izinLokal.create(exclusive: true);
+        }
+        for (var i = 0; i < 2; i++) {
+          devA = await buka(path);
+          expect(await efek(devA), keadaan);
+          expect(await devA.appDb.db.query('transaksi'), hasLength(lunas ? 1 : 0));
+          expect(terpakai.existsSync(), kasus == 'lunas');
+          expect(devA.appDb.hakSerahTersedia(r.id), kasus == 'bukti');
+          await cekTertahan(devA, shiftA.id, lunas ? 'Hanya resep' : 'hak serah');
+          if (i == 0) await devA.close();
+        }
+        return;
+      }
+
+      if (kasus == 'terpotong') {
+        final identitas = File('$path.instalasi');
+        final awal = await efek(devA);
+        await devA.close();
+        final utuh = await identitas.readAsString();
+        await identitas.writeAsString(utuh.substring(0, 12), flush: true);
+        for (var i = 0; i < 2; i++) {
+          await expectLater(buka(path), throwsA(isA<StateError>().having(
+              (e) => e.message, 'alasan', 'Identitas instalasi resep tidak valid.')));
+          expect(await identitas.readAsString(), utuh.substring(0, 12));
+        }
+        await identitas.writeAsString(utuh, flush: true);
+        devA = await buka(path);
+        expect(await efek(devA), awal);
         return;
       }
 
@@ -9260,6 +9310,10 @@ void main() {
       }
     }
 
+    test('Putus setelah izin dihapus tetap menahan bayar dan serah', () => ujiHakSerah('putus'));
+    test('Sesudah commit satu nota dan satu penanda bertahan', () => ujiHakSerah('lunas'));
+    test('Hak dan izin mundur bersama tanpa SQLite tetap menolak bayar', () => ujiHakSerah('bukti'));
+    test('Identitas instalasi terpotong tidak dibuat ulang', () => ujiHakSerah('terpotong'));
     test('Batas offline: pulihkan izin di antara dua pembayaran, nota kedua bisa terulang',
         () => ujiHakSerah('antara'));
     test('Hak serah sebelum pairing, salinan SQLite dan asal lama tanpa klaim',

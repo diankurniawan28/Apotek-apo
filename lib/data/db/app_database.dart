@@ -105,6 +105,15 @@ class AppDatabase {
     Directory? ruangPerangkat,
     int version = schemaVersion,
   }) async {
+    Future<AppDatabase> selesai(Database database) async {
+      try {
+        return AppDatabase._(database, await _identitasInstalasi(dbPath), ruangPerangkat);
+      } catch (_) {
+        await database.close();
+        rethrow;
+      }
+    }
+
     if (factory != null) {
       final database = await factory.openDatabase(
         dbPath,
@@ -117,7 +126,7 @@ class AppDatabase {
           onOpen: _onOpen,
         ),
       );
-      return AppDatabase._(database, await _identitasInstalasi(dbPath), ruangPerangkat);
+      return selesai(database);
     }
     final database = await openDatabase(
       dbPath,
@@ -127,7 +136,7 @@ class AppDatabase {
       onUpgrade: _onUpgrade,
       onOpen: _onOpen,
     );
-    return AppDatabase._(database, await _identitasInstalasi(dbPath), ruangPerangkat);
+    return selesai(database);
   }
 
   static Future<AppDatabase> openForTesting({

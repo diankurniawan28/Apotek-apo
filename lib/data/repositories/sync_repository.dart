@@ -2506,6 +2506,8 @@ class SyncRepository {
       'Pembatalan menunggu pembayaran yang sudah tercakup dalam pengembalian.';
   static const _piutangWithoutMatch =
       'Event menunggu bukti kecocokan Piutang dari sinkronisasi.';
+  static const _fakturBelumAda =
+      'Menunggu faktur sumber dari sinkronisasi.';
   static const _jurnalWithoutReference =
       'Jurnal menunggu bukti jurnal asal dari sinkronisasi.';
   static const _refundWithoutShift =
@@ -2568,6 +2570,9 @@ class SyncRepository {
           (e.event_type = 'retur_penjualan_created'
             AND instr(k.ringkasan, ?) > 0)
           OR
+          (e.event_type IN ('pembelian_reversed', 'jurnal_posted')
+            AND instr(k.ringkasan, ?) > 0)
+          OR
           (e.event_type IN ('jurnal_posted', 'jurnal_manual_draf_upserted')
             AND (instr(k.ringkasan, ?) > 0
               OR k.ringkasan LIKE '%FOREIGN KEY constraint failed%'))
@@ -2576,7 +2581,7 @@ class SyncRepository {
         e.server_seq
     ''', <Object?>[
       schemaVersion, _voidWithoutSale, _voidWithoutPayments,
-      _piutangWithoutMatch, _refundWithoutShift, _jurnalWithoutReference,
+      _piutangWithoutMatch, _refundWithoutShift, _fakturBelumAda, _jurnalWithoutReference,
     ]);
     final legacyCreations = <String, SyncPullEvent?>{};
     for (final row in failures) {
@@ -2619,6 +2624,7 @@ class SyncRepository {
         if (error is _PiutangRecoveryConflict) {
           await _catatEventGagal(event, error);
         } else if (error.message != _voidWithoutSale &&
+            error.message != _fakturBelumAda &&
             error.message != _jurnalWithoutReference) {
           rethrow;
         }
@@ -5678,6 +5684,16 @@ class SyncRepository {
   }) async {
     final pbId = payload['pembelian_id'] as String?;
     if (pbId == null || await _fakturDitahan(txn, pbId)) return;
+    final pbRows = await txn.query(
+      'pembelian',
+      where: 'id = ?',
+      whereArgs: <Object?>[pbId],
+      limit: 1,
+    );
+    if (pbRows.isEmpty) throw const DomainValidationException(_fakturBelumAda);
+    final statusFaktur = pbRows.first['status_faktur'] as String;
+    if (statusFaktur != StatusFaktur.diposting.dbValue) return;
+
     for (final mMap in _asMapList(payload['mutasi_list'])) {
       await _insertRemoteMutasi(
         txn,
@@ -5686,16 +5702,6 @@ class SyncRepository {
         touchedBatchIds: touchedBatchIds,
       );
     }
-    final pbRows = await txn.query(
-      'pembelian',
-      where: 'id = ?',
-      whereArgs: <Object?>[pbId],
-      limit: 1,
-    );
-    if (pbRows.isEmpty) return;
-    final statusFaktur = pbRows.first['status_faktur'] as String;
-    if (statusFaktur != StatusFaktur.diposting.dbValue) return;
-
     final isSnapshot = (payload['is_snapshot'] as bool?) ?? false;
     final statusPembayaranLokal = pbRows.first['status_pembayaran'] as String;
     final metodeLokal = pbRows.first['metode_pembayaran'] as String;
@@ -8703,10 +8709,11 @@ class SyncRepository {
 
     if (j['tipe_sumber'] == 'pembelian' || j['tipe_sumber'] == 'batal_faktur_pbf') {
       final id = j['sumber_id'] as String?;
-      final faktur = _asMap(payload['faktur']);
-      if (id != null && (await _fakturDitahan(txn, id) ||
-          (faktur != null && await _fakturKembar(txn, id, faktur) != null))) {
-        return;
+      if (id == null || await _fakturDitahan(txn, id)) return;
+      final rows = await txn.query('pembelian', columns: ['status_faktur'],
+          where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty || rows.single['status_faktur'] == StatusFaktur.draft.dbValue) {
+        throw const DomainValidationException(_fakturBelumAda);
       }
     }
 

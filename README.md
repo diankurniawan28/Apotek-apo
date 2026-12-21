@@ -151,6 +151,8 @@ CI menjalankan alur sintetis 360 × 640 dp teks 130% (termasuk area keyboard 300
 
 ## Foto kemasan dan faktur
 
+**Urutan sinkronisasi faktur.** Jurnal pembelian, jurnal balik dan mutasi pembatalan menunggu faktur sumber dengan ID yang sama. Ini juga berlaku bagi paket lama tanpa rincian faktur. Jika pemasok, nomor dan tanggal sudah terpakai oleh faktur aktif lain, perangkat menahan kiriman duplikat beserta pembatalannya. Faktur lokal tetap berlaku. Paket yang menunggu dicoba lagi saat sinkronisasi selama server masih menyimpan kiriman dan tiket ketergantungannya terbuka. Tanpa sumber yang sah, perangkat tidak membukukan jurnal tersebut. Pemeriksaan ini tidak menghapus jurnal yang sudah terlanjur masuk sebelum pembaruan.
+
 **Verifikasi foto sejak `v0.16.1+49`.** Untuk input foto, sumber dan konfirmasi wajib memiliki sesi yang sama dan tidak kosong. Apoteker mencentang setiap entri dalam daftar berikut, termasuk entri opsional yang kosong.
 
 - Identitas obat meliputi SKU, nama, zat aktif, NIE (cek manual BPOM), kekuatan, bentuk dan pabrik.

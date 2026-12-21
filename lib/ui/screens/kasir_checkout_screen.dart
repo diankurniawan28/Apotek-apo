@@ -142,7 +142,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
     _noIdentitasController = TextEditingController();
     _verifikasiIdentitas18Controller = TextEditingController();
     _catatanPenyerahanController = TextEditingController(
-      text: resep?.catatan ?? '',
+      text: ResepRepository.catatanPetugas(resep?.catatan),
     );
 
     if (resep != null) {
@@ -338,6 +338,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         shiftId: widget.activeShift?.id,
         petugasId: widget.activePetugas?.id,
         resepId: widget.resepDetail?.resep.id,
+        versiDiperiksa: widget.resepDetail?.versiDiperiksa,
       );
       _transactionCommitted = true;
       PengaturanApotek latestPengaturan = widget.pengaturan;

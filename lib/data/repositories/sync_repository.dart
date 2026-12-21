@@ -48,6 +48,10 @@ class _PiutangRecoveryConflict extends DomainValidationException {
   final String localId;
 }
 
+class _DuplikatFaktur implements Exception {
+  const _DuplikatFaktur();
+}
+
 class _KonflikResep implements Exception {
   final String id;
   const _KonflikResep(this.id);
@@ -2540,7 +2544,8 @@ class SyncRepository {
       SELECT DISTINCT e.event_id, e.server_seq, e.event_type
       FROM sync_applied_events e
       LEFT JOIN sync_konflik k ON k.entitas_id = e.event_id
-        AND k.tipe_konflik = 'jurnal_beracun' AND k.status = 'terbuka'
+        AND k.tipe_konflik = 'jurnal_beracun'
+        AND (k.status = 'terbuka' OR instr(k.ringkasan, ?) > 0)
       WHERE e.status = 'gagal' AND e.server_seq > 0
         AND (
           e.event_type = 'konsinyasi_keputusan_setoran_recorded'
@@ -2580,7 +2585,7 @@ class SyncRepository {
       ORDER BY CASE WHEN e.event_type = 'obat_upserted' THEN 0 ELSE 1 END,
         e.server_seq
     ''', <Object?>[
-      schemaVersion, _voidWithoutSale, _voidWithoutPayments,
+      _fakturBelumAda, schemaVersion, _voidWithoutSale, _voidWithoutPayments,
       _piutangWithoutMatch, _refundWithoutShift, _fakturBelumAda, _jurnalWithoutReference,
     ]);
     final legacyCreations = <String, SyncPullEvent?>{};
@@ -3022,6 +3027,8 @@ class SyncRepository {
           txn, event: event, remoteCode: remoteCode, nowIso: nowIso,
           touchedBatchIds: touchedBatchIds,
         );
+      } on _DuplikatFaktur {
+        hasil = 'skipped_duplicate';
       } on _KonflikResep catch (konflik) {
         hasil = 'gagal';
         final tiket = await konflikResepAktif(txn, konflik.id);
@@ -3073,8 +3080,8 @@ class SyncRepository {
         );
       }
       if (retryFailed) {
-        await _markRecovered(txn, event.eventId, nowIso);
-        return 'applied';
+        await _markRecovered(txn, event.eventId, nowIso, status: hasil);
+        return hasil;
       }
       await txn.insert(
         'sync_applied_events',
@@ -3097,11 +3104,12 @@ class SyncRepository {
   Future<bool> _markRecovered(
     Transaction txn,
     String eventId,
-    String nowIso,
-  ) async {
+    String nowIso, {
+    String status = 'applied',
+  }) async {
     final updated = await txn.update(
       'sync_applied_events',
-      <String, Object?>{'status': 'applied', 'applied_at': nowIso},
+      <String, Object?>{'status': status, 'applied_at': nowIso},
       where: "event_id = ? AND status = 'gagal'",
       whereArgs: <Object?>[eventId],
     );
@@ -3110,7 +3118,8 @@ class SyncRepository {
       <String, Object?>{
         'status': 'selesai',
         'diselesaikan_pada': nowIso,
-        'hasil_investigasi': 'Event berhasil diterapkan ulang.',
+        'hasil_investigasi': status == 'skipped_duplicate'
+            ? 'Duplikat faktur ditolak.' : 'Event berhasil diterapkan ulang.',
       },
       where: "entitas_id = ? AND tipe_konflik = 'jurnal_beracun' "
           "AND status = 'terbuka'",
@@ -5470,7 +5479,8 @@ class SyncRepository {
 
   Future<bool> _fakturDitahan(Transaction txn, String id) async =>
       (await txn.query('sync_konflik', columns: ['id'],
-          where: "tipe_konflik = 'duplikat_faktur_pbf' AND entitas_id = ?",
+          where: "tipe_konflik = 'duplikat_faktur_pbf' AND entitas_id = ? "
+              "AND NOT EXISTS (SELECT 1 FROM pembelian p WHERE p.id = sync_konflik.entitas_id)",
           whereArgs: [id], limit: 1)).isNotEmpty;
 
   Future<String?> _fakturKembar(Transaction txn, String id, Map<String, Object?> header) async {
@@ -5494,7 +5504,7 @@ class SyncRepository {
     final pbMap = _asMap(payload['pembelian']);
     if (pbMap == null) return;
     final pbId = pbMap['id'] as String;
-    if (await _fakturDitahan(txn, pbId)) return;
+    if (await _fakturDitahan(txn, pbId)) throw const _DuplikatFaktur();
     final lokal = await _fakturKembar(txn, pbId, pbMap);
     if (lokal != null) {
       final items = _asMapList(payload['items']);
@@ -5528,7 +5538,7 @@ class SyncRepository {
             'nomor_faktur': pbMap['nomor_faktur'], 'tanggal_faktur': pbMap['tanggal_faktur']},
         sourceDeviceId: sourceDeviceId, nowIso: nowIso,
       );
-      return;
+      throw const _DuplikatFaktur();
     }
     final resolvedPbMap = await _resolveUniqueHeaderDocs(
       txn,
@@ -5683,7 +5693,8 @@ class SyncRepository {
     required Set<String> touchedBatchIds,
   }) async {
     final pbId = payload['pembelian_id'] as String?;
-    if (pbId == null || await _fakturDitahan(txn, pbId)) return;
+    if (pbId == null) return;
+    if (await _fakturDitahan(txn, pbId)) throw const _DuplikatFaktur();
     final pbRows = await txn.query(
       'pembelian',
       where: 'id = ?',
@@ -8709,7 +8720,8 @@ class SyncRepository {
 
     if (j['tipe_sumber'] == 'pembelian' || j['tipe_sumber'] == 'batal_faktur_pbf') {
       final id = j['sumber_id'] as String?;
-      if (id == null || await _fakturDitahan(txn, id)) return;
+      if (id == null) throw const DomainValidationException(_fakturBelumAda);
+      if (await _fakturDitahan(txn, id)) throw const _DuplikatFaktur();
       final rows = await txn.query('pembelian', columns: ['status_faktur'],
           where: 'id = ?', whereArgs: [id], limit: 1);
       if (rows.isEmpty || rows.single['status_faktur'] == StatusFaktur.draft.dbValue) {

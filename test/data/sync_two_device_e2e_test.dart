@@ -7361,9 +7361,11 @@ void main() {
           if (urutan == 'jurnal dahulu') ...['pembelian_reversed', 'batal_faktur_pbf'],
         ];
         var diterima = false;
+        final dikirim = <String>[];
         for (var putaran = 0; putaran < 2; putaran++) {
           for (final nama in tahap) {
             final event = paket[nama]!;
+            dikirim.add('uji-$nama-$putaran');
             server.injectRawEvent(eventId: 'uji-$nama-$putaran', sourceDeviceId: 'hp-b',
                 aggregateType: event['aggregate_type'] as String,
                 aggregateId: event['aggregate_id'] as String,
@@ -7372,9 +7374,28 @@ void main() {
                 payload: event['payload'] as Map<String, Object?>);
             await devA.syncRepo.syncNow();
             if (nama == 'pembelian_posted') diterima = true;
+            if (putaran == 0 && ((sah && !diterima) || (!sah && nama == 'pembelian_posted'))) {
+              final tiket = (await devA.appDb.db.query('sync_konflik',
+                  where: 'entitas_id = ? AND tipe_konflik = ?',
+                  whereArgs: sah ? [dikirim.first, 'jurnal_beracun'] : [b, 'duplikat_faktur_pbf'])).single;
+              expect(tiket['status'], 'terbuka');
+              await devA.syncRepo.selesaikanKonflikNonStok(
+                  konflikId: tiket['id'] as String, alasanRekonsiliasi: 'Pemeriksaan sintetis');
+            }
+            await devA.syncRepo.syncNow();
             for (final ulang in [false, true]) {
               if (ulang) await buka();
               final db = devA.appDb.db;
+              for (final id in dikirim) {
+                final status = (await db.query('sync_applied_events',
+                    where: 'event_id = ?', whereArgs: [id])).single['status'];
+                expect(status, !diterima ? 'gagal' : sah ? 'applied' : 'skipped_duplicate',
+                    reason: id);
+              }
+              final tunggu = await db.query('sync_konflik',
+                  where: "tipe_konflik = 'jurnal_beracun' AND entitas_id = ?",
+                  whereArgs: [dikirim.first]);
+              expect(tunggu.single['status'], sah || diterima ? 'selesai' : 'terbuka');
               if (!sah || !diterima) expect(await saldo(), awal, reason: nama);
               final jumlah = sah && diterima ? 2 : 1;
               expect(await db.query('pembelian'), hasLength(jumlah));
@@ -7395,7 +7416,7 @@ void main() {
               if (diterima && !sah) {
                 expect(await db.query('sync_konflik',
                     where: "tipe_konflik = 'duplikat_faktur_pbf' AND entitas_id = ?",
-                    whereArgs: [b]), hasLength(1));
+                    whereArgs: [b]).then((rows) => rows.single['status']), 'selesai');
               }
             }
           }

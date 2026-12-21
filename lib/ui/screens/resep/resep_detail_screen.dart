@@ -67,6 +67,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
   bool _bannerWarning = false;
 
   bool _perluRsp = true;
+  String? _konflikRsp;
   ResepDetail? _detail;
   PengaturanApotek? _pengaturan;
   List<Pengguna> _allActiveUsers = const <Pengguna>[];
@@ -128,6 +129,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
           );
         }
       }
+      final konflik = d == null ? null : await widget.resepRepository.konflikRsp(d.resep);
       final perluRsp = d != null && d.resep.status != StatusResep.diserahkan &&
           d.resep.status != StatusResep.dibatalkan &&
           !await widget.resepRepository.sudahDicatat(d.resep);
@@ -146,6 +148,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
           .toList();
       setState(() {
         _perluRsp = perluRsp;
+        _konflikRsp = konflik;
         _detail = d;
         _pengaturan = cfg;
         _allActiveUsers = users;
@@ -1387,15 +1390,19 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
           ),
         ),
         const SizedBox(height: 12),
+        if (_konflikRsp != null)
+          const Text('Konflik resep. Skrining dan transaksi ditahan. Apoteker harus '
+              'mencocokkan resep asli dengan kedua perangkat. Jika ragu, jangan lanjutkan.'),
         if (_perluRsp)
           OutlinedButton(
             key: const Key('pulihkan-rsp'),
             onPressed: _submitting ? null : () async {
               final ok = await konfirmasiPenanda(context, widget.resepRepository,
-                  detail.resep, apotekers);
+                  detail.resep, apotekers, konflik: _konflikRsp);
               if (mounted && ok) await _loadData();
             },
-            child: const Text('Perlu konfirmasi RSP oleh apoteker'),
+            child: Text(_konflikRsp == null ? 'Perlu konfirmasi RSP oleh apoteker'
+                : 'Periksa konflik resep dengan apoteker'),
           ),
         _buildSkriningCard(
           detail,

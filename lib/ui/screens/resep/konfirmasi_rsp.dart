@@ -6,12 +6,13 @@ import '../../../domain/models/pengguna.dart';
 import '../../../domain/models/resep.dart';
 
 Future<bool> konfirmasiPenanda(
-  BuildContext context, ResepRepository repo, Resep resep, List<Pengguna> users,
+  BuildContext context, ResepRepository repo, Resep resep, List<Pengguna> users, {String? konflik}
 ) async {
   final apotekers = users.where((u) => u.peran.isApoteker).toList();
   String? id = apotekers.firstOrNull?.id;
   var nomor = '';
   var pin = '';
+  var alasan = '';
   var busy = false;
   String? error;
   return await Navigator.of(context, rootNavigator: true).push<bool>(
@@ -26,6 +27,7 @@ Future<bool> konfirmasiPenanda(
           update(() => busy = true);
           try {
             await repo.konfirmasiRsp(
+              konfirmasiKonflik: konflik, alasanKonflik: alasan,
               resepId: resep.id, nomorPenanda: nomor, apotekerId: id!, pin: pin,
             );
             if (context.mounted) Navigator.pop(context, true);
@@ -46,6 +48,13 @@ Future<bool> konfirmasiPenanda(
               Text('${resep.namaPasien} • ${resep.tanggalResep} • ${resep.namaDokter}'),
               const Text('Cocokkan resep asli dan isinya dengan penanda penerimaan. '
                   'Jika penanda hilang, tidak terbaca atau meragukan, batalkan.'),
+              if (konflik != null) ...[
+                const Text('Bandingkan kedua perangkat dengan resep asli. Hanya pilih isi lokal '
+                    'bila seluruh isinya sesuai. Setelah itu konfirmasi RSP dan skrining ulang.'),
+                TextField(key: const Key('alasan-konflik'), enabled: !busy,
+                  decoration: const InputDecoration(labelText: 'Alasan memilih isi lokal'),
+                  onChanged: (v) => alasan = v),
+              ],
               if (apotekers.isEmpty) const Text('Perlu apoteker aktif untuk konfirmasi.'),
               DropdownButtonFormField<String>(
                 initialValue: id, isExpanded: true,
@@ -64,7 +73,7 @@ Future<bool> konfirmasiPenanda(
               if (error != null) Text(error!),
               FilledButton(key: const Key('rsp-konfirmasi'),
                 onPressed: busy || id == null ? null : simpan,
-                child: const Text('Penanda cocok, simpan bukti')),
+                child: Text(konflik == null ? 'Penanda cocok, simpan bukti' : 'Pilih isi lokal dan tutup konflik')),
               TextButton(onPressed: busy ? null : () => Navigator.pop(context, false),
                 child: const Text('Batal')),
             ]),

@@ -1689,6 +1689,7 @@ class SyncRepository {
     var appliedCount = 0;
     var skippedCount = 0;
     final failedInPull = <String>{};
+    final jurnalDitahan = <String>{};
     var latestServerSeq = startState.lastPulledSeq;
 
     try {
@@ -1803,6 +1804,12 @@ class SyncRepository {
           if (pullRes.events.isNotEmpty) {
             for (final event in pullRes.events) {
               pulledCount++;
+              if (event.eventType == 'jurnal_posted' &&
+                  await _tahanJurnalTarikBiasa(event)) {
+                jurnalDitahan.add(event.eventId);
+                failedInPull.add(event.eventId);
+                continue;
+              }
               final eventTouched = <String, String>{};
               final legacyPiutang = await _findLegacyPiutangCreation(
                 dependent: event,
@@ -1866,6 +1873,7 @@ class SyncRepository {
           if (!pullRes.hasMore || pullRes.events.isEmpty) break;
         }
         await _retryDependencyFailures(
+          jurnalDitahan: jurnalDitahan,
           serverUrl: serverUrl,
           authToken: authToken,
           onApplied: trackRecovered,
@@ -2586,7 +2594,33 @@ class SyncRepository {
     return false;
   }
 
+  Future<bool> _tahanJurnalTarikBiasa(SyncPullEvent event) async {
+    // Putus setelah tiket tersimpan dapat meninggalkan kursor dan status di posisi lama.
+    final rows = await _db.rawQuery('''
+      SELECT k.detail_json, e.status FROM sync_konflik k
+      LEFT JOIN sync_applied_events e ON e.event_id = k.entitas_id
+      WHERE k.tipe_konflik = 'jurnal_beracun' AND k.entitas_id = ?
+        AND (e.status IS NULL OR e.status = 'gagal')
+      LIMIT 1
+    ''', [event.eventId]);
+    if (rows.isEmpty) return false;
+    if (rows.single['status'] == null) {
+      final awal = _decodeDetailJsonMap(rows.single['detail_json'] as String?);
+      await _db.insert('sync_applied_events', {
+        'event_id': event.eventId,
+        'server_seq': awal['server_seq'] is int ? awal['server_seq'] : event.serverSeq,
+        'source_device_id': awal['source_device_id'] is String
+            ? awal['source_device_id'] : event.sourceDeviceId,
+        'event_type': 'jurnal_posted',
+        'applied_at': _clock().toIso8601String(),
+        'status': 'gagal',
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+    return !await _cocokJurnalAwal(event.eventId, event);
+  }
+
   Future<void> _retryDependencyFailures({
+    required Set<String> jurnalDitahan,
     required String serverUrl,
     required String authToken,
     required void Function(SyncPullEvent, Map<String, String>) onApplied,
@@ -2644,6 +2678,7 @@ class SyncRepository {
     ]);
     final legacyCreations = <String, SyncPullEvent?>{};
     for (final row in failures) {
+      if (jurnalDitahan.contains(row['event_id'])) continue;
       final seq = row['server_seq'] as int;
       final event = await _fetchStoredEvent(
         serverUrl: serverUrl,

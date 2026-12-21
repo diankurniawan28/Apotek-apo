@@ -8888,7 +8888,7 @@ void main() {
           '${dir.path}/a.db', factory: databaseFactoryFfiNoIsolate,
         ), clock: () => clockA);
       }
-      if (jumlahA != null) await bukaA();
+      if (offline || jumlahA != null) await bukaA();
       await bukaB();
       await pairAandB();
       await buatStokPatch();
@@ -8915,9 +8915,9 @@ void main() {
             farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
             statusTujuan: status, apotekerId: apj.id, catatanKlinis: 'Periksa jumlah',
           );
-      Future<void> catat(_DeviceEnv dev, {String? tiket}) async => dev.resepRepo.konfirmasiRsp(
+      Future<void> catat(_DeviceEnv dev, {String? tiket, String pin = '123456'}) async => dev.resepRepo.konfirmasiRsp(
         versiDiperiksa: (await dev.resepRepo.getResepDetail(r.id))!.versiDiperiksa,
-        resepId: r.id, nomorPenanda: r.nomorResep, apotekerId: apj.id, pin: '123456',
+        resepId: r.id, nomorPenanda: r.nomorResep, apotekerId: apj.id, pin: pin,
         konfirmasiKonflik: tiket, alasanKonflik: 'Jumlah lokal sesuai resep asli',
       );
       Matcher ditolak(String pesan) => throwsA(isA<DomainValidationException>()
@@ -8983,24 +8983,42 @@ void main() {
         final tokenB = await devB.resepRepo.konflikRsp((await detail()).resep);
         expect(tokenB, isNotNull);
         expect(await keadaan(), sebelumBaca);
+        await expectLater(catat(devB, tiket: tokenB, pin: '000000'), ditolak('PIN salah'));
+        expect(await keadaan(), sebelumBaca);
+        expect((await devB.appDb.db.query('pengguna', where: 'id = ?', whereArgs: [apj.id]))
+            .single['pin_failed_count'], 1);
         await catat(devB, tiket: tokenB);
+        final tutup = await keadaan();
+        await expectLater(catat(devB, tiket: tokenB), ditolak('Muat ulang'));
+        expect(await keadaan(), tutup);
+        final hasil = (await tiket()).single;
+        expect(hasil['diselesaikan_oleh'], apj.id);
+        expect(hasil['diselesaikan_pada'], isNotEmpty);
+        expect(hasil['alasan_rekonsiliasi'], 'Jumlah lokal sesuai resep asli');
         await bukaB();
         expect((await tiket()).single['status'], 'selesai');
         expect(await sah(), isFalse);
         await catat(devB);
-        await skrining(devB, StatusResep.terskrin);
+        final pulih = await skrining(devB, StatusResep.terskrin);
+        expect(pulih.resep.catatan, isNot(baru.resep.catatan));
         await expectLater(devB.resepRepo.validasiSiapSerahKeKasir(r.id), ditolak('keselarasan'));
         await syncBothDirections();
         await ulang();
         await bukaB();
-        expect((await tiket()).single['status'], 'selesai');
+        await bukaA();
+        expect((await tiket()).single, hasil);
         expect(await status(kiriman), 'gagal');
+        expect((await devB.appDb.db.query('audit_apotek',
+            where: "entitas_id = ? AND aksi = 'penyelesaian_konflik_rsp'",
+            whereArgs: [r.id])), hasLength(1));
         expect((await detail()).resep.catatan, isNot(awal.resep.catatan));
         for (final dev in [devA, devB]) {
           final lokal = (await dev.resepRepo.getResepDetail(r.id))!.resep;
-          expect(await dev.resepRepo.alasanTahan(lokal), isNotNull);
+          expect(await dev.resepRepo.alasanTahan(lokal), contains('keselarasan'));
+          final konflik = await dev.resepRepo.konflikRsp(lokal);
           await expectLater(dev.resepRepo.validasiSiapSerahKeKasir(r.id),
-              throwsA(isA<DomainValidationException>()));
+              ditolak(konflik != null || !await dev.resepRepo.sudahDicatat(lokal)
+                  ? 'konfirmasi RSP' : 'keselarasan'));
           expect(await dev.appDb.db.query('transaksi'), isEmpty);
           expect(await dev.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 20, 'karantina': 0}]);
         }

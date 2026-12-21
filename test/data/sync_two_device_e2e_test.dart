@@ -173,6 +173,7 @@ class _LocalSyncTestServer {
   final Map<String, bool> _pairingCodes = <String, bool>{};
   final List<Map<String, Object?>> _events = <Map<String, Object?>>[];
   final Map<String, int> _eventSeqById = <String, int>{};
+  final replayOverrides = <String, Map<String, Object?>>{};
   final unavailableForReplay = <String>{};
   int Function(Map<String, Object?>)? urutanPushBerikutnya;
   void Function(int sinceSeq, int limit)? saatPull;
@@ -385,6 +386,10 @@ class _LocalSyncTestServer {
               (limit != 1 || !unavailableForReplay.contains(e['event_id'])))
           .take(limit)
           .toList();
+      if (limit == 1 && matched.isNotEmpty) {
+        final override = replayOverrides[matched.first['event_id']];
+        if (override != null) matched[0] = {...matched.first, ...override};
+      }
       final nextSeq = matched.isEmpty
           ? sinceSeq
           : (matched.last['server_seq'] as int);
@@ -7359,9 +7364,11 @@ void main() {
       },
     );
 
+    const gangguan = ['paket hilang', 'ID berubah', 'urutan berubah'];
     const paketLama = ['jurnal dahulu', 'batal dahulu', 'sah terlambat',
         'tanggal sah', 'normal sah', 'normal kembar'];
     for (final (urutan, balik) in [
+      for (final jalur in gangguan) (jalur, false),
       for (final jalur in paketLama)
         for (final arah in [false, true]) (jalur, arah),
       for (final jalur in ['v29 sah', 'v29 duplikat', 'v29 applied sah', 'v29 applied duplikat'])
@@ -7408,9 +7415,10 @@ void main() {
           return draft.pembelian.id;
         }
         final normal = urutan.startsWith('normal');
-        final sah = urutan == 'sah terlambat' || (!migrasi && urutan.endsWith(' sah'));
+        final bedaNomor = urutan == 'sah terlambat' || gangguan.contains(urutan);
+        final sah = bedaNomor || (!migrasi && urutan.endsWith(' sah'));
         final a = await posting(devA, 'PBF-1');
-        final b = await posting(devB, urutan == 'sah terlambat' ? 'PBF-2' : 'PBF-1');
+        final b = await posting(devB, bedaNomor ? 'PBF-2' : 'PBF-1');
         expect(a, isNot(b));
         await devA.syncRepo.syncNow();
         if (!sah && !migrasi) {
@@ -7528,6 +7536,68 @@ void main() {
         final jurnalMasuk = (paket['pembelian']!['payload'] as Map)['jurnal'] as Map;
         expect(jurnalMasuk['id'], isNot(jurnalLokal['id']));
         expect(jurnalMasuk['nomor_jurnal'], isNot(jurnalLokal['nomor_jurnal']));
+        if (gangguan.contains(urutan)) {
+          Future<Object?> saldoAkun(String kode) async =>
+              (await devA.appDb.db.rawQuery('''
+                SELECT COALESCE(SUM(b.kredit - b.debit), 0) AS saldo
+                FROM jurnal_baris b JOIN akun a ON a.id = b.akun_id
+                WHERE a.kode = ?
+              ''', [kode])).single['saldo'];
+          final kasAwal = await saldoAkun(AkunKode.kas);
+          const id = 'jurnal-tertunda';
+          kirim('pembelian', id);
+          final seq = server._events.last['server_seq'] as int;
+          await devA.syncRepo.syncNow();
+          expect(await saldo(), awal);
+          Future<List<Map<String, Object?>>> tiket() => devA.appDb.db.query(
+              'sync_konflik', where: "tipe_konflik = 'jurnal_beracun' AND entitas_id = ?",
+              whereArgs: [id]);
+          final terbuka = await tiket();
+          expect(terbuka.single['status'], 'terbuka');
+          if (urutan == 'paket hilang') {
+            server.unavailableForReplay.add(id);
+          } else {
+            server.replayOverrides[id] = urutan == 'ID berubah'
+                ? {'event_id': 'jurnal-pengganti'}
+                : {'server_seq': seq + 1};
+          }
+          var percobaan = 0;
+          server.saatPull = (sejak, batas) {
+            if (sejak == seq - 1 && batas == 1) percobaan++;
+          };
+          kirim('pembelian_posted', 'sumber-sah');
+          Future<void> periksa() async {
+            final db = devA.appDb.db;
+            final gagal = (await db.query('sync_applied_events',
+                where: 'event_id = ?', whereArgs: [id])).single;
+            expect(gagal['status'], 'gagal');
+            expect(gagal['server_seq'], seq);
+            expect(await tiket(), terbuka);
+            expect(await db.query('sync_applied_events',
+                where: "event_id = 'jurnal-pengganti'"), isEmpty);
+            expect((await db.query('sync_applied_events',
+                where: "event_id = 'sumber-sah'")).single['status'], 'applied');
+            expect((await db.query('pembelian', columns: ['total_faktur', 'status_pembayaran'],
+                where: 'id = ?', whereArgs: [b])).single,
+                {'total_faktur': 2000, 'status_pembayaran': 'belum_lunas'});
+            expect((await devA.stokRepo.listBatchSummaries(obatPatch.id))
+                .single.saldoAktif, 30);
+            await cekJurnal(1);
+            expect((await saldo()).skip(3), awal.skip(3));
+            expect(await saldoAkun(AkunKode.kas), kasAwal);
+            expect(await saldoAkun(AkunKode.utangPbf), 2000);
+          }
+          await devA.syncRepo.syncNow();
+          await periksa();
+          final setelahSumber = await saldo();
+          await devA.syncRepo.syncNow();
+          expect(percobaan, greaterThanOrEqualTo(2));
+          await periksa();
+          await buka();
+          await periksa();
+          expect(await saldo(), setelahSumber);
+          return;
+        }
         final tahap = [
           if (urutan == 'batal dahulu') ...['pembelian_reversed', 'batal_faktur_pbf'],
           if (normal) ...['pembelian_posted', 'pembelian'] else ...['pembelian', 'pembelian_posted'],

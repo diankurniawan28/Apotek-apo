@@ -8663,7 +8663,7 @@ void main() {
       });
     }
 
-    test('Hak serah sebelum pairing, salinan SQLite dan asal lama tanpa klaim', () async {
+    Future<void> ujiHakSerah(String kasus) async {
       final dir = await createDatabaseDirectory('asal-resep-');
       final path = '${dir.path}/asal.db';
       Future<_DeviceEnv> buka(String file, {int versi = AppDatabase.schemaVersion}) async =>
@@ -8730,33 +8730,109 @@ void main() {
       devA = await buka(path);
       await devA.resepRepo.validasiSiapSerahKeKasir(r.id);
       final shiftA = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
-      await bayar(devA, shiftA.id);
-      expect(await devA.appDb.db.query('transaksi'), hasLength(1));
-      expect(await devA.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 18, 'karantina': 0}]);
-      await devA.close();
-      final sesudah = await File(path).copy('${dir.path}/sesudah.db');
-      Future<void> cekTertahan(_DeviceEnv dev, String shiftId, String pesan) async {
-        final db = dev.appDb.db;
-        Future<List<Object>> efek() async => [
+      Future<List<Object>> efek(_DeviceEnv dev) async => [
           for (final t in ['resep', 'resep_item', 'transaksi', 'mutasi_stok', 'batch_obat',
               'audit_apotek', 'jurnal', 'jurnal_baris', 'sync_outbox', 'sync_konflik', 'shift_kasir'])
-            await db.query(t, orderBy: 'id'),
+            await dev.appDb.db.query(t, orderBy: 'id'),
         ];
-        final awal = await efek();
+
+      Future<void> cekTertahan(_DeviceEnv dev, String shiftId, String pesan) async {
+        final awal = await efek(dev);
         final tolak = throwsA(isA<DomainValidationException>()
             .having((e) => e.message, 'alasan', contains(pesan)));
         await expectLater(dev.resepRepo.validasiSiapSerahKeKasir(r.id), tolak);
         await expectLater(bayar(dev, shiftId), tolak);
-        if (pesan == 'hak serah') {
+        if (pesan != 'konfirmasi RSP') {
           final d = (await dev.resepRepo.getResepDetail(r.id))!;
           await expectLater(dev.resepRepo.catatPeracikan(
             resepId: r.id, versiDiperiksa: d.versiDiperiksa, resepItemId: d.items.single.item.id,
             bentuk: BentukRacikan.puyer, jumlahSediaan: 2, satuanSediaan: 'Bungkus',
             aturanPakai: 'Uji', aktorId: apj.id,
-          ), tolak);
+          ), pesan == 'Hanya resep'
+              ? throwsA(isA<DomainValidationException>().having(
+                  (e) => e.message, 'alasan', contains('Peracikan hanya')))
+              : tolak);
         }
-        expect(await efek(), awal);
+        expect(await efek(dev), awal);
       }
+
+      final hak = Directory('$path.serah');
+      Future<void> bukaUlang() async {
+        await devA.close();
+        devA = await buka(path);
+      }
+
+      if (kasus == 'commit') {
+        final db = devA.appDb.db;
+        // SQLite baru memeriksa referensi ini ketika COMMIT dijalankan.
+        await db.execute('''CREATE TABLE uji_commit (
+          id TEXT REFERENCES transaksi(id) DEFERRABLE INITIALLY DEFERRED
+        )''');
+        await db.execute('''CREATE TRIGGER uji_gagal AFTER INSERT ON transaksi
+          BEGIN INSERT INTO uji_commit VALUES ('nota-tidak-ada'); END''');
+        final awal = await efek(devA);
+        await expectLater(bayar(devA, shiftA.id), throwsA(isA<DatabaseException>().having(
+            (e) => e.toString().toLowerCase(), 'galat', contains('foreign key'))));
+        expect(hak.listSync().where((f) => f.path.endsWith('.terpakai')), hasLength(1));
+        for (var i = 0; i < 2; i++) {
+          await bukaUlang();
+          if (i == 0) await devA.appDb.db.execute('DROP TRIGGER uji_gagal');
+          expect(await devA.appDb.db.query('transaksi'), isEmpty);
+          expect(await efek(devA), awal);
+          await cekTertahan(devA, shiftA.id, 'hak serah');
+        }
+        return;
+      }
+
+      if (kasus == 'direktori' || kasus == 'lengkap') {
+        await devA.close();
+        final data = await File(path).copy('${dir.path}/aktif.db');
+        final instalasi = await File('$path.instalasi').copy('${dir.path}/aktif.instalasi');
+        final cadangan = await Directory('${dir.path}/hak-awal').create();
+        for (final file in hak.listSync().whereType<File>()) {
+          await file.copy('${cadangan.path}/${file.uri.pathSegments.last}');
+        }
+        devA = await buka(path);
+        final awal = await efek(devA);
+        final pertama = await bayar(devA, shiftA.id);
+        final lunas = await efek(devA);
+        expect(await devA.appDb.db.query('transaksi'), hasLength(1));
+        expect(await devA.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 18, 'karantina': 0}]);
+        await devA.close();
+        await hak.rename('${dir.path}/hak-lunas');
+        await cadangan.rename(hak.path);
+        if (kasus == 'lengkap') {
+          await data.copy(path);
+          await instalasi.copy('$path.instalasi');
+        }
+        devA = await buka(path);
+        for (var i = 0; i < 2; i++) {
+          if (i == 1) await bukaUlang();
+          if (kasus == 'direktori') {
+            expect(await efek(devA), lunas);
+            await cekTertahan(devA, shiftA.id, 'Hanya resep');
+          } else {
+            expect(await efek(devA), awal);
+            expect(await devA.appDb.db.query('transaksi'), isEmpty);
+            await devA.resepRepo.validasiSiapSerahKeKasir(r.id);
+            expect(await efek(devA), awal);
+          }
+        }
+        if (kasus == 'lengkap') {
+          final kedua = await bayar(devA, shiftA.id);
+          expect(kedua.transaksi.id, isNot(pertama.transaksi.id));
+          expect(await devA.appDb.db.query('transaksi'), hasLength(1));
+          expect(await devA.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 18, 'karantina': 0}]);
+          await cekTertahan(devA, shiftA.id, 'Hanya resep');
+        }
+        return;
+      }
+
+      await bayar(devA, shiftA.id);
+      expect(await devA.appDb.db.query('transaksi'), hasLength(1));
+      expect(await devA.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 18, 'karantina': 0}]);
+      await devA.close();
+      final sesudah = await File(path).copy('${dir.path}/sesudah.db');
       await sebelum.copy(path);
       devA = await buka(path);
       final shiftUlang = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
@@ -8787,7 +8863,16 @@ void main() {
           }
         }
       }
-    });
+    }
+
+    test('Hak serah sebelum pairing, salinan SQLite dan asal lama tanpa klaim',
+        () => ujiHakSerah('salinan'));
+    test('Pulihkan hanya direktori hak, nota tetap menolak penyerahan',
+        () => ujiHakSerah('direktori'));
+    test('Batas offline: pemulihan lengkap pra-bayar memungkinkan nota kedua',
+        () => ujiHakSerah('lengkap'));
+    test('Gagal commit setelah hak terpakai menahan resep tanpa nota',
+        () => ujiHakSerah('commit'));
 
     Future<void> ujiSiklusRsp({required bool offline, bool bDulu = false, bool duaTiket = false, int? jumlahA}) async {
       final dir = await createDatabaseDirectory('apotek-rsp-b-');

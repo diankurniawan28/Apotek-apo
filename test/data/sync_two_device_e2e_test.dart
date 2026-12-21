@@ -8634,7 +8634,13 @@ void main() {
           final sebelum = await keadaan();
           final usang = (await b.getResepDetail(r.id))!.resep;
           expect(usang.status, StatusResep.terskrin);
-          expect(await b.sudahDicatat(usang), isFalse);
+          for (final status in StatusResep.values) {
+            final salinan = Resep.fromDbMap({
+              ...usang.toDbMap(),
+              'status': status.dbValue,
+            });
+            expect(await b.sudahDicatat(salinan), isFalse, reason: status.label);
+          }
           await expectLater(b.validasiSiapSerahKeKasir(r.id),
               throwsA(isA<DomainValidationException>().having(
                 (e) => e.message, 'alasan', contains('konfirmasi RSP'))));

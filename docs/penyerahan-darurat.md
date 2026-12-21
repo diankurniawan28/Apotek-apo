@@ -1,6 +1,6 @@
 # Pencatatan penyerahan darurat saat bukti pengambilan tidak tersedia
 
-**Draf untuk telaah Lead, apoteker penanggung jawab (APJ) dan QA.** Acuan PR #61 di 3fcfb26. Belum diimplementasikan. Mulai pengerjaan setelah tiga skenario pembatalan selesai tanpa mengganggu CI aktif. Rilis v0.17.0 tetap TAHAN sampai ketiganya selesai dan QA melaporkan LOLOS.
+**Draf untuk telaah APJ, Lead dan QA.** Implementasi menunggu keputusan APJ dan Lead. Selesainya uji pembatalan tidak mengaktifkan jalur ini. Rilis v0.17.0 tetap TAHAN.
 
 ## Batas keputusan
 
@@ -42,5 +42,15 @@ Gunakan data sintetis. Bandingkan isi tabel sebelum, segera sesudah, setelah dua
 | Dua batch sah berisi 2 dan 5 unit, permintaan sah 4 unit, satu batch lain kedaluwarsa | Dua mutasi keluar 2 dan 2 dengan UUID berbeda. Saldo 0 dan 3. Batch kedaluwarsa tidak berubah. |
 | Gagal commit, EDC tidak pasti, konflik ID antarperangkat | Tidak ada efek lokal parsial atau upaya debit kedua. Riwayat tetap utuh dan kasus meragukan ditahan untuk APJ. |
 | Akhir shift, hari libur, akhir hari kerja berikutnya, ketiga hasil penutupan | Satu tugas bertahan sampai ditutup. Lewat tenggat ditandai. Setiap hasil memiliki satu audit penutupan lengkap tanpa membuka hak atau mengubah kas dan stok. |
+
+## Tiga syarat audit sebelum persetujuan
+
+Gunakan layanan pembayaran tiruan dengan catatan panggilan di luar SQLite dan di luar cadangan kedua perangkat. Hitung semua permintaan debit serta debit yang diterima berdasarkan resep dan tindakan asal, termasuk permintaan dengan referensi baru. Jangan menghapus penghitung saat membuka ulang aplikasi. Ambil keadaan awal sebelum setiap skenario. Periksa setiap langkah sebelum dan sesudah sinkronisasi, sehingga pembatalan belakangan tidak menyamarkan efek sementara.
+
+1. **Debit sudah diterima.** Uji dua titik putus terpisah. Pertama, hilangkan respons lalu gagalkan simpan lokal. Kedua, putuskan aplikasi setelah simpan berhasil sebelum konfirmasi tampil. Coba lagi dengan referensi sama lalu berbeda, buka ulang dua kali dan sinkronkan kedua arah. Pada setiap tahap harus ada tepat satu panggilan debit dan satu debit diterima. Kasus pertama tetap ditahan untuk pemeriksaan APJ tanpa efek lokal parsial. Kasus kedua mempertahankan satu hasil tersimpan. Perubahan referensi tidak membuat izin baru.
+2. **Dua salinan identik tanpa koneksi.** Pulihkan cadangan lengkap yang sama, termasuk SQLite, .instalasi, .serah, buku bukti dan izin, ke dua perangkat. Dengan PIN apoteker benar, jalankan bersamaan melalui layar di keduanya, lalu ulangi dari keadaan awal melalui fungsi langsung dan kombinasi kedua jalur. Tahan sejak percobaan pertama. Catatan eksternal harus tetap kosong, nol panggilan dan nol debit di kedua perangkat. Periksa juga saat masih offline, setelah buka ulang dan setelah tersambung kembali. Tanpa bukti independen bahwa hanya satu perangkat berhak, keduanya wajib menolak.
+3. **Bukti terlambat.** Untuk masing-masing hasil “terbukti belum diserahkan”, “terbukti hilang” dan “tetap tidak pasti”, uji bukti yang tiba sebelum penutupan serta bukti yang tiba sesudahnya. Kirim ulang bukti yang sama lintas shift dan perangkat, termasuk dengan ID kiriman baru. Cocokkan berdasarkan identitas bukti asal. Tepat satu jejak untuk setiap bukti berbeda. Eskalasi APJ, waktu, penerima dan kaitan ke kasus harus bertahan setelah penutupan, buka ulang dan sinkronisasi. Jangan timpa hasil yang sudah tercatat atau paksa penutupan yang bertentangan dengan bukti.
+
+Semua percobaan ulang dan kedatangan bukti hanya boleh menambah jejak pemeriksaan yang diperlukan. Hak tetap terkunci. Tidak boleh ada penyerahan, tagihan, pengembalian dana otomatis, nota atau perubahan tambahan pada kas, jurnal dan stok per batch serta ED.
 
 Belum ada hasil uji fitur. Uji sintetis tidak membuktikan pengambilan fisik pasien. Sebelum implementasi, Lead dan APJ perlu menetapkan dasar tindakan ketika riwayat ambigu, daftar obat dan kemasan, sumber kalender kerja serta penanganan bukti asal yang muncul belakangan.

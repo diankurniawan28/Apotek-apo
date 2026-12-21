@@ -8631,7 +8631,7 @@ void main() {
       });
     }
 
-    Future<void> ujiSiklusRsp({required bool offline}) async {
+    Future<void> ujiSiklusRsp({required bool offline, bool bDulu = false}) async {
       final dir = await createDatabaseDirectory('apotek-rsp-b-');
       Future<void> bukaB() async {
         await devB.close();
@@ -8817,15 +8817,55 @@ void main() {
       await skrining(devB, StatusResep.terskrin);
       await bukaB();
       expect(await sah(), isTrue);
-      expect((await devB.resepRepo.validasiSiapSerahKeKasir(r.id)).items.single.item.qtyInput, 4);
       await ulang();
       expect((await tiket()).single['status'], 'selesai');
       expect(await status(bentrok), 'gagal');
       expect(await devB.appDb.db.query('mutasi_stok', orderBy: 'id'), stok);
+
+      final shiftA = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
+      await skrining(devA, StatusResep.terskrin);
+      Future<TransaksiDetail> bayar(_DeviceEnv dev, int qty, String shiftId) =>
+          dev.trxRepo.simpanPenjualan(
+            items: [CartItemRequest(obat: obatPatch, satuan: satuanObatPatch.first, qtyInput: qty)],
+            infoFarmasi: InfoFarmasiInput(resepId: r.id, noResep: r.nomorResep,
+                itemJumlahSesuaiResep: true, verifikasiResepAsli: true),
+            resepId: r.id, metodeBayar: MetodeBayar.tunai, nominalDiterima: qty * 500,
+            shiftId: shiftId, petugasId: apj.id,
+          );
+      final sebelumBayar = await keadaan();
+      String? alasan;
+      for (final dev in bDulu ? [devB, devA] : [devA, devB]) {
+        if (dev == devA) {
+          await devA.resepRepo.validasiSiapSerahKeKasir(r.id);
+          await bayar(devA, 5, shiftA.id);
+        } else {
+          try {
+            await bayar(devB, 4, shift.id);
+          } on DomainValidationException catch (e) {
+            alasan = e.message;
+          }
+        }
+      }
+      Future<int> jumlah(_DeviceEnv d) async => (await d.appDb.db.query('transaksi')).length;
+      expect([await jumlah(devA), await jumlah(devB)], [1, 0],
+          reason: 'Hanya pembuat A boleh menyerahkan, B dulu = $bDulu');
+      expect(alasan, contains('hak serah'));
+      await expectLater(devB.resepRepo.validasiSiapSerahKeKasir(r.id), ditolak('hak serah'));
+      expect(await keadaan(), sebelumBayar);
+      await syncBothDirections();
+      await ulang();
+      await bukaB();
+      for (final dev in [devA, devB]) {
+        expect(await jumlah(dev), 1);
+        expect(await dev.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 15, 'karantina': 0}]);
+        expect(await dev.appDb.db.query('mutasi_stok'), hasLength(stok.length + 1));
+      }
     }
 
     test('RSP Ditangguhkan: bukti baru, edit, konflik, interupsi dan putar ulang',
         () => ujiSiklusRsp(offline: false));
+    test('RSP Ditangguhkan bayar perangkat B dahulu saat offline',
+        () => ujiSiklusRsp(offline: false, bDulu: true));
     test('RSP Terskrin ke Terskrin menahan skrining offline dari siklus lama',
         () => ujiSiklusRsp(offline: true));
 

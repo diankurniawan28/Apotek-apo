@@ -264,6 +264,15 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     Future<List<Object>> keadaan() async => [
       for (final table in tabelResep) await db.db.query(table, orderBy: 'id'),
     ];
+    Future<Map<String, (int, int)>> saldoBatch() async {
+      final penyimpanan = StokRepository(db, clock: () => now);
+      return {
+        for (final item in draft.items)
+          for (final b in await penyimpanan.listBatchSummaries(item.item.obatId))
+            b.batch.id: (b.saldoAktif, b.saldoKarantina),
+      };
+    }
+    final stokAwal = skenario.startsWith('resep batal ') ? await saldoBatch() : null;
     Future<void> cekSetelahBuka(List<CartItemRequest> items, {TransaksiDetail? nota}) async {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
@@ -277,6 +286,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         expect(detail.resep.status, nota == null ? StatusResep.dibatalkan : StatusResep.diserahkan);
         expect(db.hakSerahTersedia(id), isFalse);
         expect(await keadaan(), akhir);
+        expect(await saldoBatch(), stokAwal);
         for (final aksi in ['skrining_resep_dibatalkan', 'penyerahan_resep']) {
           final ada = nota == null ? aksi == 'skrining_resep_dibatalkan' : aksi == 'penyerahan_resep';
           expect(await db.db.query('audit_apotek',
@@ -294,22 +304,22 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
           final row = (await db.db.query('transaksi')).single;
           expect(row['id'], nota.transaksi.id);
           expect(row['status_transaksi'], 'dibatalkan');
-          for (final item in items) {
-            final batch = (await StokRepository(db, clock: () => now)
-                .listBatchSummaries(item.obat.id)).single;
-            expect(batch.saldoAktif, 12);
-          }
           final jurnal = await db.db.query('jurnal', where: 'sumber_id = ?', whereArgs: [nota.transaksi.id]);
           expect(jurnal, hasLength(4));
           for (final jenis in ['void_penjualan', 'void_hpp']) {
             final balik = jurnal.singleWhere((j) => j['tipe_sumber'] == jenis);
-            final asli = jurnal.singleWhere((j) => j['id'] == balik['jurnal_asal_id']);
-            expect(asli['tipe_sumber'], jenis == 'void_penjualan' ? 'penjualan' : 'hpp_penjualan');
-            final baris = await db.db.rawQuery('''
+            final sumber = jenis == 'void_penjualan' ? 'penjualan' : 'hpp_penjualan';
+            final asli = jurnal.singleWhere((j) => j['tipe_sumber'] == sumber);
+            expect(balik['id'], isNot(asli['id']));
+            Future<List<Map<String, Object?>>> rincian(Object? jurnalId) => db.db.rawQuery('''
               SELECT a.kode, SUM(b.debit) AS masuk, SUM(b.kredit) AS keluar
               FROM jurnal_baris b JOIN akun a ON a.id = b.akun_id
               WHERE b.jurnal_id = ? GROUP BY a.kode
-            ''', [balik['id']]);
+            ''', [jurnalId]);
+            final baris = await rincian(balik['id']);
+            expect(await rincian(asli['id']), unorderedEquals([
+              for (final b in baris) {'kode': b['kode'], 'masuk': b['keluar'], 'keluar': b['masuk']},
+            ]));
             final hpp = items.fold<int>(0, (n, item) => n + item.qtyInput * 2000);
             final nilai = jenis == 'void_penjualan' ? total : hpp;
             expect(baris, unorderedEquals([

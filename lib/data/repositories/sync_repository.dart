@@ -6063,7 +6063,9 @@ class SyncRepository {
 
     if (konflikMap != null) {
       final incomingId = konflikMap['id'] as String;
+      if (incomingId.startsWith('rsp:')) return;
       kId = await _resolveCanonicalId(txn, 'sync_konflik', incomingId);
+      if (kId.startsWith('rsp:')) return;
       if (kId == incomingId) {
         final legacyId = await _matchLegacyReturResolution(txn, konflikMap);
         if (legacyId != null) {

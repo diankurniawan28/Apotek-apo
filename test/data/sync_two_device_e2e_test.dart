@@ -2671,20 +2671,26 @@ void main() {
       const versiLama = [21, 24, 25];
       final pisah = Platform.isWindows && versiPengirim >= 26;
       final jalur = pisah ? [for (final v in versiLama) [v]] : [versiLama];
+      Future<void> jalankan(List<int> penerima) async {
+        final berjalan = ujiRetur(penerima);
+        var selesai = false;
+        addTearDown(() async {
+          if (!selesai) await berjalan;
+        });
+        try {
+          await berjalan;
+        } finally {
+          selesai = true;
+        }
+      }
+
       for (final penerima in jalur) {
         final tujuan = pisah ? ' ke v${penerima.single}' : '';
-        test('Retur sinkron tanpa tautan laci: $label$tujuan', () async {
-          final berjalan = ujiRetur(penerima);
-          var selesai = false;
-          addTearDown(() async {
-            if (!selesai) await berjalan;
-          });
-          try {
-            await berjalan;
-          } finally {
-            selesai = true;
-          }
-        });
+        final nama = 'Retur sinkron tanpa tautan laci: $label$tujuan';
+        test(nama, () => jalankan(penerima));
+        if (Platform.isWindows && (versiPengirim == 24 || versiPengirim == 27)) {
+          test('$nama (ulangan)', () => jalankan(penerima));
+        }
       }
     }
 
@@ -8509,7 +8515,6 @@ void main() {
       await kirimEventLama([{...revisi, 'event_id': 'final-draf'}]);
       await devB.syncRepo.syncNow();
       expect(await dataB(), finalB);
-
     });
 
     test('RSP Ditangguhkan: bukti baru, edit, konflik, interupsi dan putar ulang', () async {

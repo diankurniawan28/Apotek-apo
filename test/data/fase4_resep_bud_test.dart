@@ -321,6 +321,25 @@ void main() {
       final detail = await resepRepo.getResepDetail(draft.resep.id);
       expect(detail!.items.first.racikan, isNotNull);
       expect(detail.items.first.bahanList.single.qtyDasar, 6);
+      await resepRepo.simpanSkriningResep(
+        resepId: draft.resep.id, administratif: StatusSkrining.sesuai,
+        farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+        statusTujuan: StatusResep.ditangguhkan, apotekerId: apj.id,
+      );
+      Future<List<Object>> riwayat() async => [
+        for (final t in ['resep', 'resep_item', 'racikan', 'racikan_bahan',
+            'mutasi_stok', 'batch_obat', 'audit_apotek', 'sync_outbox'])
+          await appDb.db.query(t, orderBy: 'id'),
+      ];
+      final sebelum = await riwayat();
+      await expectLater(resepRepo.simpanDraftResep(
+        resepId: draft.resep.id, tanggalResepInput: '2026-12-05',
+        jenisResep: JenisResep.racikan, namaPasien: 'Pasien Racikan', namaDokter: 'dr. Uji',
+        items: [ResepItemInput(obatId: obat.obat.id, satuanId: obat.satuanList.first.id,
+            qtyInput: 3, aturanPakai: 'Uji', isRacikan: true)], aktorId: apj.id,
+      ), throwsA(isA<DomainValidationException>().having(
+          (e) => e.message, 'alasan', contains('Riwayat racikan'))));
+      expect(await riwayat(), sebelum);
     });
 
     test('Skrining tidak sesuai wajib catatan dan log komunikasi dokter',

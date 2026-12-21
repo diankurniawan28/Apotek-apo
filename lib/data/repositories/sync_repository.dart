@@ -7417,15 +7417,18 @@ class SyncRepository {
     final ids = items.map((item) => item['id']).toSet();
     if (items.isEmpty || items.length != (payload['items'] as List).length ||
         ids.length != items.length || items.any((i) => i['resep_id'] != rid)) {
-      tahan(); return;
+      tahan();
+      return;
     }
     if (!draf && (payload.containsKey('versi_draf') || payload.containsKey('dasar_draf'))) {
-      tahan(); return;
+      tahan();
+      return;
     }
     if (draf) {
       if (payload['versi_draf'] != versiDraf(resepMap, items) ||
           DateTime.tryParse(resepMap['updated_at']?.toString() ?? '') == null) {
-        tahan(); return;
+        tahan();
+        return;
       }
       for (final (i, item) in items.indexed) {
         if (item['id'] is! String || item['resep_id'] != rid ||
@@ -7433,7 +7436,8 @@ class SyncRepository {
             item['qty_diserahkan_dasar'] != 0 ||
             (item['qty_input'] as int? ?? 0) <= 0 ||
             (item['qty_dasar'] as int? ?? 0) <= 0) {
-          tahan(); return;
+          tahan();
+          return;
         }
       }
     }
@@ -7502,7 +7506,10 @@ class SyncRepository {
           }
           await txn.delete('resep_item', where: 'resep_id = ?', whereArgs: [rid]);
         }
-      } else if (!sama) {
+      } else if (!sama || (lokalTunda && statusMasuk == 'terskrin' &&
+          (payload['dasar_skrining'] != versiDraf(local, sebelumnya) ||
+           resepMap['catatan'] != local['catatan'] ||
+           versiDraf(resepMap, sebelumnya) != versiDraf(resepMap, items)))) {
         tahan();
         return;
       }

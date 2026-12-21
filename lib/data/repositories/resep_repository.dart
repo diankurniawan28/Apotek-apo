@@ -114,7 +114,11 @@ class ResepRepository {
   Future<String?> konflikRsp(Resep resep) async {
     final tiket = await konflikResepAktif(_db, resep.id);
     if (tiket == null) return null;
-    return _tokenKonflik(_db, resep.toDbMap(), tiket);
+    final row = (await _db.query('resep', where: 'id = ?', whereArgs: [resep.id])).single;
+    if (row['updated_at'] != resep.updatedAt) {
+      throw const DomainValidationException('Resep berubah. Buka kembali detail resep.');
+    }
+    return _tokenKonflik(_db, row, tiket);
   }
 
   static Future<String> _tokenKonflik(DatabaseExecutor db, Map<String, Object?> row,
@@ -156,11 +160,12 @@ class ResepRepository {
           throw const DomainValidationException('Konflik resep. Periksa ulang kedua perangkat.');
         }
         final revisi = _waktuRevisi(now, resep);
-        await insertAuditApotekInTxn(
+        final bukti = await insertAuditApotekInTxn(
           txn, now: now, aksi: 'penyelesaian_konflik_rsp', entitas: 'resep',
           entitasId: resepId, aktor: aktor, uuid: _uuid,
           detail: {'tiket': tiket['id'], 'alasan': alasan, 'versi': await _versi(txn, resep, note)},
         );
+        if (bukti == null) throw const DomainValidationException('Audit konflik RSP gagal.');
         await txn.update('sync_konflik', {
           'status': 'selesai', 'diselesaikan_pada': now.toIso8601String(),
           'diselesaikan_oleh': aktor.id, 'alasan_rekonsiliasi': alasan,
@@ -180,11 +185,14 @@ class ResepRepository {
         entitasId: resepId, aktor: aktor, uuid: _uuid,
         detail: {
           'nomor': resep.nomorResep, 'versi': await _versi(txn, resep, note),
-          if (resep.status == StatusResep.ditangguhkan) 'siklus_tunda': resep.waktuSkrining,
+          if (resep.status == StatusResep.ditangguhkan)
+            'siklus_tunda': resep.waktuSkrining ?? _waktuRevisi(now, resep),
         },
       );
       if (audit == null) throw const DomainValidationException('Audit RSP gagal.');
       await txn.update('resep', {
+        if (resep.status == StatusResep.ditangguhkan && resep.waktuSkrining == null)
+          'waktu_skrining': _waktuRevisi(now, resep),
         'catatan': [if (note.isNotEmpty) note, '[RSP:v1:${audit.id}]'].join('\n'),
         'updated_at': _waktuRevisi(now, resep),
       }, where: 'id = ?', whereArgs: [resepId]);
@@ -222,6 +230,8 @@ class ResepRepository {
         aggregateId: resepId,
         eventType: 'resep_synced',
         payload: <String, Object?>{
+          if (refreshedResep['status'] == 'terskrin' && dasar != null)
+            'dasar_skrining': dasar,
           if (const {'draft', 'ditangguhkan'}.contains(refreshedResep['status'])) ...{
             'dasar_draf': dasar,
             'versi_draf': versiDraf(refreshedResep, itemRows),
@@ -559,6 +569,14 @@ class ResepRepository {
               throw DomainValidationException(
                 'Resep berstatus ${existing.status.label} tidak dapat diubah kembali.',
               );
+            }
+            final terpakai = await txn.rawQuery('''
+              SELECT 1 FROM resep_item i LEFT JOIN racikan r ON r.resep_item_id = i.id
+              WHERE i.resep_id = ? AND (r.id IS NOT NULL OR i.qty_disiapkan_dasar > 0
+                  OR i.qty_diserahkan_dasar > 0) LIMIT 1
+            ''', [resepId]);
+            if (terpakai.isNotEmpty) {
+              throw const DomainValidationException('Riwayat racikan atau penyerahan tidak boleh diganti.');
             }
             final pernahDikirim = existingRows.single['synced_at'] != null ||
                 (await txn.query('sync_outbox', columns: ['id'],

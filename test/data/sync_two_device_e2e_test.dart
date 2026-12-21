@@ -8566,17 +8566,23 @@ void main() {
       expect((await detail()).resep.status, StatusResep.ditangguhkan);
       expect(await sah(), isFalse);
       await expectLater(skrining(devB, StatusResep.terskrin), ditolak('konfirmasi RSP'));
+      Future<Map<String, Object?>> terkini() async => eventDariOutbox(
+        (await devA.appDb.db.query('sync_outbox',
+          where: "event_type = 'resep_synced' AND aggregate_id = ?", whereArgs: [r.id],
+          orderBy: 'id DESC', limit: 1)).single);
       await catat(devA);
+      final tanpaAudit = await terkini();
+      await kirimEventLama([tanpaAudit]);
+      await devB.syncRepo.syncNow();
+      expect((await detail()).resep.catatan, contains('[RSP:v1:'));
+      expect(await sah(), isFalse);
+      await expectLater(skrining(devB, StatusResep.terskrin), ditolak('konfirmasi RSP'));
       await syncBothDirections();
       expect(await sah(), isTrue);
       expect((await detail()).items.single.item.qtyInput, 2);
       clockA = clockA.add(const Duration(minutes: 2));
       await simpan(devA, r.id, 3);
       await catat(devA);
-      Future<Map<String, Object?>> terkini() async => eventDariOutbox(
-        (await devA.appDb.db.query('sync_outbox',
-          where: "event_type = 'resep_synced' AND aggregate_id = ?", whereArgs: [r.id],
-          orderBy: 'id DESC', limit: 1)).single);
       final revisi = await terkini();
       Future<Object?> status(Map<String, Object?> event) async => (await devB.appDb.db.query(
           'sync_applied_events', where: 'event_id = ?', whereArgs: [event['event_id']])).single['status'];
@@ -8631,7 +8637,15 @@ void main() {
       ), ditolak('Ditangguhkan'));
       expect(await keadaan(), awal);
       await catat(devB, tiket: token);
+      await expectLater(catat(devB, tiket: token), ditolak('Muat ulang'));
       await bukaB();
+      final selesai = (await tiket()).single;
+      expect(selesai['diselesaikan_oleh'], apj.id);
+      expect(selesai['diselesaikan_pada'], isNotEmpty);
+      expect(selesai['alasan_rekonsiliasi'], 'Jumlah lokal sesuai resep asli');
+      expect(await devB.appDb.db.query('audit_apotek',
+          where: "entitas_id = ? AND aksi = 'penyelesaian_konflik_rsp'",
+          whereArgs: [r.id]), hasLength(1));
       expect((await tiket()).single['status'], 'selesai');
       expect(await sah(), isFalse);
       await expectLater(skrining(devB, StatusResep.terskrin), ditolak('konfirmasi RSP'));

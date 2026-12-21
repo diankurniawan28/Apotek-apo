@@ -8631,7 +8631,7 @@ void main() {
       });
     }
 
-    test('RSP Ditangguhkan: bukti baru, edit, konflik, interupsi dan putar ulang', () async {
+    Future<void> ujiSiklusRsp({required bool offline}) async {
       final dir = await createDatabaseDirectory('apotek-rsp-b-');
       Future<void> bukaB() async {
         await devB.close();
@@ -8681,16 +8681,62 @@ void main() {
       await catat(devA);
       await syncBothDirections();
       expect(await sah(), isTrue);
+      Future<Map<String, Object?>> terkini() async => eventDariOutbox(
+        (await devA.appDb.db.query('sync_outbox',
+          where: "event_type = 'resep_synced' AND aggregate_id = ?", whereArgs: [r.id],
+          orderBy: 'id DESC', limit: 1)).single);
+      Future<Object?> status(Map<String, Object?> event) async => (await devB.appDb.db.query(
+          'sync_applied_events', where: 'event_id = ?', whereArgs: [event['event_id']])).single['status'];
+      Future<List<Map<String, Object?>>> tiket() => devB.appDb.db.query('sync_konflik',
+          where: 'entitas_id = ?', whereArgs: [r.id]);
+      Future<void> ulang() async {
+        await devB.appDb.db.update('sync_state', {'last_pulled_seq': 0});
+        await devB.syncRepo.syncNow();
+      }
+      if (offline) {
+        final awal = await skrining(devA, StatusResep.terskrin);
+        await syncBothDirections();
+        expect((await detail()).resep.status, StatusResep.terskrin);
+        expect((await detail()).resep.catatan, awal.resep.catatan);
+        expect(await sah(), isTrue);
+        await skrining(devB, StatusResep.ditangguhkan);
+        await catat(devB);
+        final baru = await skrining(devB, StatusResep.terskrin);
+        expect(baru.resep.catatan, isNot(awal.resep.catatan));
+        expect(await sah(), isTrue);
+        clockA = clockB.add(const Duration(minutes: 2));
+        final lama = await skrining(devA, StatusResep.terskrin);
+        expect(lama.resep.catatan, awal.resep.catatan);
+        expect(lama.items.single.item.id, baru.items.single.item.id);
+        expect(DateTime.parse(lama.resep.updatedAt).isAfter(DateTime.parse(baru.resep.updatedAt)), isTrue);
+        final kiriman = await terkini();
+        await devA.syncRepo.syncNow();
+        await devB.syncRepo.syncNow();
+        for (var i = 0; i < 2; i++) {
+          if (i == 1) {
+            await ulang();
+            await bukaB();
+          }
+          expect((await detail()).resep.catatan, baru.resep.catatan,
+              reason: 'Skrining offline tidak boleh mengganti bukti baru B');
+          expect(await status(kiriman), 'gagal');
+          expect((await tiket()).single['status'], 'terbuka');
+          expect(await sah(), isFalse);
+          await expectLater(devB.resepRepo.validasiSiapSerahKeKasir(r.id), ditolak('konfirmasi RSP'));
+          await expectLater(devB.resepRepo.catatPeracikan(
+            resepId: r.id, resepItemId: baru.items.single.item.id, bentuk: BentukRacikan.puyer,
+            jumlahSediaan: 2, satuanSediaan: 'Bungkus', aturanPakai: 'Uji', aktorId: apj.id,
+          ), ditolak('konfirmasi RSP'));
+          expect(await devB.appDb.db.query('mutasi_stok', orderBy: 'id'), stok);
+        }
+        return;
+      }
       await skrining(devA, StatusResep.ditangguhkan);
       await syncBothDirections();
       await bukaB();
       expect((await detail()).resep.status, StatusResep.ditangguhkan);
       expect(await sah(), isFalse);
       await expectLater(skrining(devB, StatusResep.terskrin), ditolak('konfirmasi RSP'));
-      Future<Map<String, Object?>> terkini() async => eventDariOutbox(
-        (await devA.appDb.db.query('sync_outbox',
-          where: "event_type = 'resep_synced' AND aggregate_id = ?", whereArgs: [r.id],
-          orderBy: 'id DESC', limit: 1)).single);
       await catat(devA);
       final tanpaAudit = await terkini();
       await kirimEventLama([tanpaAudit]);
@@ -8705,14 +8751,6 @@ void main() {
       await simpan(devA, r.id, 3);
       await catat(devA);
       final revisi = await terkini();
-      Future<Object?> status(Map<String, Object?> event) async => (await devB.appDb.db.query(
-          'sync_applied_events', where: 'event_id = ?', whereArgs: [event['event_id']])).single['status'];
-      Future<List<Map<String, Object?>>> tiket() => devB.appDb.db.query('sync_konflik',
-          where: 'entitas_id = ?', whereArgs: [r.id]);
-      Future<void> ulang() async {
-        await devB.appDb.db.update('sync_state', {'last_pulled_seq': 0});
-        await devB.syncRepo.syncNow();
-      }
       await syncBothDirections();
       for (var i = 0; i < 2; i++) {
         expect((await detail()).items.single.item.qtyInput, 3);
@@ -8784,7 +8822,12 @@ void main() {
       expect((await tiket()).single['status'], 'selesai');
       expect(await status(bentrok), 'gagal');
       expect(await devB.appDb.db.query('mutasi_stok', orderBy: 'id'), stok);
-    });
+    }
+
+    test('RSP Ditangguhkan: bukti baru, edit, konflik, interupsi dan putar ulang',
+        () => ujiSiklusRsp(offline: false));
+    test('RSP Terskrin ke Terskrin menahan skrining offline dari siklus lama',
+        () => ujiSiklusRsp(offline: true));
 
     test(
       'QA #19b: Resep dan salinan resep tersinkron 2 perangkat, idempoten tanpa duplikasi',

@@ -530,12 +530,16 @@ void main() {
       }
     }
 
-    Future<void> syncBothDirections() async {
+    Future<void> syncBothDirections({void Function(String)? tahap}) async {
       waktuSync.start();
       try {
+        tahap?.call('utama kirim');
         await devA.syncRepo.syncNow();
+        tahap?.call('pendamping');
         await devB.syncRepo.syncNow();
+        tahap?.call('utama terima');
         await devA.syncRepo.syncNow();
+        tahap?.call('selesai');
       } finally {
         waktuSync.stop();
       }
@@ -1913,7 +1917,17 @@ void main() {
       ('retur asli v21 tanpa tautan tetap kosong', false, true, false, false, false, true, false),
       ('konfirmasi penerima v21 bertentangan dengan bukti v22', false, true, true, false, false, true, true),
     ]) {
-      test('Laci retur penjualan lintas dua SQLite: $label', () async {
+      final namaUji = 'Laci retur penjualan lintas dua SQLite: $label';
+      Future<void> ujiLaci() async {
+        final jam = Stopwatch()..start();
+        void tahap(String nama) {
+          if (riwayatLama) stdout.writeln('Retur v21 +${jam.elapsedMilliseconds}ms: $nama');
+        }
+
+        Future<void> sinkron(String fase) => syncBothDirections(
+            tahap: riwayatLama ? (arah) => tahap('$fase $arah') : null);
+
+        tahap('siapkan SQLite');
         String? pathLama;
         if (riwayatLama || campuran) {
           final dir = await createDatabaseDirectory('apotek-refund-v21-');
@@ -1936,7 +1950,9 @@ void main() {
             clock: () => clockB,
           );
         }
+        tahap('pasangkan perangkat');
         await pairAandB();
+        tahap('siapkan nota');
         final apj = await devA.penggunaRepo.buatPengguna(
           nama: 'APJ Retur Kas Uji',
           peran: PeranPengguna.apj,
@@ -1973,7 +1989,8 @@ void main() {
             shiftId: shiftA.id, aktorId: apj.id, kasFisik: 20000,
           );
         }
-        await syncBothDirections();
+        await sinkron('nota');
+        tahap('catat retur');
         if (!sama) {
           clockA = clockA.add(const Duration(days: 1));
           clockB = clockB.add(const Duration(days: 1));
@@ -2031,6 +2048,7 @@ void main() {
           }
         }
         if (pathLama != null) {
+          tahap('migrasi pendamping');
           await devB.close();
           devB = _DeviceEnv(
             appDb: await AppDatabase.openAtPath(
@@ -2221,7 +2239,8 @@ void main() {
         }
         final tanggalRetur = sama ? '2026-12-06' : '2026-12-07';
         for (var putaran = 0; putaran < 3; putaran++) {
-          await syncBothDirections();
+          await sinkron('retur ${putaran + 1}');
+          tahap('periksa saldo ${putaran + 1}');
           for (final dev in [devA, devB]) {
             final riwayat = (await dev.trxRepo.getTransaksiDetail(nota.transaksi.id))!;
             expect(riwayat.transaksi.shiftId, shiftA.id);
@@ -2276,7 +2295,18 @@ void main() {
             expect(checked, [{'refund_link_checked': 1}]);
           }
         }
-      });
+        tahap('selesai');
+      }
+
+      if (riwayatLama) {
+        test(namaUji, () => ukurRetur(namaUji, ujiLaci));
+        if (Platform.isWindows) {
+          final ulang = '$namaUji (ulangan terarah)';
+          test(ulang, () => ukurRetur(ulang, ujiLaci));
+        }
+      } else {
+        test(namaUji, ujiLaci);
+      }
     }
 
     for (final (label, lintasTengahMalam, dalamDetikSama) in [

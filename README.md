@@ -1,6 +1,6 @@
 # Apotek Pribadi
 
-**TAHAN.** [Draf penyerahan darurat](docs/penyerahan-darurat.md) menunggu keputusan APJ dan Lead. Belum ada implementasi atau hasil uji fitur. Syarat audit mencakup satu panggilan debit saat respons hilang atau aplikasi terputus sesudah simpan, nol panggilan pada dua salinan offline identik, serta satu jejak per bukti terlambat dengan eskalasi APJ yang bertahan lintas shift. Uji gangguan paket jurnal di PR #61 mendokumentasikan selisih utang dan tidak membuktikan selisih sudah diperbaiki.
+**TAHAN.** [Draf pemeriksaan](docs/penyerahan-darurat.md) membatasi tiket ambigu pada **Catat pemeriksaan**. Apoteker dengan PIN hanya boleh mencatat pemeriksaan, rujukan dan eskalasi. Hak lama tetap terkunci. Tidak ada penyerahan, debit, pembayaran, nota, perubahan kas, jurnal atau mutasi stok baru. Implementasi menunggu keputusan APJ dan Lead. Skenario pembayaran di lampiran hanya untuk telaah desain. Uji gangguan paket jurnal di PR #61 mendokumentasikan selisih utang dan tidak membuktikan selisih sudah diperbaiki.
 
 
 Aplikasi operasional apotek pribadi **offline-first** berbasis **Flutter** dan **SQLite** yang dirancang khusus untuk alur kerja apotek di Indonesia (Kemenkes / BPOM / CDOB / FI VI).

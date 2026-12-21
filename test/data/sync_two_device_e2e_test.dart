@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -56,6 +57,32 @@ import 'package:apotek_app/services/sync_client.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+// Hanya operasi akhir berkas sasaran yang gagal, tanpa bergantung pada izin OS runner.
+class _BerkasGagal extends Fake implements File {
+  _BerkasGagal(this.asli);
+
+  final File asli;
+  int percobaan = 0;
+
+  @override
+  String get path => asli.path;
+
+  @override
+  bool existsSync() => asli.existsSync();
+
+  @override
+  void deleteSync({bool recursive = false}) {
+    percobaan++;
+    throw FileSystemException('Uji gagal hapus', path);
+  }
+
+  @override
+  File renameSync(String newPath) {
+    percobaan++;
+    throw FileSystemException('Uji gagal ganti nama', path);
+  }
+}
 
 enum _LanjutanPiutang {
   voidAsal,
@@ -9216,6 +9243,36 @@ void main() {
         return;
       }
 
+      if (kasus == 'hapus' || kasus == 'rename') {
+        final gagalHapus = kasus == 'hapus';
+        final nama = sha256.convert(utf8.encode('$identitasAwal:${r.id}'));
+        final aktif = File('${hak.path}/$nama');
+        final izinLokal = File('${izin.path}/$nama');
+        final terpakai = File('${aktif.path}.terpakai');
+        final sasaran = _BerkasGagal(gagalHapus ? izinLokal : aktif);
+        final asal = Zone.current;
+        final awal = await efek(devA);
+        expect(devA.appDb.hakSerahTersedia(r.id), isTrue);
+        await expectLater(IOOverrides.runZoned(
+          () => bayar(devA, shiftA.id),
+          createFile: (path) => path == sasaran.path ? sasaran : asal.run(() => File(path)),
+        ), throwsA(isA<DomainValidationException>().having(
+            (e) => e.message, 'arahan', contains('Minta apoteker memeriksa riwayat pengambilan'))));
+        expect(sasaran.percobaan, 1);
+        for (var i = 0; i < 3; i++) {
+          if (i > 0) await bukaUlang();
+          expect(await efek(devA), awal);
+          expect(await devA.appDb.db.query('transaksi'), isEmpty);
+          expect(devA.appDb.hakSerahTersedia(r.id), isFalse);
+          await cekTertahan(devA, shiftA.id, 'hak serah');
+          expect(izinLokal.existsSync(), gagalHapus);
+          expect(aktif.existsSync(), isTrue);
+          expect(terpakai.existsSync(), isFalse);
+          expect(await File('$path.instalasi').readAsLines(), [identitasAwal, r.id]);
+        }
+        return;
+      }
+
       if (kasus == 'jejak') {
         final awal = await efek(devA);
         final penanda = File('$path.instalasi');
@@ -9438,10 +9495,12 @@ void main() {
         () => ujiHakSerah('direktori'));
     test('Pemulihan lengkap profil pra-bayar tanpa izin perangkat menolak nota kedua',
         () => ujiHakSerah('lengkap'));
+    test('Gagal hapus izin menahan hak tanpa nota', () => ujiHakSerah('hapus'));
+    test('Gagal rename hak setelah izin terhapus menahan hak tanpa nota', () => ujiHakSerah('rename'));
     test('Gagal commit setelah hak terpakai menahan resep tanpa nota',
         () => ujiHakSerah('commit'));
 
-    Future<void> ujiSiklusRsp({required bool offline, bool bDulu = false, bool duaTiket = false, int? jumlahA, bool aTerskrin = false}) async {
+    Future<void> ujiSiklusRsp({required bool offline, bool bDulu = false, bool duaTiket = false, int? jumlahA, bool aTerskrin = false, bool tiketSesudahSerah = false}) async {
       final dir = await createDatabaseDirectory('apotek-rsp-b-');
       Future<void> bukaB() async {
         await devB.close();
@@ -9455,7 +9514,7 @@ void main() {
           '${dir.path}/a.db', factory: databaseFactoryFfiNoIsolate,
         ), clock: () => clockA);
       }
-      if (offline || duaTiket || jumlahA != null) await bukaA();
+      if (offline || duaTiket || jumlahA != null || tiketSesudahSerah) await bukaA();
       await bukaB();
       await pairAandB();
       await buatStokPatch();
@@ -9769,6 +9828,46 @@ void main() {
         shiftId: shift.id, petugasId: apj.id,
       ), ditolak('Ditangguhkan'));
       expect(await keadaan(), awal);
+      if (tiketSesudahSerah) {
+        final shiftAsal = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
+        await skrining(devA, StatusResep.terskrin);
+        final lunas = await bayar(devA, 5, shiftAsal.id);
+        expect(devA.appDb.hakSerahTersedia(r.id), isFalse);
+        await syncBothDirections();
+        await bukaB();
+        expect((await tiket()).single['status'], 'terbuka');
+        final aktif = await devB.resepRepo.konflikRsp((await detail()).resep);
+        expect(aktif, isNotNull);
+        Future<List<Object>> saldo() async => [
+          for (final dev in [devA, devB])
+            for (final tabel in ['transaksi', 'mutasi_stok', 'batch_obat', 'shift_kasir',
+                'akun_kas', 'jurnal', 'jurnal_baris'])
+              await dev.appDb.db.query(tabel, orderBy: 'id'),
+        ];
+        final sesudah = await saldo();
+        await catat(devB, tiket: aktif);
+        expect((await tiket()).single['status'], 'selesai');
+        expect((await detail()).resep.status, StatusResep.ditangguhkan);
+        await catat(devB);
+        await skrining(devB, StatusResep.terskrin);
+        await bukaB();
+        expect(await sah(), isTrue);
+        expect(await devB.resepRepo.alasanTahan((await detail()).resep), contains('riwayat penyerahan'));
+        await expectLater(devB.resepRepo.validasiSiapSerahKeKasir(r.id), ditolak('riwayat penyerahan'));
+        await expectLater(bayar(devB, 4, shift.id), ditolak('riwayat penyerahan'));
+        await expectLater(catat(devA), ditolak('Resep sudah final'));
+        await expectLater(bayar(devA, 5, shiftAsal.id), ditolak('Hanya resep'));
+        expect(await saldo(), sesudah);
+        for (final dev in [devA, devB]) {
+          final db = dev.appDb.db;
+          expect(dev.appDb.hakSerahTersedia(r.id), isFalse);
+          expect((await db.query('transaksi')).single['id'], lunas.transaksi.id);
+          expect(await db.query('audit_apotek',
+              where: "entitas_id = ? AND aksi = 'penyerahan_resep'", whereArgs: [r.id]), hasLength(1));
+          expect(await db.rawQuery(saldoBatchPatch), [{'aktif': 15, 'karantina': 0}]);
+        }
+        return;
+      }
       if (duaTiket) {
         await devA.syncRepo.syncNow();
         final a = (await devA.resepRepo.getResepDetail(r.id))!.resep;
@@ -9908,6 +10007,8 @@ void main() {
     }
     test('RSP Ditangguhkan: bukti baru, edit, konflik, interupsi dan putar ulang',
         () => ujiSiklusRsp(offline: false));
+    test('Tiket B aktif setelah serah A, PIN benar tidak membuka hak kedua',
+        () => ujiSiklusRsp(offline: false, tiketSesudahSerah: true));
     test('RSP dua tiket ditutup offline tetap menahan jumlah berbeda',
         () => ujiSiklusRsp(offline: false, duaTiket: true));
     test('RSP Ditangguhkan bayar perangkat B dahulu saat offline',

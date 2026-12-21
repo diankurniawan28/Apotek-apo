@@ -433,7 +433,9 @@ void main() {
       (tester) => runPhotoInvoice(tester, retryPosting: true));
 
   group('Regresi UI PR #3 (Lockout UNIQUE Form Faktur/SP, Filter Obat SP Terkendali, & SO Pilih Obat > 25)', () {
+    for (final lintas in [false, true]) {
     testWidgets(
+      lintas ? 'Manual: konfirmasi tanggal berbeda sebelum simpan' :
       'Regresi QA #4a: PembelianFormScreen submit gagal validasi pertama lalu retry sukses tanpa lockout UNIQUE',
       (tester) async {
         tester.view.physicalSize = const Size(1080, 2220);
@@ -452,7 +454,7 @@ void main() {
             updatedAt: '2026-12-06T00:00:00Z',
           ),
         );
-        await seedObat(
+        final produk = await seedObat(
           id: 'o-ui-1',
           sku: 'OBT-UI01',
           nama: 'Paracetamol Uji Form',
@@ -460,6 +462,14 @@ void main() {
           jenisSp: JenisSp.reguler,
         );
 
+        if (lintas) {
+          await pembelianRepo.saveDraftPembelian(
+            supplierId: 'sup-ui-1', nomorFaktur: 'FAK-RETRY-001',
+            tanggalFakturInput: '2026-12-05', tanggalTerimaInput: '2026-12-06',
+            items: [PembelianItemInput(obat: produk.obat, satuan: produk.satuanList.single,
+              nomorBatch: 'LAMA', tanggalEdInput: '12/2028', qtyBeliInput: 2, hargaBeliSatuan: 1000)],
+          );
+        }
         await tester.pumpWidget(
           MaterialApp(
             home: PembelianFormScreen(
@@ -499,6 +509,21 @@ void main() {
         await tester.tap(find.text('Tambahkan'));
         await tester.pumpAndSettle();
 
+        if (lintas) {
+          await tester.tap(find.text('Simpan Draft'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Batal').last);
+          await tester.pumpAndSettle();
+          expect(await appDb.db.query('pembelian'), hasLength(1));
+          await tester.tap(find.text('Simpan Draft'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Tanggal sudah sesuai'));
+          await tester.pumpAndSettle();
+          expect(await appDb.db.query('pembelian'), hasLength(2));
+          expect(await appDb.db.query('mutasi_stok'), isEmpty);
+          return;
+        }
+
         // Percobaan 1: tekan Posting ke Stok TANPA centang verifikasi fisik -> gagal validasi (draft tersimpan).
         await tester.tap(find.text('Posting ke Stok'));
         await tester.pumpAndSettle();
@@ -525,6 +550,7 @@ void main() {
       },
     );
 
+    }
     testWidgets(
       'Regresi QA #4b: SuratPesananFormScreen SP OOT gagal tanpa APJ/SIPA lalu retry sukses tanpa lockout UNIQUE',
       (tester) async {

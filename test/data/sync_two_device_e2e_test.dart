@@ -7424,6 +7424,149 @@ void main() {
       });
     }
 
+    for (final urutan in ['jurnal-dulu', 'batal-dulu', 'sah-terlambat']) {
+      test('QA61 jurnal lama $urutan', () async {
+        final sah = urutan == 'sah-terlambat';
+        final dir = await createDatabaseDirectory('qa61-');
+        Future<void> bukaA() async {
+          await devA.close();
+          devA = _DeviceEnv(appDb: await AppDatabase.openAtPath(
+            '${dir.path}/a.db', factory: databaseFactoryFfiNoIsolate,
+          ), clock: () => clockA);
+        }
+        await bukaA();
+        await pairAandB();
+        const obat = Obat(
+          id: 'o-nk-1',
+          kodeSku: 'OBT-A-0020',
+          namaObat: 'Cetirizine NK',
+          golonganObat: GolonganObat.bebasTerbatas,
+          jenisSp: JenisSp.reguler,
+          wajibResep: false,
+          lemariKhususNpp: false,
+          satuanDasar: 'Tablet',
+          hargaJualDasar: 1000,
+          hargaBeliReferensi: 500,
+          createdAt: '2026-12-06T10:00:00Z',
+          updatedAt: '2026-12-06T10:00:00Z',
+        );
+        const sat = SatuanObat(
+          id: 's-nk-1',
+          obatId: 'o-nk-1',
+          namaSatuan: 'Tablet',
+          faktorKeDasar: 1,
+          isSatuanDasar: true,
+          hargaJual: 1000,
+          barcode: '8991111222201',
+          isSatuanJualDefault: true,
+          isSatuanBeliDefault: true,
+        );
+        const sup = Supplier(
+          id: 'sup-nk-1',
+          kodeSupplier: 'SUP-A-0020',
+          namaSupplier: 'PBF NK Utama',
+          jenisPemasok: JenisPemasok.pbfResmi,
+          createdAt: '2026-12-06T10:00:00Z',
+          updatedAt: '2026-12-06T10:00:00Z',
+        );
+
+        await devA.obatRepo.saveObat(obat: obat, satuanList: const <SatuanObat>[sat]);
+        await devA.supplierRepo.saveSupplier(sup);
+        await devA.stokRepo.catatStokMasuk(
+          obatId: obat.id, jenisMutasi: JenisMutasi.saldoAwal, nomorBatch: 'QA61',
+          tanggalEdInput: '12/2028', satuan: sat, qtyInput: 10, hargaBeliSatuanInput: 500,
+        );
+        await syncBothDirections();
+        Future<String> buat(_DeviceEnv dev, String nomor) async {
+          final d = await dev.pembelianRepo.saveDraftPembelian(
+            supplierId: sup.id, nomorFaktur: nomor, tanggalFakturInput: '2026-12-05',
+            tanggalTerimaInput: '2026-12-06', verifikasiFisikSesuai: true,
+            metodePembayaran: MetodePembayaranPembelian.tempo,
+            items: const [PembelianItemInput(obat: obat, satuan: sat, nomorBatch: 'QA61',
+              tanggalEdInput: '12/2028', qtyBeliInput: 5, hargaBeliSatuan: 500)],
+          );
+          await dev.pembelianRepo.postingPembelian(d.pembelian.id);
+          return d.pembelian.id;
+        }
+        final a = await buat(devA, 'QA-1');
+        final b = await buat(devB, sah ? 'QA-2' : 'QA-1');
+        expect(b, isNot(a));
+        if (!sah) {
+          await devB.pembelianRepo.batalkanPembelian(pembelianId: b, alasanBatal: 'Uji QA');
+        }
+        final dbB = devB.appDb.db;
+        final paket = (await dbB.query('sync_outbox')).map(eventDariOutbox).toList();
+        Map<String, Object?> ambil(String tipe) => paket.singleWhere((e) =>
+            e['event_type'] == tipe && e['aggregate_id'] == b);
+        Map<String, Object?> jurnal(String tipe) {
+          final e = paket.singleWhere((e) => e['event_type'] == 'jurnal_posted' &&
+              ((e['payload'] as Map)['jurnal'] as Map)['tipe_sumber'] == tipe);
+          final p = e['payload'] as Map;
+          p.remove('faktur');
+          final j = p['jurnal'] as Map;
+          expect(j['sumber_id'], b);
+          j['nomor_jurnal'] = 'QA61-B-$tipe';
+          if (urutan == 'batal-dulu') j.remove('jurnal_asal_id');
+          return e;
+        }
+        final masuk = jurnal('pembelian');
+        final sumber = ambil('pembelian_posted');
+        final tahap = <String, Map<String, Object?>>{
+          if (urutan == 'batal-dulu') ...{
+            'batal': ambil('pembelian_reversed'), 'balik': jurnal('batal_faktur_pbf'),
+          },
+          'jurnal': masuk, 'sumber': sumber,
+          if (urutan == 'jurnal-dulu') ...{
+            'batal': ambil('pembelian_reversed'), 'balik': jurnal('batal_faktur_pbf'),
+          },
+        };
+        final state = await devB.syncRepo.getSyncState();
+        final gagal = <String>[];
+        Future<List<Object>> potret() async => [
+          for (final t in ['pembelian','pembelian_item','batch_obat','mutasi_stok','jurnal','jurnal_baris'])
+            await devA.appDb.db.query(t, orderBy: 'id'),
+        ];
+        final awal = await potret();
+        expect(await devA.appDb.db.query('periode_akuntansi',
+            where: "status != 'terbuka' AND '2026-12-06' BETWEEN tanggal_awal AND tanggal_akhir"), isEmpty);
+        expect((await devA.appDb.db.query('batch_obat')), hasLength(1));
+        Future<void> cek(String label, int n) async {
+          final db = devA.appDb.db;
+          final saldo = (await db.rawQuery('SELECT SUM(qty_masuk-qty_keluar) stok FROM mutasi_stok')).single;
+          final uang = (await db.rawQuery('''
+            SELECT SUM(l.debit) d, SUM(l.kredit) k,
+              SUM(CASE WHEN a.kode=? THEN l.kredit-l.debit ELSE 0 END) utang
+            FROM jurnal_baris l JOIN akun a ON a.id=l.akun_id JOIN jurnal j ON j.id=l.jurnal_id
+            WHERE j.sumber_id IN (?,?)
+          ''', [AkunKode.utangPbf, a, b])).single;
+          final jb = await db.query('jurnal', columns: ['id'], where: 'sumber_id=?', whereArgs: [b]);
+          final status = await db.query('sync_applied_events',columns: ['status'],
+            where: 'event_id=?', whereArgs: [masuk['event_id']]);
+          final sama = n == 1 ? equals(awal).matches(await potret(), {}) : true;
+          final benar = sama && saldo['stok'] == 10 + 5*n && jb.length == n-1 &&
+              uang['d'] == 2500*n && uang['k'] == 2500*n && uang['utang'] == 2500*n &&
+              (n == 1 || (jb.single['id'] == masuk['aggregate_id'] && status.single['status'] == 'applied'));
+          if (!benar) gagal.add('$label $saldo $uang jurnalB=${jb.length} $status');
+        }
+        await cek('awal', 1);
+        for (final langkah in tahap.entries) {
+          final n = sah && langkah.key == 'sumber' ? 2 : 1;
+          for (var i = 0; i < 2; i++) {
+            await HttpSyncClient().pushEvents(serverUrl: server.baseUrl,
+              authToken: state.authToken!, events: [langkah.value]);
+            if (i == 1) {
+              await devA.appDb.db.update('sync_state', {'last_pulled_seq': 0});
+            }
+            await devA.syncRepo.syncNow();
+            await cek('${langkah.key} putaran $i', n);
+          }
+          await bukaA();
+          await cek('${langkah.key} buka ulang', n);
+        }
+        expect(gagal, isEmpty, reason: gagal.join('\n'));
+      });
+    }
+
     test('Faktur v29: migrasi, konfirmasi tanggal dan penerimaan sekali di B', () async {
         final dir = await createDatabaseDirectory('faktur-');
         Future<void> buka(int versi) async {

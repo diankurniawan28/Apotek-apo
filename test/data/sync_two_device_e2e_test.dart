@@ -8903,16 +8903,24 @@ void main() {
         expect(edit.resep.sourceDeviceId, isNot(asal));
         expect(await devA.resepRepo.alasanTahan(edit.resep), contains('hak serah'));
       }
-      final baru = await buat();
-      final r = baru.resep;
-      await devA.resepRepo.konfirmasiRsp(versiDiperiksa: baru.versiDiperiksa,
-          resepId: r.id, nomorPenanda: r.nomorResep, apotekerId: apj.id, pin: '123456');
-      await devA.resepRepo.simpanSkriningResep(
-        versiDiperiksa: (await devA.resepRepo.getResepDetail(r.id))!.versiDiperiksa,
-        resepId: r.id, administratif: StatusSkrining.sesuai,
-        farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
-        statusTujuan: StatusResep.terskrin, apotekerId: apj.id,
-      );
+      if (kasus == 'antara') {
+        await pairAandB();
+        await devA.syncRepo.syncNow();
+      }
+      Future<Resep> siapkan() async {
+        final baru = await buat();
+        final r = baru.resep;
+        await devA.resepRepo.konfirmasiRsp(versiDiperiksa: baru.versiDiperiksa,
+            resepId: r.id, nomorPenanda: r.nomorResep, apotekerId: apj.id, pin: '123456');
+        await devA.resepRepo.simpanSkriningResep(
+          versiDiperiksa: (await devA.resepRepo.getResepDetail(r.id))!.versiDiperiksa,
+          resepId: r.id, administratif: StatusSkrining.sesuai,
+          farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+          statusTujuan: StatusResep.terskrin, apotekerId: apj.id,
+        );
+        return r;
+      }
+      final r = await siapkan();
       await devA.close();
       final sebelum = await File(path).copy('${dir.path}/sebelum.db');
       final konflik = await sebelum.copy('${dir.path}/konflik.db');
@@ -8923,15 +8931,17 @@ void main() {
         'ringkasan': 'Konflik resep', 'detail_json': '{}', 'source_device_id': 'B',
       });
       await cabang.close();
-      Future<TransaksiDetail> bayar(_DeviceEnv dev, String shift) async =>
+      Future<TransaksiDetail> bayarResep(_DeviceEnv dev, String shift, Resep target) async =>
           dev.trxRepo.simpanPenjualan(
-            versiDiperiksa: (await dev.resepRepo.getResepDetail(r.id))!.versiDiperiksa,
+            versiDiperiksa: (await dev.resepRepo.getResepDetail(target.id))!.versiDiperiksa,
             items: [CartItemRequest(obat: obatPatch, satuan: satuanObatPatch.first, qtyInput: 2)],
-            infoFarmasi: InfoFarmasiInput(resepId: r.id, noResep: r.nomorResep,
+            infoFarmasi: InfoFarmasiInput(resepId: target.id, noResep: target.nomorResep,
                 itemJumlahSesuaiResep: true, verifikasiResepAsli: true),
-            resepId: r.id, metodeBayar: MetodeBayar.tunai, nominalDiterima: 1000,
+            resepId: target.id, metodeBayar: MetodeBayar.tunai, nominalDiterima: 1000,
             shiftId: shift, petugasId: apj.id,
           );
+      Future<TransaksiDetail> bayar(_DeviceEnv dev, String shift) =>
+          bayarResep(dev, shift, r);
       devA = await buka(path);
       await devA.resepRepo.validasiSiapSerahKeKasir(r.id);
       final shiftA = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
@@ -8965,6 +8975,46 @@ void main() {
       Future<void> bukaUlang() async {
         await devA.close();
         devA = await buka(path);
+      }
+
+      if (kasus == 'antara') {
+        final kedua = await siapkan();
+        final terakhir = server._events.length;
+        await bayar(devA, shiftA.id);
+        final antara = await efek(devA);
+        expect(await devA.appDb.db.query('transaksi'), hasLength(1));
+        await devA.close();
+        final data = await File(path).copy('${dir.path}/antara.db');
+        final profil = await File('$path.instalasi').copy('${dir.path}/antara.instalasi');
+        Future<Directory> salin(Directory sumber, String nama) async {
+          final hasil = await Directory('${dir.path}/$nama').create();
+          for (final file in sumber.listSync().whereType<File>()) {
+            await file.copy('${hasil.path}/${file.uri.pathSegments.last}');
+          }
+          return hasil;
+        }
+        final hakAwal = await salin(hak, 'hak-antara');
+        final izinAwal = await salin(izin, 'izin-antara');
+        devA = await buka(path);
+        final asli = await bayarResep(devA, shiftA.id, kedua);
+        expect(await devA.appDb.db.query('transaksi'), hasLength(2));
+        await devA.close();
+        await data.copy(path);
+        await profil.copy('$path.instalasi');
+        await hak.rename('${dir.path}/hak-akhir');
+        await hakAwal.rename(hak.path);
+        await izin.rename('${dir.path}/izin-akhir');
+        await izinAwal.rename(izin.path);
+        devA = await buka(path);
+        expect(await efek(devA), antara);
+        expect(devA.appDb.hakSerahTersedia(r.id), isFalse);
+        expect(devA.appDb.hakSerahTersedia(kedua.id), isTrue);
+        final ulang = await bayarResep(devA, shiftA.id, kedua);
+        expect(ulang.transaksi.id, isNot(asli.transaksi.id));
+        expect(await devA.appDb.db.query('transaksi'), hasLength(2));
+        expect(await devA.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 16, 'karantina': 0}]);
+        expect(server._events.length, terakhir);
+        return;
       }
 
       if (kasus == 'commit') {
@@ -9072,6 +9122,8 @@ void main() {
       }
     }
 
+    test('Batas offline: pulihkan izin di antara dua pembayaran, nota kedua bisa terulang',
+        () => ujiHakSerah('antara'));
     test('Hak serah sebelum pairing, salinan SQLite dan asal lama tanpa klaim',
         () => ujiHakSerah('salinan'));
     test('Pulihkan hanya direktori hak, nota tetap menolak penyerahan',

@@ -7286,6 +7286,86 @@ void main() {
       },
     );
 
+    test('Faktur v29: migrasi, konfirmasi tanggal dan penerimaan sekali di B', () async {
+        final dir = await createDatabaseDirectory('faktur-');
+        Future<void> buka(int versi) async {
+          await devA.close();
+          devA = _DeviceEnv(appDb: await AppDatabase.openAtPath(
+              '${dir.path}/f.db', factory: databaseFactoryFfiNoIsolate, version: versi),
+              clock: () => clockA);
+        }
+        await buka(29);
+        await pairAandB();
+        const obat = Obat(
+          id: 'o-nk-1',
+          kodeSku: 'OBT-A-0020',
+          namaObat: 'Cetirizine NK',
+          golonganObat: GolonganObat.bebasTerbatas,
+          jenisSp: JenisSp.reguler,
+          wajibResep: false,
+          lemariKhususNpp: false,
+          satuanDasar: 'Tablet',
+          hargaJualDasar: 1000,
+          hargaBeliReferensi: 500,
+          createdAt: '2026-12-06T10:00:00Z',
+          updatedAt: '2026-12-06T10:00:00Z',
+        );
+        const sat = SatuanObat(
+          id: 's-nk-1',
+          obatId: 'o-nk-1',
+          namaSatuan: 'Tablet',
+          faktorKeDasar: 1,
+          isSatuanDasar: true,
+          hargaJual: 1000,
+          barcode: '8991111222201',
+          isSatuanJualDefault: true,
+          isSatuanBeliDefault: true,
+        );
+        const sup = Supplier(
+          id: 'sup-nk-1',
+          kodeSupplier: 'SUP-A-0020',
+          namaSupplier: 'PBF NK Utama',
+          jenisPemasok: JenisPemasok.pbfResmi,
+          createdAt: '2026-12-06T10:00:00Z',
+          updatedAt: '2026-12-06T10:00:00Z',
+        );
+
+        await devA.obatRepo.saveObat(obat: obat, satuanList: const <SatuanObat>[sat]);
+        await devA.supplierRepo.saveSupplier(sup);
+        Future<PembelianDetail> buat(String tanggal, {String? pembanding}) =>
+            devA.pembelianRepo.saveDraftPembelian(
+              supplierId: sup.id, nomorFaktur: ' FV-77 ', tanggalFakturInput: tanggal,
+              tanggalPembanding: pembanding, tanggalTerimaInput: '2026-12-06',
+              verifikasiFisikSesuai: true, items: [
+                PembelianItemInput(obat: obat, satuan: sat, nomorBatch: 'B-$tanggal',
+                  tanggalEdInput: '12/2028', qtyBeliInput: 5, hargaBeliSatuan: 500),
+              ],
+            );
+        const satu = '2026-12-05', dua = '2026-12-06';
+        final lama = await buat(satu);
+        await devA.pembelianRepo.postingPembelian(lama.pembelian.id);
+        await buka(AppDatabase.schemaVersion);
+        expect((await devA.appDb.db.rawQuery('PRAGMA index_info(idx_pembelian_supplier_faktur_aktif)'))
+            .map((r) => r['name']), ['supplier_id', 'nomor_faktur', 'tanggal_faktur']);
+        await expectLater(buat(dua), throwsA(isA<DomainValidationException>()
+            .having((e) => e.message, 'tanggal', contains('Konfirmasi ulang'))));
+        final baru = await buat(dua, pembanding: satu);
+        await devA.pembelianRepo.postingPembelian(baru.pembelian.id);
+        await buka(AppDatabase.schemaVersion);
+        await expectLater(buat(satu, pembanding: dua), throwsA(isA<DomainValidationException>()
+            .having((e) => e.message, 'duplikat', contains('sudah terdaftar aktif'))));
+        await syncBothDirections();
+        await syncBothDirections();
+        for (final dev in [devA, devB]) {
+          final db = dev.appDb.db;
+          expect((await db.query('pembelian', orderBy: 'tanggal_faktur'))
+              .map((r) => r['tanggal_faktur']), [satu, dua]);
+          expect(await db.query('mutasi_stok', where: "jenis_ref = 'faktur_pbf'"), hasLength(2));
+          expect(await db.query('jurnal', where: "tipe_sumber = 'pembelian'"), hasLength(2));
+          expect(await db.query('sync_konflik', where: "tipe_konflik = 'duplikat_faktur_pbf'"), isEmpty);
+        }
+    });
+
     test(
       'Resolusi natural key (batch identik konsisten vs beda harga, barcode bentrok, SKU/kode supplier ganda, duplikat faktur PBF)',
       () async {
@@ -7483,13 +7563,20 @@ void main() {
         expect(savedDupBOnA, isNotNull);
         expect(savedDupBOnA!.obat.kodeSku, contains('-SYNC-'));
 
-        // Faktur PBF kedua tetap tersimpan dengan suffix -KONFLIK-.
-        final allPbA = await devA.pembelianRepo.listPembelian();
-        expect(allPbA.length, 2);
-        expect(
-          allPbA.any((p) => p.pembelian.nomorFaktur.contains('-KONFLIK-')),
-          isTrue,
-        );
+        for (final dev in [devA, devB]) {
+          final db = dev.appDb.db;
+          final id = dev == devA ? pbA.pembelian.id : pbB.pembelian.id;
+          for (var i = 0; i < 2; i++) {
+            if (i == 1) {
+              await db.update('sync_state', {'last_pulled_seq': 0});
+              await dev.syncRepo.syncNow();
+            }
+            expect((await db.query('pembelian')).single['id'], id);
+            expect((await db.query('mutasi_stok', where: "jenis_ref = 'faktur_pbf'")).single['qty_masuk'], 5);
+            expect((await db.query('jurnal', where: "tipe_sumber = 'pembelian'")).single['sumber_id'], id);
+            expect(await db.query('sync_konflik', where: "tipe_konflik = 'duplikat_faktur_pbf'"), hasLength(1));
+          }
+        }
       },
     );
 

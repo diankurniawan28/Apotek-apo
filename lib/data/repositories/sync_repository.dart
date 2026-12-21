@@ -5462,6 +5462,21 @@ class SyncRepository {
     }
   }
 
+  Future<bool> _fakturDitahan(Transaction txn, String id) async =>
+      (await txn.query('sync_konflik', columns: ['id'],
+          where: "tipe_konflik = 'duplikat_faktur_pbf' AND entitas_id = ?",
+          whereArgs: [id], limit: 1)).isNotEmpty;
+
+  Future<String?> _fakturKembar(Transaction txn, String id, Map<String, Object?> header) async {
+    final rows = await txn.rawQuery('''
+      SELECT id FROM pembelian WHERE supplier_id = ? AND nomor_faktur = ?
+        AND tanggal_faktur = ? AND status_faktur != 'dibatalkan'
+        AND NOT EXISTS (SELECT 1 FROM pembelian WHERE id = ?) LIMIT 1
+    ''', [header['supplier_id'], (header['nomor_faktur'] as String).trim(),
+          header['tanggal_faktur'], id]);
+    return rows.isEmpty ? null : rows.single['id'] as String;
+  }
+
   Future<void> _applyRemotePembelianPosted(
     Transaction txn, {
     required Map<String, Object?> payload,
@@ -5473,6 +5488,42 @@ class SyncRepository {
     final pbMap = _asMap(payload['pembelian']);
     if (pbMap == null) return;
     final pbId = pbMap['id'] as String;
+    if (await _fakturDitahan(txn, pbId)) return;
+    final lokal = await _fakturKembar(txn, pbId, pbMap);
+    if (lokal != null) {
+      final items = _asMapList(payload['items']);
+      var hasControlled = false;
+      String? firstObatId;
+      for (final it in items) {
+        final oid = await _resolveCanonicalId(
+          txn,
+          'obat',
+          it['obat_id'] as String,
+        );
+        firstObatId ??= oid;
+        final oRows = await txn.query(
+          'obat',
+          columns: <String>['golongan_obat', 'jenis_sp'],
+          where: 'id = ?',
+          whereArgs: <Object?>[oid],
+          limit: 1,
+        );
+        if (oRows.isNotEmpty && _isObatMapTerkendali(oRows.first)) {
+          hasControlled = true;
+        }
+      }
+      await _insertConflictTicket(
+        txn, tipe: TipeKonflikSync.duplikatFakturPbf,
+        tingkat: hasControlled ? TingkatKonflikSync.kritisTerkendali : TingkatKonflikSync.sedang,
+        isObatTerkendali: hasControlled, obatId: firstObatId, entitasId: pbId,
+        ringkasan: 'Faktur ${pbMap['nomor_faktur']} tanggal ${pbMap['tanggal_faktur']} '
+            'sudah ada untuk pemasok ini. Kiriman ditahan, periksa faktur asli.',
+        detail: {'pembelian_id': pbId, 'lokal': lokal, 'supplier_id': pbMap['supplier_id'],
+            'nomor_faktur': pbMap['nomor_faktur'], 'tanggal_faktur': pbMap['tanggal_faktur']},
+        sourceDeviceId: sourceDeviceId, nowIso: nowIso,
+      );
+      return;
+    }
     final resolvedPbMap = await _resolveUniqueHeaderDocs(
       txn,
       table: 'pembelian',
@@ -5497,7 +5548,6 @@ class SyncRepository {
     }
 
     // 2. Batch & mutasi terlebih dahulu (sebelum insert pembelian_item FK).
-    final canonicalBatchIds = <String>[];
     for (final bMap in _asMapList(payload['batches'])) {
       final canonical = await _upsertRemoteBatch(
         txn,
@@ -5506,7 +5556,6 @@ class SyncRepository {
         sourceDeviceId: sourceDeviceId,
         nowIso: nowIso,
       );
-      canonicalBatchIds.add(canonical);
       touchedBatchIds.add(canonical);
     }
     for (final mMap in _asMapList(payload['mutasi_list'])) {
@@ -5526,46 +5575,11 @@ class SyncRepository {
     );
     final isNewPembelian = existingPb.isEmpty;
     if (isNewPembelian) {
-      final supplierId = pbMap['supplier_id'] as String;
-      final origFaktur = (pbMap['nomor_faktur'] as String).trim();
-      var resolvedFaktur = origFaktur;
-      var duplicateDetected = false;
-
-      final dupRows = await txn.rawQuery(
-        '''
-        SELECT id
-        FROM pembelian
-        WHERE supplier_id = ?
-          AND nomor_faktur = ?
-          AND status_faktur != 'dibatalkan'
-          AND id != ?
-        LIMIT 1
-        ''',
-        <Object?>[supplierId, resolvedFaktur, pbId],
-      );
-      if (dupRows.isNotEmpty) {
-        duplicateDetected = true;
-        resolvedFaktur = '$origFaktur-KONFLIK-$remoteCode';
-        final stillDup = await txn.rawQuery(
-          '''
-          SELECT 1
-          FROM pembelian
-          WHERE supplier_id = ? AND nomor_faktur = ? AND status_faktur != 'dibatalkan' AND id != ?
-          LIMIT 1
-          ''',
-          <Object?>[supplierId, resolvedFaktur, pbId],
-        );
-        if (stillDup.isNotEmpty) {
-          resolvedFaktur =
-              '$resolvedFaktur-${pbId.substring(0, pbId.length > 4 ? 4 : pbId.length)}';
-        }
-      }
-
       await txn.insert(
         'pembelian',
         <String, Object?>{
           ...resolvedPbMap,
-          'nomor_faktur': resolvedFaktur,
+          'nomor_faktur': (pbMap['nomor_faktur'] as String).trim(),
           'synced_at': nowIso,
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,
@@ -5620,54 +5634,6 @@ class SyncRepository {
         await _refreshSuratPesananStatus(txn, linkedSpId, nowIso);
       }
 
-      if (duplicateDetected) {
-        final affectedBatchId =
-            canonicalBatchIds.isNotEmpty ? canonicalBatchIds.first : null;
-        var hasControlled = false;
-        String? firstObatId;
-        for (final it in items) {
-          final oid = await _resolveCanonicalId(
-            txn,
-            'obat',
-            it['obat_id'] as String,
-          );
-          firstObatId ??= oid;
-          final oRows = await txn.query(
-            'obat',
-            columns: <String>['golongan_obat', 'jenis_sp'],
-            where: 'id = ?',
-            whereArgs: <Object?>[oid],
-            limit: 1,
-          );
-          if (oRows.isNotEmpty && _isObatMapTerkendali(oRows.first)) {
-            hasControlled = true;
-          }
-        }
-        for (final bId in canonicalBatchIds.isEmpty
-            ? <String?>[null]
-            : canonicalBatchIds.cast<String?>()) {
-          await _insertConflictTicket(
-            txn,
-            tipe: TipeKonflikSync.duplikatFakturPbf,
-            tingkat: hasControlled
-                ? TingkatKonflikSync.kritisTerkendali
-                : TingkatKonflikSync.sedang,
-            isObatTerkendali: hasControlled,
-            obatId: firstObatId,
-            batchId: bId ?? affectedBatchId,
-            entitasId: pbId,
-            ringkasan:
-                'Duplikat nomor faktur PBF "$origFaktur" pada 2 perangkat: disimpan sebagai "$resolvedFaktur" & batch terkait ditahan untuk verifikasi faktur fisik.',
-            detail: <String, Object?>{
-              'pembelian_id': pbId,
-              'original_nomor_faktur': origFaktur,
-              'resolved_nomor_faktur': resolvedFaktur,
-            },
-            sourceDeviceId: sourceDeviceId,
-            nowIso: nowIso,
-          );
-        }
-      }
     }
 
     for (final hppUpdate in _asMapList(payload['updated_obat_hpp'])) {
@@ -5710,6 +5676,8 @@ class SyncRepository {
     required String nowIso,
     required Set<String> touchedBatchIds,
   }) async {
+    final pbId = payload['pembelian_id'] as String?;
+    if (pbId == null || await _fakturDitahan(txn, pbId)) return;
     for (final mMap in _asMapList(payload['mutasi_list'])) {
       await _insertRemoteMutasi(
         txn,
@@ -5718,8 +5686,6 @@ class SyncRepository {
         touchedBatchIds: touchedBatchIds,
       );
     }
-    final pbId = payload['pembelian_id'] as String?;
-    if (pbId == null) return;
     final pbRows = await txn.query(
       'pembelian',
       where: 'id = ?',
@@ -8734,6 +8700,13 @@ class SyncRepository {
     final jurnalId = j['id'] as String?;
     final kunci = j['kunci_idempoten'] as String?;
     if (jurnalId == null || kunci == null) return;
+
+    if (j['tipe_sumber'] == 'pembelian' || j['tipe_sumber'] == 'batal_faktur_pbf') {
+      final id = j['sumber_id'] as String?;
+      final faktur = _asMap(payload['faktur']);
+      if (id != null && (await _fakturDitahan(txn, id) ||
+          (faktur != null && await _fakturKembar(txn, id, faktur) != null))) return;
+    }
 
     final byId = await txn.query(
       'jurnal',

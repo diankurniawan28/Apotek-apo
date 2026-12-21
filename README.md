@@ -178,7 +178,7 @@ Fitur opsional ini memerlukan internet. Input manual tetap tersedia saat luring,
 4. Pilih ED tiap baris lewat kalender. Ketuk item untuk mengoreksi batch, harga, jumlah beli, bonus, diskon dan PPN. ED lewat ditolak. Penerimaan ED dekat tetap memerlukan konfirmasi tersendiri.
 5. Pilih **Simpan Draft** atau **Posting ke Stok**, lalu cocokkan setiap nilai dan masukkan PIN apoteker. Audit lokal mencatat nilai awal, koreksi, aktor dan waktu. Menyimpan draf belum menambah stok. Jika posting tertahan karena verifikasi fisik belum dicentang, periksa barang, centang verifikasi di formulir yang sama dan ulangi **Posting ke Stok** dengan PIN. Draf yang sama dipakai kembali. Saat membuka kembali draf foto untuk posting, verifikasi ulang dengan PIN apoteker. Saat posting, aplikasi memeriksa ulang baris dan total terhadap konfirmasi. Jika nilai terverifikasi berubah, batalkan draf dan periksa ulang dari awal.
 
-Jika pemasok dan nomor faktur sama dengan faktur aktif, aplikasi memblokir penyimpanan sebagai konflik meskipun tanggal faktur berbeda. Periksa faktur aktif bersama pemasok.
+Pemasok, nomor dan tanggal faktur yang sama ditolak selama faktur aktif. Bila hanya tanggal berbeda, cocokkan tanggal dengan faktur fisik sebelum menyetujui di formulir manual atau foto. Migrasi SQLite v30 mengganti indeks tanpa mengubah isi faktur lama. Saat dua perangkat telah memposting faktur identik secara offline, masing-masing mempertahankan penerimaan lokal dan menahan kiriman lain sebagai konflik sebelum mutasi. Periksa fisik dan kedua catatan. Gunakan versi yang sama di kedua perangkat. Jurnal dari versi lama yang tiba sebelum faktur tanpa identitas tiga unsur tidak bisa diperiksa sejak awal.
 
 Draf foto tanpa verifikasi yang sesuai ditolak. Jika penyimpanan gagal karena kode SKU atau nomor faktur ganda, transaksi dibatalkan bersama catatan verifikasinya.
 
@@ -317,7 +317,7 @@ Cakupan uji sintetis meliputi formulir dengan konfirmasi bukti, pencatatan kedua
 
 ### Fase 3 (`v0.4.0+6`) — Sinkronisasi 2 Perangkat Android
 - **Migrasi SQLite `v1/v2/v3/v4/v5 → v6`:** penghapusan ketergantungan `rowid` lokal melalui `urutan_baris` (6 tabel anak), stempel kausal HLC (`hlc_timestamp`) dan jejak `source_device_id`, tabel `sync_state`, `sync_outbox`, `sync_applied_events`, `sync_id_alias`, `sync_konflik`, serta `sync_audit_log` append-only.
-- **Penomoran Lintas Perangkat & Resolusi Natural Key:** semua nomor dokumen menyertakan `device_code` (`TRX-<CODE>-...`, `RTR-<CODE>-...`, `PB-<CODE>-...`, `SP-*-<CODE>-...`, `SO-<CODE>-...`, `REC-<CODE>-...`, `OBT-<CODE>-...`, `SUP-<CODE>-...`) dengan kompatibilitas baca nomor lama; resolusi natural key `batch_obat`, `satuan_obat`/barcode, SKU/kode supplier kembar (`-SYNC-<CODE>`), dan faktur PBF ganda (`-KONFLIK-<CODE>`).
+- **Penomoran Lintas Perangkat & Resolusi Natural Key:** semua nomor dokumen menyertakan `device_code` (`TRX-<CODE>-...`, `RTR-<CODE>-...`, `PB-<CODE>-...`, `SP-*-<CODE>-...`, `SO-<CODE>-...`, `REC-<CODE>-...`, `OBT-<CODE>-...`, `SUP-<CODE>-...`) dengan kompatibilitas baca nomor lama; resolusi natural key `batch_obat`, `satuan_obat`/barcode, SKU/kode supplier kembar (`-SYNC-<CODE>`), dan penahanan faktur PBF ganda untuk pemeriksaan.
 - **Protokol Sync Idempoten & Kepatuhan Farmasi RI:**
   - Enqueue atomik ke `sync_outbox` (dokumen `draft` dan konfigurasi printer Bluetooth tetap lokal per perangkat).
   - `mutasi_stok` append-only (`INSERT OR IGNORE` by `id`) dan idempoten via `sync_applied_events`.

@@ -360,10 +360,12 @@ void main() {
           aktorId: apj.id,
         );
         await resepRepo.konfirmasiRsp(
+          versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
           resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
           apotekerId: apj.id, pin: '123456',
         );
         await resepRepo.simpanSkriningResep(
+          versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
           resepId: draft.resep.id,
           administratif: StatusSkrining.sesuai,
           farmasetik: StatusSkrining.sesuai,
@@ -653,10 +655,12 @@ void main() {
         aktorId: apj.id,
       );
       await resepRepo.konfirmasiRsp(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
         apotekerId: apj.id, pin: '123456',
       );
       await resepRepo.simpanSkriningResep(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id,
         administratif: StatusSkrining.sesuai,
         farmasetik: StatusSkrining.sesuai,
@@ -1385,10 +1389,12 @@ void main() {
           aktorId: apj.id,
         );
         await resepRepoA.konfirmasiRsp(
+          versiDiperiksa: (await resepRepoA.getResepDetail(draft.resep.id))!.versiDiperiksa,
           resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
           apotekerId: apj.id, pin: '123456',
         );
         await resepRepoA.simpanSkriningResep(
+          versiDiperiksa: (await resepRepoA.getResepDetail(draft.resep.id))!.versiDiperiksa,
           resepId: draft.resep.id,
           administratif: StatusSkrining.sesuai,
           farmasetik: StatusSkrining.sesuai,
@@ -1760,10 +1766,12 @@ void main() {
         aktorId: apj.id,
       );
       await resepRepo.konfirmasiRsp(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
         apotekerId: apj.id, pin: '123456',
       );
       await resepRepo.simpanSkriningResep(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id,
         administratif: StatusSkrining.sesuai,
         farmasetik: StatusSkrining.sesuai,

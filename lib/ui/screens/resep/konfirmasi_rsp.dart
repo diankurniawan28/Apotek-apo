@@ -6,8 +6,10 @@ import '../../../domain/models/pengguna.dart';
 import '../../../domain/models/resep.dart';
 
 Future<bool> konfirmasiPenanda(
-  BuildContext context, ResepRepository repo, Resep resep, List<Pengguna> users, {String? konflik}
-) async {
+  BuildContext context, ResepRepository repo, ResepDetail detail, List<Pengguna> users, {
+  String? konflik,
+}) async {
+  final resep = detail.resep;
   final apotekers = users.where((u) => u.peran.isApoteker).toList();
   String? id = apotekers.firstOrNull?.id;
   var nomor = '';
@@ -27,6 +29,7 @@ Future<bool> konfirmasiPenanda(
           update(() => busy = true);
           try {
             await repo.konfirmasiRsp(
+              versiDiperiksa: detail.versiDiperiksa,
               konfirmasiKonflik: konflik, alasanKonflik: alasan,
               resepId: resep.id, nomorPenanda: nomor, apotekerId: id!, pin: pin,
             );
@@ -46,6 +49,8 @@ Future<bool> konfirmasiPenanda(
             appBar: AppBar(title: const Text('Konfirmasi RSP')),
             body: ListView(padding: const EdgeInsets.all(16), children: [
               Text('${resep.namaPasien} • ${resep.tanggalResep} • ${resep.namaDokter}'),
+              for (final baris in detail.items)
+                Text('${baris.namaObat} • ${baris.item.qtyInput} ${baris.namaSatuan}'),
               const Text('Cocokkan resep asli dan isinya dengan penanda penerimaan. '
                   'Jika penanda hilang, tidak terbaca atau meragukan, batalkan.'),
               if (konflik != null) ...[

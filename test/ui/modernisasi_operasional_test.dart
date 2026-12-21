@@ -465,6 +465,7 @@ void main() {
       ],
     );
     await resep.konfirmasiRsp(
+      versiDiperiksa: (await resep.getResepDetail(draft.resep.id))!.versiDiperiksa,
       resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
       apotekerId: apj.id, pin: '123456',
     );
@@ -558,10 +559,12 @@ void main() {
       ],
     );
     await resep.konfirmasiRsp(
+      versiDiperiksa: (await resep.getResepDetail(draft.resep.id))!.versiDiperiksa,
       resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
       apotekerId: apj.id, pin: '123456',
     );
     await resep.simpanSkriningResep(
+      versiDiperiksa: (await resep.getResepDetail(draft.resep.id))!.versiDiperiksa,
       resepId: draft.resep.id,
       administratif: StatusSkrining.sesuai,
       farmasetik: StatusSkrining.sesuai,

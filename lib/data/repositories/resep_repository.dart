@@ -127,7 +127,27 @@ class ResepRepository {
       Map<String, Object?> tiket) async =>
       jsonEncode([tiket['id'], tiket['detail_json'], await versiResepLokal(db, row)]);
 
+  static Future<String> _versiLayar(DatabaseExecutor db, Map<String, Object?> row,
+      List<Map<String, Object?>> items) async {
+    final bukti = await _audit(db, Resep.fromDbMap(row));
+    final konflik = await konflikResepAktif(db, row['id'] as String);
+    final data = [versiDraf(row, items), bukti, konflik?['id'], konflik?['detail_json']];
+    return sha256.convert(utf8.encode(jsonEncode(data))).toString();
+  }
+
+  static Future<void> _periksaLayar(Transaction txn, Map<String, Object?> row,
+      String versiDiperiksa) async {
+    final items = await txn.query('resep_item', where: 'resep_id = ?',
+        whereArgs: [row['id']], orderBy: 'urutan_baris, id');
+    if (versiDiperiksa != await _versiLayar(txn, row, items)) {
+      throw const DomainValidationException(
+        'Resep berubah. Muat ulang dan cocokkan kembali dengan resep asli.',
+      );
+    }
+  }
+
   Future<void> konfirmasiRsp({
+    required String versiDiperiksa,
     required String resepId,
     required String nomorPenanda,
     required String apotekerId,
@@ -148,6 +168,7 @@ class ResepRepository {
       );
       final rows = await txn.query('resep', where: 'id = ?', whereArgs: [resepId]);
       if (rows.isEmpty) throw const DomainValidationException('Resep tidak ditemukan.');
+      await _periksaLayar(txn, rows.single, versiDiperiksa);
       final resep = Resep.fromDbMap(rows.single);
       if (resep.status == StatusResep.diserahkan || resep.status == StatusResep.dibatalkan ||
           nomorPenanda.trim().isEmpty || nomorPenanda.trim() != resep.nomorResep) {
@@ -386,6 +407,10 @@ class ResepRepository {
     }
 
     return ResepDetail(
+      versiDiperiksa: await _versiLayar(_db, rows.single, [
+        for (final item in itemRows)
+          Map<String, Object?>.from(item)..remove('nama_obat')..remove('nama_satuan'),
+      ]),
       resep: resep,
       items: items,
       komunikasiList:
@@ -786,6 +811,7 @@ class ResepRepository {
   /// - Ketiga aspek != `belum`,
   /// - Setiap aspek `tidak_sesuai` wajib catatan + minimal 1 log komunikasi dokter.
   Future<ResepDetail> simpanSkriningResep({
+    required String versiDiperiksa,
     required String resepId,
     required StatusSkrining administratif,
     required StatusSkrining farmasetik,
@@ -846,6 +872,7 @@ class ResepRepository {
       if (rows.isEmpty) {
         throw const DomainValidationException('Resep tidak ditemukan.');
       }
+      await _periksaLayar(txn, rows.single, versiDiperiksa);
       final existing = Resep.fromDbMap(rows.first);
       if (await konflikResepAktif(txn, resepId) != null) {
         throw const DomainValidationException('Konflik resep. Perlu konfirmasi RSP oleh apoteker.');

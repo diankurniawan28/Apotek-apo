@@ -296,7 +296,9 @@ void main() {
           items: [ResepItemInput(obatId: item.obatId, satuanId: item.satuanId,
               qtyInput: item.qtyInput, signa: item.signa, aturanPakai: item.aturanPakai)],
         );
-        await resepRepo.konfirmasiRsp(resepId: draf.resep.id,
+        await resepRepo.konfirmasiRsp(
+          versiDiperiksa: (await resepRepo.getResepDetail(draf.resep.id))!.versiDiperiksa,
+          resepId: draf.resep.id,
             nomorPenanda: draf.resep.nomorResep, apotekerId: apj, pin: pin);
         kedua = (await resepRepo.getResepDetail(draf.resep.id))!.resep;
         expect(await resepRepo.sudahDicatat(kedua), isTrue);
@@ -315,6 +317,7 @@ void main() {
       await shiftRepo.bukaShift(penggunaId: apj, modalAwal: 0);
       Future<void> skrining(String id) async {
         await resepRepo.simpanSkriningResep(
+          versiDiperiksa: (await resepRepo.getResepDetail(id))!.versiDiperiksa,
           resepId: id, administratif: StatusSkrining.sesuai,
           farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
           statusTujuan: StatusResep.terskrin, apotekerId: apj,
@@ -325,7 +328,9 @@ void main() {
       await expectLater(skrining(pulih.id), ditolak);
       expect((await resepRepo.getResepDetail(awal.id))!.resep.status, StatusResep.draft);
       if (kedua != null) {
-        await expectLater(resepRepo.konfirmasiRsp(resepId: awal.id,
+        await expectLater(resepRepo.konfirmasiRsp(
+          versiDiperiksa: (await resepRepo.getResepDetail(awal.id))!.versiDiperiksa,
+          resepId: awal.id,
             nomorPenanda: kedua.nomorResep, apotekerId: apj, pin: pin), ditolak);
         await appDb.db.update('resep', {'catatan': kedua.catatan},
             where: 'id = ?', whereArgs: [awal.id]);
@@ -336,7 +341,8 @@ void main() {
           where: 'id = ?', whereArgs: [awal.id]);
       await bukaUlang();
       await expectLater(resepRepo.validasiSiapSerahKeKasir(pulih.id), ditolak);
-      Future<void> catat(String nomor) => resepRepo.konfirmasiRsp(
+      Future<void> catat(String nomor) async => resepRepo.konfirmasiRsp(
+        versiDiperiksa: (await resepRepo.getResepDetail(pulih.id))!.versiDiperiksa,
         resepId: pulih.id, nomorPenanda: nomor, apotekerId: apj, pin: pin,
       );
       await expectLater(catat('RSP-salah'), ditolak);

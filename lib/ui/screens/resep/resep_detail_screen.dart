@@ -188,6 +188,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
     try {
       await widget.resepRepository.simpanSkriningResep(
         resepId: widget.resepId,
+        versiDiperiksa: _detail!.versiDiperiksa,
         administratif: _skrAdmin,
         farmasetik: _skrFarm,
         klinis: _skrKlin,
@@ -1398,7 +1399,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
             key: const Key('pulihkan-rsp'),
             onPressed: _submitting ? null : () async {
               final ok = await konfirmasiPenanda(context, widget.resepRepository,
-                  detail.resep, apotekers, konflik: _konflikRsp);
+                  detail, apotekers, konflik: _konflikRsp);
               if (mounted && ok) await _loadData();
             },
             child: Text(_konflikRsp == null ? 'Perlu konfirmasi RSP oleh apoteker'

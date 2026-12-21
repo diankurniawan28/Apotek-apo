@@ -8442,7 +8442,9 @@ void main() {
       final awal = await simpan(null, 2);
       final id = awal.resep.id;
       Future<Map<String, Object?>> konfirmasi() async {
-        await devA.resepRepo.konfirmasiRsp(resepId: id,
+        await devA.resepRepo.konfirmasiRsp(
+          versiDiperiksa: (await devA.resepRepo.getResepDetail(id))!.versiDiperiksa,
+          resepId: id,
             nomorPenanda: awal.resep.nomorResep, apotekerId: apj.id, pin: '123456');
         final rows = await devA.appDb.db.query('sync_outbox',
             where: "event_type = 'resep_synced' AND aggregate_id = ?", whereArgs: [id],
@@ -8535,6 +8537,7 @@ void main() {
         final r = (await ubah(null, 2)).resep;
         Future<void> tunda() async {
           await devA.resepRepo.simpanSkriningResep(
+            versiDiperiksa: (await devA.resepRepo.getResepDetail(r.id))!.versiDiperiksa,
             resepId: r.id, administratif: StatusSkrining.sesuai,
             farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
             statusTujuan: StatusResep.ditangguhkan, apotekerId: apj.id,
@@ -8553,6 +8556,7 @@ void main() {
         }
         if (kasus == 'skrining') {
           await devA.resepRepo.konfirmasiRsp(
+            versiDiperiksa: (await devA.resepRepo.getResepDetail(r.id))!.versiDiperiksa,
             resepId: r.id, nomorPenanda: r.nomorResep, apotekerId: apj.id, pin: '123456',
           );
         }
@@ -8567,10 +8571,12 @@ void main() {
             await devB.appDb.db.query(t, orderBy: 'id'),
         ];
         Future<void> catat(ResepDetail layar) => repo.konfirmasiRsp(
+          versiDiperiksa: layar.versiDiperiksa,
           resepId: layar.resep.id, nomorPenanda: layar.resep.nomorResep,
           apotekerId: apj.id, pin: '123456',
         );
         Future<ResepDetail> skrining(ResepDetail layar) => repo.simpanSkriningResep(
+          versiDiperiksa: layar.versiDiperiksa,
           resepId: layar.resep.id, administratif: StatusSkrining.sesuai,
           farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
           statusTujuan: StatusResep.terskrin, apotekerId: apj.id,
@@ -8618,13 +8624,15 @@ void main() {
       final r = (await simpan(devA, null, 2)).resep;
       Future<ResepDetail> detail() async => (await devB.resepRepo.getResepDetail(r.id))!;
       Future<bool> sah() async => devB.resepRepo.sudahDicatat((await detail()).resep);
-      Future<ResepDetail> skrining(_DeviceEnv dev, StatusResep status) =>
+      Future<ResepDetail> skrining(_DeviceEnv dev, StatusResep status) async =>
           dev.resepRepo.simpanSkriningResep(
+            versiDiperiksa: (await dev.resepRepo.getResepDetail(r.id))!.versiDiperiksa,
             resepId: r.id, administratif: StatusSkrining.sesuai,
             farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
             statusTujuan: status, apotekerId: apj.id, catatanKlinis: 'Periksa jumlah',
           );
-      Future<void> catat(_DeviceEnv dev, {String? tiket}) => dev.resepRepo.konfirmasiRsp(
+      Future<void> catat(_DeviceEnv dev, {String? tiket}) async => dev.resepRepo.konfirmasiRsp(
+        versiDiperiksa: (await dev.resepRepo.getResepDetail(r.id))!.versiDiperiksa,
         resepId: r.id, nomorPenanda: r.nomorResep, apotekerId: apj.id, pin: '123456',
         konfirmasiKonflik: tiket, alasanKonflik: 'Jumlah lokal sesuai resep asli',
       );
@@ -8812,10 +8820,12 @@ void main() {
           aktorId: apj.id,
         );
         await devA.resepRepo.konfirmasiRsp(
+          versiDiperiksa: (await devA.resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
           resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
           apotekerId: apj.id, pin: '123456',
         );
         await devA.resepRepo.simpanSkriningResep(
+          versiDiperiksa: (await devA.resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
           resepId: draft.resep.id,
           administratif: StatusSkrining.sesuai,
           farmasetik: StatusSkrining.sesuai,

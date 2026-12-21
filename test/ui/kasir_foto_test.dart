@@ -228,10 +228,12 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       );
       final id = draft.resep.id;
       await repo.konfirmasiRsp(
+        versiDiperiksa: (await repo.getResepDetail(id))!.versiDiperiksa,
         resepId: id, nomorPenanda: draft.resep.nomorResep,
         apotekerId: kasir.id, pin: '123456',
       );
       await repo.simpanSkriningResep(
+        versiDiperiksa: (await repo.getResepDetail(id))!.versiDiperiksa,
         resepId: id, administratif: StatusSkrining.sesuai,
         farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
         statusTujuan: StatusResep.terskrin, apotekerId: kasir.id,
@@ -251,6 +253,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       final jumlah = skenario.endsWith('jumlah');
       Future<void> tunda() async {
         await repo.simpanSkriningResep(
+          versiDiperiksa: (await repo.getResepDetail(id))!.versiDiperiksa,
           resepId: id, administratif: StatusSkrining.sesuai,
           farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
           statusTujuan: StatusResep.ditangguhkan, apotekerId: kasir.id,
@@ -284,6 +287,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       }
       if (skrining) {
         await repo.konfirmasiRsp(
+          versiDiperiksa: (await repo.getResepDetail(id))!.versiDiperiksa,
           resepId: id, nomorPenanda: draft.resep.nomorResep, apotekerId: kasir.id, pin: '123456',
         );
       }
@@ -576,7 +580,9 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     if (racik) {
       if (skenario == 'resep racikan') {
         await db.db.update('resep', {'catatan': null}, where: 'id = ?', whereArgs: [id]);
-        await repo.konfirmasiRsp(resepId: id, nomorPenanda: draft.resep.nomorResep,
+        await repo.konfirmasiRsp(
+          versiDiperiksa: (await repo.getResepDetail(id))!.versiDiperiksa,
+          resepId: id, nomorPenanda: draft.resep.nomorResep,
             apotekerId: kasir.id, pin: '123456');
       }
       await repo.catatPeracikan(
@@ -701,7 +707,9 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       await expectLater(repo.validasiSiapSerahKeKasir(id),
           throwsA(isA<DomainValidationException>().having(
               (e) => e.message, 'alasan', contains('konfirmasi RSP'))));
-      await repo.konfirmasiRsp(resepId: id, nomorPenanda: draft.resep.nomorResep,
+      await repo.konfirmasiRsp(
+        versiDiperiksa: (await repo.getResepDetail(id))!.versiDiperiksa,
+        resepId: id, nomorPenanda: draft.resep.nomorResep,
           apotekerId: kasir.id, pin: '123456');
       pending.value = id;
       await tester.pumpAndSettle();
@@ -772,10 +780,12 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         items: [baris('A', 1)],
       );
       await repo.konfirmasiRsp(
+        versiDiperiksa: (await repo.getResepDetail(lain.resep.id))!.versiDiperiksa,
         resepId: lain.resep.id, nomorPenanda: lain.resep.nomorResep,
         apotekerId: kasir.id, pin: '123456',
       );
       await repo.simpanSkriningResep(
+        versiDiperiksa: (await repo.getResepDetail(lain.resep.id))!.versiDiperiksa,
         resepId: lain.resep.id, administratif: StatusSkrining.sesuai,
         farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
         statusTujuan: StatusResep.terskrin, apotekerId: kasir.id,

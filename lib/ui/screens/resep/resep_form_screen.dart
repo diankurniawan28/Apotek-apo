@@ -63,7 +63,7 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
 
   bool _loading = true;
   bool _saving = false;
-  Resep? _diterima;
+  ResepDetail? _diterima;
   String? _error;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
@@ -425,7 +425,7 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
       );
       if (!mounted) return;
       if (widget.existing == null) {
-        setState(() => _diterima = detail.resep);
+        setState(() => _diterima = detail);
         return;
       }
       Navigator.of(context).pop(detail.resep.id);
@@ -467,7 +467,7 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text('Nomor penerimaan dari aplikasi'),
-                  Text(diterima.nomorResep, style: Theme.of(context).textTheme.titleLarge),
+                  Text(diterima.resep.nomorResep, style: Theme.of(context).textTheme.titleLarge),
                   const SizedBox(height: 12),
                   const Text(
                     'Catat nomor RSP ini pada penanda penerimaan yang menyertai resep asli '
@@ -477,13 +477,13 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
                 ],
               ),
               actions: [
-                TextButton(onPressed: () => Navigator.of(context).pop(diterima.id),
+                TextButton(onPressed: () => Navigator.of(context).pop(diterima.resep.id),
                   child: const Text('Tunda konfirmasi')),
                 FilledButton(
                   onPressed: () async {
                     final ok = await konfirmasiPenanda(context, widget.resepRepository,
                         diterima, _kefarmasianUsers);
-                    if (context.mounted && ok) Navigator.of(context).pop(diterima.id);
+                    if (context.mounted && ok) Navigator.of(context).pop(diterima.resep.id);
                   },
                   child: const Text('RSP sudah dicatat'),
                 ),

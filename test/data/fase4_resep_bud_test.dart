@@ -174,7 +174,8 @@ void main() {
       );
       final awal = (await simpan(null, 2)).resep;
       expect(await resepRepo.sudahDicatat(awal), isFalse);
-      Future<void> catat(String pin) => resepRepo.konfirmasiRsp(
+      Future<void> catat(String pin) async => resepRepo.konfirmasiRsp(
+        versiDiperiksa: (await resepRepo.getResepDetail(awal.id))!.versiDiperiksa,
         resepId: awal.id, nomorPenanda: awal.nomorResep, apotekerId: apj.id, pin: pin,
       );
       await expectLater(catat('000000'), throwsA(isA<DomainValidationException>()));
@@ -188,6 +189,7 @@ void main() {
       expect(await resepRepo.catatanForm(edit), note);
       expect(await resepRepo.sudahDicatat(edit), isFalse);
       await expectLater(resepRepo.simpanSkriningResep(
+        versiDiperiksa: (await resepRepo.getResepDetail(awal.id))!.versiDiperiksa,
         resepId: awal.id, administratif: StatusSkrining.sesuai,
         farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
         statusTujuan: StatusResep.terskrin, apotekerId: apj.id,
@@ -204,7 +206,8 @@ void main() {
         );
         final r1 = await buat();
         final id = r1.resep.id;
-        Future<void> catat(Resep r) => resepRepo.konfirmasiRsp(
+        Future<void> catat(Resep r) async => resepRepo.konfirmasiRsp(
+          versiDiperiksa: (await resepRepo.getResepDetail(r.id))!.versiDiperiksa,
           resepId: r.id, nomorPenanda: r.nomorResep, apotekerId: apj.id, pin: '123456',
         );
         final db = appDb.db;
@@ -279,10 +282,12 @@ void main() {
       expect(draft.items.first.item.qtyDasar, 6);
 
       await resepRepo.konfirmasiRsp(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
         apotekerId: apj.id, pin: '123456',
       );
       final terskrin = await resepRepo.simpanSkriningResep(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id,
         administratif: StatusSkrining.sesuai,
         farmasetik: StatusSkrining.sesuai,
@@ -322,6 +327,7 @@ void main() {
       expect(detail!.items.first.racikan, isNotNull);
       expect(detail.items.first.bahanList.single.qtyDasar, 6);
       await resepRepo.simpanSkriningResep(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id, administratif: StatusSkrining.sesuai,
         farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
         statusTujuan: StatusResep.ditangguhkan, apotekerId: apj.id,
@@ -362,6 +368,7 @@ void main() {
 
       await expectLater(
         resepRepo.simpanSkriningResep(
+          versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
           resepId: draft.resep.id,
           administratif: StatusSkrining.tidakSesuai,
           farmasetik: StatusSkrining.sesuai,
@@ -388,10 +395,12 @@ void main() {
       );
 
       await resepRepo.konfirmasiRsp(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
         apotekerId: apj.id, pin: '123456',
       );
       await resepRepo.simpanSkriningResep(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id,
         administratif: StatusSkrining.tidakSesuai,
         farmasetik: StatusSkrining.sesuai,
@@ -446,10 +455,12 @@ void main() {
       );
 
       await resepRepo.konfirmasiRsp(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
         apotekerId: apj.id, pin: '123456',
       );
       await resepRepo.simpanSkriningResep(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id,
         administratif: StatusSkrining.sesuai,
         farmasetik: StatusSkrining.sesuai,

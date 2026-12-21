@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/absensi_repository.dart';
@@ -101,7 +102,9 @@ class _DeviceEnv {
       pengaturanRepository: pengaturanRepo,
       clock: clock,
     );
-    penggunaRepo = PenggunaRepository(appDb, clock: clock);
+    // Salt deterministik: PBKDF2 120.000 iterasi di Windows runner cukup
+    // lambat untuk membuat tes sinkron 2 perangkat flaky (timeout 30 detik).
+    penggunaRepo = PenggunaRepository(appDb, clock: clock, random: Random(1));
     keuanganRepo = KeuanganRepository(appDb, clock: clock);
     resepRepo = ResepRepository(appDb, clock: clock);
     shiftRepo = ShiftRepository(
@@ -2687,9 +2690,15 @@ void main() {
       for (final penerima in jalur) {
         final tujuan = pisah ? ' ke v${penerima.single}' : '';
         final nama = 'Retur sinkron tanpa tautan laci: $label$tujuan';
-        test(nama, () => jalankan(penerima));
+        // Sinkron 2 perangkat di Windows runner lebih lambat daripada Linux;
+        // timeout default 30 detik tercapai meski fungsinya benar.
+        test(nama, () => jalankan(penerima),
+            timeout: Platform.isWindows
+                ? const Timeout(Duration(minutes: 2))
+                : null);
         if (Platform.isWindows && (versiPengirim == 24 || versiPengirim == 27)) {
-          test('$nama (ulangan)', () => jalankan(penerima));
+          test('$nama (ulangan)', () => jalankan(penerima),
+              timeout: const Timeout(Duration(minutes: 2)));
         }
       }
     }

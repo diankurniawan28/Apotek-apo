@@ -1934,6 +1934,11 @@ class SyncRepository {
         latestServerSeq: latestServerSeq,
       );
     } catch (e) {
+      // Bila basis data ditutup saat siklus masih berjalan (mis. teardown
+      // tes), penanda gagal tidak bisa dan tidak perlu ditulis lagi.
+      if (e is DatabaseException && e.toString().contains('database_closed')) {
+        rethrow;
+      }
       final errNowIso = _clock().toIso8601String();
       await _db.update(
         'sync_state',

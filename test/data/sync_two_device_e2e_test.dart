@@ -8510,38 +8510,143 @@ void main() {
       await devB.syncRepo.syncNow();
       expect(await dataB(), finalB);
 
-      final tunda = (await simpan(null, 2)).resep;
-      await devA.resepRepo.simpanSkriningResep(
-        resepId: tunda.id, administratif: StatusSkrining.sesuai,
-        farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
-        statusTujuan: StatusResep.ditangguhkan, apotekerId: apj.id,
-      );
-      Future<void> catatTunda() => devA.resepRepo.konfirmasiRsp(
-        resepId: tunda.id, nomorPenanda: tunda.nomorResep, apotekerId: apj.id, pin: '123456',
-      );
-      await catatTunda();
-      await syncBothDirections();
-      Future<List<Object>> versiTunda() async => [
-        await db.query('resep', where: 'id = ?', whereArgs: [tunda.id]),
-        await db.query('resep_item', where: 'resep_id = ?', whereArgs: [tunda.id]),
-        await db.query('mutasi_stok', orderBy: 'id'),
-      ];
-      final tetap = await versiTunda();
-      final tundaB = (await devB.resepRepo.getResepDetail(tunda.id))!;
-      expect(tundaB.resep.status, StatusResep.ditangguhkan);
-      expect(tundaB.items.single.item.qtyInput, 2);
-      clockA = clockA.add(const Duration(minutes: 1));
-      await simpan(tunda.id, 3);
-      await catatTunda();
-      await syncBothDirections();
-      expect((await devA.resepRepo.getResepDetail(tunda.id))!.items.single.item.qtyInput, 3);
-      expect(await versiTunda(), tetap);
-      await expectLater(devB.resepRepo.simpanSkriningResep(
-        resepId: tunda.id, administratif: StatusSkrining.sesuai,
-        farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
-        statusTujuan: StatusResep.terskrin, apotekerId: apj.id,
-      ), throwsA(isA<DomainValidationException>()));
+    });
 
+    test('RSP Ditangguhkan: bukti baru, edit, konflik, interupsi dan putar ulang', () async {
+      final dir = await createDatabaseDirectory('apotek-rsp-b-');
+      Future<void> bukaB() async {
+        await devB.close();
+        devB = _DeviceEnv(appDb: await AppDatabase.openAtPath(
+          '${dir.path}/b.db', factory: databaseFactoryFfiNoIsolate,
+        ), clock: () => clockB);
+      }
+      await bukaB();
+      await pairAandB();
+      await buatStokPatch();
+      final apj = await devA.penggunaRepo.buatPengguna(
+        nama: 'APJ Uji', peran: PeranPengguna.apj, pin: '123456',
+        nomorSipa: 'SIPA-UJI', sipaKadaluarsa: '2028-12-31',
+        pinIterationsOverride: PinHasher.minIterations,
+      );
+      await syncBothDirections();
+      Future<ResepDetail> simpan(_DeviceEnv dev, String? id, int qty) =>
+          dev.resepRepo.simpanDraftResep(
+            resepId: id, tanggalResepInput: '2026-12-05', jenisResep: JenisResep.biasa,
+            namaPasien: 'Pasien Uji', namaDokter: 'Dokter Uji', aktorId: apj.id,
+            items: [ResepItemInput(obatId: obatPatch.id, satuanId: satuanObatPatch.first.id,
+                qtyInput: qty, aturanPakai: 'Uji')],
+          );
+      final r = (await simpan(devA, null, 2)).resep;
+      Future<ResepDetail> detail() async => (await devB.resepRepo.getResepDetail(r.id))!;
+      Future<bool> sah() async => devB.resepRepo.sudahDicatat((await detail()).resep);
+      Future<ResepDetail> skrining(_DeviceEnv dev, StatusResep status) =>
+          dev.resepRepo.simpanSkriningResep(
+            resepId: r.id, administratif: StatusSkrining.sesuai,
+            farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+            statusTujuan: status, apotekerId: apj.id, catatanKlinis: 'Periksa jumlah',
+          );
+      Future<void> catat(_DeviceEnv dev, {String? tiket}) => dev.resepRepo.konfirmasiRsp(
+        resepId: r.id, nomorPenanda: r.nomorResep, apotekerId: apj.id, pin: '123456',
+        konfirmasiKonflik: tiket, alasanKonflik: 'Jumlah lokal sesuai resep asli',
+      );
+      Matcher ditolak(String pesan) => throwsA(isA<DomainValidationException>()
+          .having((e) => e.message, 'alasan', contains(pesan)));
+      Future<List<Object>> keadaan() async => [
+        for (final t in ['resep', 'resep_item', 'mutasi_stok', 'batch_obat', 'racikan',
+            'racikan_bahan', 'audit_apotek', 'sync_outbox', 'transaksi', 'jurnal', 'sync_konflik'])
+          await devB.appDb.db.query(t, orderBy: 'id'),
+      ];
+      final stok = await devB.appDb.db.query('mutasi_stok', orderBy: 'id');
+      await catat(devA);
+      await syncBothDirections();
+      expect(await sah(), isTrue);
+      await skrining(devA, StatusResep.ditangguhkan);
+      await syncBothDirections();
+      await bukaB();
+      expect((await detail()).resep.status, StatusResep.ditangguhkan);
+      expect(await sah(), isFalse);
+      await expectLater(skrining(devB, StatusResep.terskrin), ditolak('konfirmasi RSP'));
+      await catat(devA);
+      await syncBothDirections();
+      expect(await sah(), isTrue);
+      expect((await detail()).items.single.item.qtyInput, 2);
+      clockA = clockA.add(const Duration(minutes: 2));
+      await simpan(devA, r.id, 3);
+      await catat(devA);
+      Future<Map<String, Object?>> terkini() async => eventDariOutbox(
+        (await devA.appDb.db.query('sync_outbox',
+          where: "event_type = 'resep_synced' AND aggregate_id = ?", whereArgs: [r.id],
+          orderBy: 'id DESC', limit: 1)).single);
+      final revisi = await terkini();
+      Future<Object?> status(Map<String, Object?> event) async => (await devB.appDb.db.query(
+          'sync_applied_events', where: 'event_id = ?', whereArgs: [event['event_id']])).single['status'];
+      Future<List<Map<String, Object?>>> tiket() => devB.appDb.db.query('sync_konflik',
+          where: 'entitas_id = ?', whereArgs: [r.id]);
+      Future<void> ulang() async {
+        await devB.appDb.db.update('sync_state', {'last_pulled_seq': 0});
+        await devB.syncRepo.syncNow();
+      }
+      await syncBothDirections();
+      for (var i = 0; i < 2; i++) {
+        expect((await detail()).items.single.item.qtyInput, 3);
+        expect(await sah(), isTrue);
+        expect(await status(revisi), 'applied');
+        expect(await tiket(), isEmpty);
+        await ulang();
+      }
+
+      clockB = clockA.add(const Duration(minutes: 1));
+      await simpan(devB, r.id, 4);
+      await catat(devB);
+      expect(await sah(), isTrue);
+      clockA = clockB.add(const Duration(minutes: 1));
+      await simpan(devA, r.id, 5);
+      await catat(devA);
+      final bentrok = await terkini();
+      await devA.syncRepo.syncNow();
+      expect((await devB.syncRepo.syncNow()).failedCount, greaterThan(0));
+      for (var i = 0; i < 2; i++) {
+        expect(await status(bentrok), 'gagal');
+        expect((await tiket()).single['status'], 'terbuka');
+        expect((await detail()).items.single.item.qtyInput, 4);
+        expect(await sah(), isFalse);
+        await ulang();
+        await bukaB();
+      }
+      final lokal = await detail();
+      final token = await devB.resepRepo.konflikRsp(lokal.resep);
+      expect(token, isNotNull);
+      final awal = await keadaan();
+      await expectLater(catat(devB), ditolak('Konflik resep'));
+      await expectLater(skrining(devB, StatusResep.terskrin), ditolak('Konflik resep'));
+      await expectLater(devB.resepRepo.validasiSiapSerahKeKasir(r.id), ditolak('Ditangguhkan'));
+      await expectLater(devB.resepRepo.catatPeracikan(
+        resepId: r.id, resepItemId: lokal.items.single.item.id, bentuk: BentukRacikan.puyer,
+        jumlahSediaan: 4, satuanSediaan: 'Bungkus', aturanPakai: 'Uji', aktorId: apj.id,
+      ), ditolak('Ditangguhkan'));
+      await expectLater(devB.trxRepo.simpanPenjualan(
+        items: [CartItemRequest(obat: obatPatch, satuan: satuanObatPatch.first, qtyInput: 4)],
+        infoFarmasi: InfoFarmasiInput(resepId: r.id, noResep: r.nomorResep),
+        resepId: r.id, metodeBayar: MetodeBayar.tunai, nominalDiterima: 2000,
+      ), ditolak('Ditangguhkan'));
+      expect(await keadaan(), awal);
+      await catat(devB, tiket: token);
+      await bukaB();
+      expect((await tiket()).single['status'], 'selesai');
+      expect(await sah(), isFalse);
+      await expectLater(skrining(devB, StatusResep.terskrin), ditolak('konfirmasi RSP'));
+      await catat(devB);
+      final pulih = await keadaan();
+      await catat(devB);
+      expect(await keadaan(), pulih);
+      await skrining(devB, StatusResep.terskrin);
+      await bukaB();
+      expect(await sah(), isTrue);
+      expect((await devB.resepRepo.validasiSiapSerahKeKasir(r.id)).items.single.item.qtyInput, 4);
+      await ulang();
+      expect((await tiket()).single['status'], 'selesai');
+      expect(await status(bentrok), 'gagal');
+      expect(await devB.appDb.db.query('mutasi_stok', orderBy: 'id'), stok);
     });
 
     test(

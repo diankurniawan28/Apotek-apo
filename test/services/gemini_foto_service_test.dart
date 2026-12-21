@@ -20,71 +20,35 @@ void main() {
     expect(draft.fields, {'namaObat': 'Contoh'});
   });
 
-  test('Kuota habis menghentikan pengiriman dan menawarkan input manual', () async {
-    var calls = 0;
-    final service = GeminiFotoService(client: MockClient((request) async {
-      calls++;
-      expect(request.url.query, isEmpty);
-      expect(request.headers['x-goog-api-key'], 'contoh-lokal');
-      expect(request.body, isNot(contains('contoh-lokal')));
-      expect(request.followRedirects, isFalse);
-      return http.Response('contoh-lokal', 429);
-    }));
-    addTearDown(service.dispose);
-    await expectLater(
-      service.read(AiDraftKind.produk, Uint8List(1), 'contoh-lokal'),
-      throwsA(isA<AiUnavailableException>().having(
-        (e) => e.reason,
-        'pesan',
-        'Kuota gratis habis. Lanjutkan secara manual.',
-      )),
-    );
-    expect(calls, 1);
-  });
-
-  test('Dua pembacaan berbeda tetap terpisah saat teks sama', () async {
-    final body = jsonEncode({
-      'candidates': [
-        {
-          'finishReason': 'STOP',
-          'content': {
-            'parts': [
-              {'text': jsonEncode({'namaObat': 'Contoh'})},
-            ],
-          },
-        },
-      ],
-    });
-    final service = GeminiFotoService(client: MockClient((_) async => http.Response(body, 200)));
-    addTearDown(service.dispose);
-    final a = await service.read(AiDraftKind.produk, Uint8List(1), 'uji');
-    final b = await service.read(AiDraftKind.produk, Uint8List(2), 'uji');
-    expect(a.fields, b.fields);
-    expect(a.captureId, isNotNull);
-    expect(b.captureId, isNot(a.captureId));
-  });
-
-  for (final entry in const {
-    400: 'Permintaan ditolak',
-    403: 'Akses ditolak',
-    404: 'Model Gemini',
-    503: 'Layanan Gemini',
-    302: 'Permintaan Gemini',
-    200: 'Foto tidak terbaca',
-  }.entries) {
-    test('Galat ${entry.key} aman dan menawarkan input manual', () async {
-      final service = GeminiFotoService(client: MockClient((request) async =>
-          http.Response('isi-rahasia ${request.body} kunci-uji', entry.key)));
-      addTearDown(service.dispose);
-      await expectLater(
-        service.read(AiDraftKind.produk, Uint8List.fromList([1, 2, 3]), 'kunci-uji'),
-        throwsA(isA<AiUnavailableException>().having(
-          (e) => e.reason, 'kategori', allOf(
-            startsWith(entry.value), endsWith('Lanjutkan secara manual.'),
-            isNot(contains('isi-rahasia')), isNot(contains('kunci-uji')), isNot(contains('AQID')),
-          ),
-        )),
-      );
+  for (final kind in AiDraftKind.values) {
+    test('Blokir langsung ${kind.name} tanpa permintaan atau antrean saat sambung ulang', () async {
+      final requests = <http.Request>[];
+      var online = false;
+      await http.runWithClient(() async {
+        final service = GeminiFotoService();
+        final metadata = base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgrfgKAAH4AXPJer0OAAAAHXRFWHRDb21tZW50AEdQUy1TSU5URVRJUyBQSU4gMDAwMOWqpYMAAAAASUVORK5CYII=',
+        );
+        expect(latin1.decode(metadata), contains('GPS-SINTETIS PIN 0000'));
+        for (final koneksi in [false, true]) {
+          online = koneksi;
+          await Future<void>.delayed(Duration.zero);
+          expect(requests, isEmpty);
+          for (final pembaca in [service, GeminiFotoService()]) {
+            for (final bytes in [metadata, Uint8List(0), Uint8List(2048)]) {
+              await expectLater(pembaca.read(kind, bytes, 'konfigurasi-uji'),
+                  throwsA(isA<AiUnavailableException>().having(
+                      (e) => e.reason, 'pesan', GeminiFotoService.blokir)));
+            }
+          }
+        }
+        await Future<void>.delayed(Duration.zero);
+        expect(requests, isEmpty);
+      }, () => MockClient((req) async {
+        requests.add(req);
+        if (!online) throw http.ClientException('offline');
+        return http.Response('', 200);
+      }));
     });
   }
 

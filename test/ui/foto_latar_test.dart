@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' as foundation;
 import 'package:flutter/painting.dart' as painting;
+import 'package:apotek_app/services/ai_settings_store.dart';
 import 'package:apotek_app/services/gemini_foto_service.dart';
 import 'package:apotek_app/ui/screens/ai/foto.dart';
 // ignore: depend_on_referenced_packages
@@ -53,7 +54,7 @@ Future<Uint8List> piksel(Uint8List png) async {
 }
 
 void main() {
-  for (final akhir in ['batal', 'gagal', 'selesai']) {
+  for (final akhir in ['batal', 'diblokir']) {
     testWidgets('Foto sintetis $akhir: log dan cache setelah keluar', (tester) async {
       final asli = FileSelectorPlatform.instance;
       FileSelectorPlatform.instance = GaleriSintetis();
@@ -84,12 +85,7 @@ void main() {
           await tester.pumpAndSettle();
         }, () => MockClient((request) async {
           kirim++;
-          if (akhir == 'gagal') return http.Response(tanda, 429);
-          return http.Response(jsonEncode({'candidates': [
-            {'finishReason': 'STOP', 'content': {'parts': [
-              {'text': jsonEncode({'namaObat': tanda})}
-            ]}}
-          ]}), 200);
+          return http.Response('', 429);
         }));
         await tester.tap(find.text('Pilih gambar'));
         final check = find.byType(CheckboxListTile);
@@ -108,13 +104,10 @@ void main() {
           await tester.tap(find.text('Kirim ke Gemini'));
           await tester.pumpAndSettle();
         }
-        if (akhir == 'gagal') expect(find.textContaining('Kuota gratis habis'), findsOneWidget);
-        if (akhir != 'selesai') {
-          await tester.tap(find.text('Kembali ke input manual'));
-          await tester.pumpAndSettle();
-        }
-        expect(kirim, akhir == 'batal' ? 0 : 1);
-        expect(hasil?.fields['namaObat'], akhir == 'selesai' ? tanda : null);
+        await tester.tap(find.text('Kembali ke input manual'));
+        await tester.pumpAndSettle();
+        expect(kirim, 0);
+        expect(hasil, isNull);
         expect(find.byType(FotoPage), findsNothing);
         expect(cache.statusForKey(foto).untracked, isTrue);
         expect(log.join(), isNot(contains(tanda)));
@@ -168,7 +161,9 @@ void main() {
         await pilih();
         await tester.tap(centang);
         await tester.pumpAndSettle();
-        expect(tester.widget<FilledButton>(kirim).onPressed, isNotNull);
+        expect(tester.widget<CheckboxListTile>(centang).value, isTrue);
+        expect(tester.widget<FilledButton>(kirim).onPressed, isNull);
+        expect(find.text(GeminiFotoService.blokir), findsOneWidget);
         if (batal) {
           await tester.tap(find.text('Kembali ke input manual'));
           await tester.pumpAndSettle();
@@ -179,12 +174,10 @@ void main() {
           await tester.pumpAndSettle();
         }
       }
-      final body = jsonDecode(permintaan.single);
-      final data = body['contents'][0]['parts'][0]['inlineData']['data'] as String;
+      expect(permintaan, isEmpty);
       final asli = (await tester.runAsync(() => piksel(gambar)))!;
-      final terkirim = (await tester.runAsync(() => piksel(base64Decode(data))))!;
       expect(asli, contains(0));
-      expect(terkirim, orderedEquals(asli));
+      expect(await AiSettingsStore().load(), 'uji');
     });
 
     testWidgets('FotoPage ${kind.name}: Home mempertahankan centang dan foto tanpa kirim otomatis',
@@ -237,13 +230,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<Image>(preview).image, photo);
       expect(tester.widget<CheckboxListTile>(check).value, isTrue);
-      expect(tester.widget<FilledButton>(send).onPressed, isNotNull);
+      expect(tester.widget<FilledButton>(send).onPressed, isNull);
       expect(requests, 0);
 
       await tester.tap(send);
       await tester.pumpAndSettle();
-      expect(requests, 1);
-      expect(tester.widget<CheckboxListTile>(check).value, isFalse);
+      await tester.pump(const Duration(minutes: 5));
+      expect(requests, 0);
+      expect(await AiSettingsStore().load(), 'uji');
     });
   }
 }

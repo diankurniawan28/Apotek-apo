@@ -10,6 +10,35 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
+  testWidgets('Produk manual luring tetap tersimpan setelah kembali dari foto', (tester) async {
+    tester.view.physicalSize = const Size(1000, 4600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final db = await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate);
+    addTearDown(db.close);
+    final repo = ObatRepository(db);
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) => Scaffold(
+      body: TextButton(onPressed: () => Navigator.push(context, MaterialPageRoute(
+        builder: (_) => ObatFormScreen(obatRepository: repo),
+      )), child: const Text('Mulai')),
+    ))));
+    for (final label in ['Mulai', 'Isi dari foto kemasan', 'Kembali ke input manual']) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+    await tester.enterText(find.widgetWithText(TextFormField, 'Nama Obat *'), 'Tablet Sintetis');
+    await tester.enterText(find.widgetWithText(TextField, 'Harga Jual'), '1500');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Simpan'));
+    await tester.pumpAndSettle();
+    final produk = (await db.db.query('obat')).single;
+    expect(produk['nama_obat'], 'Tablet Sintetis');
+    expect(produk['harga_jual_dasar'], 1500);
+    expect(await db.db.query('mutasi_stok'), isEmpty);
+    expect(await db.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), isEmpty);
+  });
+
   for (final status in ['Dijual', 'Tidak Dijual']) {
     testWidgets('Obat dari baris foto menunggu centang $status dan stok minimal', (tester) async {
       tester.view.physicalSize = const Size(1000, 4600);

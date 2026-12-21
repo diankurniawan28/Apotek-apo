@@ -483,6 +483,15 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        await tester.tap(find.text('Isi dari foto faktur'));
+        await tester.pumpAndSettle();
+        expect(find.text(GeminiFotoService.blokir), findsOneWidget);
+        final manual = find.text('Kembali ke input manual');
+        await tester.ensureVisible(manual);
+        await tester.tap(manual);
+        await tester.pumpAndSettle();
+        expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), isEmpty);
+
         // Isi nomor faktur.
         final fakturField = find.widgetWithText(TextField, 'Nomor Faktur PBF *');
         await tester.enterText(fakturField, 'FAK-RETRY-001');

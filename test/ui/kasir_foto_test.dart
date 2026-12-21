@@ -27,16 +27,12 @@ import 'package:apotek_app/domain/utils/kasir_foto.dart';
 import 'package:apotek_app/domain/utils/pin_hasher.dart';
 import 'package:apotek_app/services/thermal_printer_service.dart';
 import 'package:apotek_app/ui/screens/kasir_screen.dart';
-// ignore: depend_on_referenced_packages
-import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:apotek_app/services/gemini_foto_service.dart';
+import 'package:apotek_app/ui/screens/ai/foto.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-import 'galeri_sintetis.dart';
 
 void main() {
   for (final skenario in ['K2-Bone tanpa barcode, konflik, izin dan batas penjualan',
@@ -75,9 +71,6 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
   final pembayaran = resep || hapus || manual || isi || ['tunai', 'QRIS', 'pembulatan'].contains(skenario);
   const strip = SatuanObat(id: 'strip', obatId: 'A', namaSatuan: 'Strip',
       faktorKeDasar: 2, hargaJual: 5250);
-  final original = FileSelectorPlatform.instance;
-  FileSelectorPlatform.instance = GaleriSintetis();
-  addTearDown(() => FileSelectorPlatform.instance = original);
   tester.view.physicalSize = const Size(800, 1400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -186,41 +179,13 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     await tester.pumpAndSettle();
   }
 
-  http.Response response(Map<String, Object> fields) => http.Response(jsonEncode({
-    'candidates': [{'finishReason': 'STOP', 'content': {'parts': [{'text': jsonEncode(fields)}]}}],
-  }), 200);
-
-  Future<void> foto(Map<String, Object> fields, {String? error, Completer<http.Response>? delayed}) async {
-    FlutterSecureStorage.setMockInitialValues(error == 'key' ? {} : {'gemini.free.v1': 'uji'});
-    var calls = 0;
-    await http.runWithClient(() async {
-      await tester.tap(find.text('Foto'));
-      await tester.pumpAndSettle();
-    }, () => MockClient((request) async {
-      calls++;
-      if (error == 'offline') throw http.ClientException('offline');
-      if (error == 'quota') return http.Response('', 429);
-      if (delayed != null) return delayed.future;
-      return response(fields);
-    }));
-    await tester.tap(find.text('Pilih gambar'));
-    final check = find.byType(CheckboxListTile);
-    for (var i = 0; i < 100 && check.evaluate().isEmpty; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await tester.pump();
-    }
+  // Suntik draf lokal untuk menguji aturan kasir tanpa jalur unggahan.
+  Future<void> foto(Map<String, Object> fields) async {
+    await tap(find.text('Foto'));
+    expect(find.text(GeminiFotoService.blokir), findsOneWidget);
+    Navigator.of(tester.element(find.byType(FotoPage))).pop(
+        AiDraft.parse(AiDraftKind.produk, fields, captureId: 'sintetis'));
     await tester.pumpAndSettle();
-    final send = find.widgetWithText(FilledButton, 'Kirim ke Gemini');
-    expect(tester.widget<FilledButton>(send).onPressed, isNull);
-    await tap(check);
-    expect(calls, 0);
-    await tester.tap(send);
-    if (delayed == null) {
-      await tester.pumpAndSettle();
-    } else {
-      await tester.pump();
-    }
-    expect(calls, error == 'key' ? 0 : 1);
   }
 
   if (resep) {
@@ -1682,22 +1647,9 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
   }
   await foto({'namaObat': 'Tidak Ada'});
   expect(find.textContaining('Kemasan tidak cocok'), findsOneWidget);
-  for (final (error, pesan) in [
-    ('key', 'Isi kunci'),
-    ('offline', 'Koneksi gagal'),
-    ('quota', 'Kuota gratis habis'),
-    ('kosong', 'Foto tidak terbaca'),
-  ]) {
-    await foto({}, error: error);
-    expect(find.textContaining(pesan), findsOneWidget);
-    await tap(find.text('Kembali ke input manual'));
-    expect(one, findsOneWidget);
-  }
-  final delayed = Completer<http.Response>();
-  await foto(cocok, delayed: delayed);
-  await tester.tap(find.text('Kembali ke input manual'));
-  delayed.complete(response(cocok));
-  await tester.pumpAndSettle();
+  await tap(find.text('Foto'));
+  expect(find.text(GeminiFotoService.blokir), findsOneWidget);
+  await tap(find.text('Kembali ke input manual'));
   expect(one, findsOneWidget);
   await tester.enterText(find.widgetWithText(TextField, 'Cari obat'), 'UJI-B');
   await tester.pump(const Duration(milliseconds: 250));

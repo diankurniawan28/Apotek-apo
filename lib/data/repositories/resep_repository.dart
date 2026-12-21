@@ -117,6 +117,17 @@ class ResepRepository {
   Future<String?> alasanTahan(Resep resep) => _alasanTahan(_db, resep);
 
   Future<String?> _alasanTahan(DatabaseExecutor db, Resep resep) async {
+    if (resep.status == StatusResep.diserahkan || resep.status == StatusResep.dibatalkan) {
+      return null;
+    }
+    final pernah = await db.rawQuery('''
+      SELECT 1 FROM transaksi WHERE resep_id = ?
+      UNION ALL SELECT 1 FROM audit_apotek WHERE entitas_id = ?
+      AND aksi = 'penyerahan_resep' LIMIT 1
+    ''', [resep.id, resep.id]);
+    if (pernah.isNotEmpty) {
+      return 'Sudah ada riwayat penyerahan. Minta apoteker memeriksa nota dan resep asli.';
+    }
     final tutup = await db.rawQuery('''
       SELECT 1 FROM sync_konflik WHERE id LIKE 'rsp:%' AND entitas_id = ?
       UNION ALL SELECT 1 FROM audit_apotek WHERE entitas_id = ?

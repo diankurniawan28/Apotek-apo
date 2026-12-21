@@ -558,6 +558,14 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         await tester.enterText(find.byKey(const Key('alasan-konflik')), 'Sesuai resep asli');
       }
       await tester.enterText(find.byKey(const Key('rsp-penanda')), draft.resep.nomorResep);
+      if (konflik) {
+        await tester.enterText(find.byKey(const Key('rsp-pin')), '000000');
+        await tap(find.byKey(const Key('rsp-konfirmasi')));
+        expect(find.textContaining('PIN salah'), findsOneWidget);
+        expect(await keadaan(), awal);
+        expect((await db.db.query('pengguna', where: 'id = ?', whereArgs: [kasir.id]))
+            .single['pin_failed_count'], 1);
+      }
       await tester.enterText(find.byKey(const Key('rsp-pin')), '123456');
       await tap(find.byKey(const Key('rsp-konfirmasi')));
       if (konflik) {

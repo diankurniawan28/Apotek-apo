@@ -8816,10 +8816,10 @@ void main() {
           ), ditolak('konfirmasi RSP'));
           expect(await devB.appDb.db.query('mutasi_stok', orderBy: 'id'), stok);
         }
-        final batal = await keadaan();
+        final sebelumBaca = await keadaan();
         final tokenB = await devB.resepRepo.konflikRsp((await detail()).resep);
         expect(tokenB, isNotNull);
-        expect(await keadaan(), batal);
+        expect(await keadaan(), sebelumBaca);
         await catat(devB, tiket: tokenB);
         await bukaB();
         expect((await tiket()).single['status'], 'selesai');
@@ -8968,6 +8968,8 @@ void main() {
       String? alasan;
       for (final dev in bDulu ? [devB, devA] : [devA, devB]) {
         if (dev == devA) {
+          expect(await devA.appDb.db.query('sync_konflik',
+              where: 'entitas_id = ?', whereArgs: [r.id]), isEmpty);
           final keranjang = await devA.resepRepo.validasiSiapSerahKeKasir(r.id);
           clockA = clockA.add(const Duration(minutes: 1));
           await skrining(devA, StatusResep.terskrin);
@@ -8998,9 +9000,34 @@ void main() {
       expect(await status(bentrok), 'gagal');
       for (final dev in [devA, devB]) {
         expect(await jumlah(dev), 1);
+        final db = dev.appDb.db;
+        final nota = (await db.query('transaksi')).single;
+        expect(nota['resep_id'], r.id);
+        expect(await db.rawQuery('''
+          SELECT b.debit FROM jurnal_baris b JOIN jurnal j ON j.id = b.jurnal_id
+          JOIN akun a ON a.id = b.akun_id WHERE j.sumber_id = ? AND a.kode = ?
+        ''', [nota['id'], AkunKode.kas]), [{'debit': 2500}]);
+        final serah = (await db.query('audit_apotek',
+            where: "entitas_id = ? AND aksi = 'penyerahan_resep'", whereArgs: [r.id])).single;
+        expect(serah['aktor_id'], apj.id);
+        expect(serah['waktu'], isNotEmpty);
+        final bukti = jsonDecode(serah['detail_json'] as String) as Map<String, dynamic>;
+        expect(bukti['transaksi_id'], nota['id']);
+        expect(bukti['apoteker_skrining_id'], apj.id);
+        expect((bukti['jumlah_dasar'] as List).single['qty_diserahkan_dasar'], 5);
         expect(await dev.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 15, 'karantina': 0}]);
         expect(await dev.appDb.db.query('mutasi_stok'), hasLength(stok.length + 1));
       }
+      final dbA = devA.appDb.db;
+      await dbA.update('resep', {'status': 'terskrin'}, where: 'id = ?', whereArgs: [r.id]);
+      await dbA.update('resep_item', {'qty_diserahkan_dasar': 0},
+          where: 'resep_id = ?', whereArgs: [r.id]);
+      final sebelum = await dbA.query('mutasi_stok', orderBy: 'id');
+      expect(await devA.resepRepo.alasanTahan((await devA.resepRepo.getResepDetail(r.id))!.resep),
+          contains('riwayat penyerahan'));
+      await expectLater(bayar(devA, 5, shiftA.id), throwsA(isA<DomainValidationException>()));
+      expect(await jumlah(devA), 1);
+      expect(await dbA.query('mutasi_stok', orderBy: 'id'), sebelum);
     }
 
     test('RSP Ditangguhkan: bukti baru, edit, konflik, interupsi dan putar ulang',

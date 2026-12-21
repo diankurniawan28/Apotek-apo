@@ -7410,10 +7410,12 @@ class SyncRepository {
     final tunda = statusMasuk == 'ditangguhkan';
     final draf = statusMasuk == 'draft' || tunda;
     final lokalTunda = existing.isNotEmpty && existing.single['status'] == 'ditangguhkan';
+    final skriningUlang = statusMasuk == 'terskrin' && existing.isNotEmpty &&
+        existing.single['status'] == 'terskrin';
     final aktif = existing.isNotEmpty &&
         !const {'diserahkan', 'dibatalkan'}.contains(existing.single['status']);
     void tahan() {
-      if (aktif && (tunda || lokalTunda)) throw _KonflikResep(rid);
+      if (aktif && (tunda || lokalTunda || skriningUlang)) throw _KonflikResep(rid);
     }
     if (aktif && await konflikResepAktif(txn, rid) != null) throw _KonflikResep(rid);
     final ids = items.map((item) => item['id']).toSet();
@@ -7508,12 +7510,18 @@ class SyncRepository {
           }
           await txn.delete('resep_item', where: 'resep_id = ?', whereArgs: [rid]);
         }
-      } else if (!sama || (lokalTunda && statusMasuk == 'terskrin' &&
-          (payload['dasar_skrining'] != versiDraf(local, sebelumnya) ||
-           resepMap['catatan'] != local['catatan'] ||
-           versiDraf(resepMap, sebelumnya) != versiDraf(resepMap, items)))) {
+      } else if (!sama) {
         tahan();
         return;
+      } else if (skriningUlang || (lokalTunda && statusMasuk == 'terskrin')) {
+        final dasar = versiDraf(local, sebelumnya);
+        final masuk = versiDraf(resepMap, items);
+        if (masuk == dasar) return;
+        if (payload['dasar_skrining'] != dasar ||
+            (lokalTunda && resepMap['catatan'] != local['catatan']) ||
+            versiDraf(resepMap, sebelumnya) != masuk) {
+          throw _KonflikResep(rid);
+        }
       }
       final upd = Map<String, Object?>.from(resepMap)
         ..remove('id')

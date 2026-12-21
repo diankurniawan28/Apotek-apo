@@ -120,8 +120,8 @@ class ResepRepository {
         .toIso8601String();
   }
 
-  static Future<String?> _dasarDraf(Transaction txn, Map<String, Object?> row) async {
-    if (!const {'draft', 'ditangguhkan'}.contains(row['status'])) return null;
+  static Future<String?> _dasarResep(Transaction txn, Map<String, Object?> row) async {
+    if (!const {'draft', 'ditangguhkan', 'terskrin'}.contains(row['status'])) return null;
     return versiResepLokal(txn, row);
   }
 
@@ -235,7 +235,7 @@ class ResepRepository {
       await wajibBukti(txn, Resep.fromDbMap((await txn.query(
         'resep', where: 'id = ?', whereArgs: [resepId],
       )).single));
-      await _kirimResep(txn, resepId, now, dasar: await _dasarDraf(txn, rows.single));
+      await _kirimResep(txn, resepId, now, dasar: await _dasarResep(txn, rows.single));
     });
   }
 
@@ -622,7 +622,7 @@ class ResepRepository {
                 (await txn.query('sync_outbox', columns: ['id'],
                     where: "event_type = 'resep_synced' AND aggregate_id = ?",
                     whereArgs: [resepId], limit: 1)).isNotEmpty;
-            if (pernahDikirim) dasar = await _dasarDraf(txn, existingRows.single);
+            if (pernahDikirim) dasar = await _dasarResep(txn, existingRows.single);
             final updated = Resep(
               id: existing.id,
               nomorResep: existing.nomorResep,
@@ -890,7 +890,7 @@ class ResepRepository {
       if (await konflikResepAktif(txn, resepId) != null) {
         throw const DomainValidationException('Konflik resep. Perlu konfirmasi RSP oleh apoteker.');
       }
-      final dasar = await _dasarDraf(txn, rows.first);
+      final dasar = await _dasarResep(txn, rows.first);
       if (existing.status == StatusResep.diserahkan ||
           existing.status == StatusResep.dibatalkan) {
         throw DomainValidationException(

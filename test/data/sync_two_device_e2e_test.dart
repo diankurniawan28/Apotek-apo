@@ -9399,7 +9399,7 @@ void main() {
     test('Gagal commit setelah hak terpakai menahan resep tanpa nota',
         () => ujiHakSerah('commit'));
 
-    Future<void> ujiSiklusRsp({required bool offline, bool bDulu = false, bool duaTiket = false, int? jumlahA}) async {
+    Future<void> ujiSiklusRsp({required bool offline, bool bDulu = false, bool duaTiket = false, int? jumlahA, bool aTerskrin = false}) async {
       final dir = await createDatabaseDirectory('apotek-rsp-b-');
       Future<void> bukaB() async {
         await devB.close();
@@ -9447,6 +9447,15 @@ void main() {
       );
       Matcher ditolak(String pesan) => throwsA(isA<DomainValidationException>()
           .having((e) => e.message, 'alasan', contains(pesan)));
+      Future<TransaksiDetail> bayar(_DeviceEnv dev, int qty, String shiftId, {String? versi}) async =>
+          dev.trxRepo.simpanPenjualan(
+            versiDiperiksa: versi ?? (await dev.resepRepo.getResepDetail(r.id))!.versiDiperiksa,
+            items: [CartItemRequest(obat: obatPatch, satuan: satuanObatPatch.first, qtyInput: qty)],
+            infoFarmasi: InfoFarmasiInput(resepId: r.id, noResep: r.nomorResep,
+                itemJumlahSesuaiResep: true, verifikasiResepAsli: true),
+            resepId: r.id, metodeBayar: MetodeBayar.tunai, nominalDiterima: qty * 500,
+            shiftId: shiftId, petugasId: apj.id,
+          );
       Future<List<Object>> keadaan() async => [
         for (final t in ['resep', 'resep_item', 'mutasi_stok', 'batch_obat', 'racikan',
             'racikan_bahan', 'audit_apotek', 'sync_outbox', 'transaksi', 'jurnal', 'sync_konflik'])
@@ -9557,6 +9566,7 @@ void main() {
       await expectLater(skrining(devB, StatusResep.terskrin), ditolak('konfirmasi RSP'));
       await catat(devA);
       if (jumlahA != null) {
+        final shiftB = await devB.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
         await syncBothDirections();
         final awalB = await detail();
         expect(awalB.resep.status, StatusResep.ditangguhkan);
@@ -9570,6 +9580,7 @@ void main() {
           await skrining(devA, StatusResep.ditangguhkan);
         }
         await catat(devA);
+        if (aTerskrin) await skrining(devA, StatusResep.terskrin);
         Future<ResepDetail> bacaA() async => (await devA.resepRepo.getResepDetail(r.id))!;
         final baru = await bacaA();
         expect(baru.resep.catatan, isNot(awalB.resep.catatan));
@@ -9596,6 +9607,9 @@ void main() {
         await expectLater(devB.resepRepo.validasiSiapSerahKeKasir(r.id,
             versiDiperiksa: lama.versiDiperiksa), ditolak('hak serah'));
         expect(await keadaan(), sebelum);
+        await expectLater(bayar(devB, 2, shiftB.id, versi: lama.versiDiperiksa), ditolak('hak serah'));
+        expect(await keadaan(), sebelum);
+        expect(await keuangan(), saldo);
         final event = (await devB.appDb.db.query('sync_outbox',
             where: "event_type = 'resep_synced' AND aggregate_id = ?",
             whereArgs: [r.id])).single;
@@ -9615,7 +9629,7 @@ void main() {
           }
           final a = await bacaA();
           expect(a.items.single.item.qtyInput, jumlahA);
-          expect(a.resep.status, StatusResep.ditangguhkan);
+          expect(a.resep.status, aTerskrin ? StatusResep.terskrin : StatusResep.ditangguhkan);
           expect(a.resep.catatan, baru.resep.catatan);
           expect(await devA.resepRepo.sudahDicatat(a.resep), isFalse);
           expect((await devA.appDb.db.query('sync_applied_events',
@@ -9625,6 +9639,31 @@ void main() {
           await expectLater(skrining(devA, StatusResep.terskrin), ditolak('Konflik resep'));
           expect((await audit(devA)).map((row) => row['id']), unorderedEquals(ids));
           expect(await audit(devB), auditB);
+          expect(await keuangan(), saldo);
+        }
+
+        // A sudah memutar ulang kiriman B. Baru sekarang B menarik revisi A.
+        await devB.syncRepo.syncNow();
+        for (var i = 0; i < 2; i++) {
+          if (i == 1) {
+            await ulang();
+            await bukaB();
+          }
+          final b = await detail();
+          expect(b.resep.status, StatusResep.terskrin);
+          expect(b.items.single.item.qtyInput, 2);
+          expect(b.resep.catatan, lama.resep.catatan);
+          expect((await tiket()).single['status'], 'terbuka');
+          expect(await sah(), isFalse);
+          final terkunci = await keadaan();
+          await expectLater(devB.resepRepo.validasiSiapSerahKeKasir(r.id,
+              versiDiperiksa: b.versiDiperiksa), ditolak('konfirmasi RSP'));
+          expect(await keadaan(), terkunci);
+          await expectLater(bayar(devB, 2, shiftB.id), ditolak('konfirmasi RSP'));
+          expect(await keadaan(), terkunci);
+          for (final dev in [devA, devB]) {
+            expect((await audit(dev)).map((row) => row['id']), unorderedEquals(ids));
+          }
           expect(await keuangan(), saldo);
         }
         return;
@@ -9749,15 +9788,6 @@ void main() {
 
       final shiftA = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
       await skrining(devA, StatusResep.terskrin);
-      Future<TransaksiDetail> bayar(_DeviceEnv dev, int qty, String shiftId, {String? versi}) async =>
-          dev.trxRepo.simpanPenjualan(
-            versiDiperiksa: versi ?? (await dev.resepRepo.getResepDetail(r.id))!.versiDiperiksa,
-            items: [CartItemRequest(obat: obatPatch, satuan: satuanObatPatch.first, qtyInput: qty)],
-            infoFarmasi: InfoFarmasiInput(resepId: r.id, noResep: r.nomorResep,
-                itemJumlahSesuaiResep: true, verifikasiResepAsli: true),
-            resepId: r.id, metodeBayar: MetodeBayar.tunai, nominalDiterima: qty * 500,
-            shiftId: shiftId, petugasId: apj.id,
-          );
       final sebelumBayar = await keadaan();
       String? alasan;
       for (final dev in bDulu ? [devB, devA] : [devA, devB]) {
@@ -9785,6 +9815,8 @@ void main() {
       Future<int> jumlah(_DeviceEnv d) async => (await d.appDb.db.query('transaksi')).length;
       expect([await jumlah(devA), await jumlah(devB)], [1, 0],
           reason: 'Hanya pembuat A boleh menyerahkan, B dulu = $bDulu');
+      final idNotaA = (await devA.appDb.db.query('transaksi')).single['id'];
+      expect(idNotaA, isNotNull);
       expect(alasan, contains('keselarasan'));
       await expectLater(devB.resepRepo.validasiSiapSerahKeKasir(r.id), ditolak('keselarasan'));
       expect(await keadaan(), sebelumBayar);
@@ -9797,6 +9829,7 @@ void main() {
         expect(await jumlah(dev), 1);
         final db = dev.appDb.db;
         final nota = (await db.query('transaksi')).single;
+        expect(nota['id'], idNotaA);
         expect(nota['resep_id'], r.id);
         expect(await db.rawQuery('''
           SELECT b.debit FROM jurnal_baris b JOIN jurnal j ON j.id = b.jurnal_id
@@ -9828,6 +9861,8 @@ void main() {
     for (final jumlah in [2, 3]) {
       test('B offline skrining 2 sebelum revisi A ke $jumlah, kirim B dahulu',
           () => ujiSiklusRsp(offline: false, jumlahA: jumlah));
+      test('A sudah Terskrin $jumlah menerima skrining lama B lalu B menarik revisi',
+          () => ujiSiklusRsp(offline: false, jumlahA: jumlah, aTerskrin: true));
     }
     test('RSP Ditangguhkan: bukti baru, edit, konflik, interupsi dan putar ulang',
         () => ujiSiklusRsp(offline: false));

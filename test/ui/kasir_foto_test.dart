@@ -9,6 +9,7 @@ import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/enums/kasir_enums.dart';
 import 'package:apotek_app/data/repositories/resep_repository.dart';
 import 'dart:async';
+import 'dart:io';
 import 'dart:convert';
 
 import 'package:apotek_app/data/db/app_database.dart';
@@ -43,6 +44,7 @@ void main() {
       'resep identik beda tanggal R2 tolak R1 lalu struk',
       'resep identik beda tanggal kontrol R1',
       'resep identik R2 terkonfirmasi', 'resep identik R2 silang', 'resep identik R1',
+      'resep identik pemulihan nota', 'resep identik pemulihan commit',
       'resep layar lama jumlah', 'resep layar lama siklus', 'resep layar lama skrining',
       'resep jumlah', 'resep ganda', 'resep strip', 'resep faktor',
       'resep tambahan', 'resep berubah', 'resep pasangan', 'resep racikan',
@@ -77,8 +79,16 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final db = await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate);
-  addTearDown(db.close);
+  final pemulihan = skenario.contains('pemulihan');
+  final folder = pemulihan ? Directory.systemTemp.createTempSync('kasir-uji-') : null;
+  if (folder != null) addTearDown(() => folder.deleteSync(recursive: true));
+  Future<AppDatabase> bukaBerkas() async => (await tester.runAsync(() =>
+      AppDatabase.openAtPath('${folder!.path}/profil.db',
+          factory: databaseFactoryFfiNoIsolate,
+          ruangPerangkat: Directory('${folder.path}/perangkat'))))!;
+  var db = pemulihan ? await bukaBerkas()
+      : await AppDatabase.openForTesting(factory: databaseFactoryFfiNoIsolate);
+  addTearDown(() => db.close());
   final now = DateTime(2026, 12, 16, 10);
   final obat = ObatRepository(db, clock: () => now);
   final stok = StokRepository(db, clock: () => now);
@@ -248,6 +258,89 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
           'transaksi_item_batch', 'transaksi_info_farmasi', 'retur_penjualan', 'retur_penjualan_item'])
         await db.db.query(table, orderBy: 'id'),
     ];
+    if (pemulihan) {
+      final gagal = skenario.endsWith('commit');
+      final rx = (await obat.getObatWithSatuan('RX'))!;
+      final file = File(db.db.path);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.runAsync(db.close);
+      final salinan = file.copySync('${file.path}.awal');
+      db = await bukaBerkas();
+      TransaksiRepository kasirAktif() => TransaksiRepository(db, clock: () => now,
+          pengaturanRepository: PengaturanRepository(db, clock: () => now));
+      Future<TransaksiDetail> bayar() => kasirAktif().simpanPenjualan(
+        versiDiperiksa: draft.versiDiperiksa,
+        items: [CartItemRequest(obat: rx.obat, satuan: rx.satuanList.single, qtyInput: 2)],
+        infoFarmasi: InfoFarmasiInput(noResep: draft.resep.nomorResep, resepId: id,
+            itemJumlahSesuaiResep: true, verifikasiResepAsli: true),
+        metodeBayar: MetodeBayar.tunai, nominalDiterima: 10500,
+        shiftId: aktif.id, petugasId: kasir.id, resepId: id,
+      );
+      Future<void> nota(String transaksiId) async {
+        await tester.pumpWidget(MaterialApp(key: UniqueKey(), home: TransaksiDetailScreen(
+          transaksiId: transaksiId, transaksiRepository: kasirAktif(),
+          pengaturanRepository: PengaturanRepository(db, clock: () => now),
+          thermalPrinterService: printer, clock: () => now,
+        )));
+        await tester.pumpAndSettle();
+      }
+      final awal = await keadaan();
+      String? nomor;
+      if (gagal) {
+        await db.db.execute('CREATE TABLE uji_gagal (ref TEXT REFERENCES transaksi(id) DEFERRABLE INITIALLY DEFERRED)');
+        await db.db.execute('''CREATE TRIGGER uji_tolak AFTER INSERT ON transaksi
+            BEGIN INSERT INTO uji_gagal VALUES ('tidak-ada'); END''');
+        await expectLater(bayar(), throwsA(isA<DatabaseException>().having(
+            (e) => e.toString().toLowerCase(), 'commit', contains('foreign key'))));
+        await db.db.execute('DROP TRIGGER uji_tolak');
+      } else {
+        final sah = (await bayar()).transaksi;
+        nomor = sah.id;
+        final lunas = await keadaan();
+        await nota(sah.id);
+        await tap(find.text('Cetak Struk Bluetooth'));
+        expect(latin1.decode(printer.printedJobs.single.bytes), contains(sah.nomorNota));
+        expect((await db.db.query('transaksi')).single['id'], sah.id);
+        expect(await keadaan(), lunas);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(db.close);
+        salinan.copySync(file.path);
+        db = await bukaBerkas();
+      }
+      tester.view.physicalSize = const Size(800, 3600);
+      for (var i = 0; i < 2; i++) {
+        if (i == 1) {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(db.close);
+          db = await bukaBerkas();
+        }
+        expect(await keadaan(), awal);
+        if (nomor != null) {
+          await nota(nomor);
+          expect(find.textContaining('Data transaksi tidak ditemukan'), findsOneWidget);
+          expect(find.text('Cetak Struk Bluetooth'), findsNothing);
+        }
+        await tester.pumpWidget(MaterialApp(key: UniqueKey(), home: ResepDetailScreen(
+          resepId: id, resepRepository: ResepRepository(db, clock: () => now),
+          obatRepository: ObatRepository(db, clock: () => now),
+          stokRepository: StokRepository(db, clock: () => now),
+          penggunaRepository: PenggunaRepository(db, clock: () => now),
+          pengaturanRepository: PengaturanRepository(db, clock: () => now),
+          shiftRepository: ShiftRepository(db, clock: () => now), clock: () => now,
+          onSerahkanKeKasir: (_) => fail('Tidak boleh masuk kasir'),
+        )));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Minta apoteker'), findsWidgets);
+        expect(find.byKey(const Key('resep_serahkan_kasir_btn')), findsNothing);
+        expect(find.byKey(const ValueKey('bayar_simpan')), findsNothing);
+        await expectLater(bayar(), throwsA(isA<DomainValidationException>().having(
+            (e) => e.message, 'penolakan', contains('hak serah'))));
+        expect(await keadaan(), awal);
+        expect(printer.printedJobs, hasLength(gagal ? 0 : 1));
+      }
+      return;
+    }
     if (skenario.startsWith('resep layar lama')) {
       final skrining = skenario.endsWith('skrining');
       final jumlah = skenario.endsWith('jumlah');

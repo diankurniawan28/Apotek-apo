@@ -143,7 +143,11 @@ class ResepRepository {
       final lokal = await db.query('asal_resep_lokal',
           where: 'resep_id = ? AND perangkat = ? AND instalasi = ?',
           whereArgs: [resep.id, asal, _appDb.instalasiResep]);
-      if (lokal.isNotEmpty && _appDb.hakSerahTersedia(resep.id)) return null;
+      if (lokal.isNotEmpty) {
+        if (_appDb.hakSerahTersedia(resep.id)) return null;
+        return 'Tidak ada hak serah aktif. Jangan ulangi pembayaran atau penyerahan. '
+            'Minta apoteker memeriksa riwayat pengambilan dan nota asli.';
+      }
     }
     return 'Tidak ada hak serah di instalasi ini. Gunakan perangkat pembuat yang '
         'terverifikasi. Jika asal tidak jelas, minta apoteker memeriksa resep asli dan riwayat pengambilan.';

@@ -292,6 +292,7 @@ class TransaksiRepository {
     int? totalDisetujui,
   }) async {
     for (var attempt = 0; attempt <= 3; attempt++) {
+      var hakDipakai = false;
       try {
         return await _db.transaction((txn) async {
       final pengaturan =
@@ -1178,7 +1179,10 @@ class TransaksiRepository {
       if (penyerahan != null) {
         await swamedikasi.rekamPenyerahan(txn, penyerahan, transaksiId, now);
       }
-      if (linkedResep != null) _appDb.gunakanHakSerah(linkedResep.id);
+      if (linkedResep != null) {
+        _appDb.gunakanHakSerah(linkedResep.id);
+        hakDipakai = true;
+      }
       return TransaksiDetail(
         transaksi: transaksi,
         infoFarmasi: infoRow,
@@ -1187,6 +1191,15 @@ class TransaksiRepository {
       );
         });
       } on DatabaseException catch (e) {
+        if (hakDipakai) {
+          // SQLite dapat membiarkan transaksi terbuka setelah COMMIT ditolak.
+          try {
+            await _db.execute('ROLLBACK');
+          } on DatabaseException catch (rollback) {
+            if (!rollback.toString().toLowerCase().contains('no transaction is active')) rethrow;
+          }
+          rethrow;
+        }
         final message = e.toString().toLowerCase();
         final isNotaUnique = message.contains('unique constraint failed') &&
             message.contains('transaksi.nomor_nota');

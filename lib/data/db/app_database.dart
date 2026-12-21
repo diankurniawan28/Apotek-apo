@@ -13,7 +13,9 @@ import '../repositories/retur_luar_shift.dart';
 import 'schema.dart';
 
 class AppDatabase {
-  AppDatabase._(this.db, this.instalasiResep);
+  AppDatabase._(this.db, this.instalasiResep, [this._ruangPerangkat]);
+
+  final Directory? _ruangPerangkat;
 
   final Database db;
   final String instalasiResep;
@@ -36,18 +38,26 @@ class AppDatabase {
     return File(p.join('${db.path}.serah', '$nama'));
   }
 
+  File _izinPerangkat(File hak) {
+    final ruang = _ruangPerangkat ?? Directory(p.join(p.dirname(db.path), 'izin-perangkat'));
+    return File(p.join(ruang.path, p.basename(hak.path)));
+  }
+
   // Jangan menunggu event loop saat koneksi SQLite lain menunggu kunci penulis.
   void buatHakSerah(String resepId) {
     final hak = _hakSerah(resepId);
     if (hak == null) return;
     hak.parent.createSync(recursive: true);
     hak.createSync(exclusive: true);
+    final izin = _izinPerangkat(hak);
+    izin.parent.createSync(recursive: true);
+    izin.createSync(exclusive: true);
   }
 
   bool hakSerahTersedia(String resepId) {
     final hak = _hakSerah(resepId);
     if (hak == null) return true;
-    return hak.existsSync() && !File('${hak.path}.terpakai').existsSync();
+    return hak.existsSync() && _izinPerangkat(hak).existsSync() && !File('${hak.path}.terpakai').existsSync();
   }
 
   // Jika commit SQLite gagal sesudah ini, tahan penyerahan untuk pemeriksaan.
@@ -55,6 +65,8 @@ class AppDatabase {
     final hak = _hakSerah(resepId);
     if (hak == null) return;
     try {
+      // Izin di luar profil hanya dibuat saat resep lahir, tidak saat pemulihan.
+      _izinPerangkat(hak).deleteSync();
       hak.renameSync('${hak.path}.terpakai');
     } on FileSystemException {
       throw const DomainValidationException(
@@ -83,12 +95,14 @@ class AppDatabase {
     }
     final dbFolder = await getDatabasesPath();
     final dbPath = p.join(dbFolder, defaultDbFileName);
-    return openAtPath(dbPath);
+    return openAtPath(dbPath, ruangPerangkat: Directory(p.join(
+        p.dirname(dbFolder), 'no_backup', 'izin-resep')));
   }
 
   static Future<AppDatabase> openAtPath(
     String dbPath, {
     DatabaseFactory? factory,
+    Directory? ruangPerangkat,
     int version = schemaVersion,
   }) async {
     if (factory != null) {
@@ -103,7 +117,7 @@ class AppDatabase {
           onOpen: _onOpen,
         ),
       );
-      return AppDatabase._(database, await _identitasInstalasi(dbPath));
+      return AppDatabase._(database, await _identitasInstalasi(dbPath), ruangPerangkat);
     }
     final database = await openDatabase(
       dbPath,
@@ -113,7 +127,7 @@ class AppDatabase {
       onUpgrade: _onUpgrade,
       onOpen: _onOpen,
     );
-    return AppDatabase._(database, await _identitasInstalasi(dbPath));
+    return AppDatabase._(database, await _identitasInstalasi(dbPath), ruangPerangkat);
   }
 
   static Future<AppDatabase> openForTesting({

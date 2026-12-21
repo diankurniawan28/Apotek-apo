@@ -8753,9 +8753,10 @@ void main() {
     Future<void> ujiHakSerah(String kasus) async {
       final dir = await createDatabaseDirectory('asal-resep-');
       final path = '${dir.path}/asal.db';
+      final izin = await createDatabaseDirectory('izin-terpisah-');
       Future<_DeviceEnv> buka(String file, {int versi = AppDatabase.schemaVersion}) async =>
           _DeviceEnv(appDb: await AppDatabase.openAtPath(file,
-              factory: databaseFactoryFfiNoIsolate, version: versi), clock: () => clockA);
+              factory: databaseFactoryFfiNoIsolate, version: versi, ruangPerangkat: izin), clock: () => clockA);
       await devA.close();
       devA = await buka(path, versi: 28);
       final asal = (await devA.syncRepo.getSyncState()).deviceId;
@@ -8860,6 +8861,8 @@ void main() {
         final awal = await efek(devA);
         await expectLater(bayar(devA, shiftA.id), throwsA(isA<DatabaseException>().having(
             (e) => e.toString().toLowerCase(), 'galat', contains('foreign key'))));
+        expect(await efek(devA), awal);
+        await cekTertahan(devA, shiftA.id, 'hak serah');
         expect(hak.listSync().where((f) => f.path.endsWith('.terpakai')), hasLength(1));
         for (var i = 0; i < 2; i++) {
           await bukaUlang();
@@ -8881,7 +8884,8 @@ void main() {
         }
         devA = await buka(path);
         final awal = await efek(devA);
-        final pertama = await bayar(devA, shiftA.id);
+        await bayar(devA, shiftA.id);
+        await cekTertahan(devA, shiftA.id, 'Hanya resep');
         final lunas = await efek(devA);
         expect(await devA.appDb.db.query('transaksi'), hasLength(1));
         expect(await devA.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 18, 'karantina': 0}]);
@@ -8901,16 +8905,9 @@ void main() {
           } else {
             expect(await efek(devA), awal);
             expect(await devA.appDb.db.query('transaksi'), isEmpty);
-            await devA.resepRepo.validasiSiapSerahKeKasir(r.id);
+            await cekTertahan(devA, shiftA.id, 'hak serah');
             expect(await efek(devA), awal);
           }
-        }
-        if (kasus == 'lengkap') {
-          final kedua = await bayar(devA, shiftA.id);
-          expect(kedua.transaksi.id, isNot(pertama.transaksi.id));
-          expect(await devA.appDb.db.query('transaksi'), hasLength(1));
-          expect(await devA.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 18, 'karantina': 0}]);
-          await cekTertahan(devA, shiftA.id, 'Hanya resep');
         }
         return;
       }
@@ -8956,7 +8953,7 @@ void main() {
         () => ujiHakSerah('salinan'));
     test('Pulihkan hanya direktori hak, nota tetap menolak penyerahan',
         () => ujiHakSerah('direktori'));
-    test('Batas offline: pemulihan lengkap pra-bayar memungkinkan nota kedua',
+    test('Pemulihan lengkap profil pra-bayar tanpa izin perangkat menolak nota kedua',
         () => ujiHakSerah('lengkap'));
     test('Gagal commit setelah hak terpakai menahan resep tanpa nota',
         () => ujiHakSerah('commit'));

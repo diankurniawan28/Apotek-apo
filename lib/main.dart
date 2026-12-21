@@ -51,6 +51,7 @@ Future<void> main() async {
   final appDb = Platform.isWindows
       ? await AppDatabase.openAtPath(
           p.join(windowsProfileDirectory().path, AppDatabase.defaultDbFileName),
+          ruangPerangkat: Directory(p.join(windowsProfileDirectory().parent.path, 'ApotekIzinResep')),
         )
       : await AppDatabase.openDefault();
   if (Platform.isWindows) {

@@ -142,7 +142,7 @@ class ResepRepository {
         (await getSyncStateInExecutor(db))?.deviceId == asal) {
       final lokal = await db.query('asal_resep_lokal',
           where: 'resep_id = ? AND perangkat = ? AND instalasi = ?',
-          whereArgs: [resep.id, asal, await _appDb.instalasiResep]);
+          whereArgs: [resep.id, asal, _appDb.instalasiResep]);
       if (lokal.isNotEmpty) return null;
     }
     return 'Tidak ada hak serah di instalasi ini. Gunakan perangkat pembuat yang '
@@ -765,7 +765,7 @@ class ResepRepository {
             await txn.insert('resep', created.toDbMap());
             await txn.insert('asal_resep_lokal', {
               'resep_id': targetId, 'perangkat': localDevice,
-              'instalasi': await _appDb.instalasiResep,
+              'instalasi': _appDb.instalasiResep,
             });
           }
 

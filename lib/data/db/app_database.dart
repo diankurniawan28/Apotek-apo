@@ -10,14 +10,14 @@ import '../repositories/retur_luar_shift.dart';
 import 'schema.dart';
 
 class AppDatabase {
-  AppDatabase._(this.db);
+  AppDatabase._(this.db, this.instalasiResep);
 
   final Database db;
-  late final Future<String> instalasiResep = _identitasInstalasi();
+  final String instalasiResep;
 
-  Future<String> _identitasInstalasi() async {
-    if (db.path == inMemoryDatabasePath) return const Uuid().v4();
-    final file = File('${db.path}.instalasi');
+  static Future<String> _identitasInstalasi(String path) async {
+    if (path == inMemoryDatabasePath) return const Uuid().v4();
+    final file = File('$path.instalasi');
     if (!await file.exists()) {
       await file.create(exclusive: true);
       await file.writeAsString(const Uuid().v4(), flush: true);
@@ -67,7 +67,7 @@ class AppDatabase {
           onOpen: _onOpen,
         ),
       );
-      return AppDatabase._(database);
+      return AppDatabase._(database, await _identitasInstalasi(dbPath));
     }
     final database = await openDatabase(
       dbPath,
@@ -77,7 +77,7 @@ class AppDatabase {
       onUpgrade: _onUpgrade,
       onOpen: _onOpen,
     );
-    return AppDatabase._(database);
+    return AppDatabase._(database, await _identitasInstalasi(dbPath));
   }
 
   static Future<AppDatabase> openForTesting({
@@ -96,7 +96,7 @@ class AppDatabase {
         onOpen: _onOpen,
       ),
     );
-    return AppDatabase._(database);
+    return AppDatabase._(database, const Uuid().v4());
   }
 
   // Foreign keys diaktifkan di onOpen (setelah migrasi tabel v5 selesai) agar rebuild tabel batch_obat aman.

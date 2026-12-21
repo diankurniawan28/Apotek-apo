@@ -8694,28 +8694,72 @@ void main() {
         statusTujuan: StatusResep.terskrin, apotekerId: apj.id,
       );
       await devA.close();
-      final salinan = await File(path).copy('${dir.path}/pulih.db');
+      final sebelum = await File(path).copy('${dir.path}/sebelum.db');
+      final konflik = await sebelum.copy('${dir.path}/konflik.db');
+      final cabang = await buka(konflik.path);
+      await cabang.appDb.db.insert('sync_konflik', {
+        'id': 'rsp:uji', 'entitas_id': r.id, 'tipe_konflik': 'konflik_kode_unik',
+        'tingkat': 'sedang', 'status': 'terbuka', 'created_at': clockA.toIso8601String(),
+        'ringkasan': 'Konflik resep', 'detail_json': '{}', 'source_device_id': 'B',
+      });
+      await cabang.close();
+      Future<TransaksiDetail> bayar(_DeviceEnv dev, String shift) async =>
+          dev.trxRepo.simpanPenjualan(
+            versiDiperiksa: (await dev.resepRepo.getResepDetail(r.id))!.versiDiperiksa,
+            items: [CartItemRequest(obat: obatPatch, satuan: satuanObatPatch.first, qtyInput: 2)],
+            infoFarmasi: InfoFarmasiInput(resepId: r.id, noResep: r.nomorResep,
+                itemJumlahSesuaiResep: true, verifikasiResepAsli: true),
+            resepId: r.id, metodeBayar: MetodeBayar.tunai, nominalDiterima: 1000,
+            shiftId: shift, petugasId: apj.id,
+          );
       devA = await buka(path);
-      await devB.close();
-      devB = await buka(salinan.path);
-      expect((await devB.syncRepo.getSyncState()).deviceId, asal);
       await devA.resepRepo.validasiSiapSerahKeKasir(r.id);
-      final b = (await devB.resepRepo.getResepDetail(r.id))!;
-      expect(await devB.resepRepo.sudahDicatat(b.resep), isTrue);
-      final tolak = throwsA(isA<DomainValidationException>().having(
-          (e) => e.message, 'alasan', contains('hak serah')));
-      await expectLater(devB.resepRepo.validasiSiapSerahKeKasir(r.id), tolak);
-      final shift = await devB.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
-      await expectLater(devB.trxRepo.simpanPenjualan(
-        versiDiperiksa: b.versiDiperiksa,
-        items: [CartItemRequest(obat: obatPatch, satuan: satuanObatPatch.first, qtyInput: 2)],
-        infoFarmasi: InfoFarmasiInput(resepId: r.id, noResep: r.nomorResep,
-            itemJumlahSesuaiResep: true, verifikasiResepAsli: true),
-        resepId: r.id, metodeBayar: MetodeBayar.tunai, nominalDiterima: 1000,
-        shiftId: shift.id, petugasId: apj.id,
-      ), tolak);
-      expect(await devB.appDb.db.query('transaksi'), isEmpty);
-      expect(await devB.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 20, 'karantina': 0}]);
+      final shiftA = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
+      await bayar(devA, shiftA.id);
+      expect(await devA.appDb.db.query('transaksi'), hasLength(1));
+      expect(await devA.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 18, 'karantina': 0}]);
+      await devA.close();
+      await sebelum.copy(path);
+      devA = await buka(path);
+      expect(await devA.appDb.db.query('transaksi'), isEmpty);
+      final shiftUlang = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
+      await bayar(devA, shiftUlang.id);
+      expect(await devA.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 18, 'karantina': 0}]);
+      for (final snapshot in [sebelum, konflik]) {
+        for (final sama in [false, true]) {
+          await devB.close();
+          final tujuan = '${snapshot.path}-$sama.db';
+          await snapshot.copy(tujuan);
+          if (sama) await File('$path.instalasi').copy('$tujuan.instalasi');
+          devB = await buka(tujuan);
+          expect((await devB.syncRepo.getSyncState()).deviceId, asal);
+          final db = devB.appDb.db;
+          expect(await db.query('transaksi'), isEmpty);
+          final shift = await devB.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
+          Future<List<Object>> efek() async => [
+            for (final t in ['resep', 'resep_item', 'transaksi', 'mutasi_stok', 'audit_apotek',
+                'jurnal', 'jurnal_baris', 'sync_outbox', 'sync_konflik', 'shift_kasir'])
+              await db.query(t, orderBy: 'id'),
+          ];
+          final awal = await efek();
+          if (snapshot == sebelum && sama) {
+            // Salinan manual identik kehilangan seluruh bukti yang dibuat sesudah snapshot.
+            await bayar(devB, shift.id);
+            expect(await db.query('transaksi'), hasLength(1));
+            expect(await db.rawQuery(saldoBatchPatch), [{'aktif': 18, 'karantina': 0}]);
+            expect(await db.rawQuery('''
+              SELECT b.debit FROM jurnal_baris b JOIN akun a ON a.id = b.akun_id
+              WHERE a.kode = ? AND b.debit > 0
+            ''', [AkunKode.kas]), [{'debit': 1000}]);
+          } else {
+            final tolak = throwsA(isA<DomainValidationException>().having(
+                (e) => e.message, 'alasan', contains(snapshot == konflik ? 'konfirmasi RSP' : 'hak serah')));
+            await expectLater(devB.resepRepo.validasiSiapSerahKeKasir(r.id), tolak);
+            await expectLater(bayar(devB, shift.id), tolak);
+            expect(await efek(), awal);
+          }
+        }
+      }
     });
 
     Future<void> ujiSiklusRsp({required bool offline, bool bDulu = false, bool duaTiket = false}) async {

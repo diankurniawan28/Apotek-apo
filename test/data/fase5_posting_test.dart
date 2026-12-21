@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/jurnal_repository.dart';
 import 'package:apotek_app/data/repositories/keuangan_repository.dart';
@@ -838,6 +840,102 @@ void main() {
     final barisHpp = await barisJurnal(voidHpp['id'] as String);
     expect(barisHpp['1-1300'], <int>[1000, 0]);
     expect(barisHpp['5-1000'], <int>[0, 1000]);
+  });
+
+  test('Void tunai dengan shift: jurnal terbalik penuh, kas shift kembali ke modal, tutup shift tanpa selisih',
+      () async {
+    final apj = await buatApj();
+    final obat = await buatObatDenganStok(idSuffix: 'voidsh', hargaJual: 5000, hargaBeli: 500);
+    final shift = await shiftRepo.bukaShift(
+      penggunaId: apj.id,
+      modalAwal: 20000,
+    );
+    final trx = await trxRepo.simpanPenjualan(
+      items: <CartItemRequest>[
+        CartItemRequest(obat: obat.obat, satuan: obat.satuanList.first, qtyInput: 2),
+      ],
+      infoFarmasi: const InfoFarmasiInput(),
+      metodeBayar: MetodeBayar.tunai,
+      nominalDiterima: 10000,
+      shiftId: shift.id,
+      petugasId: apj.id,
+    );
+
+    var ringkasan = await shiftRepo.hitungRingkasanShift(shift.id);
+    expect(ringkasan.totalTunai, 10000);
+    expect(ringkasan.ekspektasiKas, 30000);
+    expect(ringkasan.totalVoid, 0);
+
+    await trxRepo.batalkanTransaksi(
+      transaksiId: trx.transaksi.id,
+      alasanBatal: 'Salah input kasir',
+      konfirmasiFisikBelumKeluar: true,
+      petugas: apj.nama,
+      aktorId: apj.id,
+    );
+
+    // Jurnal void sama seperti void tanpa shift: pendapatan dan HPP terbalik.
+    final voidPend = (await appDb.db.query(
+      'jurnal',
+      where: 'tipe_sumber = ?',
+      whereArgs: <Object?>['void_penjualan'],
+    ))
+        .single;
+    expect(voidPend['total_debit'], 10000);
+    expect(voidPend['kunci_idempoten'],
+        'void_penjualan:${trx.transaksi.id}:pendapatan');
+    final barisPend = await barisJurnal(voidPend['id'] as String);
+    expect(barisPend['4-1000'], <int>[10000, 0]);
+    expect(barisPend['1-1000'], <int>[0, 10000]);
+    final voidHpp = (await appDb.db.query(
+      'jurnal',
+      where: 'tipe_sumber = ?',
+      whereArgs: <Object?>['void_hpp'],
+    ))
+        .single;
+    expect(voidHpp['total_debit'], 1000);
+    final barisHpp = await barisJurnal(voidHpp['id'] as String);
+    expect(barisHpp['1-1300'], <int>[1000, 0]);
+    expect(barisHpp['5-1000'], <int>[0, 1000]);
+
+    // Transaksi void tetap terhitung jumlah, tapi keluar dari kas dan masuk
+    // total_void informasional.
+    ringkasan = await shiftRepo.hitungRingkasanShift(shift.id);
+    expect(ringkasan.jumlahTransaksi, 1);
+    expect(ringkasan.totalTunai, 0);
+    expect(ringkasan.totalVoid, 10000);
+    expect(ringkasan.ekspektasiKas, 20000, reason: 'kembali ke modal awal');
+    expect(ringkasan.totalReturTunai, 0);
+    expect(ringkasan.totalPelunasanPiutangTunai, 0);
+
+    // Mutasi void mengembalikan stok batch asal.
+    final mutasiVoid = await appDb.db.query('mutasi_stok',
+        where: 'jenis_ref = ? AND no_dokumen_ref = ?',
+        whereArgs: ['void_transaksi', trx.transaksi.nomorNota]);
+    expect(mutasiVoid, hasLength(1));
+    expect(mutasiVoid.single['qty_masuk'], 2);
+    expect(mutasiVoid.single['efek_stok_aktif'], 2);
+
+    // Tutup shift dengan kas fisik sesuai ekspektasi: tanpa selisih, tanpa catatan.
+    final ditutup = await shiftRepo.tutupShift(
+      shiftId: shift.id,
+      aktorId: apj.id,
+      kasFisik: ringkasan.ekspektasiKas,
+    );
+    expect(ditutup.shift.status, StatusShift.ditutup);
+    expect(ditutup.shift.kasFisik, 20000);
+    expect(ditutup.shift.selisihKas, 0);
+    expect(ditutup.shift.totalTunai, 0);
+    expect(ditutup.shift.totalVoid, 10000);
+
+    final auditTutup = await appDb.db.query('audit_apotek',
+        where: "entitas_id = ? AND aksi = 'tutup_shift'", whereArgs: [shift.id]);
+    expect(auditTutup, hasLength(1));
+    final detailTutup =
+        jsonDecode(auditTutup.single['detail_json'] as String) as Map<String, Object?>;
+    expect(detailTutup['ekspektasi_kas'], 20000);
+    expect(detailTutup['kas_fisik'], 20000);
+    expect(detailTutup['selisih_kas'], 0);
   });
 
   test('Pemakaian internal mempost beban 6-1400 dan persediaan keluar',

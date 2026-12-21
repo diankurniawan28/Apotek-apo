@@ -45,7 +45,8 @@ void main() {
       'resep identik beda tanggal kontrol R1',
       'resep identik R2 terkonfirmasi', 'resep identik R2 silang', 'resep identik R1',
       'resep identik pemulihan nota', 'resep identik pemulihan commit',
-      'resep batal detail', 'resep layar lama jumlah', 'resep layar lama siklus', 'resep layar lama skrining',
+      'resep batal detail', 'resep batal gagal simpan', 'resep batal setelah serah',
+      'resep layar lama jumlah', 'resep layar lama siklus', 'resep layar lama skrining',
       'resep jumlah', 'resep ganda', 'resep strip', 'resep faktor',
       'resep tambahan', 'resep berubah', 'resep pasangan', 'resep racikan',
       'resep racikan campuran', 'resep racikan konversi', 'resep racikan batal keranjang',
@@ -80,7 +81,8 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final pemulihan = skenario.contains('pemulihan');
+  final pemulihan = skenario.contains('pemulihan') ||
+      skenario.startsWith('resep batal gagal') || skenario == 'resep batal setelah serah';
   final folder = pemulihan ? Directory.systemTemp.createTempSync('kasir-uji-') : null;
   if (folder != null) addTearDown(() => folder.deleteSync(recursive: true));
   Future<AppDatabase> bukaBerkas() async => (await tester.runAsync(() =>
@@ -261,8 +263,9 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     Future<List<Object>> keadaan() async => [
       for (final table in tabelResep) await db.db.query(table, orderBy: 'id'),
     ];
-    Future<void> ujiPembatalan() async {
-      final awal = await keadaan();
+    Future<void> ujiPembatalan({List<Object>? keadaanAwal, ResepRepository? repoAktif}) async {
+      final repoBatal = repoAktif ?? repo;
+      final awal = keadaanAwal ?? await keadaan();
       final tombol = find.byKey(const Key('batal-resep'));
       await tap(tombol);
       await tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Kembali')));
@@ -281,7 +284,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       expect((await db.db.query('pengguna', where: 'id = ?', whereArgs: [kasir.id]))
           .single['pin_failed_count'], 1);
       await kirim(alasan, '123456');
-      expect((await repo.getResepDetail(id))!.resep.status, StatusResep.dibatalkan);
+      expect((await repoBatal.getResepDetail(id))!.resep.status, StatusResep.dibatalkan);
       expect(tombol, findsNothing);
       final audit = (await db.db.query('audit_apotek',
           where: "entitas_id = ? AND aksi = 'skrining_resep_dibatalkan'", whereArgs: [id])).single;
@@ -294,7 +297,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
           expect(akhir[i], awal[i], reason: tabel);
         }
       }
-      await expectLater(repo.validasiSiapSerahKeKasir(id),
+      await expectLater(repoBatal.validasiSiapSerahKeKasir(id),
           throwsA(isA<DomainValidationException>().having(
               (e) => e.message, 'status', contains('Dibatalkan'))));
       expect(await keadaan(), akhir);
@@ -310,6 +313,144 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       )));
       await tester.pumpAndSettle();
       await ujiPembatalan();
+      return;
+    }
+    if (skenario == 'resep batal gagal simpan') {
+      // Gagal COMMIT setelah hak serah dipakai: nota tidak jadi, izin habis.
+      await db.db.execute('CREATE TABLE uji_gagal (ref TEXT REFERENCES transaksi(id) DEFERRABLE INITIALLY DEFERRED)');
+      await db.db.execute('''CREATE TRIGGER uji_tolak AFTER INSERT ON transaksi
+          BEGIN INSERT INTO uji_gagal VALUES ('tidak-ada'); END''');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.runAsync(db.close);
+      db = await bukaBerkas();
+      final transaksiGagal = TransaksiRepository(db, clock: () => now,
+          pengaturanRepository: PengaturanRepository(db, clock: () => now));
+      final obatBaru = ObatRepository(db, clock: () => now);
+      final items = <CartItemRequest>[
+        for (final baris in draft.items)
+          CartItemRequest(
+            obat: (await obatBaru.getObatWithSatuan(baris.item.obatId))!.obat,
+            satuan: (await obatBaru.getObatWithSatuan(baris.item.obatId))!
+                .satuanList.singleWhere((s) => s.id == baris.item.satuanId),
+            qtyInput: baris.item.qtyInput,
+          ),
+      ];
+      await expectLater(transaksiGagal.simpanPenjualan(
+        versiDiperiksa: draft.versiDiperiksa,
+        items: items,
+        infoFarmasi: InfoFarmasiInput(noResep: draft.resep.nomorResep, resepId: id,
+            itemJumlahSesuaiResep: true, verifikasiResepAsli: true),
+        metodeBayar: MetodeBayar.tunai, nominalDiterima: 105000,
+        shiftId: aktif.id, petugasId: kasir.id, resepId: id,
+      ), throwsA(isA<DatabaseException>().having(
+          (e) => e.toString().toLowerCase(), 'commit', contains('foreign key'))));
+      await db.db.execute('DROP TRIGGER uji_tolak');
+      expect(await db.db.query('transaksi'), isEmpty);
+      expect(db.hakSerahTersedia(id), isFalse);
+      final keadaanGagal = await keadaan();
+      tester.view.physicalSize = const Size(800, 3600);
+      await tester.pumpWidget(MaterialApp(key: UniqueKey(), home: ResepDetailScreen(
+        resepId: id, resepRepository: ResepRepository(db, clock: () => now),
+        obatRepository: ObatRepository(db, clock: () => now),
+        stokRepository: StokRepository(db, clock: () => now),
+        penggunaRepository: PenggunaRepository(db, clock: () => now),
+        pengaturanRepository: PengaturanRepository(db, clock: () => now),
+        shiftRepository: ShiftRepository(db, clock: () => now), clock: () => now,
+      )));
+      await tester.pumpAndSettle();
+      // Pembatalan tetap sah setelah gagal simpan: jejak audit terpisah dari
+      // penyerahan, dan 18 tabel lain tidak tersentuh.
+      await ujiPembatalan(keadaanAwal: keadaanGagal,
+          repoAktif: ResepRepository(db, clock: () => now));
+      expect(db.hakSerahTersedia(id), isFalse,
+          reason: 'pembatalan tidak menghidupkan kembali hak serah');
+      return;
+    }
+    if (skenario == 'resep batal setelah serah') {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.runAsync(db.close);
+      db = await bukaBerkas();
+      final repoBuka = ResepRepository(db, clock: () => now);
+      final transaksi = TransaksiRepository(db, clock: () => now,
+          pengaturanRepository: PengaturanRepository(db, clock: () => now));
+      final obatBuka = ObatRepository(db, clock: () => now);
+      final items = <CartItemRequest>[
+        for (final baris in draft.items)
+          CartItemRequest(
+            obat: (await obatBuka.getObatWithSatuan(baris.item.obatId))!.obat,
+            satuan: (await obatBuka.getObatWithSatuan(baris.item.obatId))!
+                .satuanList.singleWhere((s) => s.id == baris.item.satuanId),
+            qtyInput: baris.item.qtyInput,
+          ),
+      ];
+      final totalBayar = items.fold<int>(0, (total, e) =>
+          total + e.qtyInput * e.satuan.hargaJual - e.diskonItem);
+      final sah = await transaksi.simpanPenjualan(
+        versiDiperiksa: draft.versiDiperiksa,
+        items: items,
+        infoFarmasi: InfoFarmasiInput(noResep: draft.resep.nomorResep, resepId: id,
+            itemJumlahSesuaiResep: true, verifikasiResepAsli: true),
+        metodeBayar: MetodeBayar.tunai, nominalDiterima: totalBayar,
+        shiftId: aktif.id, petugasId: kasir.id, resepId: id,
+      );
+      expect(db.hakSerahTersedia(id), isFalse);
+      tester.view.physicalSize = const Size(800, 3600);
+      await tester.pumpWidget(MaterialApp(key: UniqueKey(), home: ResepDetailScreen(
+        resepId: id, resepRepository: repoBuka, obatRepository: obatBuka,
+        stokRepository: StokRepository(db, clock: () => now),
+        penggunaRepository: PenggunaRepository(db, clock: () => now),
+        pengaturanRepository: PengaturanRepository(db, clock: () => now),
+        shiftRepository: ShiftRepository(db, clock: () => now), clock: () => now,
+      )));
+      await tester.pumpAndSettle();
+      // Resep berstatus Diserahkan bersifat final: tombol batal hilang dan
+      // skrining ulang ditolak tanpa jejak audit baru.
+      expect(find.byKey(const Key('batal-resep')), findsNothing);
+      final auditSebelum = await db.db.query('audit_apotek',
+          where: "entitas_id = ? AND aksi = 'skrining_resep_dibatalkan'", whereArgs: [id]);
+      await expectLater(repoBuka.simpanSkriningResep(
+        versiDiperiksa: (await repoBuka.getResepDetail(id))!.versiDiperiksa,
+        resepId: id, administratif: StatusSkrining.sesuai,
+        farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+        statusTujuan: StatusResep.dibatalkan, apotekerId: kasir.id,
+        alasanBatal: 'Dicoba batal setelah diserahkan', pinBatal: '123456',
+      ), throwsA(isA<DomainValidationException>().having(
+          (e) => e.message, 'status', contains('final'))));
+      expect(await db.db.query('audit_apotek',
+          where: "entitas_id = ? AND aksi = 'skrining_resep_dibatalkan'", whereArgs: [id]),
+          auditSebelum);
+      // Nota tetap satu. Void tunai diperbolehkan: jurnal terbalik penuh,
+      // stok kembali, dan resep tetap tidak bisa dibatalkan ulang.
+      expect((await db.db.query('transaksi')).single['id'], sah.transaksi.id);
+      final mutasiSebelumVoid = await db.db.query('mutasi_stok', orderBy: 'id');
+      await transaksi.batalkanTransaksi(
+        transaksiId: sah.transaksi.id,
+        alasanBatal: 'Salah input setelah serah',
+        konfirmasiFisikBelumKeluar: true,
+        petugas: kasir.nama, aktorId: kasir.id,
+      );
+      expect((await db.db.query('transaksi')).single['status_transaksi'], 'dibatalkan');
+      final voidPend = (await db.db.query('jurnal',
+          where: 'tipe_sumber = ?', whereArgs: ['void_penjualan'])).single;
+      expect(voidPend['kunci_idempoten'], 'void_penjualan:${sah.transaksi.id}:pendapatan');
+      final voidHpp = (await db.db.query('jurnal',
+          where: 'tipe_sumber = ?', whereArgs: ['void_hpp'])).single;
+      expect(voidHpp['kunci_idempoten'], 'void_hpp:${sah.transaksi.id}:hpp');
+      expect((await db.db.query('mutasi_stok',
+          where: "jenis_ref = 'void_transaksi' AND no_dokumen_ref = ?",
+          whereArgs: [sah.transaksi.nomorNota])), hasLength(items.length));
+      expect((await db.db.query('mutasi_stok', orderBy: 'id')).length,
+          mutasiSebelumVoid.length + items.length);
+      await expectLater(repoBuka.simpanSkriningResep(
+        versiDiperiksa: (await repoBuka.getResepDetail(id))!.versiDiperiksa,
+        resepId: id, administratif: StatusSkrining.sesuai,
+        farmasetik: StatusSkrining.sesuai, klinis: StatusSkrining.sesuai,
+        statusTujuan: StatusResep.dibatalkan, apotekerId: kasir.id,
+        alasanBatal: 'Dicoba batal setelah void', pinBatal: '123456',
+      ), throwsA(isA<DomainValidationException>().having(
+          (e) => e.message, 'status', contains('final'))));
       return;
     }
     if (pemulihan) {

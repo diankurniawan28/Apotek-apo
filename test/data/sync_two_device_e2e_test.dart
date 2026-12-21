@@ -9027,6 +9027,7 @@ void main() {
       final r = await siapkan();
       await devA.close();
       final sebelum = await File(path).copy('${dir.path}/sebelum.db');
+      final sebelumInstalasi = await File('$path.instalasi').copy('${dir.path}/sebelum.instalasi');
       final konflik = await sebelum.copy('${dir.path}/konflik.db');
       final cabang = await buka(konflik.path);
       await cabang.appDb.db.insert('sync_konflik', {
@@ -9223,6 +9224,39 @@ void main() {
             await cekTertahan(devB, shift.id, snapshot == konflik ? 'konfirmasi RSP' : 'hak serah');
           }
         }
+      }
+      // Pemulihan salinan ke lokasi asal dengan penanda .instalasi yang sama:
+      // basis pra-bayar dan basis yang sudah memuat pembayaran sah sama-sama
+      // harus menolak pembayaran kedua sebelum efek.
+      for (final snapshot in [sebelum, sesudah]) {
+        await devA.close();
+        await snapshot.copy(path);
+        final pulihInstalasi = snapshot == sesudah
+            ? await File('$path.instalasi').copy('${dir.path}/sesudah.instalasi')
+            : sebelumInstalasi;
+        await pulihInstalasi.copy('$path.instalasi');
+        devA = await buka(path);
+        expect(devA.appDb.instalasiResep, await File('$path.instalasi').readAsString());
+        // Salinan pra-bayar memuat shift lama yang masih terbuka di basis asal;
+        // tutup agar shift pemulihan bisa dibuka.
+        for (final sisa in await devA.appDb.db.query('shift_kasir',
+            where: "status = 'buka'", columns: ['id'])) {
+          final idSisa = sisa['id'] as String;
+          final ringkasan = await devA.shiftRepo.hitungRingkasanShift(idSisa);
+          await devA.shiftRepo.tutupShift(
+              shiftId: idSisa, aktorId: apj.id, kasFisik: ringkasan.ekspektasiKas,
+              catatan: 'Tutup shift salinan pemulihan sintetis');
+        }
+        final shiftPulih = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
+        final awal = await efek(devA);
+        if (snapshot == sesudah) {
+          await cekTertahan(devA, shiftPulih.id, 'Hanya resep');
+          expect(await devA.appDb.db.query('transaksi'), hasLength(1));
+        } else {
+          await cekTertahan(devA, shiftPulih.id, 'hak serah');
+          expect(await devA.appDb.db.query('transaksi'), isEmpty);
+        }
+        expect(await efek(devA), awal);
       }
     }
 

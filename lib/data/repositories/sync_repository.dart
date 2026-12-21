@@ -2534,6 +2534,58 @@ class SyncRepository {
     };
   }
 
+  static const _periksaJurnal = 'Periksa paket jurnal asli sebelum pembukuan.';
+
+  String _buktiJurnal(SyncPullEvent event) {
+    // Urutan kunci objek dapat berubah saat server menyandikan ulang JSON.
+    Object? urut(Object? nilai) {
+      if (nilai is Map) {
+        final kunci = nilai.keys.cast<String>().toList()..sort();
+        return {for (final key in kunci) key: urut(nilai[key])};
+      }
+      if (nilai is List) return nilai.map(urut).toList();
+      return nilai;
+    }
+
+    return sha256.convert(utf8.encode(jsonEncode([
+      event.eventId, event.serverSeq, event.sourceDeviceId, event.eventType,
+      event.aggregateType, event.aggregateId, event.hlcTimestamp, urut(event.payload),
+    ]))).toString();
+  }
+
+  Future<bool> _cocokJurnalAwal(String id, SyncPullEvent? event) async {
+    final tiket = await _db.query('sync_konflik',
+        where: "tipe_konflik = 'jurnal_beracun' AND entitas_id = ?",
+        whereArgs: [id]);
+    final bukti = event == null ? null : _buktiJurnal(event);
+    if (bukti != null && tiket.isNotEmpty && tiket.every((row) =>
+        _decodeDetailJsonMap(row['detail_json'] as String?)['jurnal_sha256'] == bukti)) {
+      return true;
+    }
+
+    // Tiket yang sudah direkonsiliasi tetap utuh. Jangan ambil bukti dari paket ulang.
+    if (!tiket.any((row) => row['status'] == 'terbuka')) {
+      await _db.insert('sync_konflik', {
+        'id': _uuid.v4(),
+        'tipe_konflik': 'jurnal_beracun',
+        'tingkat': 'sedang',
+        'status': 'terbuka',
+        'entitas_id': id,
+        'is_obat_terkendali': 0,
+        'ringkasan': _periksaJurnal,
+        'detail_json': tiket.isEmpty ? '{}' : tiket.first['detail_json'] ?? '{}',
+        'created_at': _clock().toIso8601String(),
+      });
+    } else {
+      await _db.rawUpdate('''
+        UPDATE sync_konflik SET ringkasan = ? || ' ' || ringkasan
+        WHERE tipe_konflik = 'jurnal_beracun' AND entitas_id = ?
+          AND status = 'terbuka' AND instr(ringkasan, ?) = 0
+      ''', [_periksaJurnal, id, _periksaJurnal]);
+    }
+    return false;
+  }
+
   Future<void> _retryDependencyFailures({
     required String serverUrl,
     required String authToken,
@@ -2545,10 +2597,12 @@ class SyncRepository {
       FROM sync_applied_events e
       LEFT JOIN sync_konflik k ON k.entitas_id = e.event_id
         AND k.tipe_konflik = 'jurnal_beracun'
-        AND (k.status = 'terbuka' OR instr(k.ringkasan, ?) > 0)
+        AND (k.status = 'terbuka' OR instr(k.ringkasan, ?) > 0
+          OR e.event_type = 'jurnal_posted')
       WHERE e.status = 'gagal' AND e.server_seq > 0
         AND (
-          e.event_type = 'konsinyasi_keputusan_setoran_recorded'
+          (e.event_type = 'jurnal_posted' AND (k.id IS NULL OR instr(k.ringkasan, ?) > 0))
+          OR e.event_type = 'konsinyasi_keputusan_setoran_recorded'
           OR
           (e.event_type = 'konsinyasi_setoran_recorded'
             AND ? >= 18
@@ -2585,7 +2639,7 @@ class SyncRepository {
       ORDER BY CASE WHEN e.event_type = 'obat_upserted' THEN 0 ELSE 1 END,
         e.server_seq
     ''', <Object?>[
-      _fakturBelumAda, schemaVersion, _voidWithoutSale, _voidWithoutPayments,
+      _fakturBelumAda, _periksaJurnal, schemaVersion, _voidWithoutSale, _voidWithoutPayments,
       _piutangWithoutMatch, _refundWithoutShift, _fakturBelumAda, _jurnalWithoutReference,
     ]);
     final legacyCreations = <String, SyncPullEvent?>{};
@@ -2597,7 +2651,11 @@ class SyncRepository {
         seq: seq,
         eventId: row['event_id'] as String,
       );
-      if (event == null) continue;
+      if (row['event_type'] == 'jurnal_posted' &&
+          !await _cocokJurnalAwal(row['event_id'] as String, event)) {
+        continue;
+      }
+      if (event == null || event.eventType != row['event_type']) continue;
       final touched = <String, String>{};
       final legacyPiutang = await _findLegacyPiutangCreation(
         dependent: event,
@@ -3177,6 +3235,7 @@ class SyncRepository {
       'server_seq': event.serverSeq,
       'source_device_id': event.sourceDeviceId,
       'error': sebab,
+      if (event.eventType == 'jurnal_posted') 'jurnal_sha256': _buktiJurnal(event),
       'transaksi_id': ?transaksiId,
       if (error is _PiutangRecoveryConflict) ...{
         'piutang_asal_id': error.incomingId,

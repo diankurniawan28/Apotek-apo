@@ -473,6 +473,11 @@ void main() {
       expect(stateB.batasiTerkendaliUtama, isTrue);
     }
 
+    final persiapanV26 = Stopwatch();
+    final langsungV26 = Stopwatch();
+    final penutupanV26 = Stopwatch();
+    final tutupV26 = <Future<void> Function()>[];
+
     final waktuSync = Stopwatch();
     Future<void> ukurRetur(String nama, Future<void> Function() uji) async {
       final total = Stopwatch()..start();
@@ -527,6 +532,12 @@ void main() {
       // addTearDown runs before this hook, while device databases are still open.
       for (final dir in databaseDirs) {
         await dir.delete(recursive: true);
+      }
+      if (penutupanV26.isRunning) {
+        penutupanV26.stop();
+        stdout.writeln('Tahap sengketa v26 ms: setup=${persiapanV26.elapsedMilliseconds} '
+            'duaArah=${waktuSync.elapsedMilliseconds} langsung=${langsungV26.elapsedMilliseconds} '
+            'teardown=${penutupanV26.elapsedMilliseconds}');
       }
     });
 
@@ -2711,7 +2722,17 @@ void main() {
       }
     }
 
+    Future<T> ukurSyncV26<T>(Future<T> Function() sinkron) async {
+      langsungV26.start();
+      try {
+        return await sinkron();
+      } finally {
+        langsungV26.stop();
+      }
+    }
+
     Future<void> ujiSengketaV26() async {
+      persiapanV26.start();
       final dir = await createDatabaseDirectory('apotek-sengketa-luar-shift-');
       Future<_DeviceEnv> buka(String nama, int versi, DateTime Function() clock) async =>
           _DeviceEnv(
@@ -2751,6 +2772,7 @@ void main() {
         shiftId: shiftA.id, petugasId: apj.id,
       );
       await devA.shiftRepo.tutupShift(shiftId: shiftA.id, aktorId: apj.id, kasFisik: 25000);
+      persiapanV26.stop();
       await syncBothDirections();
       final shiftB = await devB.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 20000);
       clockA = clockB.add(const Duration(seconds: 20));
@@ -2777,7 +2799,7 @@ void main() {
       );
       expect((tutup.ekspektasiKas, tutup.shift.kasFisik, tutup.shift.selisihKas),
           (10000, 20000, 10000));
-      expect((await devB.syncRepo.syncNow()).failedCount, 0);
+      expect((await ukurSyncV26(devB.syncRepo.syncNow)).failedCount, 0);
 
       final tanggal = retur.waktuRetur.substring(0, 10);
       Future<BukuKasBaris> barisRetur(_DeviceEnv dev, {String? aktor}) async {
@@ -2809,7 +2831,7 @@ void main() {
       };
       server._events[index] = {...event, 'event_id': 'id-bukti-berbeda'};
       for (var putaran = 1; putaran <= 2; putaran++) {
-        expect((await devB.syncRepo.syncNow()).failedCount, 0);
+        expect((await ukurSyncV26(devB.syncRepo.syncNow)).failedCount, 0);
         expect(await devB.appDb.db.query('retur_tunai_luar_shift'), isEmpty);
         expect(await devB.shiftRepo.sengketaReturTransisi(), isEmpty);
         expect((await barisRetur(devB)).shiftId, shiftB.id);
@@ -2817,7 +2839,7 @@ void main() {
         if (putaran == 1) server._events.removeAt(index);
       }
       server._events.insert(index, event);
-      expect((await devB.syncRepo.syncNow()).failedCount, 0);
+      expect((await ukurSyncV26(devB.syncRepo.syncNow)).failedCount, 0);
       expect(halamanBukti, 3);
       expect((await devB.shiftRepo.sengketaReturTransisi()).single.perluKeputusan, isTrue);
       await devA.close();
@@ -2896,8 +2918,8 @@ void main() {
       }
       expect((await devA.shiftRepo.sengketaReturTransisi()).single.keputusanAktif,
           {putusanLama.last});
-      expect((await devA.syncRepo.syncNow()).failedCount, 0);
-      expect((await devB.syncRepo.syncNow()).failedCount, 0);
+      expect((await ukurSyncV26(devA.syncRepo.syncNow)).failedCount, 0);
+      expect((await ukurSyncV26(devB.syncRepo.syncNow)).failedCount, 0);
       await periksa(devB, diputuskan: false);
       expect(await devB.appDb.db.query(
         'audit_apotek', where: "aksi = 'putus_sengketa_retur_tunai'",
@@ -2920,8 +2942,8 @@ void main() {
           payload: {'audit_apotek': {...audit, 'id': 'klaim-apj', 'aktor_peran': 'apj'}},
         );
       });
-      expect((await devA.syncRepo.syncNow()).failedCount, 0);
-      expect((await devB.syncRepo.syncNow()).failedCount, 0);
+      expect((await ukurSyncV26(devA.syncRepo.syncNow)).failedCount, 0);
+      expect((await ukurSyncV26(devB.syncRepo.syncNow)).failedCount, 0);
       await periksa(devB, diputuskan: false);
       expect(await devB.appDb.db.query(
         'audit_apotek', where: "id = 'klaim-apj'",
@@ -2969,18 +2991,18 @@ void main() {
 
       final serverAwal = _LocalSyncTestServer();
       await serverAwal.start();
-      addTearDown(serverAwal.stop);
+      tutupV26.add(serverAwal.stop);
       await devB.syncRepo.bootstrapAsPrimary(
         serverUrl: serverAwal.baseUrl, bootstrapSecret: serverAwal.bootstrapSecret,
         deviceName: 'Pembuat data awal uji',
       );
       expect(await devB.syncRepo.enqueueInitialSnapshot(), greaterThan(0));
-      expect((await devB.syncRepo.syncNow()).failedCount, 0);
+      expect((await ukurSyncV26(devB.syncRepo.syncNow)).failedCount, 0);
       final buktiServerAwal = serverAwal._events.singleWhere((e) =>
           (e['payload'] as Map).containsKey('penerimaan_putusan_apj_v1'));
       for (var putaran = 0; putaran < 3; putaran++) {
         expect(await devB.syncRepo.enqueueInitialSnapshot(), 0);
-        expect((await devB.syncRepo.syncNow()).pushedCount, 0);
+        expect((await ukurSyncV26(devB.syncRepo.syncNow)).pushedCount, 0);
       }
       expect(payloadJurnal(serverAwal), jurnalReturAsli);
       final jumlahServerAwal = serverAwal._events.length;
@@ -2988,18 +3010,18 @@ void main() {
       for (final (sumber, penerbitAsli) in [(devB, true), (devA, false)]) {
         final serverPulih = _LocalSyncTestServer();
         await serverPulih.start();
-        addTearDown(serverPulih.stop);
+        tutupV26.add(serverPulih.stop);
         await sumber.syncRepo.bootstrapAsPrimary(
           serverUrl: serverPulih.baseUrl, bootstrapSecret: serverPulih.bootstrapSecret,
           deviceName: 'Pembuat data awal uji',
         );
         expect(await sumber.syncRepo.enqueueInitialSnapshot(), greaterThan(0));
-        expect((await sumber.syncRepo.syncNow()).failedCount, 0);
+        expect((await ukurSyncV26(sumber.syncRepo.syncNow)).failedCount, 0);
         expect(serverPulih._events.every((e) => (e['event_id'] as String).startsWith('init-')),
             isTrue);
         for (var putaran = 0; putaran < 3; putaran++) {
           expect(await sumber.syncRepo.enqueueInitialSnapshot(), 0);
-          expect((await sumber.syncRepo.syncNow()).pushedCount, 0);
+          expect((await ukurSyncV26(sumber.syncRepo.syncNow)).pushedCount, 0);
         }
         expect(serverAwal._events, hasLength(jumlahServerAwal));
         final denganBukti = serverPulih._events.indexWhere((e) =>
@@ -3025,14 +3047,14 @@ void main() {
             serverPulih._events[denganBukti] = {...event, 'payload': payload};
           }
           final pulih = await buka('pulih-$kondisi', AppDatabase.schemaVersion, () => clockB);
-          addTearDown(pulih.close);
+          tutupV26.add(pulih.close);
           final pairing = await sumber.syncRepo.createPairingCode();
           await pulih.syncRepo.claimAsCompanion(
             serverUrl: serverPulih.baseUrl, pairingCode: pairing.pairingCode,
             deviceName: 'HP kosong $kondisi',
           );
           for (var putaran = 0; putaran < 3; putaran++) {
-            expect((await pulih.syncRepo.syncNow()).failedCount, 0);
+            expect((await ukurSyncV26(pulih.syncRepo.syncNow)).failedCount, 0);
             final pulihKasus = (await pulih.shiftRepo.sengketaReturTransisi()).single;
             expect(pulihKasus.keputusanAktif, kondisi == 'sah' ? ditetapkan.keputusanAktif : isEmpty);
             expect(pulihKasus.perluKeputusan, kondisi != 'sah');
@@ -3048,7 +3070,20 @@ void main() {
       }
     }
     const sengketaV26 = 'Bukti Luar Shift yang pulih membuka sengketa atas konfirmasi v26';
-    test(sengketaV26, () => ukurRetur(sengketaV26, ujiSengketaV26));
+    test(sengketaV26, () async {
+      persiapanV26.reset();
+      langsungV26.reset();
+      penutupanV26.reset();
+      tutupV26.clear();
+      // Daftarkan sebelum ukurRetur agar penantian skenario dijalankan lebih dulu (LIFO).
+      addTearDown(() async {
+        penutupanV26.start();
+        for (final tutup in tutupV26.reversed) {
+          await tutup();
+        }
+      });
+      await ukurRetur(sengketaV26, ujiSengketaV26);
+    });
 
     for (final (label, dipilih, buktiShiftSama) in [
       ('konfirmasi lalu bukti shift yang sama', true, true),

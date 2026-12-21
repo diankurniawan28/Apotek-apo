@@ -8777,7 +8777,7 @@ void main() {
       }
     });
 
-    Future<void> ujiSiklusRsp({required bool offline, bool bDulu = false, bool duaTiket = false}) async {
+    Future<void> ujiSiklusRsp({required bool offline, bool bDulu = false, bool duaTiket = false, int? jumlahA}) async {
       final dir = await createDatabaseDirectory('apotek-rsp-b-');
       Future<void> bukaB() async {
         await devB.close();
@@ -8785,6 +8785,13 @@ void main() {
           '${dir.path}/b.db', factory: databaseFactoryFfiNoIsolate,
         ), clock: () => clockB);
       }
+      Future<void> bukaA() async {
+        await devA.close();
+        devA = _DeviceEnv(appDb: await AppDatabase.openAtPath(
+          '${dir.path}/a.db', factory: databaseFactoryFfiNoIsolate,
+        ), clock: () => clockA);
+      }
+      if (jumlahA != null) await bukaA();
       await bukaB();
       await pairAandB();
       await buatStokPatch();
@@ -8909,6 +8916,79 @@ void main() {
       expect(await sah(), isFalse);
       await expectLater(skrining(devB, StatusResep.terskrin), ditolak('konfirmasi RSP'));
       await catat(devA);
+      if (jumlahA != null) {
+        await syncBothDirections();
+        final awalB = await detail();
+        expect(awalB.resep.status, StatusResep.ditangguhkan);
+        expect(awalB.items.single.item.qtyInput, 2);
+        expect(await sah(), isTrue);
+
+        clockA = clockB.add(const Duration(minutes: 2));
+        if (jumlahA == 3) {
+          await simpan(devA, r.id, jumlahA);
+        } else {
+          await skrining(devA, StatusResep.ditangguhkan);
+        }
+        await catat(devA);
+        Future<ResepDetail> bacaA() async => (await devA.resepRepo.getResepDetail(r.id))!;
+        final baru = await bacaA();
+        expect(baru.resep.catatan, isNot(awalB.resep.catatan));
+        expect(await devA.resepRepo.sudahDicatat(baru.resep), isTrue);
+        expect((await detail()).resep.catatan, awalB.resep.catatan);
+        expect(await sah(), isTrue);
+
+        Future<List<Object>> keuangan() async => [
+          for (final dev in [devA, devB])
+            for (final tabel in ['transaksi', 'mutasi_stok', 'batch_obat', 'shift_kasir',
+                'akun_kas', 'jurnal', 'jurnal_baris'])
+              await dev.appDb.db.query(tabel, orderBy: 'id'),
+        ];
+        Future<List<Map<String, Object?>>> audit(_DeviceEnv dev) =>
+            dev.appDb.db.query('audit_apotek', columns: ['id', 'aksi'],
+                where: 'entitas_id = ?', whereArgs: [r.id], orderBy: 'id');
+        final saldo = await keuangan();
+        clockB = clockA.add(const Duration(minutes: 1));
+        final lama = await skrining(devB, StatusResep.terskrin);
+        expect(lama.items.single.item.qtyInput, 2);
+        expect(lama.resep.catatan, awalB.resep.catatan);
+        expect(await sah(), isTrue);
+        final sebelum = await keadaan();
+        await expectLater(devB.resepRepo.validasiSiapSerahKeKasir(r.id,
+            versiDiperiksa: lama.versiDiperiksa), ditolak('hak serah'));
+        expect(await keadaan(), sebelum);
+        final event = (await devB.appDb.db.query('sync_outbox',
+            where: "event_type = 'resep_synced' AND aggregate_id = ?",
+            whereArgs: [r.id])).single;
+        final id = eventDariOutbox(event)['event_id'];
+        final asal = [...await audit(devA), ...await audit(devB)];
+        final ids = asal.map((row) => row['id']).toSet();
+        final auditB = await audit(devB);
+        expect(auditB.where((row) => row['aksi'] == 'skrining_resep_terskrin'), hasLength(1));
+        await devB.syncRepo.syncNow();
+        await devA.syncRepo.syncNow();
+        for (var i = 0; i < 2; i++) {
+          if (i == 1) {
+            await devA.appDb.db.update('sync_state', {'last_pulled_seq': 0});
+            await devA.syncRepo.syncNow();
+            await bukaA();
+            await bukaB();
+          }
+          final a = await bacaA();
+          expect(a.items.single.item.qtyInput, jumlahA);
+          expect(a.resep.status, StatusResep.ditangguhkan);
+          expect(a.resep.catatan, baru.resep.catatan);
+          expect(await devA.resepRepo.sudahDicatat(a.resep), isFalse);
+          expect((await devA.appDb.db.query('sync_applied_events',
+              where: 'event_id = ?', whereArgs: [id])).single['status'], 'gagal');
+          expect((await devA.appDb.db.query('sync_konflik',
+              where: 'entitas_id = ?', whereArgs: [r.id])).single['status'], 'terbuka');
+          await expectLater(skrining(devA, StatusResep.terskrin), ditolak('Konflik resep'));
+          expect((await audit(devA)).map((row) => row['id']), unorderedEquals(ids));
+          expect(await audit(devB), auditB);
+          expect(await keuangan(), saldo);
+        }
+        return;
+      }
       final tanpaAudit = await terkini();
       await kirimEventLama([tanpaAudit]);
       await devB.syncRepo.syncNow();
@@ -9089,6 +9169,10 @@ void main() {
       expect(await dbA.query('mutasi_stok', orderBy: 'id'), sebelum);
     }
 
+    for (final jumlah in [2, 3]) {
+      test('B offline skrining 2 sebelum revisi A ke $jumlah, kirim B dahulu',
+          () => ujiSiklusRsp(offline: false, jumlahA: jumlah));
+    }
     test('RSP Ditangguhkan: bukti baru, edit, konflik, interupsi dan putar ulang',
         () => ujiSiklusRsp(offline: false));
     test('RSP dua tiket ditutup offline tetap menahan jumlah berbeda',

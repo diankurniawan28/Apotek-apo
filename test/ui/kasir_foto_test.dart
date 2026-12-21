@@ -45,7 +45,7 @@ void main() {
       'resep identik beda tanggal kontrol R1',
       'resep identik R2 terkonfirmasi', 'resep identik R2 silang', 'resep identik R1',
       'resep identik pemulihan nota', 'resep identik pemulihan commit',
-      'resep layar lama jumlah', 'resep layar lama siklus', 'resep layar lama skrining',
+      'resep batal detail', 'resep layar lama jumlah', 'resep layar lama siklus', 'resep layar lama skrining',
       'resep jumlah', 'resep ganda', 'resep strip', 'resep faktor',
       'resep tambahan', 'resep berubah', 'resep pasangan', 'resep racikan',
       'resep racikan campuran', 'resep racikan konversi', 'resep racikan batal keranjang',
@@ -252,12 +252,63 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     }
     final draft = await siapkan();
     final id = draft.resep.id;
-    Future<List<Object>> keadaan() async => [
-      for (final table in ['resep', 'resep_item', 'racikan', 'racikan_bahan',
+    const tabelResep = ['resep', 'resep_item', 'racikan', 'racikan_bahan',
           'sync_konflik', 'batch_obat', 'audit_apotek', 'sync_outbox', 'mutasi_stok', 'jurnal', 'jurnal_baris', 'transaksi', 'transaksi_item',
-          'transaksi_item_batch', 'transaksi_info_farmasi', 'retur_penjualan', 'retur_penjualan_item'])
-        await db.db.query(table, orderBy: 'id'),
+          'transaksi_item_batch', 'transaksi_info_farmasi', 'retur_penjualan', 'retur_penjualan_item'];
+    Future<List<Object>> keadaan() async => [
+      for (final table in tabelResep) await db.db.query(table, orderBy: 'id'),
     ];
+    Future<void> ujiPembatalan() async {
+      final awal = await keadaan();
+      final tombol = find.byKey(const Key('batal-resep'));
+      await tap(tombol);
+      await tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Kembali')));
+      expect(await keadaan(), awal);
+      Future<void> kirim(String alasan, String pin) async {
+        await tap(tombol);
+        await tester.enterText(find.byKey(const Key('alasan-batal-resep')), alasan);
+        await tester.enterText(find.byKey(const Key('pin-batal-resep')), pin);
+        await tap(find.byKey(const Key('konfirmasi-batal-resep')));
+      }
+      const alasan = 'Dokter membatalkan resep uji';
+      await kirim('   ', '123456');
+      expect(await keadaan(), awal);
+      await kirim(alasan, '000000');
+      expect(await keadaan(), awal);
+      expect((await db.db.query('pengguna', where: 'id = ?', whereArgs: [kasir.id]))
+          .single['pin_failed_count'], 1);
+      await kirim(alasan, '123456');
+      expect((await repo.getResepDetail(id))!.resep.status, StatusResep.dibatalkan);
+      expect(tombol, findsNothing);
+      final audit = (await db.db.query('audit_apotek',
+          where: "entitas_id = ? AND aksi = 'skrining_resep_dibatalkan'", whereArgs: [id])).single;
+      expect(audit['aktor_id'], kasir.id);
+      expect(audit['waktu'], isNotEmpty);
+      expect(jsonDecode(audit['detail_json'] as String)['alasan'], alasan);
+      final akhir = await keadaan();
+      for (final (i, tabel) in tabelResep.indexed) {
+        if (!const {'resep', 'audit_apotek', 'sync_outbox'}.contains(tabel)) {
+          expect(akhir[i], awal[i], reason: tabel);
+        }
+      }
+      await expectLater(repo.validasiSiapSerahKeKasir(id),
+          throwsA(isA<DomainValidationException>().having(
+              (e) => e.message, 'status', contains('Dibatalkan'))));
+      expect(await keadaan(), akhir);
+      expect(printer.printedJobs, isEmpty);
+    }
+
+    if (skenario == 'resep batal detail') {
+      tester.view.physicalSize = const Size(800, 3600);
+      await tester.pumpWidget(MaterialApp(key: UniqueKey(), home: ResepDetailScreen(
+        resepId: id, resepRepository: repo, obatRepository: obat, stokRepository: stok,
+        penggunaRepository: pengguna, pengaturanRepository: pengaturan,
+        shiftRepository: shift, clock: () => now,
+      )));
+      await tester.pumpAndSettle();
+      await ujiPembatalan();
+      return;
+    }
     if (pemulihan) {
       final gagal = skenario.endsWith('commit');
       final rx = (await obat.getObatWithSatuan('RX'))!;
@@ -665,6 +716,8 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         expect((await db.db.query('sync_konflik')).single['status'], 'selesai');
         expect(find.textContaining('memilih isi lokal'), findsOneWidget);
         expect(tester.widget<ElevatedButton>(tombol).onPressed, isNull);
+        await ujiPembatalan();
+        expect((await db.db.query('sync_konflik')).single['status'], 'selesai');
         return;
       }
       final pulih = await keadaan();

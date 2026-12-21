@@ -893,6 +893,8 @@ class ResepRepository {
     String? catatanKlinis,
     required StatusResep statusTujuan,
     required String apotekerId,
+    String? alasanBatal,
+    String? pinBatal,
   }) async {
     if (statusTujuan != StatusResep.terskrin &&
         statusTujuan != StatusResep.ditangguhkan &&
@@ -921,12 +923,20 @@ class ResepRepository {
       );
     }
 
+    final batal = statusTujuan == StatusResep.dibatalkan;
+    if (batal && ((alasanBatal ?? '').trim().isEmpty || (pinBatal ?? '').isEmpty)) {
+      throw const DomainValidationException('Isi alasan pembatalan dan PIN apoteker.');
+    }
+    final pemeriksa = batal
+        ? await PenggunaRepository(_appDb, clock: _clock)
+            .verifikasiPin(penggunaId: apotekerId, pin: pinBatal!)
+        : null;
     final now = _clock();
     final waktuSkrining = formatWaktuMutasi(now);
 
     await _db.transaction((txn) async {
       final apoteker = await loadPenggunaInExecutor(txn, apotekerId);
-      if (apoteker == null) {
+      if (apoteker == null || (batal && apoteker.pinHash != pemeriksa?.pinHash)) {
         throw const DomainValidationException('Akun Apoteker tidak ditemukan.');
       }
       RbacEvaluator.assertAllowed(
@@ -991,6 +1001,7 @@ class ResepRepository {
           'catatan': statusTujuan == StatusResep.ditangguhkan && await _audit(txn, existing) != null
               ? catatanPetugas(existing.catatan) : existing.catatan,
           'status': statusTujuan.dbValue,
+          if (batal) 'alasan': alasanBatal!.trim(),
           'skrining_administratif': administratif.dbValue,
           'skrining_farmasetik': farmasetik.dbValue,
           'skrining_klinis': klinis.dbValue,
@@ -1005,7 +1016,7 @@ class ResepRepository {
         whereArgs: <Object?>[resepId],
       );
 
-      await insertAuditApotekInTxn(
+      final audit = await insertAuditApotekInTxn(
         txn,
         now: now,
         aksi: 'skrining_resep_${statusTujuan.dbValue}',
@@ -1018,6 +1029,7 @@ class ResepRepository {
           'farmasetik': farmasetik.dbValue,
           'klinis': klinis.dbValue,
           'status': statusTujuan.dbValue,
+          if (batal) 'alasan': alasanBatal!.trim(),
           if (statusTujuan == StatusResep.ditangguhkan) ...{
             'revisi': _waktuRevisi(now, existing),
             'alasan': [catatanAdministratif, catatanFarmasetik, catatanKlinis],
@@ -1026,6 +1038,9 @@ class ResepRepository {
         uuid: _uuid,
       );
 
+      if (batal && audit == null) {
+        throw const DomainValidationException('Pembatalan gagal dicatat dalam audit.');
+      }
       await _kirimResep(txn, resepId, now, dasar: dasar);
     });
 

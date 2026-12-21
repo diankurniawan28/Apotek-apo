@@ -102,8 +102,7 @@ class _DeviceEnv {
       pengaturanRepository: pengaturanRepo,
       clock: clock,
     );
-    // Salt deterministik: PBKDF2 120.000 iterasi di Windows runner cukup
-    // lambat untuk membuat tes sinkron 2 perangkat flaky (timeout 30 detik).
+    // Salt tetap hanya untuk data sintetis. Biaya verifikasi PIN tetap sama.
     penggunaRepo = PenggunaRepository(appDb, clock: clock, random: Random(1));
     keuanganRepo = KeuanganRepository(appDb, clock: clock);
     resepRepo = ResepRepository(appDb, clock: clock);
@@ -474,10 +473,34 @@ void main() {
       expect(stateB.batasiTerkendaliUtama, isTrue);
     }
 
+    final waktuSync = Stopwatch();
+    Future<void> ukurRetur(String nama, Future<void> Function() uji) async {
+      final total = Stopwatch()..start();
+      waktuSync.reset();
+      final berjalan = uji();
+      var selesai = false;
+      // Timeout penguji tidak membatalkan Future yang masih memakai kedua SQLite.
+      addTearDown(() async {
+        if (!selesai) await berjalan;
+      });
+      try {
+        await berjalan;
+      } finally {
+        selesai = true;
+        stdout.writeln('Durasi $nama: total=${total.elapsedMilliseconds}ms '
+            'syncBothDirections=${waktuSync.elapsedMilliseconds}ms');
+      }
+    }
+
     Future<void> syncBothDirections() async {
-      await devA.syncRepo.syncNow();
-      await devB.syncRepo.syncNow();
-      await devA.syncRepo.syncNow();
+      waktuSync.start();
+      try {
+        await devA.syncRepo.syncNow();
+        await devB.syncRepo.syncNow();
+        await devA.syncRepo.syncNow();
+      } finally {
+        waktuSync.stop();
+      }
     }
 
     setUp(() async {
@@ -2674,36 +2697,21 @@ void main() {
       const versiLama = [21, 24, 25];
       final pisah = Platform.isWindows && versiPengirim >= 26;
       final jalur = pisah ? [for (final v in versiLama) [v]] : [versiLama];
-      Future<void> jalankan(List<int> penerima) async {
-        final berjalan = ujiRetur(penerima);
-        var selesai = false;
-        addTearDown(() async {
-          if (!selesai) await berjalan;
-        });
-        try {
-          await berjalan;
-        } finally {
-          selesai = true;
-        }
-      }
-
       for (final penerima in jalur) {
         final tujuan = pisah ? ' ke v${penerima.single}' : '';
         final nama = 'Retur sinkron tanpa tautan laci: $label$tujuan';
-        // Sinkron 2 perangkat di Windows runner lebih lambat daripada Linux;
-        // timeout default 30 detik tercapai meski fungsinya benar.
-        test(nama, () => jalankan(penerima),
+        test(nama, () => ukurRetur(nama, () => ujiRetur(penerima)),
             timeout: Platform.isWindows
                 ? const Timeout(Duration(minutes: 2))
                 : null);
-        if (Platform.isWindows && (versiPengirim == 24 || versiPengirim == 27)) {
-          test('$nama (ulangan)', () => jalankan(penerima),
+        if (Platform.isWindows && const {24, 26, 27}.contains(versiPengirim)) {
+          test('$nama (ulangan)', () => ukurRetur(nama, () => ujiRetur(penerima)),
               timeout: const Timeout(Duration(minutes: 2)));
         }
       }
     }
 
-    test('Bukti Luar Shift yang pulih membuka sengketa atas konfirmasi v26', () async {
+    Future<void> ujiSengketaV26() async {
       final dir = await createDatabaseDirectory('apotek-sengketa-luar-shift-');
       Future<_DeviceEnv> buka(String nama, int versi, DateTime Function() clock) async =>
           _DeviceEnv(
@@ -3038,7 +3046,9 @@ void main() {
           }
         }
       }
-    });
+    }
+    const sengketaV26 = 'Bukti Luar Shift yang pulih membuka sengketa atas konfirmasi v26';
+    test(sengketaV26, () => ukurRetur(sengketaV26, ujiSengketaV26));
 
     for (final (label, dipilih, buktiShiftSama) in [
       ('konfirmasi lalu bukti shift yang sama', true, true),

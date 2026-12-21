@@ -173,6 +173,38 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
     }
   }
 
+  Future<({String alasan, String pin})?> _konfirmasiBatal(String nama) {
+    var alasan = '';
+    var pin = '';
+    return showDialog<({String alasan, String pin})>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Batalkan resep?'),
+        content: SingleChildScrollView(child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('${_detail!.resep.nomorResep} • $nama'),
+            const Text('Periksa resep asli dan riwayat pengambilan. Pembatalan bersifat final. '
+                'Bahan racikan yang terpakai tidak kembali ke stok.'),
+            TextField(key: const Key('alasan-batal-resep'),
+                decoration: const InputDecoration(labelText: 'Alasan pembatalan'),
+                onChanged: (v) => alasan = v),
+            TextField(key: const Key('pin-batal-resep'), obscureText: true,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'PIN apoteker'),
+                onChanged: (v) => pin = v),
+          ],
+        )),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Kembali')),
+          FilledButton(key: const Key('konfirmasi-batal-resep'),
+              onPressed: () => Navigator.pop(ctx, (alasan: alasan, pin: pin)),
+              child: const Text('Ya, batalkan')),
+        ],
+      ),
+    );
+  }
+
   Future<void> _simpanSkrining(StatusResep statusTujuan) async {
     if (_submitting) return;
     final apotekerId = _selectedApotekerId;
@@ -189,9 +221,17 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
       _bannerMessage = null;
     });
     try {
+      final versi = _detail!.versiDiperiksa;
+      final batal = statusTujuan == StatusResep.dibatalkan;
+      final keputusan = batal
+          ? await _konfirmasiBatal(_licensedApotekerList.firstWhere((u) => u.id == apotekerId).nama)
+          : null;
+      if (!mounted || (batal && keputusan == null)) return;
       await widget.resepRepository.simpanSkriningResep(
         resepId: widget.resepId,
-        versiDiperiksa: _detail!.versiDiperiksa,
+        versiDiperiksa: versi,
+        alasanBatal: keputusan?.alasan,
+        pinBatal: keputusan?.pin,
         administratif: _skrAdmin,
         farmasetik: _skrFarm,
         klinis: _skrKlin,
@@ -1823,6 +1863,13 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                   spacing: 8,
                   runSpacing: 8,
                   children: <Widget>[
+                    if (_konflikRsp == null)
+                      TextButton(
+                        key: const Key('batal-resep'),
+                        onPressed: _submitting || apotekers.isEmpty
+                            ? null : () => _simpanSkrining(StatusResep.dibatalkan),
+                        child: const Text('Batalkan resep'),
+                      ),
                     OutlinedButton(
                       onPressed: _submitting
                           ? null

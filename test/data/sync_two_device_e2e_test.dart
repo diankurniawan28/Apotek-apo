@@ -173,6 +173,9 @@ class _LocalSyncTestServer {
   final Map<String, bool> _pairingCodes = <String, bool>{};
   final List<Map<String, Object?>> _events = <Map<String, Object?>>[];
   final Map<String, int> _eventSeqById = <String, int>{};
+  final sembunyikan = <String>{};
+  bool ubahTarikBiasa = false;
+  int tarikanDiubah = 0;
   final replayOverrides = <String, Map<String, Object?>>{};
   final unavailableForReplay = <String>{};
   int Function(Map<String, Object?>)? urutanPushBerikutnya;
@@ -383,9 +386,19 @@ class _LocalSyncTestServer {
       final matched = _events
           .where((e) =>
               (e['server_seq'] as int) > sinceSeq &&
+              !sembunyikan.contains(e['event_id']) &&
               (limit != 1 || !unavailableForReplay.contains(e['event_id'])))
           .take(limit)
           .toList();
+      if (limit > 1 && ubahTarikBiasa) {
+        for (var i = 0; i < matched.length; i++) {
+          final override = replayOverrides[matched[i]['event_id']];
+          if (override != null) {
+            matched[i] = {...matched[i], ...override};
+            tarikanDiubah++;
+          }
+        }
+      }
       if (limit == 1 && matched.isNotEmpty) {
         final override = replayOverrides[matched.first['event_id']];
         if (override != null) matched[0] = {...matched.first, ...override};
@@ -7365,7 +7378,8 @@ void main() {
     );
 
     const gangguan = ['paket hilang', 'ID berubah', 'urutan berubah', 'isi berubah',
-        'akun berubah', 'tanpa bukti awal'];
+        'akun berubah', 'tanpa bukti awal', 'putus nominal', 'putus akun',
+        'putus tiket lama selesai'];
     const paketLama = ['jurnal dahulu', 'batal dahulu', 'sah terlambat',
         'tanggal sah', 'normal sah', 'normal kembar'];
     for (final (urutan, balik) in [
@@ -7547,11 +7561,30 @@ void main() {
               ''', [kode])).single['saldo'] as int;
           final kasAwal = await saldoAkun(AkunKode.kas);
           final persediaanAwal = await saldoAkun(AkunKode.persediaan);
-          final tanpaBukti = urutan == 'tanpa bukti awal';
+          final putus = urutan.startsWith('putus');
+          final lamaSelesai = urutan == 'putus tiket lama selesai';
+          final tanpaBukti = urutan == 'tanpa bukti awal' || lamaSelesai;
+          if (putus) {
+            kirim('pembelian_posted', 'sumber-sah');
+            server.sembunyikan.add('sumber-sah');
+          }
           const id = 'jurnal-tertunda';
           kirim('pembelian', id);
           final seq = server._events.last['server_seq'] as int;
-          await devA.syncRepo.syncNow();
+          if (putus) {
+            await devA.appDb.db.execute('''
+              CREATE TEMP TRIGGER putus_jurnal BEFORE INSERT ON sync_applied_events
+              WHEN NEW.event_id = 'jurnal-tertunda' AND NEW.status = 'gagal'
+              BEGIN SELECT RAISE(ABORT, 'putus sesudah tiket'); END
+            ''');
+            await expectLater(devA.syncRepo.syncNow(), throwsA(isA<DatabaseException>()
+                .having((e) => e.toString(), 'titik putus', contains('putus sesudah tiket'))));
+            await buka();
+            server.sembunyikan.clear();
+            server.ubahTarikBiasa = true;
+          } else {
+            await devA.syncRepo.syncNow();
+          }
           expect(await saldo(), awal);
           Future<List<Map<String, Object?>>> tiket() => devA.appDb.db.query(
               'sync_konflik', where: "tipe_konflik = 'jurnal_beracun' AND entitas_id = ?",
@@ -7560,16 +7593,22 @@ void main() {
             // Simulasikan tiket versi lama tanpa sidik jari, dengan paket asli tersedia.
             final detail = jsonDecode((await tiket()).single['detail_json'] as String) as Map;
             expect(detail.remove('jurnal_sha256'), isNotNull);
-            await devA.appDb.db.update('sync_konflik', {'detail_json': jsonEncode(detail)},
+            await devA.appDb.db.update('sync_konflik', {
+              'detail_json': jsonEncode(detail), if (lamaSelesai) 'status': 'selesai',
+            },
                 where: 'entitas_id = ?', whereArgs: [id]);
           }
           final terbuka = await tiket();
-          expect(terbuka.single['status'], 'terbuka');
-          final awalGagal = (await devA.appDb.db.query('sync_applied_events',
-              where: 'event_id = ?', whereArgs: [id])).single;
-          expect(awalGagal['status'], 'gagal');
-          expect(awalGagal['server_seq'], seq);
-          if (urutan == 'isi berubah' || urutan == 'akun berubah') {
+          expect(terbuka.single['status'], lamaSelesai ? 'selesai' : 'terbuka');
+          final awalGagal = await devA.appDb.db.query('sync_applied_events',
+              where: 'event_id = ?', whereArgs: [id]);
+          if (putus) {
+            expect(awalGagal, isEmpty);
+          } else {
+            expect(awalGagal.single['status'], 'gagal');
+            expect(awalGagal.single['server_seq'], seq);
+          }
+          if (urutan == 'isi berubah' || urutan == 'akun berubah' || (putus && !lamaSelesai)) {
             // Hanya jawaban pengambilan ulang yang berubah. Arsip asli tetap Rp2.000.
             final asli = server._events[seq - 1]['payload'] as Map;
             final salinan = jsonDecode(jsonEncode(asli)) as Map<String, dynamic>;
@@ -7577,7 +7616,7 @@ void main() {
             expect(kepala['sumber_id'], b);
             expect(kepala['total_debit'], 2000);
             expect(kepala['total_kredit'], 2000);
-            if (urutan == 'akun berubah') {
+            if (urutan == 'akun berubah' || urutan == 'putus akun') {
               final debit = (salinan['baris'] as List).cast<Map>().singleWhere((r) => r['debit'] == 2000);
               final kas = (await devA.appDb.db.query('akun',
                   where: 'kode = ?', whereArgs: [AkunKode.kas])).single['id'];
@@ -7604,15 +7643,20 @@ void main() {
           server.saatPull = (sejak, batas) {
             if (sejak == seq - 1 && batas == 1) percobaan++;
           };
-          kirim('pembelian_posted', 'sumber-sah');
+          if (!putus) kirim('pembelian_posted', 'sumber-sah');
           Future<void> periksa() async {
             final db = devA.appDb.db;
             final event = (await db.query('sync_applied_events',
                 where: 'event_id = ?', whereArgs: [id])).single;
             expect(event['status'], 'gagal');
             expect(event['server_seq'], seq);
-            final sekarang = await tiket();
-            expect(sekarang.single['id'], terbuka.single['id']);
+            final semua = await tiket();
+            if (lamaSelesai) {
+              expect(semua, hasLength(2));
+              expect(semua.singleWhere((t) => t['status'] == 'selesai'), terbuka.single);
+            }
+            final sekarang = semua.where((t) => t['status'] == 'terbuka');
+            if (!lamaSelesai) expect(sekarang.single['id'], terbuka.single['id']);
             expect(sekarang.single['status'], 'terbuka');
             expect(await devA.syncRepo.countOpenConflicts(), 1);
             const status = SyncStatus.peringatanKonflik;
@@ -7646,7 +7690,8 @@ void main() {
           await periksa();
           final setelahSumber = await saldo();
           await devA.syncRepo.syncNow();
-          expect(percobaan, 2);
+          if (putus && !lamaSelesai) expect(server.tarikanDiubah, 1);
+          expect(percobaan, putus ? 1 : 2);
           await periksa();
           await buka();
           await periksa();
@@ -7678,7 +7723,7 @@ void main() {
             await buka();
             await lengkap();
             expect(await saldo(), pulih);
-            expect(percobaan, 3);
+            expect(percobaan, putus ? 2 : 3);
           }
           return;
         }

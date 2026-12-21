@@ -39,7 +39,7 @@ import 'galeri_sintetis.dart';
 
 void main() {
   for (final skenario in ['K2-Bone tanpa barcode, konflik, izin dan batas penjualan',
-      'tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan', 'hapus Strip', 'hapus Strip bersama Tablet',
+      'Strip senama', 'tunai', 'QRIS', 'isi', 'pembulatan', 'ketik dan scan', 'hapus Strip', 'hapus Strip bersama Tablet',
       'diskon bentrok', 'diskon tunggal', 'diskon minus',
       'resep identik beda tanggal R2 tolak R1 lalu struk',
       'resep identik beda tanggal kontrol R1',
@@ -67,7 +67,8 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
   final bersama = skenario == 'hapus Strip bersama Tablet';
   final hapus = bersama || skenario == 'hapus Strip';
   final diskon = skenario.startsWith('diskon');
-  final isi = denganStrip || diskon || hapus || skenario == 'isi';
+  final senama = skenario == 'Strip senama';
+  final isi = senama || denganStrip || diskon || hapus || skenario == 'isi';
   final manual = skenario == 'ketik dan scan';
   final pembayaran = resep || hapus || manual || isi || ['tunai', 'QRIS', 'pembulatan'].contains(skenario);
   const strip = SatuanObat(id: 'strip', obatId: 'A', namaSatuan: 'Strip',
@@ -121,6 +122,8 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         for (final n in [2, 3])
           SatuanObat(id: 'rx$n', obatId: 'RX', namaSatuan: n == 2 ? 'Strip' : 'Box',
               faktorKeDasar: n, hargaJual: 5250 * n),
+      if (senama && id == 'B') const SatuanObat(id: 'stripB', obatId: 'B', namaSatuan: 'Strip',
+          faktorKeDasar: 3, hargaJual: 7500),
       if (isi && id == 'A') strip.copyWith(faktorKeDasar: denganStrip ? 10 : 2)]);
     await stok.catatStokMasuk(obatId: id, jenisMutasi: JenisMutasi.saldoAwal,
         nomorBatch: 'B-$id', tanggalEdInput: id == 'ED' ? '10/2026' : '10/2028',
@@ -148,7 +151,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
   const cocok = {...nama, 'nieBpom': 'UJIA', 'kekuatan': '10mg',
       'bentukSediaan': 'Tablet', 'kemasan': 'Tablet'};
   if (!manual) expect(cocokkanFoto(cocok, items).single.satuan.barcode, isNull);
-  expect(cocokkanFoto(nama, items), hasLength(isi ? 3 : 2));
+  expect(cocokkanFoto(nama, items), hasLength(senama ? 4 : isi ? 3 : 2));
   if (!isi) expect(cocokkanFoto({'nieBpom': 'UJIA'}, items).single.produk.obat.id, 'A');
   for (final field in cocok.keys) {
     expect(cocokkanFoto({...cocok, field: 'konflik'}, items), isEmpty, reason: field);
@@ -1117,6 +1120,20 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     return;
   }
 
+  if (senama) {
+    await foto({...nama, 'kemasan': 'Strip'});
+    expect(tester.widget<FilledButton>(add).onPressed, isNull);
+    for (final (id, jumlah) in [('strip', 2), ('stripB', 3)]) {
+      final tile = find.byKey(ValueKey('kemasan-$id'));
+      expect(find.descendant(of: tile, matching: find.textContaining('isi $jumlah Tablet')), findsOneWidget);
+      await tap(tile);
+      expect(tester.widget<ListTile>(tile).selected, isTrue);
+    }
+    await tap(find.text('Batal'));
+    expect(await snapshot(), before);
+    expect(await db.db.query('transaksi'), isEmpty);
+    return;
+  }
   final kemasan = {...cocok, if (isi) 'kemasan': 'Strip'};
   final pilih = find.byKey(ValueKey(isi ? 'kemasan-strip' : 'kemasan-uA'));
   if (manual) {

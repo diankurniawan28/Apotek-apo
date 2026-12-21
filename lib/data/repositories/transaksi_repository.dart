@@ -1178,6 +1178,7 @@ class TransaksiRepository {
       if (penyerahan != null) {
         await swamedikasi.rekamPenyerahan(txn, penyerahan, transaksiId, now);
       }
+      if (linkedResep != null) await _appDb.gunakanHakSerah(linkedResep.id);
       return TransaksiDetail(
         transaksi: transaksi,
         infoFarmasi: infoRow,

@@ -8734,13 +8734,36 @@ void main() {
       expect(await devA.appDb.db.query('transaksi'), hasLength(1));
       expect(await devA.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 18, 'karantina': 0}]);
       await devA.close();
+      final sesudah = await File(path).copy('${dir.path}/sesudah.db');
+      Future<void> cekTertahan(_DeviceEnv dev, String shiftId, String pesan) async {
+        final db = dev.appDb.db;
+        Future<List<Object>> efek() async => [
+          for (final t in ['resep', 'resep_item', 'transaksi', 'mutasi_stok', 'batch_obat',
+              'audit_apotek', 'jurnal', 'jurnal_baris', 'sync_outbox', 'sync_konflik', 'shift_kasir'])
+            await db.query(t, orderBy: 'id'),
+        ];
+        final awal = await efek();
+        final tolak = throwsA(isA<DomainValidationException>()
+            .having((e) => e.message, 'alasan', contains(pesan)));
+        await expectLater(dev.resepRepo.validasiSiapSerahKeKasir(r.id), tolak);
+        await expectLater(bayar(dev, shiftId), tolak);
+        if (pesan == 'hak serah') {
+          final d = (await dev.resepRepo.getResepDetail(r.id))!;
+          await expectLater(dev.resepRepo.catatPeracikan(
+            resepId: r.id, versiDiperiksa: d.versiDiperiksa, resepItemId: d.items.single.item.id,
+            bentuk: BentukRacikan.puyer, jumlahSediaan: 2, satuanSediaan: 'Bungkus',
+            aturanPakai: 'Uji', aktorId: apj.id,
+          ), tolak);
+        }
+        expect(await efek(), awal);
+      }
       await sebelum.copy(path);
       devA = await buka(path);
-      expect(await devA.appDb.db.query('transaksi'), isEmpty);
       final shiftUlang = await devA.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
-      await bayar(devA, shiftUlang.id);
-      expect(await devA.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 18, 'karantina': 0}]);
-      for (final snapshot in [sebelum, konflik]) {
+      await cekTertahan(devA, shiftUlang.id, 'hak serah');
+      expect(await devA.appDb.db.query('transaksi'), isEmpty);
+      expect(await devA.appDb.db.rawQuery(saldoBatchPatch), [{'aktif': 20, 'karantina': 0}]);
+      for (final snapshot in [sebelum, konflik, sesudah]) {
         for (final sama in [false, true]) {
           await devB.close();
           final tujuan = '${snapshot.path}-$sama.db';
@@ -8749,17 +8772,8 @@ void main() {
           devB = await buka(tujuan);
           expect((await devB.syncRepo.getSyncState()).deviceId, asal);
           final db = devB.appDb.db;
-          expect(await db.query('transaksi'), isEmpty);
-          final shift = await devB.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
-          Future<List<Object>> efek() async => [
-            for (final t in ['resep', 'resep_item', 'transaksi', 'mutasi_stok', 'audit_apotek',
-                'jurnal', 'jurnal_baris', 'sync_outbox', 'sync_konflik', 'shift_kasir'])
-              await db.query(t, orderBy: 'id'),
-          ];
-          final awal = await efek();
-          if (snapshot == sebelum && sama) {
-            // Salinan manual identik kehilangan seluruh bukti yang dibuat sesudah snapshot.
-            await bayar(devB, shift.id);
+          if (snapshot == sesudah) {
+            await cekTertahan(devB, shiftA.id, 'Hanya resep');
             expect(await db.query('transaksi'), hasLength(1));
             expect(await db.rawQuery(saldoBatchPatch), [{'aktif': 18, 'karantina': 0}]);
             expect(await db.rawQuery('''
@@ -8767,11 +8781,9 @@ void main() {
               WHERE a.kode = ? AND b.debit > 0
             ''', [AkunKode.kas]), [{'debit': 1000}]);
           } else {
-            final tolak = throwsA(isA<DomainValidationException>().having(
-                (e) => e.message, 'alasan', contains(snapshot == konflik ? 'konfirmasi RSP' : 'hak serah')));
-            await expectLater(devB.resepRepo.validasiSiapSerahKeKasir(r.id), tolak);
-            await expectLater(bayar(devB, shift.id), tolak);
-            expect(await efek(), awal);
+            expect(await db.query('transaksi'), isEmpty);
+            final shift = await devB.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
+            await cekTertahan(devB, shift.id, snapshot == konflik ? 'konfirmasi RSP' : 'hak serah');
           }
         }
       }

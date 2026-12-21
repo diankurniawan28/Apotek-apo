@@ -1,9 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../domain/models/domain_exceptions.dart';
 import '../../domain/utils/hlc_clock.dart';
 import '../repositories/putusan_sengketa_retur.dart';
 import '../repositories/retur_luar_shift.dart';
@@ -25,6 +28,38 @@ class AppDatabase {
     final id = await file.readAsString();
     if (id.length != 36) throw StateError('Identitas instalasi resep tidak valid.');
     return id;
+  }
+
+  File? _hakSerah(String resepId) {
+    if (db.path == inMemoryDatabasePath) return null;
+    final nama = sha256.convert(utf8.encode('$instalasiResep:$resepId'));
+    return File(p.join('${db.path}.serah', '$nama'));
+  }
+
+  Future<void> buatHakSerah(String resepId) async {
+    final hak = _hakSerah(resepId);
+    if (hak == null) return;
+    await hak.parent.create(recursive: true);
+    await hak.create(exclusive: true);
+  }
+
+  Future<bool> hakSerahTersedia(String resepId) async {
+    final hak = _hakSerah(resepId);
+    if (hak == null) return true;
+    return await hak.exists() && !await File('${hak.path}.terpakai').exists();
+  }
+
+  // Jika commit SQLite gagal sesudah ini, tahan penyerahan untuk pemeriksaan.
+  Future<void> gunakanHakSerah(String resepId) async {
+    final hak = _hakSerah(resepId);
+    if (hak == null) return;
+    try {
+      await hak.rename('${hak.path}.terpakai');
+    } on FileSystemException {
+      throw const DomainValidationException(
+        'Tidak dapat memastikan hak serah. Minta apoteker memeriksa riwayat pengambilan.',
+      );
+    }
   }
 
   static const int schemaVersion = 29;

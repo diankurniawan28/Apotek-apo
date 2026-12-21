@@ -1001,7 +1001,6 @@ class ResepRepository {
           'catatan': statusTujuan == StatusResep.ditangguhkan && await _audit(txn, existing) != null
               ? catatanPetugas(existing.catatan) : existing.catatan,
           'status': statusTujuan.dbValue,
-          if (batal) 'alasan': alasanBatal!.trim(),
           'skrining_administratif': administratif.dbValue,
           'skrining_farmasetik': farmasetik.dbValue,
           'skrining_klinis': klinis.dbValue,

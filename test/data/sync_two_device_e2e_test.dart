@@ -7331,9 +7331,16 @@ void main() {
       },
     );
 
-    for (final urutan in ['jurnal dahulu', 'batal dahulu', 'sah terlambat',
-        'v29 sah', 'v29 duplikat', 'v29 applied sah', 'v29 applied duplikat']) {
-      test('Faktur lama tanpa referensi: $urutan', () async {
+    const paketLama = ['jurnal dahulu', 'batal dahulu', 'sah terlambat',
+        'tanggal sah', 'normal sah', 'normal kembar'];
+    for (final (urutan, balik) in [
+      for (final jalur in paketLama)
+        for (final arah in [false, true]) (jalur, arah),
+      for (final jalur in ['v29 sah', 'v29 duplikat', 'v29 applied sah', 'v29 applied duplikat'])
+        (jalur, false),
+    ]) {
+      final arah = balik ? 'utama ke pendamping' : 'pendamping ke utama';
+      test('Faktur lama tanpa referensi: $urutan ($arah)', () async {
         final dir = await createDatabaseDirectory('jurnal-pbf-');
         final migrasi = urutan.startsWith('v29');
         Future<void> buka([int versi = AppDatabase.schemaVersion]) async {
@@ -7343,6 +7350,10 @@ void main() {
               clock: () => clockA);
         }
         await buka(migrasi ? 29 : AppDatabase.schemaVersion);
+        // devA selalu penerima berkas SQLite yang dibuka ulang, apa pun perannya.
+        if (balik) {
+          (devA, devB) = (devB, devA);
+        }
         await pairAandB();
         await buatStokPatch();
         const sup = Supplier(id: 'sup-pbf', kodeSupplier: 'SUP-A-0020',
@@ -7350,6 +7361,11 @@ void main() {
             createdAt: '2026-12-06T10:00:00Z', updatedAt: '2026-12-06T10:00:00Z');
         await devA.supplierRepo.saveSupplier(sup);
         await syncBothDirections();
+        if (balik) {
+          (devA, devB) = (devB, devA);
+        }
+        final asal = await devB.syncRepo.getSyncState();
+        expect(asal.deviceRole, balik ? DeviceRole.utama : DeviceRole.pendamping);
         Future<String> posting(_DeviceEnv dev, String nomor) async {
           final draft = await dev.pembelianRepo.saveDraftPembelian(
             supplierId: sup.id, nomorFaktur: nomor,
@@ -7363,9 +7379,10 @@ void main() {
           await dev.pembelianRepo.postingPembelian(draft.pembelian.id);
           return draft.pembelian.id;
         }
-        final sah = urutan == 'sah terlambat';
+        final normal = urutan.startsWith('normal');
+        final sah = urutan == 'sah terlambat' || (!migrasi && urutan.endsWith(' sah'));
         final a = await posting(devA, 'PBF-1');
-        final b = await posting(devB, sah ? 'PBF-2' : 'PBF-1');
+        final b = await posting(devB, urutan == 'sah terlambat' ? 'PBF-2' : 'PBF-1');
         expect(a, isNot(b));
         await devA.syncRepo.syncNow();
         if (!sah && !migrasi) {
@@ -7405,7 +7422,7 @@ void main() {
         }
         void kirim(String nama, String id) {
           final event = paket[nama]!;
-          server.injectRawEvent(eventId: id, sourceDeviceId: 'hp-b',
+          server.injectRawEvent(eventId: id, sourceDeviceId: asal.deviceId,
               aggregateType: event['aggregate_type'] as String,
               aggregateId: event['aggregate_id'] as String,
               eventType: event['event_type'] as String,
@@ -7478,10 +7495,15 @@ void main() {
           return;
         }
         final awal = await saldo();
+        final jurnalLokal = (await devA.appDb.db.query('jurnal',
+            where: 'sumber_id = ?', whereArgs: [a])).single;
+        final jurnalMasuk = (paket['pembelian']!['payload'] as Map)['jurnal'] as Map;
+        expect(jurnalMasuk['id'], isNot(jurnalLokal['id']));
+        expect(jurnalMasuk['nomor_jurnal'], isNot(jurnalLokal['nomor_jurnal']));
         final tahap = [
           if (urutan == 'batal dahulu') ...['pembelian_reversed', 'batal_faktur_pbf'],
-          'pembelian', 'pembelian_posted',
-          if (urutan == 'jurnal dahulu') ...['pembelian_reversed', 'batal_faktur_pbf'],
+          if (normal) ...['pembelian_posted', 'pembelian'] else ...['pembelian', 'pembelian_posted'],
+          if (urutan == 'jurnal dahulu' || urutan == 'normal kembar') ...['pembelian_reversed', 'batal_faktur_pbf'],
         ];
         var diterima = false;
         final dikirim = <String>[];
@@ -7489,9 +7511,14 @@ void main() {
           for (final nama in tahap) {
             dikirim.add('uji-$nama-$putaran');
             kirim(nama, dikirim.last);
+            if (normal && nama == 'pembelian_posted') {
+              diterima = true;
+              continue;
+            }
             await devA.syncRepo.syncNow();
             if (nama == 'pembelian_posted') diterima = true;
-            if (putaran == 0 && ((sah && !diterima) || (!sah && nama == 'pembelian_posted'))) {
+            final cekDuplikat = !sah && nama == (normal ? 'pembelian' : 'pembelian_posted');
+            if (putaran == 0 && ((sah && !diterima) || cekDuplikat)) {
               final tiket = (await devA.appDb.db.query('sync_konflik',
                   where: 'entitas_id = ? AND tipe_konflik = ?',
                   whereArgs: sah ? [dikirim.first, 'jurnal_beracun'] : [b, 'duplikat_faktur_pbf'])).single;
@@ -7512,7 +7539,16 @@ void main() {
               final tunggu = await db.query('sync_konflik',
                   where: "tipe_konflik = 'jurnal_beracun' AND entitas_id = ?",
                   whereArgs: [dikirim.first]);
-              expect(tunggu.single['status'], sah || diterima ? 'selesai' : 'terbuka');
+              if (normal) {
+                expect(tunggu, isEmpty);
+              } else {
+                expect(tunggu.single['status'], sah || diterima ? 'selesai' : 'terbuka');
+              }
+              expect(await db.rawQuery('''
+                SELECT b.jurnal_id FROM jurnal_baris b JOIN akun a ON a.id = b.akun_id
+                JOIN jurnal j ON j.id = b.jurnal_id
+                WHERE a.kode = ? AND j.sumber_id IN (?, ?)
+              ''', [AkunKode.kas, a, b]), isEmpty);
               if (!sah || !diterima) expect(await saldo(), awal, reason: nama);
               final jumlah = sah && diterima ? 2 : 1;
               await cekJurnal(jumlah);

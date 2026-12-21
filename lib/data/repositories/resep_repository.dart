@@ -82,7 +82,9 @@ class ResepRepository {
       final data = jsonDecode(audit);
       if (resep.status == StatusResep.ditangguhkan &&
           (data is! Map || resep.waktuSkrining == null ||
-           data['siklus_tunda'] != resep.waktuSkrining)) return false;
+           data['siklus_tunda'] != resep.waktuSkrining)) {
+        return false;
+      }
       return data is Map && data['nomor'] == resep.nomorResep &&
           data['versi'] == await _versi(db, resep, catatanPetugas(resep.catatan));
     } on FormatException {

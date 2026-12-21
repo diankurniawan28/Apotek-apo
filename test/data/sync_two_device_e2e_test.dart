@@ -8627,6 +8627,7 @@ void main() {
       final lokal = await detail();
       final token = await devB.resepRepo.konflikRsp(lokal.resep);
       expect(token, isNotNull);
+      final shift = await devB.shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 5000);
       final awal = await keadaan();
       await expectLater(catat(devB), ditolak('Konflik resep'));
       await expectLater(skrining(devB, StatusResep.terskrin), ditolak('Konflik resep'));
@@ -8639,6 +8640,7 @@ void main() {
         items: [CartItemRequest(obat: obatPatch, satuan: satuanObatPatch.first, qtyInput: 4)],
         infoFarmasi: InfoFarmasiInput(resepId: r.id, noResep: r.nomorResep),
         resepId: r.id, metodeBayar: MetodeBayar.tunai, nominalDiterima: 2000,
+        shiftId: shift.id, petugasId: apj.id,
       ), ditolak('Ditangguhkan'));
       expect(await keadaan(), awal);
       await catat(devB, tiket: token);

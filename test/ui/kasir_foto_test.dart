@@ -13,6 +13,7 @@ import 'dart:io';
 import 'dart:convert';
 
 import 'package:apotek_app/data/db/app_database.dart';
+import 'package:apotek_app/data/repositories/jurnal_repository.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/pengaturan_repository.dart';
 import 'package:apotek_app/data/repositories/pengguna_repository.dart';
@@ -263,6 +264,80 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     Future<List<Object>> keadaan() async => [
       for (final table in tabelResep) await db.db.query(table, orderBy: 'id'),
     ];
+    Future<void> cekSetelahBuka(List<CartItemRequest> items, {TransaksiDetail? nota}) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      final akhir = await keadaan();
+      final shiftAkhir = await db.db.query('shift_kasir', orderBy: 'id');
+      for (var i = 0; i < 2; i++) {
+        await tester.runAsync(db.close);
+        db = await bukaBerkas();
+        final resepBaru = ResepRepository(db, clock: () => now);
+        final detail = (await resepBaru.getResepDetail(id))!;
+        expect(detail.resep.status, nota == null ? StatusResep.dibatalkan : StatusResep.diserahkan);
+        expect(db.hakSerahTersedia(id), isFalse);
+        expect(await keadaan(), akhir);
+        for (final aksi in ['skrining_resep_dibatalkan', 'penyerahan_resep']) {
+          final ada = nota == null ? aksi == 'skrining_resep_dibatalkan' : aksi == 'penyerahan_resep';
+          expect(await db.db.query('audit_apotek',
+              where: 'entitas_id = ? AND aksi = ?', whereArgs: [id, aksi]), hasLength(ada ? 1 : 0));
+        }
+        final kas = await ShiftRepository(db, clock: () => now).hitungRingkasanShift(aktif.id);
+        expect(kas.totalTunai, 0);
+        expect(kas.ekspektasiKas, 0);
+        expect(kas.jumlahTransaksi, nota == null ? 0 : 1);
+        final total = items.fold<int>(0, (n, item) => n + item.qtyInput * item.satuan.hargaJual);
+        expect(kas.totalVoid, nota == null ? 0 : total);
+        if (nota == null) {
+          expect(await db.db.query('transaksi'), isEmpty);
+        } else {
+          final row = (await db.db.query('transaksi')).single;
+          expect(row['id'], nota.transaksi.id);
+          expect(row['status_transaksi'], 'dibatalkan');
+          for (final item in items) {
+            final batch = (await StokRepository(db, clock: () => now)
+                .listBatchSummaries(item.obat.id)).single;
+            expect(batch.saldoAktif, 12);
+          }
+          final jurnal = await db.db.query('jurnal', where: 'sumber_id = ?', whereArgs: [nota.transaksi.id]);
+          expect(jurnal, hasLength(4));
+          for (final jenis in ['void_penjualan', 'void_hpp']) {
+            final balik = jurnal.singleWhere((j) => j['tipe_sumber'] == jenis);
+            final asli = jurnal.singleWhere((j) => j['id'] == balik['jurnal_asal_id']);
+            expect(asli['tipe_sumber'], jenis == 'void_penjualan' ? 'penjualan' : 'hpp_penjualan');
+            final baris = await db.db.rawQuery('''
+              SELECT a.kode, SUM(b.debit) AS masuk, SUM(b.kredit) AS keluar
+              FROM jurnal_baris b JOIN akun a ON a.id = b.akun_id
+              WHERE b.jurnal_id = ? GROUP BY a.kode
+            ''', [balik['id']]);
+            final hpp = items.fold<int>(0, (n, item) => n + item.qtyInput * 2000);
+            final nilai = jenis == 'void_penjualan' ? total : hpp;
+            expect(baris, unorderedEquals([
+              {'kode': jenis == 'void_penjualan' ? AkunKode.penjualanObat : AkunKode.persediaan,
+                'masuk': nilai, 'keluar': 0},
+              {'kode': jenis == 'void_penjualan' ? AkunKode.kas : AkunKode.hppPenjualan,
+                'masuk': 0, 'keluar': nilai},
+            ]));
+          }
+        }
+        final ditolak = throwsA(isA<DomainValidationException>().having(
+            (e) => e.message, 'status', contains(detail.resep.status.label)));
+        await expectLater(resepBaru.validasiSiapSerahKeKasir(id), ditolak);
+        final transaksiBaru = TransaksiRepository(db, clock: () => now,
+            pengaturanRepository: PengaturanRepository(db, clock: () => now));
+        await expectLater(transaksiBaru.simpanPenjualan(
+          versiDiperiksa: detail.versiDiperiksa, items: items,
+          infoFarmasi: InfoFarmasiInput(noResep: draft.resep.nomorResep, resepId: id,
+              itemJumlahSesuaiResep: true, verifikasiResepAsli: true),
+          metodeBayar: MetodeBayar.tunai, nominalDiterima: total,
+          shiftId: aktif.id, petugasId: kasir.id, resepId: id,
+        ), ditolak);
+        expect(await keadaan(), akhir);
+        expect(await db.db.query('shift_kasir', orderBy: 'id'), shiftAkhir);
+        expect(db.hakSerahTersedia(id), isFalse);
+      }
+    }
+
     Future<void> ujiPembatalan({List<Object>? keadaanAwal, ResepRepository? repoAktif}) async {
       final repoBatal = repoAktif ?? repo;
       final awal = keadaanAwal ?? await keadaan();
@@ -292,6 +367,8 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
       expect(audit['waktu'], isNotEmpty);
       expect(jsonDecode(audit['detail_json'] as String)['alasan'], alasan);
       final akhir = await keadaan();
+      // Dari 17 tabel, 14 harus identik. Pembatalan mengubah status resep,
+      // mencatat audit dan dapat mengantrekan perubahan di sync_outbox.
       for (final (i, tabel) in tabelResep.indexed) {
         if (!const {'resep', 'audit_apotek', 'sync_outbox'}.contains(tabel)) {
           expect(akhir[i], awal[i], reason: tabel);
@@ -359,12 +436,11 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         shiftRepository: ShiftRepository(db, clock: () => now), clock: () => now,
       )));
       await tester.pumpAndSettle();
-      // Pembatalan tetap sah setelah gagal simpan: jejak audit terpisah dari
-      // penyerahan, dan 18 tabel lain tidak tersentuh.
       await ujiPembatalan(keadaanAwal: keadaanGagal,
           repoAktif: ResepRepository(db, clock: () => now));
       expect(db.hakSerahTersedia(id), isFalse,
           reason: 'pembatalan tidak menghidupkan kembali hak serah');
+      await cekSetelahBuka(items);
       return;
     }
     if (skenario == 'resep batal setelah serah') {
@@ -395,6 +471,10 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         metodeBayar: MetodeBayar.tunai, nominalDiterima: totalBayar,
         shiftId: aktif.id, petugasId: kasir.id, resepId: id,
       );
+      final kasLunas = await ShiftRepository(db, clock: () => now).hitungRingkasanShift(aktif.id);
+      expect(kasLunas.totalTunai, totalBayar);
+      expect(kasLunas.ekspektasiKas, totalBayar);
+      expect(kasLunas.totalVoid, 0);
       expect(db.hakSerahTersedia(id), isFalse);
       tester.view.physicalSize = const Size(800, 3600);
       await tester.pumpWidget(MaterialApp(key: UniqueKey(), home: ResepDetailScreen(
@@ -451,6 +531,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
         alasanBatal: 'Dicoba batal setelah void', pinBatal: '123456',
       ), throwsA(isA<DomainValidationException>().having(
           (e) => e.message, 'status', contains('final'))));
+      await cekSetelahBuka(items, nota: sah);
       return;
     }
     if (pemulihan) {

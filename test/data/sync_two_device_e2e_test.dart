@@ -175,6 +175,7 @@ class _LocalSyncTestServer {
   final List<Map<String, Object?>> _events = <Map<String, Object?>>[];
   final Map<String, int> _eventSeqById = <String, int>{};
   final sembunyikan = <String>{};
+  String? idTarikRekonsiliasi;
   bool ubahTarikBiasa = false;
   int tarikanDiubah = 0;
   final replayOverrides = <String, Map<String, Object?>>{};
@@ -391,6 +392,13 @@ class _LocalSyncTestServer {
               (limit != 1 || !unavailableForReplay.contains(e['event_id'])))
           .take(limit)
           .toList();
+      if (idTarikRekonsiliasi != null) {
+        for (var i = 0; i < matched.length; i++) {
+          if (matched[i]['event_type'] == 'rekonsiliasi_sync_selesai') {
+            matched[i] = {...matched[i], 'event_id': idTarikRekonsiliasi};
+          }
+        }
+      }
       if (limit > 1 && ubahTarikBiasa) {
         for (var i = 0; i < matched.length; i++) {
           final override = replayOverrides[matched[i]['event_id']];
@@ -1880,9 +1888,12 @@ void main() {
 
     for (final metode in ['Kas', 'Bank']) {
       for (final aDulu in [true, false]) {
-        for (final kasus in ['berbeda', 'senomor', 'identik', 'ID sama']) {
+        for (final kasus in ['berbeda', 'senomor', 'identik', 'ID sama', 'ID kiriman sama']) {
           test('Tempo simulasi dua utama $metode $kasus A dulu $aDulu', () async {
-            final salinan = kasus == 'ID sama';
+            final benturan = kasus == 'ID kiriman sama';
+            final salinan = kasus == 'ID sama' || benturan;
+            const idGanda = 'kiriman-sama';
+            if (benturan) server.idTarikRekonsiliasi = idGanda;
             final total = salinan ? 20000 : 30000;
             final dir = await createDatabaseDirectory('tempo-bukti-');
             var namaA = 'a.db';
@@ -1957,6 +1968,11 @@ void main() {
                 await dev.appDb.db.update('sync_state', {'device_role': 'utama'});
               }
               final selesai = await catat();
+              if (benturan) {
+                expect(await dev.appDb.db.update('sync_outbox', {'event_id': idGanda},
+                    where: "event_type = 'rekonsiliasi_sync_selesai' AND aggregate_id = ?",
+                    whereArgs: [tiket]), 1);
+              }
               jejak.add(jsonEncode(jsonDecode(selesai.detailJson!)['uang_keluar']));
             }
             expect(jejak.toSet(), hasLength(2));
@@ -1965,10 +1981,21 @@ void main() {
               if (i == 1) {
                 for (final dev in [devA, devB]) {
                   await dev.appDb.db.update('sync_state', {'last_pulled_seq': 0});
+                  if (salinan) {
+                    expect(await dev.appDb.db.update('sync_outbox', {'pushed_at': null},
+                        where: "event_type = 'rekonsiliasi_sync_selesai' AND aggregate_id = ?",
+                        whereArgs: [tiket]), 1);
+                  }
                 }
               }
               for (final dev in aDulu ? [devA, devB, devA] : [devB, devA, devB]) {
                 expect((await dev.syncRepo.syncNow()).failedCount, 0);
+              }
+              if (salinan) {
+                final tersimpan = server._events.where((e) =>
+                    e['event_type'] == 'rekonsiliasi_sync_selesai' && e['aggregate_id'] == tiket);
+                expect(tersimpan, hasLength(2));
+                expect(tersimpan.map((e) => e['event_id']).toSet(), hasLength(2));
               }
               if (i == 2) await bukaUlang();
               for (final dev in [devA, devB]) {
@@ -1991,6 +2018,14 @@ void main() {
                 expect(detail['selisih_refund'], tahan ? total : 15000);
                 if (salinan) {
                   expect(open.buktiDitahan, isTrue);
+                  expect(await db.query('sync_applied_events',
+                      where: "event_type = 'rekonsiliasi_sync_selesai' AND status = 'skipped_self'"),
+                      hasLength(1));
+                  final antre = (await db.query('sync_outbox',
+                      where: "event_type = 'rekonsiliasi_sync_selesai' AND aggregate_id = ?",
+                      whereArgs: [tiket])).single;
+                  if (benturan) expect(antre['event_id'], idGanda);
+                  expect(antre['pushed_at'], isNotNull);
                   expect(await db.rawQuery(
                       'SELECT akun_id, SUM(debit - kredit) AS saldo FROM jurnal_baris GROUP BY akun_id'),
                       unorderedEquals(saldo));

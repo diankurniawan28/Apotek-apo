@@ -52,6 +52,14 @@ void main() {
       final awal = foundation.debugPrint;
       final asal = Zone.current;
       final berkas = <String>[];
+      final gambarA = XFile.fromData(
+        (await tester.runAsync(() => gambarUji('PIN SINTETIS')))!,
+        name: 'sintetis.png',
+      );
+      final gambarB = XFile.fromData(
+        (await tester.runAsync(() => gambarUji('UJI ${kind.name}')))!,
+        name: 'sintetis.png',
+      );
       foundation.debugPrint = (String? pesan, {int? wrapWidth}) {
         log.add(pesan ?? '');
         awal(pesan, wrapWidth: wrapWidth);
@@ -65,8 +73,8 @@ void main() {
           }));
           final check = find.byType(CheckboxListTile);
           final send = find.widgetWithText(FilledButton, 'Kirim ke Gemini');
-          Future<Uint8List> pilih(String label) async {
-            galeri.gambar = (await tester.runAsync(() => gambarUji(label)))!;
+          Future<Uint8List> pilih(XFile gambar) async {
+            galeri.gambar = gambar;
             await tester.tap(find.text('Pilih gambar'));
             await tester.pump();
             for (var i = 0; i < 100; i++) {
@@ -88,13 +96,13 @@ void main() {
             return (preview.image as MemoryImage).bytes;
           }
 
-          final lama = await pilih('PIN SINTETIS');
+          final lama = await pilih(gambarA);
           final cache = painting.PaintingBinding.instance.imageCache;
           expect(cache.containsKey(MemoryImage(lama)), isTrue);
           await tester.tap(check);
           await tester.pumpAndSettle();
           expect(tester.widget<FilledButton>(send).onPressed, isNotNull);
-          final baru = await pilih('UJI ${kind.name}');
+          final baru = await pilih(gambarB);
           expect(baru, isNot(orderedEquals(lama)));
           expect(cache.statusForKey(MemoryImage(lama)).untracked, isTrue);
           expect(cache.containsKey(MemoryImage(baru)), isTrue);

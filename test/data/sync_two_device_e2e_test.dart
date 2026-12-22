@@ -5931,6 +5931,48 @@ void main() {
               WHERE k.tipe_sumber = 'koreksi' AND r.transaksi_id = ? AND a.kode = ?
             ''', [notaId, AkunKode.kas])).single['nominal'] as int;
             expect(refund, notaLain ? 0 : nominalKoreksi);
+            final masuk = await db.rawQuery('''
+              SELECT m.batch_id, m.efek_stok_aktif, m.efek_stok_karantina,
+                     i.qty_dasar, i.nilai_retur_item
+              FROM retur_penjualan r JOIN mutasi_stok m
+                ON m.jenis_ref = 'retur_penjualan' AND m.no_dokumen_ref = r.nomor_retur
+              LEFT JOIN retur_penjualan_item i ON i.retur_penjualan_id = r.id
+                AND i.mutasi_stok_id = m.id AND i.batch_id = m.batch_id
+              WHERE r.transaksi_id = ?
+            ''', [notaId]);
+            expect(masuk.single, {
+              'batch_id': nota.items.single.batches.single.batchId,
+              'efek_stok_aktif': 0, 'efek_stok_karantina': 2,
+              'qty_dasar': 2, 'nilai_retur_item': 40000,
+            });
+            final kewajiban = 60000 + 60000 + 10000 - (100000 - 40000);
+            expect(aktif.fold<int>(0, (n, t) => n + selisih(t)), kewajiban - refund);
+            final alokasi = await db.rawQuery('''
+              SELECT p.id, p.nominal,
+                SUM(CASE WHEN a.kode = ? THEN b.debit - b.kredit ELSE 0 END) AS piutang,
+                SUM(CASE WHEN a.kode = ? THEN b.kredit - b.debit ELSE 0 END) AS kas
+              FROM piutang_pembayaran p
+              LEFT JOIN jurnal j ON j.sumber_id = p.id AND j.tipe_sumber = 'pembalikan_bayar'
+              LEFT JOIN jurnal_baris b ON b.jurnal_id = j.id
+              LEFT JOIN akun a ON a.id = b.akun_id
+              WHERE p.piutang_id = ? GROUP BY p.id
+            ''', [AkunKode.piutang, AkunKode.kas, piutangId]);
+            final awalTerpilih = cicilanA.compareTo(cicilanB) > 0 ? cicilanA : cicilanB;
+            expect(alokasi, hasLength(3));
+            for (final row in alokasi) {
+              final susulan = row['id'] == cicilanSusulan;
+              final porsi = susulan ? (refund == 70000 ? 0 : 10000)
+                  : (row['id'] == awalTerpilih && refund == 0 ? 20000 : 0);
+              expect(row['nominal'], susulan ? 10000 : 60000);
+              expect(row['piutang'], porsi, reason: row['id'].toString());
+              expect(row['kas'], porsi, reason: row['id'].toString());
+            }
+            expect(await db.rawQuery('''
+              SELECT j.id FROM jurnal j LEFT JOIN jurnal_baris b ON b.jurnal_id = j.id
+              WHERE j.tipe_sumber IN ('pembalikan_bayar', 'pelunasan_piutang', 'koreksi')
+              GROUP BY j.id HAVING COUNT(b.id) != 2 OR SUM(b.debit) != SUM(b.kredit)
+                OR SUM(b.debit) != j.total_debit OR SUM(b.kredit) != j.total_kredit
+            '''), isEmpty);
             await periksaKasCicilan(db, piutangId, potongan: 40000, refund: refund);
             for (final (table, columns) in jejakRetur) {
               expect(await db.query(table, columns: columns, orderBy: 'id'), buku[table]);

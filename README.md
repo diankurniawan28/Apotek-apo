@@ -8,6 +8,10 @@ Sesudah penarikan data selesai, aplikasi memeriksa bukti pembayaran dan jurnal p
 
 Koreksi refund yang terkait jurnal retur mengurangi kelebihan setelah menutup potongan piutang. Untuk nota batal, acuan pengembalian berasal dari bukti void. Perubahan saldo dicatat dengan jurnal tambahan tanpa mengubah pembayaran, jurnal lama, atau mutasi stok. Snapshot awal tanpa jurnal pelunasan tidak mengirim pembalikan terpisah.
 
+Uji dua perangkat memeriksa tiket aktif dan riwayat keputusan secara terpisah. Untuk contoh pembayaran Rp130.000 atas nota Rp100.000 dengan retur Rp40.000, kewajiban awal Rp70.000 terdiri dari kelebihan cicilan Rp30.000 dan potongan retur Rp40.000. Koreksi buku Rp60.000 pada nota yang sama menyisakan Rp10.000 untuk diperiksa. Uji memeriksa alokasi tiap bukti, pasangan debit dan kredit, serta satu mutasi masuk dua unit ke karantina. Catatan penyelesaian dan jurnal koreksi tidak membuktikan uang telah diterima pelanggan. Verifikasi refund aktual untuk nota tanpa retur atau pembatalan belum tersedia.
+
+Pada faktur lama tanpa referensi, pengiriman baru dari sumber yang sama dapat mengonfirmasi jurnal yang sudah cocok tanpa menambah stok atau utang. Pengiriman ulang dengan ID yang sama tetap disaring.
+
 Status pengujian masih menunggu CI dan audit QA. Rilis ditahan.
 
 ## Status & Riwayat Fase Pengembangan

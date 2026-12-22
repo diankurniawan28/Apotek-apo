@@ -1686,6 +1686,17 @@ class SyncRepository {
     return run;
   }
 
+  // Server menyaring ID sebelum membaca isi. Dua salinan bisa membawa ID lokal sama.
+  String? _idBuktiTempo(Map<String, Object?>? tiket) {
+    if (tiket == null) return null;
+    final detail = _decodeDetailJsonMap(tiket['detail_json'] as String?);
+    final bukti = _asMap(detail['uang_keluar']);
+    if (bukti == null) return null;
+    final keys = bukti.keys.toList()..sort();
+    final isi = jsonEncode([tiket['id'], {for (final k in keys) k: bukti[k]}]);
+    return 'tempo-apj:${sha256.convert(utf8.encode(isi))}';
+  }
+
   Future<SyncRunResult> _runSyncCycle() async {
     final startState = await getSyncState();
     if (!startState.isPaired) {
@@ -1731,8 +1742,10 @@ class SyncRepository {
           final payloadMap = decoded is Map
               ? decoded.cast<String, Object?>()
               : <String, Object?>{};
+          final idBukti = e.eventType == 'rekonsiliasi_sync_selesai'
+              ? _idBuktiTempo(_asMap(payloadMap['konflik'])) : null;
           return <String, Object?>{
-            'event_id': e.eventId,
+            'event_id': idBukti ?? e.eventId,
             'source_device_id': e.sourceDeviceId,
             'aggregate_type': e.aggregateType,
             'aggregate_id': e.aggregateId,
@@ -1760,8 +1773,8 @@ class SyncRepository {
         };
         var ackedCount = 0;
         await _db.transaction((txn) async {
-          for (final entry in entries) {
-            final seq = ackedSeqByEventId[entry.eventId];
+          for (final (index, entry) in entries.indexed) {
+            final seq = ackedSeqByEventId[eventPayloads[index]['event_id']];
             if (seq == null) continue;
             ackedCount++;
             await txn.update(
@@ -3146,11 +3159,15 @@ class SyncRepository {
       final now = _clock();
       final nowIso = now.toIso8601String();
 
+      final rekonsiliasi = event.eventType == 'rekonsiliasi_sync_selesai'
+          ? _asMap(event.payload['konflik']) : null;
+      final idBukti = _idBuktiTempo(rekonsiliasi);
+      final idTerapan = idBukti ?? event.eventId;
       final alreadyApplied = await txn.query(
         'sync_applied_events',
         columns: <String>['status'],
         where: 'event_id = ?',
-        whereArgs: <Object?>[event.eventId],
+        whereArgs: <Object?>[idTerapan],
         limit: 1,
       );
       final wasFailed = alreadyApplied.isNotEmpty &&
@@ -3159,19 +3176,17 @@ class SyncRepository {
         return 'skipped_duplicate';
       }
 
-      // Dua salinan utama dapat berbagi ID perangkat, tetapi membuat bukti berbeda.
-      final rekonsiliasi = event.eventType == 'rekonsiliasi_sync_selesai'
-          ? _asMap(event.payload['konflik']) : null;
-      final buktiSalinan = event.sourceDeviceId == localState.deviceId &&
-          rekonsiliasi != null &&
-          _decodeDetailJsonMap(rekonsiliasi['detail_json'] as String?)['uang_keluar'] != null &&
-          (await txn.query('sync_outbox', columns: ['event_id'],
-              where: 'event_id = ?', whereArgs: [event.eventId])).isEmpty;
-      if (event.sourceDeviceId == localState.deviceId && !buktiSalinan) {
+      var milikSendiri = event.sourceDeviceId == localState.deviceId;
+      if (milikSendiri && idBukti != null) {
+        final lokal = await txn.query('sync_konflik', columns: ['id', 'detail_json'],
+            where: 'id = ?', whereArgs: [event.aggregateId]);
+        milikSendiri = _idBuktiTempo(lokal.firstOrNull) == idBukti;
+      }
+      if (milikSendiri) {
         await txn.insert(
           'sync_applied_events',
           <String, Object?>{
-            'event_id': event.eventId,
+            'event_id': idTerapan,
             'server_seq': event.serverSeq,
             'source_device_id': event.sourceDeviceId,
             'event_type': event.eventType,
@@ -3278,7 +3293,7 @@ class SyncRepository {
       await txn.insert(
         'sync_applied_events',
         <String, Object?>{
-          'event_id': event.eventId,
+          'event_id': idTerapan,
           'server_seq': event.serverSeq,
           'source_device_id': event.sourceDeviceId,
           'event_type': event.eventType,
@@ -6293,11 +6308,11 @@ class SyncRepository {
       if (tersimpan.isNotEmpty) {
         final lama = _decodeDetailJsonMap(tersimpan.single['detail_json'] as String?);
         if (lama['uang_keluar'] != null) {
-          if (bukti == null || jsonEncode(lama['uang_keluar']) == jsonEncode(bukti)) {
+          if (bukti == null || _idBuktiTempo({'id': incomingId, ...tersimpan.single}) ==
+              _idBuktiTempo(konflikMap)) {
             return;
           }
-          final jejak = sha256.convert(utf8.encode(jsonEncode(bukti)));
-          incomingId = 'apj-tempo:$incomingId:$jejak';
+          incomingId = 'apj-tempo:$incomingId:${_idBuktiTempo(konflikMap)}';
           konflikMap['id'] = incomingId;
           if ((await txn.query('sync_konflik', columns: ['id'],
               where: 'id = ?', whereArgs: [incomingId])).isNotEmpty) {

@@ -6304,15 +6304,19 @@ class SyncRepository {
         throw const DomainValidationException('Bukti uang keluar tidak lengkap.');
       }
       final tersimpan = await txn.query('sync_konflik',
-          columns: ['detail_json'], where: 'id = ?', whereArgs: [incomingId]);
+          columns: ['id', 'detail_json', 'nomor_rekonsiliasi'], where: 'id = ?', whereArgs: [incomingId]);
       if (tersimpan.isNotEmpty) {
         final lama = _decodeDetailJsonMap(tersimpan.single['detail_json'] as String?);
         if (lama['uang_keluar'] != null) {
-          if (bukti == null || _idBuktiTempo({'id': incomingId, ...tersimpan.single}) ==
-              _idBuktiTempo(konflikMap)) {
-            return;
+          final jejak = _idBuktiTempo(konflikMap);
+          if (jejak == null || _idBuktiTempo(tersimpan.single) == jejak) return;
+          // Kedua salinan utama juga memakai penghitung nomor berita acara yang sama.
+          final nomor = konflikMap['nomor_rekonsiliasi'];
+          if (nomor is String && nomor == tersimpan.single['nomor_rekonsiliasi']) {
+            konflikMap['nomor_rekonsiliasi'] = '$nomor-APJ-${jejak.substring(jejak.length - 12)}';
+            konflikMap['detail_json'] = jsonEncode({...data, 'nomor_rekonsiliasi_asal': nomor});
           }
-          incomingId = 'apj-tempo:$incomingId:${_idBuktiTempo(konflikMap)}';
+          incomingId = 'apj-tempo:$incomingId:$jejak';
           konflikMap['id'] = incomingId;
           if ((await txn.query('sync_konflik', columns: ['id'],
               where: 'id = ?', whereArgs: [incomingId])).isNotEmpty) {

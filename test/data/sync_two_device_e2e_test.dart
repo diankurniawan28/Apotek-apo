@@ -2018,6 +2018,11 @@ void main() {
                 expect(detail['selisih_refund'], tahan ? total : 15000);
                 if (salinan) {
                   expect(open.buktiDitahan, isTrue);
+                  final nomor = bukti.map((t) => t.nomorRekonsiliasi!).toSet();
+                  expect(nomor, hasLength(2));
+                  final salinanBa = bukti.singleWhere((t) => t.id != tiket);
+                  expect(jsonDecode(salinanBa.detailJson!)['nomor_rekonsiliasi_asal'],
+                      bukti.singleWhere((t) => t.id == tiket).nomorRekonsiliasi);
                   expect(await db.query('sync_applied_events',
                       where: "event_type = 'rekonsiliasi_sync_selesai' AND status = 'skipped_self'"),
                       hasLength(1));

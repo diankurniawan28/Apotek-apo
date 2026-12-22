@@ -98,8 +98,10 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
     if (!mounted || hasil == null) return;
     try {
       await repo.catatPenahananTempo(konflik.id, akses, hasil);
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Pemeriksaan tercatat. Pembayaran tetap ditahan.')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Pemeriksaan tercatat. Pembayaran tetap ditahan.')));
+      }
     } on DomainValidationException catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     }

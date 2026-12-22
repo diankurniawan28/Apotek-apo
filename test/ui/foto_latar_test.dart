@@ -16,6 +16,7 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'galeri_sintetis.dart';
+import 'pembaca_tiruan.dart';
 
 Future<Uint8List> gambarUji(String label) async {
   final recorder = ui.PictureRecorder();
@@ -46,6 +47,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
+      tiruPembaca(tester);
       FlutterSecureStorage.setMockInitialValues({'gemini.free.v1': 'uji'});
       final kiriman = <String>[];
       final log = <String>[];
@@ -102,6 +104,34 @@ void main() {
           await tester.tap(check);
           await tester.pumpAndSettle();
           expect(tester.widget<FilledButton>(send).onPressed, isNotNull);
+          final diperiksa = <Uint8List>[];
+          for (final hasil in [
+            [{'teks': 'PIN SINTETIS', 'nilai': 0.99}],
+            [{'teks': 'P 1 N', 'nilai': 0.99}],
+            [{'teks': '12 34', 'nilai': 0.99}],
+            [{'teks': 'UJI', 'nilai': 0.41}],
+            [],
+            null,
+          ]) {
+            tiruPembaca(tester, baca: (png) {
+              diperiksa.add(png);
+              return hasil;
+            });
+            await tester.tap(send);
+            await tester.pumpAndSettle();
+            expect(diperiksa.last, orderedEquals(lama));
+            expect(kiriman, isEmpty);
+            expect(find.textContaining('Foto ditahan'), findsOneWidget);
+            expect(tester.widget<CheckboxListTile>(check).value, isFalse);
+            expect(find.text('Kembali ke input manual'), findsOneWidget);
+            await tester.tap(check);
+            await tester.pumpAndSettle();
+          }
+          expect(diperiksa, hasLength(6));
+          tiruPembaca(tester, baca: (png) {
+            diperiksa.add(png);
+            return [{'teks': 'UJI ${kind.name}', 'nilai': 0.98}];
+          });
           final baru = await pilih(gambarB);
           expect(baru, isNot(orderedEquals(lama)));
           expect(cache.statusForKey(MemoryImage(lama)).untracked, isTrue);
@@ -110,6 +140,8 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(send);
           await tester.pumpAndSettle();
+          expect(diperiksa, hasLength(7));
+          expect(diperiksa.last, orderedEquals(baru));
           final data = jsonDecode(kiriman.single)['contents'][0]['parts'][0]['inlineData'];
           expect(data['mimeType'], 'image/png');
           expect(base64Decode(data['data'] as String), orderedEquals(baru));
@@ -146,6 +178,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final tanda = 'SINTETIS-61-$akhir-73915';
+      tiruPembaca(tester);
       FlutterSecureStorage.setMockInitialValues({'gemini.free.v1': tanda});
       final log = <String>[];
       final awal = foundation.debugPrint;
@@ -214,6 +247,7 @@ void main() {
       final original = FileSelectorPlatform.instance;
       FileSelectorPlatform.instance = GaleriSintetis();
       addTearDown(() => FileSelectorPlatform.instance = original);
+      tiruPembaca(tester);
       FlutterSecureStorage.setMockInitialValues({'gemini.free.v1': 'uji'});
       tester.view.physicalSize = const Size(900, 1400);
       tester.view.devicePixelRatio = 1;

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'sampel_qa.dart';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:apotek_app/services/gemini_foto_service.dart';
@@ -44,12 +45,13 @@ Future<void> main() async {
   var benar = true;
   for (final jalur in ['kasir', 'produk', 'faktur']) {
     final jenis = jalur == 'faktur' ? AiDraftKind.faktur : AiDraftKind.produk;
-    for (final kategori in ['aman', 'kosong', 'harga', 'faktur', 'jelas', 'samar']) {
-      final jumlah = ['aman', 'kosong'].contains(kategori) ? 1 : 8;
+    for (final kasus in ['aman', 'kosong', 'harga', 'faktur', 'jelas', 'samar', ...sampel.keys]) {
+      final kategori = kasus.split('_').first;
+      final jumlah = sampel.containsKey(kasus) || ['aman', 'kosong'].contains(kategori) ? 1 : 8;
       var kirim = 0;
       final lolos = <int>[];
       for (var i = 0; i < jumlah; i++) {
-        final png = await gambar(kategori, i);
+        final png = sampel.containsKey(kasus) ? base64Decode(sampel[kasus]!) : await gambar(kategori, i);
         if (!await bolehKirimFoto(png)) continue;
         final reader = GeminiFotoService(client: MockClient((req) async {
           final data = jsonDecode(req.body)['contents'][0]['parts'][0]['inlineData']['data'];
@@ -67,8 +69,8 @@ Future<void> main() async {
         }
       }
       if (kategori == 'aman' && kirim != jumlah) benar = false;
-      if (['kosong', 'jelas', 'samar'].contains(kategori) && kirim != 0) benar = false;
-      debugPrintSynchronously('UKUR_$jalur $kategori n=$jumlah blok=${jumlah-kirim} mock=$kirim indeks=$lolos');
+      if (['kosong', 'jelas', 'samar', 'samar210', 'samar235'].contains(kategori) && kirim != 0) benar = false;
+      debugPrintSynchronously('UKUR_$jalur $kasus n=$jumlah blok=${jumlah-kirim} mock=$kirim indeks=$lolos');
     }
   }
   debugPrintSynchronously('UKUR_SELESAI benar=$benar');

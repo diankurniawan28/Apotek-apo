@@ -2350,7 +2350,7 @@ class SyncRepository {
         final tiket = id.startsWith('apj-tempo:') ? id.split(':')[1] : id;
         final ref = (bukti['referensi'] as String).trim().toUpperCase();
         // Konfirmasi APJ bisa berbeda untuk satu pengeluaran yang sama.
-        final identitas = jsonEncode([tiket, bukti['transaksi_id'],
+        final identitas = jsonEncode([bukti['transaksi_id'],
           bukti['pembayaran_id'], bukti['metode'], ref, bukti['nominal']]);
         if (terlihat.add(identitas)) {
           hasil.add({...bukti, 'entitas': row['entitas_id'], 'tiket': tiket,

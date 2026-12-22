@@ -8959,12 +8959,34 @@ class SyncRepository {
 
     final byId = await txn.query(
       'jurnal',
-      columns: <String>['id'],
       where: 'id = ?',
       whereArgs: <Object?>[jurnalId],
       limit: 1,
     );
-    if (byId.isNotEmpty) return 'skipped_duplicate';
+    if (byId.isNotEmpty) {
+      // ID pengiriman baru dapat mengonfirmasi jurnal faktur lama tanpa referensi.
+      // Pengulangan ID pengiriman sudah disaring oleh sync_applied_events.
+      if (j['tipe_sumber'] == 'pembelian' && !payload.containsKey('faktur') &&
+          byId.single['source_device_id'] == sourceDeviceId &&
+          const ['kunci_idempoten', 'tipe_sumber', 'sumber_id', 'tanggal',
+            'tanggal_kas', 'jurnal_asal_id', 'total_debit', 'total_kredit',
+            'jumlah_baris', 'no_bukti', 'keterangan', 'waktu_posting',
+            'dibuat_oleh', 'created_at'].every((key) => byId.single[key] == j[key])) {
+        final lokal = await txn.query('jurnal_baris',
+            where: 'jurnal_id = ?', whereArgs: [jurnalId]);
+        final masuk = _asMapList(payload['baris']);
+        final perId = {for (final baris in masuk) baris['id']: baris};
+        if (lokal.length == j['jumlah_baris'] && perId.length == lokal.length &&
+            masuk.length == lokal.length && lokal.every((baris) {
+              final lain = perId[baris['id']];
+              return lain != null && const ['jurnal_id', 'akun_id', 'debit',
+                'kredit', 'memo', 'urutan'].every((key) => baris[key] == lain[key]);
+            })) {
+          return 'applied';
+        }
+      }
+      return 'skipped_duplicate';
+    }
     final byKunci = await txn.query(
       'jurnal',
       columns: <String>['id'],

@@ -1766,11 +1766,26 @@ class SyncRepository {
         latestServerSeq = pushRes.latestServerSeq;
 
         final nowIso = _clock().toUtc().toIso8601String();
-        final ackedSeqByEventId = <String, int>{
-          for (final item in pushRes.results)
-            if (item.status == 'inserted' || item.status == 'duplicate')
-              item.eventId: item.serverSeq,
-        };
+        final ackedSeqByEventId = <String, int>{};
+        for (final item in pushRes.results) {
+          if (item.status != 'inserted' && item.status != 'duplicate') continue;
+          if (item.status == 'duplicate' && item.eventId.startsWith('tempo-apj:')) {
+            // Server lama hanya mencocokkan ID. Baca kembali isi pada urutan yang diakui.
+            final page = await _client.pullEvents(
+              serverUrl: serverUrl, authToken: authToken,
+              sinceSeq: item.serverSeq - 1, limit: 1,
+            );
+            final stored = page.events.firstOrNull;
+            if (stored == null || stored.serverSeq != item.serverSeq ||
+                stored.eventType != 'rekonsiliasi_sync_selesai' ||
+                _idBuktiTempo(_asMap(stored.payload['konflik'])) != item.eventId) {
+              throw const SyncClientException(
+                'Bukti APJ di server tidak cocok. Kiriman tetap dalam antrean.',
+              );
+            }
+          }
+          ackedSeqByEventId[item.eventId] = item.serverSeq;
+        }
         var ackedCount = 0;
         await _db.transaction((txn) async {
           for (final (index, entry) in entries.indexed) {

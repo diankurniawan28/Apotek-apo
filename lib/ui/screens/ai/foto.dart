@@ -97,6 +97,9 @@ class _FotoState extends State<FotoPage> {
         OutlinedButton(onPressed: busy ? null : () => pick(false), child: const Text('Pilih gambar')),
         if (image != null) ...[
           SizedBox(height: 320, child: InteractiveViewer(maxScale: 8, child: Image.memory(image!))),
+          const Text('Perbesar foto dan periksa semua sudut. Jika PIN, kata sandi, kunci API, '
+              'kode QR atau data pasien terlihat, jangan kirim. Tutupi dulu lalu pilih ulang foto. '
+              'Aplikasi tidak menyamarkan isi gambar secara otomatis.'),
           CheckboxListTile(value: consent, onChanged: busy ? null : (v) => setState(() => consent = v == true),
             title: const Text('Saya sudah memeriksa gambar ini. Tidak ada pasien, resep, alamat, telepon, identitas atau data rahasia. Saya setuju mengirim ke Google.')),
           FilledButton(onPressed: busy || !consent ? null : send, child: const Text('Kirim ke Gemini')),

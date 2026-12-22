@@ -14,6 +14,10 @@ Untuk nota Tempo tanpa retur atau pembatalan, buka **Rekonsiliasi → Catat Peny
 
 Contoh sintetis untuk nota Rp100.000 dengan pembayaran Rp120.000 dan uang keluar terverifikasi Rp20.000. Jika cicilan Rp10.000 datang kemudian, sisa yang harus diperiksa Rp10.000. Tanpa bukti, sisa Rp30.000. Bukti parsial menyisakan temuan terbuka. Periksa riwayat sebelum menindaklanjuti bukti yang bertentangan.
 
+Jika dua salinan perangkat utama hasil pemulihan mencatat pengeluaran pada tiket yang sama saat luring, kedua konfirmasi APJ tetap ada di riwayat. Jika nota, pembayaran asal, metode, referensi dan nominal sama, pengeluaran dihitung sekali. Jika berbeda, aplikasi menahan verifikasi dan menjaga temuan terbuka. Jangan membayar ulang berdasarkan angka sisa yang ditahan. Cocokkan kedua catatan dengan bukti kas atau bank. Perangkat pendamping tetap tidak bisa menyelesaikan tiket.
+
+**Privasi foto.** Fitur foto tetap aktif. Sebelum menyetujui pengiriman ke Google, perbesar gambar dan periksa seluruh bidang. Tutupi data pasien, PIN, kata sandi, kunci API dan kode QR sebelum mengambil ulang foto. Aplikasi tidak mendeteksi atau menyamarkan rahasia yang terlihat secara otomatis. Google dapat meninjau gambar dan hasilnya. Gunakan input manual jika ragu.
+
 Pada faktur lama tanpa referensi, pengiriman baru dari sumber yang sama dapat mengonfirmasi jurnal yang sudah cocok tanpa menambah stok atau utang. Pengiriman ulang dengan ID yang sama tetap disaring.
 
 Status pengujian masih menunggu CI dan audit QA. Rilis ditahan.

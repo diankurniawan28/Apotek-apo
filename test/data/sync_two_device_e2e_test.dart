@@ -1881,22 +1881,27 @@ void main() {
     for (final metode in ['Kas', 'Bank']) {
       for (final aDulu in [true, false]) {
         for (final kasus in ['berbeda', 'senomor', 'identik', 'ID sama']) {
-          test('Tempo dua utama pulih $metode $kasus A dulu $aDulu', () async {
+          test('Tempo simulasi dua utama $metode $kasus A dulu $aDulu', () async {
             final salinan = kasus == 'ID sama';
             final total = salinan ? 20000 : 30000;
             final dir = await createDatabaseDirectory('tempo-bukti-');
+            var namaA = 'a.db';
             var namaB = 'b.db';
             Future<void> bukaUlang({bool pulihkan = false}) async {
               await devA.close();
               await devB.close();
               if (pulihkan) {
-                namaB = 'salinan.db';
-                await File('${dir.path}/a.db').copy('${dir.path}/$namaB');
+                final cadangan = await File(p.join(dir.path, namaA))
+                    .copy(p.join(dir.path, 'cadangan.db'));
+                namaA = 'salinan-a.db';
+                namaB = 'salinan-b.db';
+                await cadangan.copy(p.join(dir.path, namaA));
+                await cadangan.copy(p.join(dir.path, namaB));
               }
               devA = _DeviceEnv(appDb: await AppDatabase.openAtPath(
-                  '${dir.path}/a.db', factory: databaseFactoryFfiNoIsolate), clock: () => clockA);
+                  p.join(dir.path, namaA), factory: databaseFactoryFfiNoIsolate), clock: () => clockA);
               devB = _DeviceEnv(appDb: await AppDatabase.openAtPath(
-                  '${dir.path}/$namaB', factory: databaseFactoryFfiNoIsolate), clock: () => clockB);
+                  p.join(dir.path, namaB), factory: databaseFactoryFfiNoIsolate), clock: () => clockB);
             }
             await bukaUlang();
             await pairAandB();
@@ -1908,11 +1913,17 @@ void main() {
             await syncBothDirections();
             await syncBothDirections();
             if (salinan) {
+              final sumber = await devA.syncRepo.getSyncState();
+              expect(sumber.deviceRole, DeviceRole.utama);
+              expect(sumber.deviceId, isNotEmpty);
               await bukaUlang(pulihkan: true);
-              final utama = await devA.syncRepo.getSyncState();
-              final pulih = await devB.syncRepo.getSyncState();
-              expect(pulih.deviceRole, DeviceRole.utama);
-              expect(pulih.deviceId, utama.deviceId);
+              for (final dev in [devA, devB]) {
+                final db = dev.appDb.db;
+                expect((await db.rawQuery('PRAGMA integrity_check')).single.values.single, 'ok');
+                final pulih = await dev.syncRepo.getSyncState();
+                expect(pulih.deviceRole, DeviceRole.utama);
+                expect(pulih.deviceId, sumber.deviceId);
+              }
             }
             final tiket = (await temuanCicilan(devA)).single.id;
             expect((await temuanCicilan(devB)).single.id, tiket);
@@ -1942,7 +1953,7 @@ void main() {
                   nominal: 10000, metode: metode, referensi: 'UJI-ULANG', apj: akses);
               if (!a && !salinan) {
                 await expectLater(catat(), throwsA(isA<DomainValidationException>()));
-                // Salinan hasil pemulihan masih menyimpan peran utama saat luring.
+                // Simulasi dua ID berbeda setelah memastikan pendamping ditolak.
                 await dev.appDb.db.update('sync_state', {'device_role': 'utama'});
               }
               final selesai = await catat();

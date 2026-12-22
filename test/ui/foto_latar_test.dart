@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' as foundation;
 import 'package:flutter/painting.dart' as painting;
 import 'package:apotek_app/services/gemini_foto_service.dart';
@@ -13,7 +15,83 @@ import 'package:material_ui/material_ui.dart';
 
 import 'galeri_sintetis.dart';
 
+Future<Uint8List> gambarUji(String label) async {
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder)..drawColor(const ui.Color(0xffffffff), ui.BlendMode.src);
+  final teks = (ui.ParagraphBuilder(ui.ParagraphStyle(fontSize: 20))
+        ..pushStyle(ui.TextStyle(color: const ui.Color(0xff000000)))
+        ..addText(label))
+      .build()..layout(const ui.ParagraphConstraints(width: 480));
+  canvas.drawParagraph(teks, const ui.Offset(8, 8));
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(500, 60);
+  final png = await image.toByteData(format: ui.ImageByteFormat.png);
+  image.dispose();
+  picture.dispose();
+  teks.dispose();
+  return png!.buffer.asUint8List();
+}
+
 void main() {
+  for (final kind in AiDraftKind.values) {
+    testWidgets('Privasi ${kind.name}: hanya pratinjau terakhir yang disetujui dikirim',
+        (tester) async {
+      final asli = FileSelectorPlatform.instance;
+      final galeri = GaleriSintetis();
+      FileSelectorPlatform.instance = galeri;
+      addTearDown(() => FileSelectorPlatform.instance = asli);
+      tester.view.physicalSize = const Size(900, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      FlutterSecureStorage.setMockInitialValues({'gemini.free.v1': 'uji'});
+      final kiriman = <String>[];
+      await http.runWithClient(() => tester.pumpWidget(MaterialApp(home: FotoPage(kind))),
+          () => MockClient((request) async {
+        kiriman.add(request.body);
+        return http.Response('', 429);
+      }));
+      final check = find.byType(CheckboxListTile);
+      final send = find.widgetWithText(FilledButton, 'Kirim ke Gemini');
+      Future<Uint8List> pilih(String label) async {
+        galeri.gambar = (await tester.runAsync(() => gambarUji(label)))!;
+        await tester.tap(find.text('Pilih gambar'));
+        await tester.pump();
+        for (var i = 0; i < 100; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+          await tester.pump();
+          if (check.evaluate().isNotEmpty &&
+              tester.widget<CheckboxListTile>(check).onChanged != null) break;
+        }
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Jika PIN'), findsOneWidget);
+        expect(tester.widget<CheckboxListTile>(check).value, isFalse);
+        expect(tester.widget<FilledButton>(send).onPressed, isNull);
+        expect(find.text('Kembali ke input manual'), findsOneWidget);
+        expect(kiriman, isEmpty);
+        final preview = tester.widget<Image>(find.descendant(
+            of: find.byType(InteractiveViewer), matching: find.byType(Image)));
+        return (preview.image as MemoryImage).bytes;
+      }
+
+      final lama = await pilih('PIN SINTETIS');
+      await tester.tap(check);
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(send).onPressed, isNotNull);
+      final baru = await pilih('UJI ${kind.name}');
+      expect(baru, isNot(orderedEquals(lama)));
+      await tester.tap(check);
+      await tester.pumpAndSettle();
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      final data = jsonDecode(kiriman.single)['contents'][0]['parts'][0]['inlineData'];
+      expect(data['mimeType'], 'image/png');
+      expect(base64Decode(data['data'] as String), orderedEquals(baru));
+      expect(kiriman.single, isNot(contains(base64Encode(lama))));
+      expect(find.text('Kembali ke input manual'), findsOneWidget);
+    });
+  }
+
   for (final akhir in ['batal', 'gagal', 'selesai']) {
     testWidgets('Foto sintetis $akhir: log dan cache setelah keluar', (tester) async {
       final asli = FileSelectorPlatform.instance;

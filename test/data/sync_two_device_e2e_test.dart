@@ -1877,8 +1877,11 @@ void main() {
       });
     }
 
-    for (final selesaiDulu in [false, true]) {
-      test('cicilan susulan memperbarui temuan, penyelesaian lama: $selesaiDulu',
+    for (final (selesaiDulu, jurnalDulu) in [
+      (false, false), (true, false), (false, true), (true, true),
+    ]) {
+      test('cicilan susulan memperbarui temuan, penyelesaian lama: $selesaiDulu, '
+          'jurnal dulu: $jurnalDulu',
           () async {
         await pairAandB();
         await siapkanStokTempo();
@@ -1914,6 +1917,11 @@ void main() {
         expect(jsonDecode(awal.detailJson!)['selisih_refund'], 20000);
         final mutasi = await devA.appDb.db.rawQuery(bukuMutasiPatch);
 
+        final balikSusulan = (await dbB.query('jurnal',
+            where: "tipe_sumber = 'pembalikan_bayar' AND sumber_id = ?",
+            whereArgs: [cicilanSusulan])).single['id'];
+        expect(await dbB.update('sync_outbox', {'pushed_at': '2026-12-06T12:00:00Z'},
+            where: 'aggregate_id = ?', whereArgs: [balikSusulan]), 1);
         if (selesaiDulu) {
           await devA.syncRepo.selesaikanKonflikNonStok(
             konflikId: awal.id,
@@ -1925,25 +1933,27 @@ void main() {
           for (final (table, columns) in jejakCicilan)
             table: await dbB.query(table, columns: columns),
         };
-        // Kelebihan dibalik otomatis sejak v0.18: satu jurnal balik per
-        // bukti terakhir pembayaran ganda.
-        final buktiTerakhir = buku['piutang_pembayaran']!
-            .map((row) => row['id'] as String)
-            .reduce((a, b) => a.compareTo(b) > 0 ? a : b);
-        final jurnalDiharapkan = [
-          ...buku['jurnal']!.map((row) => {
-            'id': row['id'],
-            'kunci_idempoten': row['kunci_idempoten'],
-            'tipe_sumber': row['tipe_sumber'],
-          }),
-          {
-            'id': anything,
-            'kunci_idempoten': 'pembalikan_bayar:$buktiTerakhir:piutang',
-            'tipe_sumber': 'pembalikan_bayar',
-          },
-        ];
-        await dbB.update('sync_outbox', {'pushed_at': null},
-            where: kirimanSusulan, whereArgs: argumen);
+        final buktiAwal = cicilanA.compareTo(cicilanB) > 0 ? cicilanA : cicilanB;
+        final bagian = {buktiAwal: 20000, cicilanSusulan: 10000};
+        final lama = await devA.appDb.db.query('jurnal',
+            where: "tipe_sumber = 'pembalikan_bayar'");
+        expect(lama.single['sumber_id'], buktiAwal);
+        expect(lama.single['total_kredit'], 20000);
+        final barisLama = await devA.appDb.db.query('jurnal_baris',
+            where: 'jurnal_id = ?', whereArgs: [lama.single['id']], orderBy: 'id');
+        expect(barisLama, hasLength(2));
+        // Kedua perangkat menghitung sendiri sebelum bertukar jurnal balik.
+        for (final id in jurnalDulu ? argumen.reversed : argumen) {
+          expect(await dbB.update('sync_outbox', {'pushed_at': null},
+              where: 'aggregate_id = ?', whereArgs: [id]), 1);
+          expect((await devB.syncRepo.syncNow()).failedCount, 0);
+          expect((await devA.syncRepo.syncNow()).failedCount, 0);
+          final jumlah = await devA.appDb.db.query('jurnal',
+              where: "tipe_sumber = 'pembalikan_bayar'");
+          expect(jumlah, hasLength(id == (jurnalDulu ? cicilanSusulan : jurnalSusulan) ? 2 : 1));
+        }
+        expect(await dbB.update('sync_outbox', {'pushed_at': null},
+            where: 'aggregate_id = ?', whereArgs: [balikSusulan]), 1);
         for (var i = 0; i < 3; i++) {
           await syncBothDirections();
           for (final dev in [devA, devB]) {
@@ -1957,14 +1967,23 @@ void main() {
             expect(await db.rawQuery(bukuMutasiPatch), mutasi);
             for (final (table, columns) in jejakCicilan) {
               final rows = await db.query(table, columns: columns);
-              if (table == 'jurnal') {
-                expect(rows, unorderedEquals(jurnalDiharapkan));
-              } else if (table == 'jurnal_baris') {
-                expect(rows.length, (buku[table]!.length) + 2,
-                    reason: 'dua baris jurnal balik tambahan');
-              } else {
-                expect(rows, unorderedEquals(buku[table]!));
-              }
+              expect(rows, unorderedEquals(buku[table]!));
+            }
+            final balik = await db.query('jurnal', where: "tipe_sumber = 'pembalikan_bayar'");
+            expect(balik, hasLength(2));
+            for (final j in balik) {
+              final id = j['sumber_id'];
+              expect(j['kunci_idempoten'], 'pembalikan_bayar:$id:piutang');
+              expect(j['total_kredit'], bagian[id]);
+              expect(j['total_debit'], bagian[id]);
+              expect(await db.query('jurnal_baris', where: 'jurnal_id = ?',
+                  whereArgs: [j['id']]), hasLength(2));
+            }
+            expect(await db.query('jurnal_baris', where: 'jurnal_id = ?',
+                whereArgs: [lama.single['id']], orderBy: 'id'), barisLama);
+            if (identical(dev, devA)) {
+              expect(await db.query('jurnal', where: 'id = ?',
+                  whereArgs: [lama.single['id']]), lama);
             }
             final tickets = await temuanCicilan(dev);
             final akt = tickets.where((ticket) => ticket.isTerbuka).single;

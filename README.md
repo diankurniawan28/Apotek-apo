@@ -2,6 +2,14 @@
 
 Aplikasi operasional apotek pribadi **offline-first** berbasis **Flutter** dan **SQLite** yang dirancang khusus untuk alur kerja apotek di Indonesia (Kemenkes / BPOM / CDOB / FI VI).
 
+## Kandidat v0.18 • pembayaran Tempo lintas perangkat
+
+Sesudah penarikan data selesai, aplikasi memeriksa bukti pembayaran dan jurnal pelunasan per nota. Jika jurnal asal belum lengkap, pembalikan otomatis menunggu. Untuk membagi kelebihan, cicilan terkecil dihitung lebih dulu, lalu ID terbesar jika nominal sama. Pembalikan adalah penyesuaian buku. Kasir tetap perlu memeriksa bukti dan keputusan APJ sebelum mengembalikan uang.
+
+Koreksi refund yang terkait jurnal retur mengurangi kelebihan setelah menutup potongan piutang. Untuk nota batal, acuan pengembalian berasal dari bukti void. Perubahan saldo dicatat dengan jurnal tambahan tanpa mengubah pembayaran, jurnal lama, atau mutasi stok. Snapshot awal tanpa jurnal pelunasan tidak mengirim pembalikan terpisah.
+
+Status pengujian masih menunggu CI dan audit QA. Rilis ditahan.
+
 ## Status & Riwayat Fase Pengembangan
 
 Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/latest) untuk versi APK yang sudah terbit. Tabel ini juga mencatat pekerjaan yang sedang disiapkan.

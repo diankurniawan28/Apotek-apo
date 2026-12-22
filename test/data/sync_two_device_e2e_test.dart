@@ -1890,11 +1890,12 @@ void main() {
     for (final metode in ['Kas', 'Bank']) {
       for (final aDulu in [true, false]) {
         for (final kasus in ['berbeda', 'senomor', 'identik', 'ID sama', 'ID kiriman sama',
-          if (Platform.isLinux) 'inisialisasi Python',
+          if (Platform.isLinux) ...['inisialisasi Python', 'migrasi kandidat v1'],
         ]) {
           test('Tempo simulasi dua utama $metode $kasus A dulu $aDulu', () async {
             final benturan = kasus == 'ID kiriman sama';
-            final python = kasus == 'inisialisasi Python';
+            final migrasi = kasus == 'migrasi kandidat v1';
+            final python = migrasi || kasus == 'inisialisasi Python';
             final salinan = kasus == 'ID sama' || benturan || python;
             const idGanda = 'kiriman-sama';
             if (benturan) server.idTarikRekonsiliasi = idGanda;
@@ -2036,6 +2037,50 @@ s.serve_forever()
                       whereArgs: [init])).single;
               final pending = await antrean(berikut);
               expect(pending['pushed_at'], isNull);
+              if (migrasi) {
+                final client = HttpSyncClient();
+                final asli = await antrean(pertama);
+                final seq = <int>[];
+                for (final dev in [pertama, berikut]) {
+                  final row = await antrean(dev);
+                  final res = await client.pushEvents(serverUrl: server.baseUrl,
+                      authToken: state.authToken!, events: [
+                    {
+                      for (final key in ['event_id', 'source_device_id', 'aggregate_type',
+                        'aggregate_id', 'event_type', 'hlc_timestamp', 'created_at'])
+                        key: row[key],
+                      'payload': jsonDecode(row['payload_json'] as String),
+                    },
+                  ]);
+                  final ack = res.results.single;
+                  expect(ack.eventId, init);
+                  expect(ack.status, seq.isEmpty ? 'inserted' : 'duplicate');
+                  seq.add(ack.serverSeq);
+                  // Kandidat lama menyimpan tanda terkirim tanpa membaca isi di server.
+                  expect(await dev.appDb.db.update('sync_outbox', {
+                    'pushed_at': row['created_at'], 'server_seq': ack.serverSeq,
+                  }, where: 'event_id = ?', whereArgs: [init]), 1);
+                }
+                expect(seq.first, seq.last);
+                await bukaUlang();
+                final terlambat = aDulu ? devB : devA;
+                final sebelum = await antrean(terlambat);
+                expect(sebelum['pushed_at'], isNotNull);
+                expect(sebelum['payload_json'], pending['payload_json']);
+                expect(sebelum['server_seq'], seq.first);
+                await terlambat.syncRepo.syncNow();
+                expect(await antrean(terlambat), sebelum);
+                final page = await client.pullEvents(serverUrl: server.baseUrl,
+                    authToken: state.authToken!, sinceSeq: seq.first - 1, limit: 500);
+                expect(page.hasMore, isFalse);
+                final event = page.events.where((e) => e.aggregateId == tiket &&
+                    e.eventType == 'rekonsiliasi_sync_selesai').single;
+                expect(event.serverSeq, seq.first);
+                final detail = (event.payload['konflik'] as Map)['detail_json'];
+                expect(detail, jsonDecode(asli['payload_json'] as String)['konflik']['detail_json']);
+                expect(detail, isNot(jsonDecode(pending['payload_json'] as String)['konflik']['detail_json']));
+                return;
+              }
               expect((await pertama.syncRepo.syncNow()).failedCount, 0);
               final terkirim = await antrean(pertama);
               expect(terkirim['pushed_at'], isNotNull);

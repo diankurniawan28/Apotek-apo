@@ -1941,7 +1941,8 @@ void main() {
             final (:piutangId, :nota) = await buatNotaCicilan();
             await syncBothDirections();
             final asal = await catatCicilan(devA, piutangId, 60000);
-            await catatCicilan(devB, piutangId, 40000 + total);
+            final kedua = await catatCicilan(devB, piutangId, 40000 + total);
+            final sumberBalik = total == 20000 && kedua.compareTo(asal) > 0 ? kedua : asal;
             await syncBothDirections();
             await syncBothDirections();
             if (salinan) {
@@ -2064,6 +2065,16 @@ void main() {
               if (i == 2) await bukaUlang();
               for (final dev in [devA, devB]) {
                 final db = dev.appDb.db;
+                final balik = await db.rawQuery('''
+                  SELECT sumber_id, kunci_idempoten, COUNT(*) AS jumlah,
+                         SUM(total_debit) AS debit, SUM(total_kredit) AS kredit
+                  FROM jurnal WHERE tipe_sumber = 'pembalikan_bayar'
+                  GROUP BY sumber_id, kunci_idempoten
+                ''');
+                expect(balik, [
+                  {'sumber_id': sumberBalik, 'kunci_idempoten': 'pembalikan_bayar:$sumberBalik:piutang',
+                   'jumlah': 1, 'debit': total, 'kredit': total},
+                ]);
                 final semua = await dev.syncRepo.listConflicts();
                 final bukti = semua.where((t) => t.isKelebihanCicilanTempo &&
                     t.status == StatusKonflikSync.selesai);

@@ -428,7 +428,7 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
               ],
               const SizedBox(height: 6),
               Text(
-                'Tercatat: ${konflik.createdAt}',
+                'Tiket dibuat pada ${konflik.createdAt}',
                 style: const TextStyle(
                   fontSize: 12,
                   color: AppTheme.textSecondary,
@@ -461,7 +461,9 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                   ),
                 if ((konflik.namaApoteker ?? '').isNotEmpty)
                   Text(
-                    'Apoteker: ${konflik.namaApoteker} (SIPA: ${konflik.nomorSipa ?? '-'})',
+                    'Apoteker: ${konflik.namaApoteker}'
+                    "${konflik.waktuVerifikasiApj == null ? '' : ' · Verifikasi pada ${konflik.waktuVerifikasiApj}'}"
+                    ' (SIPA: ${konflik.nomorSipa ?? '-'})',
                     style: const TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,

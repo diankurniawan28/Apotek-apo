@@ -190,6 +190,12 @@ class SyncKonflik {
     return ringkasan;
   }
 
+  String? get waktuVerifikasiApj {
+    final bukti = _detailFlag('uang_keluar');
+    final waktu = bukti is Map ? bukti['waktu'] : null;
+    return waktu is String && waktu.isNotEmpty ? waktu : null;
+  }
+
   bool get buktiDitahan => _detailFlag('tahan_bukti') == true;
 
   bool get menungguBuktiRetur => _detailFlag('menunggu_bukti_retur') == true;

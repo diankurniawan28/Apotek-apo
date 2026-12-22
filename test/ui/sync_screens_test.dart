@@ -379,6 +379,7 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
+        const waktu = {'A': '2026-12-06T10:15:00Z', 'B': '2026-12-06T11:42:00Z'};
         final dir = Directory.systemTemp.createTempSync('tempo-ui-');
         addTearDown(() => dir.deleteSync(recursive: true));
         for (final pertama in [true, false]) {
@@ -402,7 +403,7 @@ void main() {
                     if (!aktif) 'uang_keluar': {
                       'nominal': 20000, 'metode': 'Kas', 'referensi': 'REF-$id',
                       'pembayaran_id': 'asal', 'perangkat': 'utama',
-                      'waktu': fixedToday.toIso8601String(),
+                      'waktu': waktu[id],
                     },
                   }),
                 });
@@ -422,7 +423,9 @@ void main() {
             for (final id in ['A', 'B']) {
               expect(find.textContaining('REF-$id'), findsOneWidget);
               expect(find.textContaining('APJ $id'), findsOneWidget);
+              expect(find.textContaining('APJ $id · Verifikasi pada ${waktu[id]}'), findsOneWidget);
             }
+            expect(find.text('Tiket dibuat pada ${fixedToday.toIso8601String()}'), findsNWidgets(2));
             expect(find.textContaining('Sisa'), findsNothing);
             expect(find.textContaining('Catat Penyelesaian'), findsNothing);
           } finally {

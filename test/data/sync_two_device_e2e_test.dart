@@ -1715,6 +1715,37 @@ void main() {
       return (server: serverBaru, penerima: penerima);
     }
 
+    Future<void> periksaKasCicilan(
+      Database db, String piutangId, {
+      required int potongan,
+      required int refund,
+    }) async {
+      final bukti = (await db.rawQuery('''
+        SELECT p.total_piutang + p.retur_offset_awal AS tagihan,
+               SUM(b.nominal) AS dibayar,
+               COALESCE((SELECT SUM(r.nilai_potong_piutang)
+                 FROM retur_penjualan r WHERE r.transaksi_id = p.transaksi_id), 0) AS retur
+        FROM piutang p JOIN piutang_pembayaran b ON b.piutang_id = p.id
+        WHERE p.id = ? GROUP BY p.id
+      ''', [piutangId])).single;
+      expect(bukti, {'tagihan': 100000, 'dibayar': 130000, 'retur': potongan});
+      final saldo = (await db.rawQuery('''
+        SELECT SUM(CASE WHEN a.kode = ? THEN b.debit - b.kredit ELSE 0 END) AS kas,
+               SUM(CASE WHEN a.kode = ? THEN b.debit - b.kredit ELSE 0 END) AS piutang
+        FROM jurnal j JOIN jurnal_baris b ON b.jurnal_id = j.id
+        JOIN akun a ON a.id = b.akun_id
+        WHERE j.tipe_sumber IN ('pelunasan_piutang', 'pembalikan_bayar')
+          AND j.sumber_id IN (SELECT id FROM piutang_pembayaran WHERE piutang_id = ?)
+      ''', [AkunKode.kas, AkunKode.piutang, piutangId])).single;
+      final tagihan = bukti['tagihan'] as int;
+      final dibayar = bukti['dibayar'] as int;
+      final sisa = (dibayar - tagihan + potongan - refund).clamp(0, dibayar - tagihan);
+      expect(saldo['kas'], dibayar - sisa);
+      expect(saldo['piutang'], sisa - dibayar);
+      expect((saldo['kas'] as int) - refund, tagihan - (refund < potongan ? refund : potongan),
+          reason: 'Kas bersih setelah refund yang terkait dengan nota ini');
+    }
+
     const jejakCicilan = [
       ('piutang_pembayaran', ['id', 'piutang_id', 'nominal', 'nomor_referensi']),
       ('jurnal', ['id', 'kunci_idempoten', 'tipe_sumber']),
@@ -1922,6 +1953,7 @@ void main() {
             expect(piutang.piutang.sisaPiutang, 0);
             expect(piutang.riwayat.map((bayar) => bayar.id),
                 unorderedEquals([cicilanA, cicilanB, cicilanSusulan]));
+            await periksaKasCicilan(db, piutangId, potongan: 0, refund: 0);
             expect(await db.rawQuery(bukuMutasiPatch), mutasi);
             for (final (table, columns) in jejakCicilan) {
               final rows = await db.query(table, columns: columns);
@@ -5870,6 +5902,15 @@ void main() {
                 unorderedEquals([cicilanA, cicilanB, cicilanSusulan]));
             expect(piutang.piutang.sisaPiutang, 0);
             expect(await db.rawQuery(bukuMutasiPatch), mutasi);
+            final refund = (await db.rawQuery('''
+              SELECT COALESCE(SUM(b.kredit - b.debit), 0) AS nominal
+              FROM jurnal k JOIN jurnal asal ON asal.id = k.jurnal_asal_id
+              JOIN retur_penjualan r ON asal.kunci_idempoten = 'retur_penjualan:' || r.id || ':nilai'
+              JOIN jurnal_baris b ON b.jurnal_id = k.id JOIN akun a ON a.id = b.akun_id
+              WHERE k.tipe_sumber = 'koreksi' AND r.transaksi_id = ? AND a.kode = ?
+            ''', [notaId, AkunKode.kas])).single['nominal'] as int;
+            expect(refund, notaLain ? 0 : nominalKoreksi);
+            await periksaKasCicilan(db, piutangId, potongan: 40000, refund: refund);
             for (final (table, columns) in jejakRetur) {
               expect(await db.query(table, columns: columns, orderBy: 'id'), buku[table]);
             }

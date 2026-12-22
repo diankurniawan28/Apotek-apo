@@ -1,3 +1,4 @@
+import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'dart:convert';
 
 import 'package:apotek_app/data/db/app_database.dart';
@@ -370,6 +371,107 @@ void main() {
         expect(updatedState.batasiTerkendaliUtama, isFalse);
       },
     );
+
+    testWidgets('Bukti keluar Tempo parsial melalui PIN APJ',
+        (tester) async {
+      tester.view.physicalSize = const Size(1000, 1100);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final pengguna = PenggunaRepository(appDb, clock: () => fixedToday);
+      await syncRepo.bootstrapAsPrimary(serverUrl: 'https://apotek-sync.tailnet.ts.net',
+          bootstrapSecret: 'uji', deviceName: 'Utama sintetis');
+      final keuangan = KeuanganRepository(appDb, clock: () => fixedToday);
+      final pembuat = await pengguna.buatPengguna(
+        nama: 'APJ Pembuat', peran: PeranPengguna.apj, pin: '123456',
+        nomorSipa: 'UJI-1',
+      );
+      await pengguna.buatPengguna(
+        nama: 'APJ Kedua', peran: PeranPengguna.apj, pin: '123456',
+        nomorSipa: 'UJI-2',
+      );
+      final shift = await ShiftRepository(appDb, clock: () => fixedToday)
+          .bukaShift(penggunaId: pembuat.id, modalAwal: 0);
+
+      const obat = Obat(
+        id: 'obat-tempo-ui', kodeSku: 'UJI-TEMPO-UI', namaObat: 'Obat Uji Tempo',
+        golonganObat: GolonganObat.bebas, jenisSp: JenisSp.reguler,
+        wajibResep: false, lemariKhususNpp: false, satuanDasar: 'Tablet',
+        hargaJualDasar: 10000, hargaBeliReferensi: 4000,
+        createdAt: '2026-12-06T10:00:00Z', updatedAt: '2026-12-06T10:00:00Z',
+      );
+      const satuan = SatuanObat(
+        id: 'sat-tempo-ui', obatId: 'obat-tempo-ui', namaSatuan: 'Tablet',
+        faktorKeDasar: 1, isSatuanDasar: true, hargaJual: 10000,
+        isSatuanJualDefault: true,
+      );
+      await obatRepo.saveObat(obat: obat, satuanList: [satuan]);
+      await stokRepo.catatStokMasuk(
+        obatId: obat.id, jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'TMP-UI', tanggalEdInput: '12/2028', satuan: satuan,
+        qtyInput: 10, hargaBeliSatuanInput: 4000,
+      );
+      final nota = await trxRepo.simpanPenjualan(
+        items: [const CartItemRequest(obat: obat, satuan: satuan, qtyInput: 10)],
+        infoFarmasi: const InfoFarmasiInput(),
+        metodeBayar: MetodeBayar.tempo, shiftId: shift.id, petugasId: pembuat.id,
+      );
+      final piutang = await keuangan.buatPiutangDariTransaksi(
+        transaksiId: nota.transaksi.id, namaDebitur: 'Contoh Uji',
+        noHpDebitur: '080000000000', alamatDebitur: 'Alamat Dummy',
+        jatuhTempoInput: '2026-12-31', apotekerId: pembuat.id,
+      );
+      await keuangan.catatPembayaranPiutang(
+        piutangId: piutang.piutang.id, tanggalInput: '2026-12-06',
+        nominal: 60000, metode: MetodeBayar.tunai,
+        kasirId: pembuat.id, shiftId: shift.id,
+      );
+      await appDb.db.insert('piutang_pembayaran', {
+        'id': 'kedua', 'piutang_id': piutang.piutang.id, 'nominal': 60000,
+        'metode': 'tunai', 'tanggal': '2026-12-06', 'nomor_referensi': 'ASAL',
+        'created_at': fixedToday.toIso8601String(),
+      });
+      await tester.pumpWidget(MaterialApp(
+        home: SyncReconciliationScreen(syncRepository: syncRepo),
+      ));
+      await settleDb(tester);
+      await tester.ensureVisible(find.text('Catat Penyelesaian'));
+      await tester.tap(find.text('Catat Penyelesaian'));
+      await settleDb(tester);
+      Future<void> pilih(String label, String nilai) async {
+        final field = find.widgetWithText(DropdownButtonFormField<String>, label);
+        await tester.ensureVisible(field);
+        await tester.tap(field);
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining(nilai).last);
+        await tester.pumpAndSettle();
+      }
+      Future<void> isi(String label, String nilai) async {
+        final field = find.widgetWithText(TextFormField, label);
+        await tester.ensureVisible(field);
+        await tester.enterText(field, nilai);
+      }
+      await pilih('Pembayaran asal', 'ASAL');
+      await isi('Nominal keluar (Rp)', '5000');
+      await pilih('Metode pengembalian', 'Kas');
+      await isi('Referensi kas/bank unik', 'KAS-001');
+      await pilih('APJ pemeriksa', 'APJ Pembuat');
+      await isi('PIN konfirmasi APJ', '123456');
+      await isi('Keputusan / Catatan Verifikasi *', 'Bukti kas diperiksa.');
+      await tester.tap(find.text('Konfirmasi uang keluar'));
+      await settleDb(tester);
+      final tiket = (await syncRepo.listConflicts(statusFilter: StatusKonflikSync.terbuka)).single;
+      final data = jsonDecode(tiket.detailJson!);
+      expect(data['terverifikasi'], 5000);
+      expect(data['selisih_refund'], 15000);
+      final akses = await pengguna.verifikasiAksesLaporan(penggunaId: pembuat.id, pin: '123456');
+      await expectLater(syncRepo.selesaikanKonflikNonStok(
+        konflikId: tiket.id, alasanRekonsiliasi: 'Duplikat',
+        buktiKeluar: (transaksiId: nota.transaksi.id, pembayaranId: 'kedua',
+          nominal: 5000, metode: 'Kas', referensi: ' kas-001 ', apj: akses),
+      ), throwsA(isA<DomainValidationException>()));
+    });
 
     testWidgets('Pembalikan retur Tempo dari formulir sampai Rekonsiliasi',
         (tester) async {

@@ -1877,12 +1877,24 @@ void main() {
       });
     }
 
-    for (final (selesaiDulu, jurnalDulu) in [
-      (false, false), (true, false), (false, true), (true, true),
+    for (final (selesaiDulu, jurnalDulu, aktual) in [
+      (false, false, false), (true, false, false),
+      (false, true, false), (true, true, false),
+      (true, false, true), (true, true, true),
     ]) {
       test('cicilan susulan memperbarui temuan, penyelesaian lama: $selesaiDulu, '
-          'jurnal dulu: $jurnalDulu',
+          'jurnal dulu: $jurnalDulu, refund aktual: $aktual',
           () async {
+        final dir = await createDatabaseDirectory('tempo-bukti-');
+        Future<void> bukaUlang() async {
+          await devA.close();
+          await devB.close();
+          devA = _DeviceEnv(appDb: await AppDatabase.openAtPath(
+              '${dir.path}/a.db', factory: databaseFactoryFfiNoIsolate), clock: () => clockA);
+          devB = _DeviceEnv(appDb: await AppDatabase.openAtPath(
+              '${dir.path}/b.db', factory: databaseFactoryFfiNoIsolate), clock: () => clockB);
+        }
+        if (aktual) await bukaUlang();
         await pairAandB();
         await siapkanStokTempo();
         final (:piutangId, :nota) = await buatNotaCicilan();
@@ -1922,12 +1934,42 @@ void main() {
             whereArgs: [cicilanSusulan])).single['id'];
         expect(await dbB.update('sync_outbox', {'pushed_at': '2026-12-06T12:00:00Z'},
             where: 'aggregate_id = ?', whereArgs: [balikSusulan]), 1);
+        BuktiKeluarTempo? bukti;
+        if (aktual) {
+          final apj = await devA.penggunaRepo.buatPengguna(
+              nama: 'APJ Uji', peran: PeranPengguna.apj, pin: '123456', nomorSipa: 'UJI-1');
+          final akses = await devA.penggunaRepo.verifikasiAksesLaporan(
+              penggunaId: apj.id, pin: '123456');
+          BuktiKeluarTempo buat(int n, String trx, String asal) => (
+            transaksiId: trx, pembayaranId: asal, nominal: n, metode: 'Bank',
+            referensi: 'REF-UJI', apj: akses,
+          );
+          for (final salah in [
+            buat(0, nota.transaksi.id, cicilanA),
+            buat(20001, nota.transaksi.id, cicilanA),
+            buat(10000, 'nota-lain', cicilanA),
+            buat(10000, nota.transaksi.id, 'lain'),
+          ]) {
+            await expectLater(devA.syncRepo.selesaikanKonflikNonStok(
+              konflikId: awal.id, alasanRekonsiliasi: 'Ditolak', buktiKeluar: salah,
+            ), throwsA(isA<DomainValidationException>()));
+          }
+          bukti = buat(20000, nota.transaksi.id, cicilanA);
+        }
         if (selesaiDulu) {
           await devA.syncRepo.selesaikanKonflikNonStok(
-            konflikId: awal.id,
+            konflikId: awal.id, buktiKeluar: bukti,
             alasanRekonsiliasi: 'Periksa dua cicilan awal.',
           );
           await syncBothDirections();
+        }
+        if (aktual) {
+          for (final dev in [devA, devB]) {
+            final lama = await dev.syncRepo.getConflictById(awal.id);
+            expect(jsonDecode(lama!.detailJson!)['uang_keluar']['nominal'], 20000);
+          }
+          expect(await devA.syncRepo.countOpenConflicts(), 0);
+          await bukaUlang();
         }
         final buku = {
           for (final (table, columns) in jejakCicilan)
@@ -1989,7 +2031,17 @@ void main() {
             final akt = tickets.where((ticket) => ticket.isTerbuka).single;
             expect(akt.id, isNot(awal.id));
             final detail = jsonDecode(akt.detailJson!) as Map;
-            expect(detail['selisih_refund'], 30000);
+            expect(detail['total_kelebihan'], 30000);
+            expect(detail['terverifikasi'], aktual ? 20000 : 0);
+            expect(detail['selisih_refund'], aktual ? 10000 : 30000);
+            if (aktual) {
+              final riwayat = (await dev.syncRepo.listConflicts())
+                  .where((t) => t.isKelebihanCicilanTempo && !t.isTerbuka)
+                  .map((t) => jsonDecode(t.detailJson!)['uang_keluar']).whereType<Map>();
+              expect(riwayat.single['nominal'], 20000);
+              expect(riwayat.single['referensi'], 'REF-UJI');
+              expect(riwayat.single['pembayaran_id'], cicilanA);
+            }
             expect((detail['pembayaran'] as List).map((p) => (p as Map)['id']),
                 unorderedEquals([cicilanA, cicilanB, cicilanSusulan]));
             expect(await dev.syncRepo.countOpenConflicts(), 1);

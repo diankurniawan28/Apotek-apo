@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart' show MaterialApp, SizedBox, Size;
+import 'package:material_ui/material_ui.dart' show MaterialApp, SizedBox, Size;
 import 'package:apotek_app/ui/screens/sync_reconciliation_screen.dart';
 import 'dart:convert';
 import 'dart:io';

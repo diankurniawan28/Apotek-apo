@@ -57,6 +57,11 @@ class _KonflikResep implements Exception {
   const _KonflikResep(this.id);
 }
 
+typedef BuktiKeluarTempo = ({
+  String transaksiId, String pembayaranId, String metode, String referensi,
+  int nominal, AksesLaporan apj,
+});
+
 class SyncRepository {
   SyncRepository(
     this._appDb, {
@@ -2301,6 +2306,23 @@ class SyncRepository {
     return (await getConflictById(konflikId))!;
   }
 
+  Future<List<Map<String, Object?>>> _pengembalianTempo(Transaction txn) async {
+    final rows = await txn.query('sync_konflik',
+        columns: ['detail_json', 'entitas_id'],
+        where: "status = 'selesai' AND entitas_id LIKE ?",
+        whereArgs: ['${SyncKonflik.kelebihanCicilanTempoPrefix}%'],
+        orderBy: 'id');
+    final hasil = <Map<String, Object?>>[];
+    for (final row in rows) {
+      final detail = _decodeDetailJsonMap(row['detail_json'] as String?);
+      final bukti = _asMap(detail['uang_keluar']);
+      if (bukti != null) {
+        hasil.add({...bukti, 'entitas': row['entitas_id']});
+      }
+    }
+    return hasil;
+  }
+
   Future<SyncKonflik> selesaikanKonflikNonStok({
     required String konflikId,
     required String alasanRekonsiliasi,
@@ -2308,6 +2330,7 @@ class SyncRepository {
     String? namaApoteker,
     String? nomorSipa,
     String petugas = 'Owner',
+    BuktiKeluarTempo? buktiKeluar,
   }) async {
     final cleanAlasan = alasanRekonsiliasi.trim();
     if (cleanAlasan.isEmpty) {
@@ -2316,9 +2339,9 @@ class SyncRepository {
       );
     }
     final cleanInvestigasi = (hasilInvestigasi ?? '').trim();
-    final cleanApj = (namaApoteker ?? '').trim();
-    final cleanSipa = (nomorSipa ?? '').trim();
-    final petugasFinal = petugas.trim().isEmpty ? 'Owner' : petugas.trim();
+    var cleanApj = (namaApoteker ?? '').trim();
+    var cleanSipa = (nomorSipa ?? '').trim();
+    var petugasFinal = petugas.trim().isEmpty ? 'Owner' : petugas.trim();
     final now = _clock();
     final nowIso = now.toIso8601String();
     final waktuStr = formatWaktuMutasi(now);
@@ -2361,6 +2384,50 @@ class SyncRepository {
         );
       }
 
+      final detail = _decodeDetailJsonMap(konflik.detailJson);
+      Map<String, Object?>? keluar;
+      if (detail['tahan_bukti'] == true) {
+        throw const DomainValidationException('Bukti bertentangan. Periksa riwayat APJ.');
+      }
+      if (buktiKeluar != null) {
+        final bukti = buktiKeluar;
+        final aktor = await bukti.apj.aktorBerwenang(_db,
+            AksiRbac.finalisasiSelisihAtauVoidTerkendali, executor: txn);
+        final ref = bukti.referensi.trim().toUpperCase();
+        final lama = await _pengembalianTempo(txn);
+        if (!konflik.isKelebihanCicilanTempo ||
+            detail['transaksi_id'] != bukti.transaksiId ||
+            detail['total_kelebihan'] == null ||
+            ref.isEmpty || lama.any((r) => r['referensi'] == ref) ||
+            !const ['Kas', 'Bank'].contains(bukti.metode)) {
+          throw const DomainValidationException('Periksa nota, metode dan referensi unik.');
+        }
+        final saldo = await txn.rawQuery('''
+          SELECT SUM(b.nominal) - p.total_piutang - p.retur_offset_awal AS total,
+                 SUM(CASE WHEN b.id = ? THEN b.nominal ELSE 0 END) AS asal
+          FROM piutang p JOIN transaksi t ON t.id = p.transaksi_id
+          JOIN piutang_pembayaran b ON b.piutang_id = p.id
+          WHERE t.id = ? AND t.status_transaksi = ? AND t.metode_bayar = 'tempo'
+          GROUP BY p.id
+        ''', [bukti.pembayaranId, bukti.transaksiId, StatusTransaksi.selesai.dbValue]);
+        final sebelumnya = lama.where((r) => r['entitas'] == konflik.entitasId);
+        final terbayar = sebelumnya.fold<int>(0, (n, r) => n + (r['nominal'] as int));
+        final alokasi = sebelumnya.where((r) => r['pembayaran_id'] == bukti.pembayaranId)
+            .fold<int>(0, (n, r) => n + (r['nominal'] as int));
+        if (saldo.length != 1 || saldo.single['total'] != detail['total_kelebihan'] ||
+            terbayar != detail['terverifikasi'] || bukti.nominal <= 0 ||
+            bukti.nominal > (saldo.single['total'] as int) - terbayar ||
+            bukti.nominal > (saldo.single['asal'] as int) - alokasi) {
+          throw const DomainValidationException('Periksa pembayaran asal dan sisa terbaru.');
+        }
+        cleanApj = petugasFinal = aktor.nama;
+        cleanSipa = aktor.nomorSipa ?? '';
+        keluar = {
+          'transaksi_id': bukti.transaksiId, 'pembayaran_id': bukti.pembayaranId,
+          'nominal': bukti.nominal, 'metode': bukti.metode, 'referensi': ref,
+          'apj_id': aktor.id, 'perangkat': syncState.deviceId, 'waktu': nowIso,
+        };
+      }
       final buktiGabungan = await _legacyReturResolutionEvidence(txn, rows.single);
       final nomorRekonsiliasi = await _generateNextDocNumber(
         txn,
@@ -2383,6 +2450,12 @@ class SyncRepository {
           'nomor_sipa': cleanSipa.isEmpty ? null : cleanSipa,
           'diselesaikan_oleh': petugasFinal,
           'diselesaikan_pada': nowIso,
+          if (keluar != null) ...{
+            'detail_json': jsonEncode({...detail, 'uang_keluar': keluar}),
+            'ringkasan': '${konflik.ringkasan}\nAPJ $cleanApj memverifikasi '
+                '${formatRupiah(buktiKeluar!.nominal)} via ${buktiKeluar.metode} '
+                '· ${keluar['referensi']} · ${buktiKeluar.pembayaranId}',
+          },
           if (buktiGabungan != null)
             'detail_json': jsonEncode({
               ..._decodeDetailJsonMap(konflik.detailJson),
@@ -6183,6 +6256,30 @@ class SyncRepository {
     if (konflikMap != null) {
       final incomingId = konflikMap['id'] as String;
       if (incomingId.startsWith('rsp:')) return;
+      final data = _decodeDetailJsonMap(konflikMap['detail_json'] as String?);
+      final bukti = _asMap(data['uang_keluar']);
+      if (bukti != null &&
+          (bukti['perangkat'] != sourceDeviceId ||
+           bukti['transaksi_id'] != data['transaksi_id'] ||
+           konflikMap['entitas_id'] != '${SyncKonflik.kelebihanCicilanTempoPrefix}${data['transaksi_id']}' ||
+           bukti['apj_id'] is! String || bukti['referensi'] is! String ||
+           (bukti['referensi'] as String).trim().isEmpty ||
+           !const ['Kas', 'Bank'].contains(bukti['metode']) ||
+           bukti['nominal'] is! int || (bukti['nominal'] as int) <= 0 ||
+           konflikMap['status'] != StatusKonflikSync.selesai.dbValue)) {
+        throw const DomainValidationException('Bukti uang keluar tidak lengkap.');
+      }
+      final tersimpan = await txn.query('sync_konflik',
+          columns: ['detail_json'], where: 'id = ?', whereArgs: [incomingId]);
+      if (tersimpan.isNotEmpty) {
+        final lama = _decodeDetailJsonMap(tersimpan.single['detail_json'] as String?);
+        if (lama['uang_keluar'] != null) {
+          if (jsonEncode(lama['uang_keluar']) != jsonEncode(bukti)) {
+            throw const DomainValidationException('Bukti uang keluar berbeda untuk tiket yang sama.');
+          }
+          return;
+        }
+      }
       kId = await _resolveCanonicalId(txn, 'sync_konflik', incomingId);
       if (kId.startsWith('rsp:')) return;
       if (kId == incomingId) {
@@ -8300,6 +8397,11 @@ class SyncRepository {
               AND t.status_transaksi IN ('retur_sebagian', 'retur_penuh'))
           $adaKoreksiRetur
       ''');
+      final semua = await _pengembalianTempo(txn);
+      final referensi = <Object?>{};
+      final ganda = <Object?>{
+        for (final r in semua) if (!referensi.add(r['referensi'])) r['referensi'],
+      };
       for (final row in candidates) {
         final trxId = row['transaksi_id'] as String;
         final tagihanAwal = row['tagihan_awal'] as int;
@@ -8391,6 +8493,33 @@ class SyncRepository {
           whereArgs: [row['id']],
           orderBy: 'id',
         );
+        final biasa = row['status_transaksi'] == StatusTransaksi.selesai.dbValue;
+        final keluar = semua.where((r) => r['entitas'] == entitasId);
+        var terverifikasi = 0;
+        var tahan = false;
+        final alokasi = <Object?, int>{};
+        for (final r in keluar) {
+          final asal = r['pembayaran_id'];
+          final bayar = payments.where((p) => p['id'] == asal).firstOrNull;
+          final n = r['nominal'];
+          if (!biasa || r['transaksi_id'] != trxId || bayar == null ||
+              n is! int || n <= 0 || ganda.contains(r['referensi']) ||
+              (alokasi[asal] ?? 0) + n > (bayar['nominal'] as int) ||
+              terverifikasi + n > kelebihan) {
+            tahan = true;
+            break;
+          }
+          alokasi[asal] = (alokasi[asal] ?? 0) + n;
+          terverifikasi += n;
+        }
+        if (tahan) terverifikasi = 0;
+        if (biasa) {
+          selisih = kelebihan - terverifikasi;
+          if (selisih == 0) {
+            await _archiveTempoConflictHistory(txn, entitasId);
+            continue;
+          }
+        }
         final jenisSelisih = pembalikanTanpaBukti > 0
             ? 'bukti_tidak_konsisten'
             : selisih != null && selisih < 0 ? 'kelebihan_refund' : null;
@@ -8415,6 +8544,8 @@ class SyncRepository {
           entitasId,
           selisih,
           for (final payment in payments) [payment['id'], payment['nominal']],
+          if (tahan) 'tahan',
+          for (final r in keluar) r['referensi'],
           ?buktiReturLama,
           if (jenisSelisih != null)
             [jenisSelisih, pembalikanTanpaBukti, buktiPemeriksaan],
@@ -8449,6 +8580,12 @@ class SyncRepository {
             'Kelebihan cicilan Tempo ${formatRupiah(selisih)} '
             'pada nota $nomorNota. ',
           );
+        }
+        if (tahan) ringkasan.write('Bukti bertentangan. Penyelesaian ditahan. ');
+        if (biasa) {
+          ringkasan.write('Total kelebihan ${formatRupiah(kelebihan)} · '
+              'Terverifikasi ${formatRupiah(terverifikasi)} · '
+              'Sisa ${formatRupiah(kelebihan - terverifikasi)}. ');
         }
         ringkasan.write('Total cicilan ${formatRupiah(dibayar)}. ');
         if (refundVoid != null) {
@@ -8494,6 +8631,11 @@ class SyncRepository {
           detailJson: jsonEncode({
             'transaksi_id': trxId,
             'nomor_nota': nomorNota,
+            if (tahan) 'tahan_bukti': true,
+            if (biasa) ...{
+              'total_kelebihan': kelebihan,
+              'terverifikasi': terverifikasi,
+            },
             'tagihan_awal': tagihanAwal,
             'total_dibayar': dibayar,
             if (jenisSelisih == null) 'selisih_refund': selisih,
@@ -8525,7 +8667,7 @@ class SyncRepository {
         await txn.update(
           'sync_konflik',
           {'ringkasan': temuan.ringkasan, 'detail_json': temuan.detailJson},
-          where: 'id = ? AND (ringkasan != ? OR detail_json IS NOT ?)',
+          where: "id = ? AND status = 'terbuka' AND (ringkasan != ? OR detail_json IS NOT ?)",
           whereArgs: [id, temuan.ringkasan, temuan.detailJson],
         );
         await _archiveTempoConflictHistory(txn, entitasId, currentId: id);

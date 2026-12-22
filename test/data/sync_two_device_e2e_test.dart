@@ -10855,6 +10855,167 @@ void main() {
       },
     );
 
+    test(
+      'Arsip applied tanpa jurnal tiket lama: tagihan lama tidak dibuka ulang, '
+      'tanpa jurnal palsu, hanya pelunasan sah yang menutup selisih utang',
+      () async {
+        await pairAandB();
+
+        const obat = Obat(
+          id: 'o-arsip-applied',
+          kodeSku: 'OBT-A-0091',
+          namaObat: 'Parasetamol Arsip Applied Uji',
+          golonganObat: GolonganObat.bebas,
+          jenisSp: JenisSp.reguler,
+          wajibResep: false,
+          lemariKhususNpp: false,
+          satuanDasar: 'Tablet',
+          hargaJualDasar: 20000,
+          hargaBeliReferensi: 4000,
+          createdAt: '2026-12-12T09:00:00Z',
+          updatedAt: '2026-12-12T09:00:00Z',
+        );
+        const sat = SatuanObat(
+          id: 's-arsip-applied',
+          obatId: 'o-arsip-applied',
+          namaSatuan: 'Tablet',
+          faktorKeDasar: 1,
+          isSatuanDasar: true,
+          hargaJual: 20000,
+          isSatuanJualDefault: true,
+        );
+        await devA.obatRepo.saveObat(obat: obat, satuanList: const [sat]);
+        await devA.stokRepo.catatStokMasuk(
+          obatId: obat.id,
+          jenisMutasi: JenisMutasi.saldoAwal,
+          nomorBatch: 'B-AR-01',
+          tanggalEdInput: '12/2028',
+          satuan: sat,
+          qtyInput: 30,
+          hargaBeliSatuanInput: 4000,
+        );
+        await syncBothWays();
+
+        // Nota Tempo Rp100.000 dengan piutang di A, tersinkron ke B.
+        final trx = await devA.trxRepo.simpanPenjualan(
+          items: const [CartItemRequest(obat: obat, satuan: sat, qtyInput: 5)],
+          infoFarmasi: const InfoFarmasiInput(),
+          metodeBayar: MetodeBayar.tempo,
+        );
+        final piutang = await devA.keuanganRepo.buatPiutangDariTransaksi(
+          transaksiId: trx.transaksi.id,
+          namaDebitur: 'Debitur Arsip Applied',
+          noHpDebitur: '081200000091',
+          alamatDebitur: 'Jl. Uji No. 2',
+          jatuhTempoInput: '2026-12-31',
+        );
+        await syncBothWays();
+        await syncBothWays();
+
+        // Arsip versi lama: piutang_created ditandai applied tanpa jurnal.
+        await devB.close();
+        final dbBBaru = await AppDatabase.openForTesting(
+          factory: databaseFactoryFfiNoIsolate,
+        );
+        await dbBBaru.db.execute('''
+          INSERT INTO sync_applied_events
+            (event_id, server_seq, source_device_id, event_type, applied_at, status)
+          SELECT e.event_id, e.server_seq, e.source_device_id, e.event_type,
+                 '2026-12-12T09:05:00Z', 'applied'
+          FROM sync_applied_events e
+          WHERE e.event_type = 'piutang_created'
+        ''');
+        devB = _DeviceEnv(
+          appDb: dbBBaru,
+          clock: () => DateTime(2026, 12, 12, 9, 30),
+        );
+        await pairAandB();
+        await syncBothWays();
+
+        // Piutang lama tetap ada, tanpa tiket beracun baru dari arsip applied.
+        final piutangB = await devB.keuanganRepo.getPiutangDetail(
+          piutang.piutang.id,
+        );
+        expect(piutangB, isNotNull);
+        expect(piutangB!.piutang.sisaPiutang, 100000);
+        expect(piutangB.riwayat, hasLength(0));
+        final tiketArsip = (await devB.appDb.db.query(
+          'sync_konflik',
+          where: "tipe_konflik = 'jurnal_beracun' AND status = 'terbuka'",
+        )).where((r) =>
+            (jsonDecode(r['detail_json'] as String? ?? '{}') as Map)['transaksi_id'] ==
+            trx.transaksi.id);
+        expect(tiketArsip, isEmpty,
+            reason: 'arsip applied tidak boleh memicu tiket palsu');
+
+        // Jurnal sebelum pembayaran: hanya jurnal penjualan/piutang, tanpa pelunasan.
+        final jurnalSebelum = await devB.appDb.db.query(
+          'jurnal',
+          where: 'tipe_sumber = ?',
+          whereArgs: ['pelunasan_piutang'],
+        );
+        expect(jurnalSebelum, hasLength(0));
+
+        // A membayar pelunasan Rp100.000, B menarik event pembayaran.
+        await devA.keuanganRepo.catatPembayaranPiutang(
+          piutangId: piutang.piutang.id,
+          tanggalInput: '2026-12-12',
+          nominal: 100000,
+          metode: MetodeBayar.tunai,
+          nomorReferensi: 'BUKTI-AR-SAH',
+        );
+        await syncBothWays();
+        await syncBothWays();
+
+        // Hanya jurnal pelunasan sah yang muncul, menutup utang penuh.
+        final jurnalSesudah = await devB.appDb.db.query(
+          'jurnal',
+          where: 'tipe_sumber = ?',
+          whereArgs: ['pelunasan_piutang'],
+        );
+        expect(jurnalSesudah, hasLength(1));
+        var kasDebit = 0;
+        var piutangKredit = 0;
+        for (final j in jurnalSesudah) {
+          final baris = await devB.appDb.db.query(
+            'jurnal_baris',
+            where: 'jurnal_id = ?',
+            whereArgs: [j['id']],
+          );
+          for (final b in baris) {
+            final akun = (await devB.appDb.db.query(
+              'akun',
+              where: 'id = ?',
+              whereArgs: [b['akun_id']],
+            )).single;
+            if (akun['kode'] == AkunKode.kas) {
+              kasDebit += b['debit'] as int? ?? 0;
+            } else if (akun['kode'] == AkunKode.piutang) {
+              piutangKredit += b['kredit'] as int? ?? 0;
+            }
+          }
+        }
+        expect(kasDebit, 100000, reason: 'kas masuk sesuai pelunasan sah');
+        expect(piutangKredit, 100000, reason: 'piutang terkredit penuh');
+
+        // Piutang lunas di kedua perangkat, tanpa tiket beracun terbuka.
+        for (final env in <_DeviceEnv>[devA, devB]) {
+          final p = await env.keuanganRepo.getPiutangDetail(piutang.piutang.id);
+          expect(p!.piutang.status, StatusPiutang.lunas);
+          expect(p.piutang.sisaPiutang, 0);
+          expect(p.riwayat, hasLength(1));
+          final temuan = await env.syncRepo.listConflicts();
+          final tiket = temuan
+              .where((k) =>
+                  k.tipeKonflik == TipeKonflikSync.jurnalBeracun &&
+                  k.status == StatusKonflikSync.terbuka)
+              .toList();
+          expect(tiket, hasLength(0),
+              reason: 'tidak ada jurnal palsu dari arsip applied');
+        }
+      },
+    );
+
     test('Member, poin, absensi, dan jadwal sampai di perangkat B', () async {
       final apjA = await devA.penggunaRepo.buatPengguna(
         nama: 'Apt. SDM Sync',

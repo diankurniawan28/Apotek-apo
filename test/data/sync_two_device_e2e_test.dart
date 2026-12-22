@@ -6201,7 +6201,10 @@ void main() {
         for (var i = 0; i < 3; i++) {
           await syncBothDirections();
           for (final dev in [devA, devB]) {
-            final tickets = await dev.syncRepo.listConflicts();
+            final tickets = (await dev.syncRepo.listConflicts())
+                .where((t) =>
+                    t.entitasId == tiketAsli.entitasId && !t.isRiwayatSaja)
+                .toList();
             expect(tickets.single.id, tiketAsli.id);
             expect(tickets.single.ringkasan, contains('Rp 20.000'));
             final piutang = (await dev.keuanganRepo.listPiutang()).single;

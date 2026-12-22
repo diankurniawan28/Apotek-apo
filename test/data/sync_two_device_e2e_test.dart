@@ -1877,6 +1877,102 @@ void main() {
       });
     }
 
+    for (final metode in ['Kas', 'Bank']) {
+      for (final aDulu in [true, false]) {
+        for (final kasus in ['berbeda', 'senomor', 'identik']) {
+          test('Tempo dua utama pulih $metode $kasus A dulu $aDulu', () async {
+            final dir = await createDatabaseDirectory('tempo-bukti-');
+            Future<void> bukaUlang() async {
+              await devA.close();
+              await devB.close();
+              devA = _DeviceEnv(appDb: await AppDatabase.openAtPath(
+                  '${dir.path}/a.db', factory: databaseFactoryFfiNoIsolate), clock: () => clockA);
+              devB = _DeviceEnv(appDb: await AppDatabase.openAtPath(
+                  '${dir.path}/b.db', factory: databaseFactoryFfiNoIsolate), clock: () => clockB);
+            }
+            await bukaUlang();
+            await pairAandB();
+            await siapkanStokTempo();
+            final (:piutangId, :nota) = await buatNotaCicilan();
+            await syncBothDirections();
+            final asal = await catatCicilan(devA, piutangId, 60000);
+            await catatCicilan(devB, piutangId, 70000);
+            await syncBothDirections();
+            await syncBothDirections();
+            final tiket = (await temuanCicilan(devA)).single.id;
+            expect((await temuanCicilan(devB)).single.id, tiket);
+            final mutasi = await devA.appDb.db.rawQuery(bukuMutasiPatch);
+            final jejak = <String>[];
+            for (final dev in [devA, devB]) {
+              final a = identical(dev, devA);
+              final nama = a ? 'APJ A' : 'APJ B';
+              final apj = await dev.penggunaRepo.buatPengguna(
+                  nama: nama, peran: PeranPengguna.apj, pin: '123456',
+                  nomorSipa: a ? 'UJI-A' : 'UJI-B');
+              final akses = await dev.penggunaRepo.verifikasiAksesLaporan(
+                  penggunaId: apj.id, pin: '123456');
+              Future<SyncKonflik> catat() => dev.syncRepo.selesaikanKonflikNonStok(
+                konflikId: tiket, alasanRekonsiliasi: 'Verifikasi $nama',
+                buktiKeluar: (
+                  transaksiId: nota.transaksi.id, pembayaranId: asal,
+                  nominal: !a && kasus == 'senomor' ? 10000 : 15000,
+                  metode: metode, referensi: !a && kasus == 'berbeda' ? 'UJI-B' : 'UJI-A',
+                  apj: akses,
+                ),
+              );
+              if (!a) {
+                await expectLater(catat(), throwsA(isA<DomainValidationException>()));
+                // Salinan hasil pemulihan masih menyimpan peran utama saat luring.
+                await dev.appDb.db.update('sync_state', {'device_role': 'utama'});
+              }
+              final selesai = await catat();
+              jejak.add(jsonEncode(jsonDecode(selesai.detailJson!)['uang_keluar']));
+            }
+            expect(jejak.toSet(), hasLength(2));
+            String? aktif;
+            for (var i = 0; i < 3; i++) {
+              if (i == 1) {
+                for (final dev in [devA, devB]) {
+                  await dev.appDb.db.update('sync_state', {'last_pulled_seq': 0});
+                }
+              }
+              for (final dev in aDulu ? [devA, devB, devA] : [devB, devA, devB]) {
+                expect((await dev.syncRepo.syncNow()).failedCount, 0);
+              }
+              if (i == 2) await bukaUlang();
+              for (final dev in [devA, devB]) {
+                final db = dev.appDb.db;
+                final semua = await dev.syncRepo.listConflicts();
+                final bukti = semua.where((t) => t.isKelebihanCicilanTempo &&
+                    t.status == StatusKonflikSync.selesai);
+                expect(bukti.map((t) => jsonEncode(jsonDecode(t.detailJson!)['uang_keluar'])),
+                    unorderedEquals(jejak));
+                expect(bukti.map((t) => t.alasanRekonsiliasi),
+                    unorderedEquals(['Verifikasi APJ A', 'Verifikasi APJ B']));
+                final open = semua.where((t) => t.isTerbuka).single;
+                aktif ??= open.id;
+                expect(open.id, aktif);
+                final detail = jsonDecode(open.detailJson!) as Map;
+                final tahan = kasus != 'identik';
+                expect(detail['tahan_bukti'] == true, tahan);
+                expect(detail['total_kelebihan'], 30000);
+                expect(detail['terverifikasi'], tahan ? 0 : 15000);
+                expect(detail['selisih_refund'], tahan ? 30000 : 15000);
+                if (tahan) {
+                  await expectLater(dev.syncRepo.selesaikanKonflikNonStok(
+                    konflikId: open.id, alasanRekonsiliasi: 'Tidak boleh ditutup',
+                  ), throwsA(isA<DomainValidationException>()));
+                }
+                await periksaKasCicilan(db, piutangId, potongan: 0, refund: 0);
+                expect((await dev.keuanganRepo.listPiutang()).single.piutang.sisaPiutang, 0);
+                expect(await db.rawQuery(bukuMutasiPatch), mutasi);
+              }
+            }
+          });
+        }
+      }
+    }
+
     for (final (selesaiDulu, jurnalDulu, aktual) in [
       (false, false, false), (true, false, false),
       (false, true, false), (true, true, false),

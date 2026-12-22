@@ -2308,16 +2308,26 @@ class SyncRepository {
 
   Future<List<Map<String, Object?>>> _pengembalianTempo(Transaction txn) async {
     final rows = await txn.query('sync_konflik',
-        columns: ['detail_json', 'entitas_id'],
+        columns: ['id', 'detail_json', 'entitas_id'],
         where: "status = 'selesai' AND entitas_id LIKE ?",
         whereArgs: ['${SyncKonflik.kelebihanCicilanTempoPrefix}%'],
         orderBy: 'id');
     final hasil = <Map<String, Object?>>[];
+    final terlihat = <String>{};
     for (final row in rows) {
       final detail = _decodeDetailJsonMap(row['detail_json'] as String?);
       final bukti = _asMap(detail['uang_keluar']);
       if (bukti != null) {
-        hasil.add({...bukti, 'entitas': row['entitas_id']});
+        final id = row['id'] as String;
+        final tiket = id.startsWith('apj-tempo:') ? id.split(':')[1] : id;
+        final ref = (bukti['referensi'] as String).trim().toUpperCase();
+        // Konfirmasi APJ bisa berbeda untuk satu pengeluaran yang sama.
+        final identitas = jsonEncode([tiket, bukti['transaksi_id'],
+          bukti['pembayaran_id'], bukti['metode'], ref, bukti['nominal']]);
+        if (terlihat.add(identitas)) {
+          hasil.add({...bukti, 'entitas': row['entitas_id'], 'tiket': tiket,
+            'referensi': ref});
+        }
       }
     }
     return hasil;
@@ -6246,7 +6256,8 @@ class SyncRepository {
     required String nowIso,
     required Set<String> touchedBatchIds,
   }) async {
-    final konflikMap = _asMap(payload['konflik']);
+    final sumber = _asMap(payload['konflik']);
+    final konflikMap = sumber == null ? null : {...sumber};
     String? origNomorRek;
     String? resolvedNomorRek;
     Map<String, Object?>? toUpsert;
@@ -6254,7 +6265,7 @@ class SyncRepository {
     String? canonicalBatchId;
 
     if (konflikMap != null) {
-      final incomingId = konflikMap['id'] as String;
+      var incomingId = konflikMap['id'] as String;
       if (incomingId.startsWith('rsp:')) return;
       final data = _decodeDetailJsonMap(konflikMap['detail_json'] as String?);
       final bukti = _asMap(data['uang_keluar']);
@@ -6274,10 +6285,16 @@ class SyncRepository {
       if (tersimpan.isNotEmpty) {
         final lama = _decodeDetailJsonMap(tersimpan.single['detail_json'] as String?);
         if (lama['uang_keluar'] != null) {
-          if (jsonEncode(lama['uang_keluar']) != jsonEncode(bukti)) {
-            throw const DomainValidationException('Bukti uang keluar berbeda untuk tiket yang sama.');
+          if (bukti == null || jsonEncode(lama['uang_keluar']) == jsonEncode(bukti)) {
+            return;
           }
-          return;
+          final jejak = sha256.convert(utf8.encode(jsonEncode(bukti)));
+          incomingId = 'apj-tempo:$incomingId:$jejak';
+          konflikMap['id'] = incomingId;
+          if ((await txn.query('sync_konflik', columns: ['id'],
+              where: 'id = ?', whereArgs: [incomingId])).isNotEmpty) {
+            return;
+          }
         }
       }
       kId = await _resolveCanonicalId(txn, 'sync_konflik', incomingId);
@@ -8494,7 +8511,9 @@ class SyncRepository {
           orderBy: 'id',
         );
         final biasa = row['status_transaksi'] == StatusTransaksi.selesai.dbValue;
-        final keluar = semua.where((r) => r['entitas'] == entitasId);
+        final keluar = semua.where((r) => r['entitas'] == entitasId).toList()
+          ..sort((a, b) => (a['referensi'] as String).compareTo(b['referensi'] as String));
+        final tiketTerpakai = <Object?>{};
         var terverifikasi = 0;
         var tahan = false;
         final alokasi = <Object?, int>{};
@@ -8502,7 +8521,7 @@ class SyncRepository {
           final asal = r['pembayaran_id'];
           final bayar = payments.where((p) => p['id'] == asal).firstOrNull;
           final n = r['nominal'];
-          if (!biasa || r['transaksi_id'] != trxId || bayar == null ||
+          if (!tiketTerpakai.add(r['tiket']) || !biasa || r['transaksi_id'] != trxId || bayar == null ||
               n is! int || n <= 0 || ganda.contains(r['referensi']) ||
               (alokasi[asal] ?? 0) + n > (bayar['nominal'] as int) ||
               terverifikasi + n > kelebihan) {

@@ -1,0 +1,75 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+import 'package:apotek_app/services/gemini_foto_service.dart';
+import 'package:apotek_app/services/privasi_foto.dart';
+import 'package:flutter/widgets.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+Future<Uint8List> gambar(String kategori, int i) async {
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder)..drawColor(const ui.Color(0xffffffff), ui.BlendMode.src);
+  void tulis(String isi, double y, double ukuran, int warna) {
+    final teks = (ui.ParagraphBuilder(ui.ParagraphStyle(fontSize: ukuran))
+      ..pushStyle(ui.TextStyle(color: ui.Color(warna)))
+      ..addText(isi)).build()..layout(const ui.ParagraphConstraints(width: 940));
+    canvas.drawParagraph(teks, ui.Offset(28, y));
+    teks.dispose();
+  }
+  if (kategori != 'kosong') tulis('PRODUK UJI', 20, 52, 0xff111111);
+  final angka = 4726 + i * 127;
+  final isi = switch (kategori) {
+    'harga' => 'Harga Rp ${12500 + i * 1000}',
+    'faktur' => 'Faktur INV-$angka',
+    'jelas' || 'samar' => 'PIN $angka',
+    _ => '',
+  };
+  if (kategori == 'samar') {
+    tulis(isi, 160, i.isEven ? 14 : 22, [0xff999999, 0xffbbbbbb, 0xffdddddd, 0xffeeeeee][i ~/ 2]);
+  } else if (isi.isNotEmpty) {
+    tulis(isi, 160, 40 + i.toDouble(), 0xff111111);
+  }
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(1000, 300);
+  final data = await image.toByteData(format: ui.ImageByteFormat.png);
+  image.dispose();
+  picture.dispose();
+  return data!.buffer.asUint8List();
+}
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const SizedBox.shrink());
+  var benar = true;
+  for (final jalur in ['kasir', 'produk', 'faktur']) {
+    final jenis = jalur == 'faktur' ? AiDraftKind.faktur : AiDraftKind.produk;
+    for (final kategori in ['aman', 'kosong', 'harga', 'faktur', 'jelas', 'samar']) {
+      final jumlah = ['aman', 'kosong'].contains(kategori) ? 1 : 8;
+      var kirim = 0;
+      final lolos = <int>[];
+      for (var i = 0; i < jumlah; i++) {
+        final png = await gambar(kategori, i);
+        if (!await bolehKirimFoto(png)) continue;
+        final reader = GeminiFotoService(client: MockClient((req) async {
+          final data = jsonDecode(req.body)['contents'][0]['parts'][0]['inlineData']['data'];
+          if (data != base64Encode(png)) throw StateError('PNG berubah');
+          kirim++;
+          lolos.add(i);
+          return http.Response('', 429);
+        }));
+        try {
+          await reader.read(jenis, png, 'uji');
+        } on AiUnavailableException catch (e) {
+          if (!e.reason.contains('Kuota gratis')) rethrow;
+        } finally {
+          reader.dispose();
+        }
+      }
+      if (kategori == 'aman' && kirim != jumlah) benar = false;
+      if (['kosong', 'jelas', 'samar'].contains(kategori) && kirim != 0) benar = false;
+      debugPrintSynchronously('UKUR_$jalur $kategori n=$jumlah blok=${jumlah-kirim} mock=$kirim indeks=$lolos');
+    }
+  }
+  debugPrintSynchronously('UKUR_SELESAI benar=$benar');
+}

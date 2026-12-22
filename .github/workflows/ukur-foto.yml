@@ -1,0 +1,32 @@
+name: Ukur ML Kit lokal
+on:
+  push:
+    branches: [test/privasi-foto-lokal-v018]
+    paths: ['tool/**', '.github/workflows/ukur-foto.yml', 'lib/**', 'android/**']
+permissions:
+  contents: read
+jobs:
+  ukur:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+      - run: flutter build apk --debug --target-platform android-x64 -t tool/ukur_foto.dart
+      - run: sudo setfacl -m u:"$(whoami)":rw /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          script: bash tool/ukur_foto.sh

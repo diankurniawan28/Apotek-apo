@@ -61,7 +61,9 @@ void main() {
           await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
           await tester.pump();
           if (check.evaluate().isNotEmpty &&
-              tester.widget<CheckboxListTile>(check).onChanged != null) break;
+              tester.widget<CheckboxListTile>(check).onChanged != null) {
+            break;
+          }
         }
         await tester.pumpAndSettle();
         expect(find.textContaining('Jika PIN'), findsOneWidget);

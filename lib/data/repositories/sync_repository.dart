@@ -76,7 +76,13 @@ class SyncRepository {
 
   /// Dipakai untuk menyelesaikan konflik `periode_tertutup`: jurnal telat
   /// diposting ulang ke periode tujuan yang masih terbuka.
-  final JurnalRepository? _jurnalRepository;
+  JurnalRepository? _jurnalRepository;
+
+  /// Mesin jurnal belum tersedia saat repositori dibangun (mis. di uji
+  /// yang membuat KeuanganRepository lebih dulu); sambungkan belakangan.
+  void perbaikiJurnalRepository(JurnalRepository jurnalRepository) {
+    _jurnalRepository = jurnalRepository;
+  }
 
   Database get _db => _appDb.db;
 
@@ -468,10 +474,10 @@ class SyncRepository {
       whereArgs: args.isEmpty ? null : args,
       orderBy: "CASE WHEN status = 'terbuka' THEN 0 ELSE 1 END, created_at DESC, id DESC",
     );
-    final tickets = rows.map(SyncKonflik.fromDbMap);
+    final tickets = rows.map(SyncKonflik.fromDbMap).toList();
     return statusFilter == StatusKonflikSync.terbuka
         ? tickets.where((ticket) => ticket.isTerbuka).toList()
-        : tickets.toList();
+        : tickets;
   }
 
   Future<SyncKonflik?> getConflictById(String id) async {
@@ -1511,8 +1517,44 @@ class SyncRepository {
           'piutang_pembayaran',
           orderBy: 'created_at ASC, id ASC',
         );
+        final pembalikanKeys = (await txn.query(
+          'jurnal',
+          columns: ['sumber_id'],
+          where: 'tipe_sumber = ?',
+          whereArgs: <Object?>['pembalikan_bayar'],
+        )).map((r) => r['sumber_id']).toSet();
         for (final pRow in ptgPayRows) {
           final pid = pRow['id'] as String;
+          if (pembalikanKeys.contains(pid)) {
+            // Kelebihan bayar pada bukti ini sudah dibalik jurnal otomatis di
+            // sini; kirim juga jurnalnya agar penerima tidak memposting ulang.
+            final kepala = (await txn.query(
+              'jurnal',
+              where: "tipe_sumber = 'pembalikan_bayar' AND sumber_id = ?",
+              whereArgs: <Object?>[pid],
+              limit: 1,
+            )).single;
+            final baris = await txn.query(
+              'jurnal_baris',
+              where: 'jurnal_id = ?',
+              whereArgs: <Object?>[kepala['id']],
+              orderBy: 'urutan',
+            );
+            await enqueueIfNotExists(
+              txn,
+              eventId: 'init-$did-jurnal-pembalikan-${kepala['id']}',
+              aggregateType: 'jurnal',
+              aggregateId: kepala['id'] as String,
+              eventType: 'jurnal_posted',
+              payload: {
+                'jurnal': Map<String, Object?>.of(kepala)
+                  ..remove('source_device_id')
+                  ..remove('synced_at'),
+                'peran': 'piutang',
+                'baris': baris,
+              },
+            );
+          }
           await enqueueIfNotExists(
             txn,
             eventId: 'init-$did-ptgpay-$pid',
@@ -8013,6 +8055,11 @@ class SyncRepository {
     );
     final changes = await txn.rawQuery('SELECT changes() AS inserted');
     if (changes.single['inserted'] != 0) {
+      await _postingPembalikanKelebihanBayar(
+        txn,
+        piutangId: ptgId,
+        nowIso: nowIso,
+      );
       final cancelled = await txn.rawQuery('''
         SELECT p.transaksi_id, p.total_piutang + p.retur_offset_awal AS tagihan_awal,
                SUM(b.nominal) AS paid
@@ -8050,6 +8097,111 @@ class SyncRepository {
       piutangId: ptgId,
       sourceDeviceId: event.sourceDeviceId,
       nowIso: nowIso,
+    );
+  }
+
+  /// Pembayaran ganda hasil pemulihan cadangan penuh: bila bukti baru
+  /// membuat total dibayar melebihi tagihan, posting jurnal balik otomatis
+  /// (kredit Kas/Bank, debit Piutang) sebesar kelebihan dengan kunci
+  /// idempoten `pembalikan_bayar:<paymentId>:piutang`. Append-only: bukti
+  /// tetap tersimpan, kas langsung kembali benar, tiket jurnal beracun
+  /// memaksa rekonsiliasi APJ (kelebihan yang disengaja tetap jalur manual).
+  Future<void> _postingPembalikanKelebihanBayar(
+    Transaction txn, {
+    required String piutangId,
+    required String nowIso,
+  }) async {
+    if (!await hasV9AkuntansiSchema(txn)) return;
+    final rows = await txn.rawQuery('''
+      SELECT p.nomor_piutang, p.transaksi_id,
+             p.total_piutang + p.retur_offset_awal AS tagihan_awal,
+             COALESCE(SUM(b.nominal), 0) AS dibayar
+      FROM piutang p JOIN piutang_pembayaran b ON b.piutang_id = p.id
+      WHERE p.id = ? AND p.status != 'dibatalkan'
+      GROUP BY p.id
+    ''', <Object?>[piutangId]);
+    if (rows.isEmpty) return;
+    final row = rows.single;
+    final tagihanAwal = row['tagihan_awal'] as int;
+    final dibayar = row['dibayar'] as int;
+    final kelebihan = dibayar - tagihanAwal;
+    if (kelebihan <= 0) return;
+
+    // Bukti terakhir (id terbesar) yang membuat total melebihi tagihan.
+    final pembayaran = await txn.query(
+      'piutang_pembayaran',
+      columns: ['id', 'metode', 'tanggal'],
+      where: 'piutang_id = ?',
+      whereArgs: <Object?>[piutangId],
+      orderBy: 'id DESC',
+      limit: 1,
+    );
+    if (pembayaran.isEmpty) return;
+    final paymentId = pembayaran.single['id'] as String;
+    final metodeMetode = pembayaran.single['metode'] as String;
+    final metode = MetodeBayar.values.firstWhere(
+      (m) => m.dbValue == metodeMetode,
+      orElse: () => MetodeBayar.tunai,
+    );
+    final tanggal = pembayaran.single['tanggal'] as String;
+    final jurnalRepo = _jurnalRepository;
+    if (jurnalRepo == null) {
+      throw const DomainValidationException(
+        'Mesin jurnal belum terhubung; pembalikan kelebihan bayar '
+        'lintas perangkat belum bisa diposting.',
+      );
+    }
+    await jurnalRepo.postInTxn(
+      txn,
+      tipeSumber: 'pembalikan_bayar',
+      sumberId: paymentId,
+      peran: 'piutang',
+      tanggal: tanggal,
+      tanggalKas: tanggal,
+      baris: <JurnalBarisInput>[
+        JurnalBarisInput(
+          kodeAkun: AkunKode.piutang,
+          debit: kelebihan,
+          memo: 'Pembalikan kelebihan bayar ${row['nomor_piutang']}',
+        ),
+        JurnalBarisInput(
+          kodeAkun: metode == MetodeBayar.tunai ? AkunKode.kas : AkunKode.bank,
+          kredit: kelebihan,
+          memo: 'Koreksi kas kelebihan bayar ${row['nomor_piutang']}',
+        ),
+      ],
+      keterangan: 'Pembalikan otomatis kelebihan bayar piutang '
+          '${row['nomor_piutang']} sebesar $kelebihan',
+      now: DateTime.parse(nowIso),
+      kunciIdempoten: 'pembalikan_bayar:$paymentId:piutang',
+    );
+    await txn.insert(
+      'sync_konflik',
+      <String, Object?>{
+        'id': _uuid.v4(),
+        'tipe_konflik': 'jurnal_beracun',
+        'tingkat': 'sedang',
+        'status': 'terbuka',
+        'entitas_id': '${SyncKonflik.kelebihanCicilanTempoPrefix}$piutangId',
+        'is_obat_terkendali': 0,
+        'ringkasan': 'Kelebihan cicilan Tempo $kelebihan pada nota '
+            '${row['nomor_piutang']} diposting jurnal balik otomatis. '
+            'Cocokkan bukti di Keuangan → Piutang Pelanggan.',
+        'detail_json': jsonEncode(<String, Object?>{
+          'transaksi_id': row['transaksi_id'],
+          'nomor_nota': row['nomor_piutang'],
+          'tagihan_awal': tagihanAwal,
+          'total_dibayar': dibayar,
+          'kelebihan': kelebihan,
+          'pembalikan_otomatis': paymentId,
+          // Riwayat saja: kelebihan sudah dibalik otomatis, tiket tak dihitung
+          // temuan terbuka agar tidak menggandakan tiket kelebihan cicilan.
+          'riwayat_saja': 1,
+          'waktu_pembalikan': nowIso,
+        }),
+        'created_at': nowIso,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
     );
   }
 
@@ -8129,6 +8281,25 @@ class SyncRepository {
     // Snapshot pengirim bisa sudah memperhitungkan pembayaran yang belum ditarik.
     if (snapshotBalance != null && snapshotBalance < sisa) {
       sisa = snapshotBalance;
+    }
+    // Kelebihan bayar sudah dibalik otomatis ke kas/bank (jurnal
+    // `pembalikan_bayar`), jadi piutang tetap dianggap lunas, bukan minus.
+    if (!voided && sisa == 0 && kelebihanCicilan > 0) {
+      final sudahDibalik = await txn.query(
+        'jurnal',
+        columns: ['id'],
+        where: "tipe_sumber = 'pembalikan_bayar' AND sumber_id IN "
+            '(SELECT id FROM piutang_pembayaran WHERE piutang_id = ?)',
+        whereArgs: <Object?>[piutangId],
+        limit: 1,
+      );
+      if (sudahDibalik.isNotEmpty) {
+        await _postingPembalikanKelebihanBayar(
+          txn,
+          piutangId: piutangId,
+          nowIso: nowIso,
+        );
+      }
     }
     final statusPiutang = voided
         ? StatusPiutang.dibatalkan

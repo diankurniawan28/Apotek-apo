@@ -32,6 +32,8 @@ class KeuanganRepository {
   final Uuid _uuid;
   final DateTime Function() _clock;
 
+  JurnalRepository get jurnalRepository => _jurnalRepository;
+
   Database get _db => _appDb.db;
 
   // =========================================================================

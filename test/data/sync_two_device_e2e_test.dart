@@ -5945,7 +5945,7 @@ void main() {
               'efek_stok_aktif': 0, 'efek_stok_karantina': 2,
               'qty_dasar': 2, 'nilai_retur_item': 40000,
             });
-            final kewajiban = 60000 + 60000 + 10000 - (100000 - 40000);
+            const kewajiban = 60000 + 60000 + 10000 - (100000 - 40000);
             expect(aktif.fold<int>(0, (n, t) => n + selisih(t)), kewajiban - refund);
             final alokasi = await db.rawQuery('''
               SELECT p.id, p.nominal,

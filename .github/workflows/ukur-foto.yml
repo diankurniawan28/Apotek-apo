@@ -29,7 +29,7 @@ jobs:
           python -m pip install Pillow==13.0.0
           python tool/sampel_qa.py > tool/sampel_qa.dart
       - run: flutter build apk --debug --target-platform android-x64 -t tool/ukur_foto.dart
-      - run: sudo setfacl -m u:"$(whoami)":rw /dev/kvm
+      - run: sudo chgrp "$(id -gn)" /dev/kvm && sudo chmod g+rw /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34

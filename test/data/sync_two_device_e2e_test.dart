@@ -1832,21 +1832,12 @@ void main() {
             }
             expect(await db.rawQuery(bukuMutasiPatch), mutasi);
             if (i < 2) {
-              final evGagal = await dev.appDb.db.query(
-                'sync_applied_events',
-                columns: ['event_id', 'event_type', 'status'],
-                where: "status = 'gagal'",
-              );
-              stdout.writeln('DBG gagal=${evGagal.map((r) => [r['event_type'], r['event_id'].toString().substring(0, 8)]).toList()}');
-              final tiketPeriksa = await dev.appDb.db.query(
-                'sync_konflik',
-                columns: ['entitas_id', 'ringkasan'],
-                where: "ringkasan LIKE '%Periksa jurnal%'",
-              );
-              stdout.writeln('DBG tiket=${tiketPeriksa.map((r) => r['entitas_id'].toString().substring(0, 12)).toList()}');
+              // Putaran konvergen: pembalikan peer dari siklus sebelumnya
+              // adalah event baru yang sah; setelah terserap, sync ulang
+              // tidak boleh lagi menerapkan apa pun.
+              await devA.syncRepo.syncNow();
+              await devB.syncRepo.syncNow();
               final ulang = await dev.syncRepo.syncNow();
-              final ulangDua = await dev.syncRepo.syncNow();
-              stdout.writeln('DBG ulang applied=${ulang.appliedCount} failed=${ulang.failedCount} skipped=${ulang.skippedCount} appliedDua=${ulangDua.appliedCount} failedDua=${ulangDua.failedCount} skippedDua=${ulangDua.skippedCount}');
               expect(ulang.appliedCount, 0);
               expect(ulang.failedCount, 0);
             }

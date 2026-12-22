@@ -3764,12 +3764,13 @@ class SyncRepository {
           nowIso: nowIso,
         );
       case 'jurnal_posted':
-        await _applyRemoteJurnalPosted(
+        final hasilJurnal = await _applyRemoteJurnalPosted(
           txn,
           payload: p,
           sourceDeviceId: event.sourceDeviceId,
           nowIso: nowIso,
         );
+        if (hasilJurnal == 'skipped_duplicate') throw const _DuplikatFaktur();
       case 'saldo_awal_difinalisasi':
         await _applyRemoteSaldoAwalDifinalisasi(
           txn,
@@ -8998,18 +8999,18 @@ class SyncRepository {
   /// seperti di perangkat asal (id dan kunci idempoten sama), tanpa menghitung
   /// ulang HPP/PPN. Jurnal yang tiba setelah periode ditutup tidak diposting;
   /// ditahan sebagai konflik `periode_tertutup`.
-  Future<void> _applyRemoteJurnalPosted(
+  Future<String> _applyRemoteJurnalPosted(
     Transaction txn, {
     required Map<String, Object?> payload,
     required String sourceDeviceId,
     required String nowIso,
   }) async {
-    if (!await hasV9AkuntansiSchema(txn)) return;
+    if (!await hasV9AkuntansiSchema(txn)) return 'applied';
     final j = _asMap(payload['jurnal']);
-    if (j == null) return;
+    if (j == null) return 'applied';
     final jurnalId = j['id'] as String?;
     final kunci = j['kunci_idempoten'] as String?;
-    if (jurnalId == null || kunci == null) return;
+    if (jurnalId == null || kunci == null) return 'applied';
 
     if (j['tipe_sumber'] == 'pembelian' || j['tipe_sumber'] == 'batal_faktur_pbf') {
       final id = j['sumber_id'] as String?;
@@ -9029,7 +9030,7 @@ class SyncRepository {
       whereArgs: <Object?>[jurnalId],
       limit: 1,
     );
-    if (byId.isNotEmpty) return;
+    if (byId.isNotEmpty) return 'skipped_duplicate';
     final byKunci = await txn.query(
       'jurnal',
       columns: <String>['id'],
@@ -9037,7 +9038,7 @@ class SyncRepository {
       whereArgs: <Object?>[kunci],
       limit: 1,
     );
-    if (byKunci.isNotEmpty) return;
+    if (byKunci.isNotEmpty) return 'skipped_duplicate';
 
     final tanggal = j['tanggal'] as String?;
     final tanggalKas = j['tanggal_kas'] as String?;
@@ -9056,7 +9057,7 @@ class SyncRepository {
         sourceDeviceId: sourceDeviceId,
         nowIso: nowIso,
       );
-      return;
+      return 'applied';
     }
 
     await _wajibJurnalReferensiAda(txn, j['jurnal_asal_id'] as String?);
@@ -9175,6 +9176,7 @@ class SyncRepository {
         conflictAlgorithm: ConflictAlgorithm.ignore,
       );
     }
+    return 'applied';
   }
 
   /// Kode periode yang sudah `ditutup` untuk tanggal jurnal (atau tanggal

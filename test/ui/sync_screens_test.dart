@@ -1,5 +1,6 @@
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/akuntansi_repository.dart';
@@ -371,6 +372,66 @@ void main() {
         expect(updatedState.batasiTerkendaliUtama, isFalse);
       },
     );
+
+    for (final sisi in ['A', 'B']) {
+      testWidgets('Tempo tertahan $sisi sebelum dan setelah buka ulang', (tester) async {
+        tester.view.physicalSize = const Size(1000, 1400);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final dir = Directory.systemTemp.createTempSync('tempo-ui-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        for (final pertama in [true, false]) {
+          final db = (await tester.runAsync(() => AppDatabase.openAtPath(
+              '${dir.path}/$sisi.db', factory: databaseFactoryFfiNoIsolate)))!;
+          try {
+            if (pertama) {
+              for (final id in ['aktif', sisi, sisi == 'A' ? 'B' : 'A']) {
+                final aktif = id == 'aktif';
+                await db.db.insert('sync_konflik', {
+                  'id': id, 'tipe_konflik': 'jurnal_beracun', 'tingkat': 'sedang',
+                  'entitas_id': '${SyncKonflik.kelebihanCicilanTempoPrefix}nota-uji',
+                  'status': aktif ? 'terbuka' : 'selesai',
+                  'ringkasan': 'Sisa Rp30.000',
+                  if (!aktif) 'nama_apoteker': 'APJ $id',
+                  'created_at': fixedToday.toIso8601String(),
+                  'detail_json': jsonEncode({
+                    'transaksi_id': 'nota-uji', 'total_kelebihan': 30000,
+                    'terverifikasi': 0, 'selisih_refund': 30000,
+                    if (aktif) 'tahan_bukti': true,
+                    if (!aktif) 'uang_keluar': {
+                      'nominal': 20000, 'metode': 'Kas', 'referensi': 'REF-$id',
+                      'pembayaran_id': 'asal', 'perangkat': 'utama',
+                      'waktu': fixedToday.toIso8601String(),
+                    },
+                  }),
+                });
+              }
+            }
+            final repo = SyncRepository(db, client: _FakeSyncClient());
+            await tester.pumpWidget(MaterialApp(
+                home: SyncReconciliationScreen(syncRepository: repo)));
+            await settleDb(tester);
+            expect(find.text('Bukti berbeda. Jangan bayar ulang. Periksa kedua bukti bersama APJ.')
+                .hitTestable(), findsOneWidget);
+            expect(find.textContaining('Rp30.000'), findsNothing);
+            expect(find.textContaining('Catat Penyelesaian'), findsNothing);
+            expect(find.textContaining('Nominal keluar'), findsNothing);
+            await tester.tap(find.text('Lihat riwayat bukti'));
+            await tester.pumpAndSettle();
+            for (final id in ['A', 'B']) {
+              expect(find.textContaining('REF-$id'), findsOneWidget);
+              expect(find.textContaining('APJ $id'), findsOneWidget);
+            }
+            expect(find.textContaining('Sisa'), findsNothing);
+            expect(find.textContaining('Catat Penyelesaian'), findsNothing);
+          } finally {
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.runAsync(db.close);
+          }
+        }
+      });
+    }
 
     testWidgets('Bukti keluar Tempo parsial melalui PIN APJ',
         (tester) async {

@@ -8608,7 +8608,6 @@ class SyncRepository {
             'pada nota $nomorNota. ',
           );
         }
-        if (tahan) ringkasan.write('Bukti bertentangan. Penyelesaian ditahan. ');
         if (biasa) {
           ringkasan.write('Total kelebihan ${formatRupiah(kelebihan)} · '
               'Terverifikasi ${formatRupiah(terverifikasi)} · '
@@ -8654,7 +8653,7 @@ class SyncRepository {
           tingkat: TingkatKonflikSync.sedang,
           status: StatusKonflikSync.terbuka,
           entitasId: entitasId,
-          ringkasan: ringkasan.toString(),
+          ringkasan: tahan ? SyncKonflik.peringatanBukti : ringkasan.toString(),
           detailJson: jsonEncode({
             'transaksi_id': trxId,
             'nomor_nota': nomorNota,

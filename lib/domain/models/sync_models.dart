@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../enums/sync_enums.dart';
+import '../utils/rupiah.dart';
 
 class SyncState {
   const SyncState({
@@ -173,6 +174,21 @@ class SyncKonflik {
   bool get isTerbuka => status == StatusKonflikSync.terbuka && !isRiwayatSaja;
 
   bool get menungguBuktiRefund => _detailFlag('menunggu_bukti_refund') == true;
+
+  static const peringatanBukti = 'Bukti berbeda. Jangan bayar ulang. Periksa kedua bukti bersama APJ.';
+
+  String get ringkasanPemeriksaan {
+    if (!isKelebihanCicilanTempo) return ringkasan;
+    if (buktiDitahan) return peringatanBukti;
+    final bukti = _detailFlag('uang_keluar');
+    if (!isTerbuka && bukti is Map && bukti['nominal'] is int) {
+      final nota = _detailFlag('nomor_nota') ?? _detailFlag('transaksi_id');
+      return 'Nota $nota · Pengeluaran tercatat ${formatRupiah(bukti['nominal'] as int)} '
+          'via ${bukti['metode']} · ${bukti['referensi']}\n'
+          'Pembayaran asal ${bukti['pembayaran_id']} · ${bukti['waktu']} · ${bukti['perangkat']}';
+    }
+    return ringkasan;
+  }
 
   bool get buktiDitahan => _detailFlag('tahan_bukti') == true;
 

@@ -74,6 +74,14 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
   }
 
   Future<void> _openResolveDialog(SyncKonflik konflik) async {
+    if (konflik.buktiDitahan) return;
+    if (konflik.isKelebihanCicilanTempo) {
+      await _load();
+      if (!mounted || _errorMessage != null ||
+          !_conflicts.any((t) => t.id == konflik.id && t.isTerbuka && !t.buktiDitahan)) {
+        return;
+      }
+    }
     final bool? resolved;
     if (konflik.tipeKonflik == TipeKonflikSync.konflikSaldoAwalNominal) {
       resolved = await showDialog<bool>(
@@ -400,7 +408,7 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                 const SizedBox(height: 4),
               ],
               Text(
-                konflik.ringkasan,
+                konflik.ringkasanPemeriksaan,
                 style: const TextStyle(
                   fontSize: 13.5,
                   color: AppTheme.textPrimary,
@@ -461,7 +469,10 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                   ),
               ],
               if (isOpen && konflik.buktiDitahan)
-                const Text('Jangan bayar lagi. Cocokkan kedua bukti APJ di riwayat dengan kas atau bank.'),
+                TextButton(
+                  onPressed: () => setState(() => _showCompleted = true),
+                  child: const Text('Lihat riwayat bukti'),
+                ),
               if (isOpen && !konflik.buktiDitahan && !konflik.menungguBuktiRefund &&
                   !konflik.menungguBuktiRetur) ...<Widget>[
                 const SizedBox(height: 12),

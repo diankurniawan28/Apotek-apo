@@ -2006,6 +2006,9 @@ void main() {
                   }
                 }
                 if (tahan) {
+                  expect(open.ringkasanPemeriksaan,
+                      'Bukti berbeda. Jangan bayar ulang. Periksa kedua bukti bersama APJ.');
+                  expect(open.ringkasan, isNot(contains('Sisa')));
                   await expectLater(dev.syncRepo.selesaikanKonflikNonStok(
                     konflikId: open.id, alasanRekonsiliasi: 'Tidak boleh ditutup',
                   ), throwsA(isA<DomainValidationException>()));

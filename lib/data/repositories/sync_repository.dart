@@ -1697,6 +1697,42 @@ class SyncRepository {
     return 'tempo-apj:${sha256.convert(utf8.encode(isi))}';
   }
 
+  Future<void> _periksaBuktiLama(String url, String token) async {
+    final rows = await _db.query('sync_outbox',
+        where: "event_type = 'rekonsiliasi_sync_selesai' AND pushed_at IS NOT NULL "
+            "AND server_seq IS NOT NULL AND payload_json LIKE '%uang_keluar%'");
+    for (final row in rows) {
+      final lokal = SyncOutboxEntry.fromDbMap(row);
+      final id = _idBuktiTempo(_asMap(jsonDecode(lokal.payloadJson)['konflik']));
+      if (id == null) continue;
+      final sudah = await _db.query('sync_applied_events', columns: ['event_id'],
+          where: "event_id = ? AND status IN ('skipped_self','applied')", whereArgs: [id]);
+      if (sudah.isNotEmpty) continue;
+      final seq = lokal.serverSeq!;
+      final page = await _client.pullEvents(serverUrl: url, authToken: token,
+          sinceSeq: seq - 1, limit: 1);
+      final event = page.events.firstOrNull;
+      if (event == null || event.serverSeq != seq ||
+          event.eventType != lokal.eventType || event.aggregateId != lokal.aggregateId ||
+          _idBuktiTempo(_asMap(event.payload['konflik'])) == null) {
+        throw const SyncClientException('Riwayat bukti Tempo belum dapat dicocokkan.');
+      }
+      final cocok = _idBuktiTempo(_asMap(event.payload['konflik'])) == id;
+      if (cocok) continue;
+      // Posisi tarik kandidat bisa sudah melewati bukti pertama dengan ID yang sama.
+      await _applyRemoteEventInTransaction(event);
+      await _db.transaction((txn) async {
+        await _selaraskanPembalikan(txn, _clock().toIso8601String());
+        final ulang = Map<String, Object?>.of(row)..remove('id');
+        ulang.addAll({'event_id': id, 'pushed_at': null, 'server_seq': null});
+        if ((await txn.query('sync_outbox', columns: ['id'],
+            where: 'event_id = ?', whereArgs: [id])).isEmpty) {
+          await txn.insert('sync_outbox', ulang);
+        }
+      });
+    }
+  }
+
   Future<SyncRunResult> _runSyncCycle() async {
     final startState = await getSyncState();
     if (!startState.isPaired) {
@@ -1726,6 +1762,7 @@ class SyncRepository {
         );
       }
 
+      await _periksaBuktiLama(serverUrl, authToken);
       // 1. Push pending outbox secara bertahap (maks 200 per batch).
       while (true) {
         final pendingRows = await _db.query(
@@ -2359,6 +2396,32 @@ class SyncRepository {
       }
     }
     return hasil;
+  }
+
+  Future<void> catatPenahananTempo(String tiket, AksesLaporan akses, String alasan) async {
+    await _db.transaction((txn) async {
+      final state = await getSyncStateInExecutor(txn);
+      final aktor = await akses.aktorBerwenang(_db,
+          AksiRbac.finalisasiSelisihAtauVoidTerkendali, executor: txn);
+      final rows = await txn.query('sync_konflik', where: 'id = ?', whereArgs: [tiket]);
+      final konflik = rows.isEmpty ? null : SyncKonflik.fromDbMap(rows.single);
+      if (state == null || state.deviceRole != DeviceRole.utama ||
+          aktor.peran != PeranPengguna.apj || konflik == null || !konflik.isTerbuka ||
+          !konflik.buktiDitahan || alasan.trim().isEmpty) {
+        throw const DomainValidationException('Periksa hak APJ, tiket dan alasan penahanan.');
+      }
+      final now = _clock();
+      final bukti = await txn.query('sync_konflik', columns: ['id', 'detail_json'],
+          where: "entitas_id = ? AND status = 'selesai'", whereArgs: [konflik.entitasId]);
+      final log = await _insertAuditLog(txn, waktuLog: formatWaktuMutasi(now),
+          deviceId: state.deviceId, aksi: 'tahan_bukti_tempo', petugas: aktor.nama,
+          namaApoteker: aktor.nama, nomorSipa: aktor.nomorSipa, catatan: alasan.trim(),
+          detailJson: jsonEncode({'tiket': tiket, 'apj': aktor.id,
+            'bukti': bukti.map(_idBuktiTempo).whereType<String>().toList()}));
+      await enqueueOutboxEvent(txn, aggregateType: 'sync_audit_log', aggregateId: log.id,
+          eventType: 'sync_audit_log_recorded', payload: {'audit_log': log.toDbMap()},
+          now: now, uuid: _uuid);
+    });
   }
 
   Future<SyncKonflik> selesaikanKonflikNonStok({

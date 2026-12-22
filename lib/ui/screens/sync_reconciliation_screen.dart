@@ -73,6 +73,38 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
     }
   }
 
+  Future<void> _catatTahan(SyncKonflik konflik) async {
+    final repo = widget.syncRepository;
+    final akses = await Navigator.push<AksesLaporan>(context, MaterialPageRoute(
+      builder: (ctx) => Scaffold(
+        appBar: AppBar(title: const Text('Pemeriksaan APJ')),
+        body: AksesLaporanPrompt(namaLaporan: 'Pemeriksaan bukti Tempo',
+          repository: repo.pengguna, onVerified: (a) => Navigator.pop(ctx, a)),
+      ),
+    ));
+    if (akses == null || !mounted) return;
+    var alasan = '';
+    final hasil = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Pertahankan penahanan'),
+      content: TextField(maxLines: 4, onChanged: (v) => alasan = v,
+        decoration: const InputDecoration(labelText: 'Hasil pemeriksaan dan alasan',
+          helperMaxLines: 4, helperText: 'Bandingkan kedua riwayat, bukti kas atau bank dan isi server. '
+              'Catat yang belum cocok. Pembayaran tetap terkunci.')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, alasan), child: const Text('Catat penahanan')),
+      ],
+    ));
+    if (!mounted || hasil == null) return;
+    try {
+      await repo.catatPenahananTempo(konflik.id, akses, hasil);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Pemeriksaan tercatat. Pembayaran tetap ditahan.')));
+    } on DomainValidationException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
   Future<void> _openResolveDialog(SyncKonflik konflik) async {
     if (konflik.buktiDitahan) return;
     if (konflik.isKelebihanCicilanTempo) {
@@ -470,6 +502,9 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                     ),
                   ),
               ],
+              if (isOpen && konflik.buktiDitahan)
+                TextButton(onPressed: () => _catatTahan(konflik),
+                    child: const Text('Catat pemeriksaan APJ')),
               if (isOpen && konflik.buktiDitahan)
                 TextButton(
                   onPressed: () => setState(() => _showCompleted = true),

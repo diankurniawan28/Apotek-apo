@@ -1719,6 +1719,7 @@ void main() {
       Database db, String piutangId, {
       required int potongan,
       required int refund,
+      int totalDibayar = 130000,
     }) async {
       final bukti = (await db.rawQuery('''
         SELECT p.total_piutang + p.retur_offset_awal AS tagihan,
@@ -1728,7 +1729,7 @@ void main() {
         FROM piutang p JOIN piutang_pembayaran b ON b.piutang_id = p.id
         WHERE p.id = ? GROUP BY p.id
       ''', [piutangId])).single;
-      expect(bukti, {'tagihan': 100000, 'dibayar': 130000, 'retur': potongan});
+      expect(bukti, {'tagihan': 100000, 'dibayar': totalDibayar, 'retur': potongan});
       final saldo = (await db.rawQuery('''
         SELECT SUM(CASE WHEN a.kode = ? THEN b.debit - b.kredit ELSE 0 END) AS kas,
                SUM(CASE WHEN a.kode = ? THEN b.debit - b.kredit ELSE 0 END) AS piutang
@@ -1879,16 +1880,23 @@ void main() {
 
     for (final metode in ['Kas', 'Bank']) {
       for (final aDulu in [true, false]) {
-        for (final kasus in ['berbeda', 'senomor', 'identik']) {
+        for (final kasus in ['berbeda', 'senomor', 'identik', 'ID sama']) {
           test('Tempo dua utama pulih $metode $kasus A dulu $aDulu', () async {
+            final salinan = kasus == 'ID sama';
+            final total = salinan ? 20000 : 30000;
             final dir = await createDatabaseDirectory('tempo-bukti-');
-            Future<void> bukaUlang() async {
+            var namaB = 'b.db';
+            Future<void> bukaUlang({bool pulihkan = false}) async {
               await devA.close();
               await devB.close();
+              if (pulihkan) {
+                namaB = 'salinan.db';
+                await File('${dir.path}/a.db').copy('${dir.path}/$namaB');
+              }
               devA = _DeviceEnv(appDb: await AppDatabase.openAtPath(
                   '${dir.path}/a.db', factory: databaseFactoryFfiNoIsolate), clock: () => clockA);
               devB = _DeviceEnv(appDb: await AppDatabase.openAtPath(
-                  '${dir.path}/b.db', factory: databaseFactoryFfiNoIsolate), clock: () => clockB);
+                  '${dir.path}/$namaB', factory: databaseFactoryFfiNoIsolate), clock: () => clockB);
             }
             await bukaUlang();
             await pairAandB();
@@ -1896,12 +1904,22 @@ void main() {
             final (:piutangId, :nota) = await buatNotaCicilan();
             await syncBothDirections();
             final asal = await catatCicilan(devA, piutangId, 60000);
-            await catatCicilan(devB, piutangId, 70000);
+            await catatCicilan(devB, piutangId, 40000 + total);
             await syncBothDirections();
             await syncBothDirections();
+            if (salinan) {
+              await bukaUlang(pulihkan: true);
+              final utama = await devA.syncRepo.getSyncState();
+              final pulih = await devB.syncRepo.getSyncState();
+              expect(pulih.deviceRole, DeviceRole.utama);
+              expect(pulih.deviceId, utama.deviceId);
+            }
             final tiket = (await temuanCicilan(devA)).single.id;
             expect((await temuanCicilan(devB)).single.id, tiket);
             final mutasi = await devA.appDb.db.rawQuery(bukuMutasiPatch);
+            final saldo = await devA.appDb.db.rawQuery(
+                'SELECT akun_id, SUM(debit - kredit) AS saldo FROM jurnal_baris GROUP BY akun_id');
+            final ulang = <_DeviceEnv, BuktiKeluarTempo>{};
             final jejak = <String>[];
             for (final dev in [devA, devB]) {
               final a = identical(dev, devA);
@@ -1915,12 +1933,14 @@ void main() {
                 konflikId: tiket, alasanRekonsiliasi: 'Verifikasi $nama',
                 buktiKeluar: (
                   transaksiId: nota.transaksi.id, pembayaranId: asal,
-                  nominal: !a && kasus == 'senomor' ? 10000 : 15000,
-                  metode: metode, referensi: !a && kasus == 'berbeda' ? 'UJI-B' : 'UJI-A',
+                  nominal: salinan ? 20000 : !a && kasus == 'senomor' ? 10000 : 15000,
+                  metode: metode, referensi: !a && (salinan || kasus == 'berbeda') ? 'UJI-B' : 'UJI-A',
                   apj: akses,
                 ),
               );
-              if (!a) {
+              ulang[dev] = (transaksiId: nota.transaksi.id, pembayaranId: asal,
+                  nominal: 10000, metode: metode, referensi: 'UJI-ULANG', apj: akses);
+              if (!a && !salinan) {
                 await expectLater(catat(), throwsA(isA<DomainValidationException>()));
                 // Salinan hasil pemulihan masih menyimpan peran utama saat luring.
                 await dev.appDb.db.update('sync_state', {'device_role': 'utama'});
@@ -1955,15 +1975,31 @@ void main() {
                 final detail = jsonDecode(open.detailJson!) as Map;
                 final tahan = kasus != 'identik';
                 expect(detail['tahan_bukti'] == true, tahan);
-                expect(detail['total_kelebihan'], 30000);
+                expect(detail['total_kelebihan'], total);
                 expect(detail['terverifikasi'], tahan ? 0 : 15000);
-                expect(detail['selisih_refund'], tahan ? 30000 : 15000);
+                expect(detail['selisih_refund'], tahan ? total : 15000);
+                if (salinan) {
+                  expect(open.buktiDitahan, isTrue);
+                  expect(await db.rawQuery(
+                      'SELECT akun_id, SUM(debit - kredit) AS saldo FROM jurnal_baris GROUP BY akun_id'),
+                      unorderedEquals(saldo));
+                  expect(await db.query('sync_applied_events',
+                      where: "event_type = 'rekonsiliasi_sync_selesai' AND status = 'applied'"),
+                      hasLength(1));
+                  if (i == 0) {
+                    await expectLater(dev.syncRepo.selesaikanKonflikNonStok(
+                      konflikId: open.id, alasanRekonsiliasi: 'Bayar ulang',
+                      buktiKeluar: ulang[dev]!,
+                    ), throwsA(isA<DomainValidationException>().having(
+                        (e) => e.toString(), 'alasan', contains('Bukti bertentangan'))));
+                  }
+                }
                 if (tahan) {
                   await expectLater(dev.syncRepo.selesaikanKonflikNonStok(
                     konflikId: open.id, alasanRekonsiliasi: 'Tidak boleh ditutup',
                   ), throwsA(isA<DomainValidationException>()));
                 }
-                await periksaKasCicilan(db, piutangId, potongan: 0, refund: 0);
+                await periksaKasCicilan(db, piutangId, potongan: 0, refund: 0, totalDibayar: 100000 + total);
                 expect((await dev.keuanganRepo.listPiutang()).single.piutang.sisaPiutang, 0);
                 expect(await db.rawQuery(bukuMutasiPatch), mutasi);
               }

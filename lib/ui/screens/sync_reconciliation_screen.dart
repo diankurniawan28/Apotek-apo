@@ -460,7 +460,9 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                     ),
                   ),
               ],
-              if (isOpen && !konflik.menungguBuktiRefund &&
+              if (isOpen && konflik.buktiDitahan)
+                const Text('Jangan bayar lagi. Cocokkan kedua bukti APJ di riwayat dengan kas atau bank.'),
+              if (isOpen && !konflik.buktiDitahan && !konflik.menungguBuktiRefund &&
                   !konflik.menungguBuktiRetur) ...<Widget>[
                 const SizedBox(height: 12),
                 SizedBox(

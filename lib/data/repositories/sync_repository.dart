@@ -3159,7 +3159,15 @@ class SyncRepository {
         return 'skipped_duplicate';
       }
 
-      if (event.sourceDeviceId == localState.deviceId) {
+      // Dua salinan utama dapat berbagi ID perangkat, tetapi membuat bukti berbeda.
+      final rekonsiliasi = event.eventType == 'rekonsiliasi_sync_selesai'
+          ? _asMap(event.payload['konflik']) : null;
+      final buktiSalinan = event.sourceDeviceId == localState.deviceId &&
+          rekonsiliasi != null &&
+          _decodeDetailJsonMap(rekonsiliasi['detail_json'] as String?)['uang_keluar'] != null &&
+          (await txn.query('sync_outbox', columns: ['event_id'],
+              where: 'event_id = ?', whereArgs: [event.eventId])).isEmpty;
+      if (event.sourceDeviceId == localState.deviceId && !buktiSalinan) {
         await txn.insert(
           'sync_applied_events',
           <String, Object?>{

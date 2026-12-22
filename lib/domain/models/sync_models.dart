@@ -174,6 +174,8 @@ class SyncKonflik {
 
   bool get menungguBuktiRefund => _detailFlag('menunggu_bukti_refund') == true;
 
+  bool get buktiDitahan => _detailFlag('tahan_bukti') == true;
+
   bool get menungguBuktiRetur => _detailFlag('menunggu_bukti_retur') == true;
 
   bool get isKelebihanRefundRetur =>

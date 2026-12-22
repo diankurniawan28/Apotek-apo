@@ -1994,7 +1994,9 @@ void main() {
                 unorderedEquals([cicilanA, cicilanB, cicilanSusulan]));
             expect(await dev.syncRepo.countOpenConflicts(), 1);
             if (identical(dev, devA) || selesaiDulu) {
-              final histori = tickets.singleWhere((t) => t.id == awal.id);
+              final histori = (await dev.syncRepo.listConflicts())
+                  .singleWhere((t) => t.id == awal.id);
+              if (!selesaiDulu) expect(histori.isRiwayatSaja, isTrue);
               expect(histori.isTerbuka, isFalse);
               expect(histori.status, selesaiDulu
                   ? StatusKonflikSync.selesai : StatusKonflikSync.terbuka);

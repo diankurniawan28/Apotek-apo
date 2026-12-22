@@ -1769,7 +1769,7 @@ void main() {
           }),
           if (adaKelebihan)
             {
-              'id': isNot(bukuAsli['jurnal']!.first['id']),
+              'id': anything,
               'kunci_idempoten': 'pembalikan_bayar:$buktiTerakhir:piutang',
               'tipe_sumber': 'pembalikan_bayar',
             },

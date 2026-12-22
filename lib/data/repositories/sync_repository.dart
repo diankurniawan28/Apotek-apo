@@ -8175,6 +8175,7 @@ class SyncRepository {
           '${row['nomor_piutang']} sebesar $kelebihan',
       now: DateTime.parse(nowIso),
       kunciIdempoten: 'pembalikan_bayar:$paymentId:piutang',
+      idJurnal: _uuid.v5(Namespace.url.value, 'pembalikan-$paymentId'),
     );
     await txn.insert(
       'sync_konflik',
@@ -8285,22 +8286,15 @@ class SyncRepository {
     }
     // Kelebihan bayar sudah dibalik otomatis ke kas/bank (jurnal
     // `pembalikan_bayar`), jadi piutang tetap dianggap lunas, bukan minus.
+    // Jurnal balik hanya diposting di perangkat yang menerima bukti baru;
+    // di perangkat lain jurnal itu tiba lewat event `jurnal_posted` dengan id
+    // dan kunci idempoten asal, jadi tidak boleh diposting ulang di sini.
     if (!voided && sisa == 0 && kelebihanCicilan > 0) {
-      final sudahDibalik = await txn.query(
-        'jurnal',
-        columns: ['id'],
-        where: "tipe_sumber = 'pembalikan_bayar' AND sumber_id IN "
-            '(SELECT id FROM piutang_pembayaran WHERE piutang_id = ?)',
-        whereArgs: <Object?>[piutangId],
-        limit: 1,
+      await _postingPembalikanKelebihanBayar(
+        txn,
+        piutangId: piutangId,
+        nowIso: nowIso,
       );
-      if (sudahDibalik.isNotEmpty) {
-        await _postingPembalikanKelebihanBayar(
-          txn,
-          piutangId: piutangId,
-          nowIso: nowIso,
-        );
-      }
     }
     final statusPiutang = voided
         ? StatusPiutang.dibatalkan

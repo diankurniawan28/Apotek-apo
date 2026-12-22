@@ -103,6 +103,7 @@ class JurnalRepository {
     String? jurnalAsalId,
     DateTime? now,
     String? kunciIdempoten,
+    String? idJurnal,
   }) async {
     final kunciFinal = kunciIdempoten ?? '$tipeSumber:${sumberId ?? '-'}:$peran';
 
@@ -154,7 +155,7 @@ class JurnalRepository {
       await _wajibPeriodeTerbuka(txn, tanggalKas);
     }
 
-    final jurnalId = _uuid.v4();
+    final jurnalId = idJurnal ?? _uuid.v4();
     await _pastikanPeriode(txn, tanggal, nowIso);
     await txn.insert('jurnal', <String, Object?>{
       'id': jurnalId,
@@ -178,7 +179,9 @@ class JurnalRepository {
     final barisIds = <String>[];
     for (var i = 0; i < barisAktif.length; i++) {
       final b = barisAktif[i];
-      final barisId = _uuid.v4();
+      final barisId = idJurnal == null
+          ? _uuid.v4()
+          : _uuid.v5(Namespace.url.value, 'jurnal-baris-$jurnalId-${i + 1}');
       barisIds.add(barisId);
       await txn.insert('jurnal_baris', <String, Object?>{
         'id': barisId,

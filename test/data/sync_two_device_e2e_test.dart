@@ -1973,7 +1973,7 @@ void main() {
         }
         final buku = {
           for (final (table, columns) in jejakCicilan)
-            table: await dbB.query(table, columns: columns),
+            table: await devB.appDb.db.query(table, columns: columns),
         };
         final buktiAwal = cicilanA.compareTo(cicilanB) > 0 ? cicilanA : cicilanB;
         final bagian = {buktiAwal: 20000, cicilanSusulan: 10000};
@@ -1986,7 +1986,7 @@ void main() {
         expect(barisLama, hasLength(2));
         // Kedua perangkat menghitung sendiri sebelum bertukar jurnal balik.
         for (final id in jurnalDulu ? argumen.reversed : argumen) {
-          expect(await dbB.update('sync_outbox', {'pushed_at': null},
+          expect(await devB.appDb.db.update('sync_outbox', {'pushed_at': null},
               where: 'aggregate_id = ?', whereArgs: [id]), 1);
           expect((await devB.syncRepo.syncNow()).failedCount, 0);
           expect((await devA.syncRepo.syncNow()).failedCount, 0);
@@ -1994,7 +1994,7 @@ void main() {
               where: "tipe_sumber = 'pembalikan_bayar'");
           expect(jumlah, hasLength(id == (jurnalDulu ? cicilanSusulan : jurnalSusulan) ? 2 : 1));
         }
-        expect(await dbB.update('sync_outbox', {'pushed_at': null},
+        expect(await devB.appDb.db.update('sync_outbox', {'pushed_at': null},
             where: 'aggregate_id = ?', whereArgs: [balikSusulan]), 1);
         for (var i = 0; i < 3; i++) {
           await syncBothDirections();

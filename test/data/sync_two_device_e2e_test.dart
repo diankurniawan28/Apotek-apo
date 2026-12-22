@@ -186,7 +186,8 @@ class _LocalSyncTestServer {
   int _nextCodeIndex = 1; // 1 -> B, 2 -> C, ...
   int _tokenCounter = 0;
 
-  String get baseUrl => 'http://127.0.0.1:${_server.port}';
+  String? pythonUrl;
+  String get baseUrl => pythonUrl ?? 'http://127.0.0.1:${_server.port}';
 
   Future<void> start() async {
     _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -1888,14 +1889,34 @@ void main() {
 
     for (final metode in ['Kas', 'Bank']) {
       for (final aDulu in [true, false]) {
-        for (final kasus in ['berbeda', 'senomor', 'identik', 'ID sama', 'ID kiriman sama']) {
+        for (final kasus in ['berbeda', 'senomor', 'identik', 'ID sama', 'ID kiriman sama',
+          if (Platform.isLinux) 'inisialisasi Python',
+        ]) {
           test('Tempo simulasi dua utama $metode $kasus A dulu $aDulu', () async {
             final benturan = kasus == 'ID kiriman sama';
-            final salinan = kasus == 'ID sama' || benturan;
+            final python = kasus == 'inisialisasi Python';
+            final salinan = kasus == 'ID sama' || benturan || python;
             const idGanda = 'kiriman-sama';
             if (benturan) server.idTarikRekonsiliasi = idGanda;
             final total = salinan ? 20000 : 30000;
             final dir = await createDatabaseDirectory('tempo-bukti-');
+            if (python) {
+              final proses = await Process.start('python3', [
+                '-c',
+                'import sys; from sync_server.server import ServerConfig, create_server; '
+                's, db = create_server(ServerConfig(port=0, db_path=sys.argv[1], '
+                'bootstrap_secret=sys.argv[2], quiet=True)); '
+                'print(s.server_port, flush=True); s.serve_forever()',
+                p.join(dir.path, 'server.db'), server.bootstrapSecret,
+              ]);
+              addTearDown(() async {
+                proses.kill();
+                await proses.exitCode;
+              });
+              final port = await proses.stdout.transform(utf8.decoder)
+                  .transform(const LineSplitter()).first;
+              server.pythonUrl = 'http://127.0.0.1:$port';
+            }
             var namaA = 'a.db';
             var namaB = 'b.db';
             Future<void> bukaUlang({bool pulihkan = false}) async {
@@ -1968,6 +1989,17 @@ void main() {
                 await dev.appDb.db.update('sync_state', {'device_role': 'utama'});
               }
               final selesai = await catat();
+              if (python) {
+                final db = dev.appDb.db;
+                final did = (await dev.syncRepo.getSyncState()).deviceId;
+                final init = 'init-$did-rec-$tiket';
+                await dev.syncRepo.enqueueInitialSnapshot();
+                expect(await db.query('sync_outbox', where: 'event_id = ? AND pushed_at IS NULL',
+                    whereArgs: [init]), hasLength(1));
+                // Selebihnya sudah ada di server sebelum penyalinan SQLite.
+                await db.delete('sync_outbox', where: 'pushed_at IS NULL AND event_id <> ?',
+                    whereArgs: [init]);
+              }
               if (benturan) {
                 expect(await dev.appDb.db.update('sync_outbox', {'event_id': idGanda},
                     where: "event_type = 'rekonsiliasi_sync_selesai' AND aggregate_id = ?",
@@ -1988,10 +2020,42 @@ void main() {
                   }
                 }
               }
+              if (benturan && i == 1) {
+                final dua = server._events.where((e) => e['aggregate_id'] == tiket &&
+                    e['event_type'] == 'rekonsiliasi_sync_selesai').toList();
+                final pertama = aDulu ? devA : devB;
+                final asli = dua.first['payload'];
+                dua.first['payload'] = dua.last['payload'];
+                await expectLater(pertama.syncRepo.syncNow(), throwsA(isA<SyncClientException>()
+                    .having((e) => e.toString(), 'alasan', contains('Bukti APJ di server tidak cocok'))));
+                expect(await pertama.appDb.db.query('sync_outbox',
+                    where: 'event_id = ? AND pushed_at IS NULL', whereArgs: [idGanda]), hasLength(1));
+                dua.first['payload'] = asli;
+              }
               for (final dev in aDulu ? [devA, devB, devA] : [devB, devA, devB]) {
                 expect((await dev.syncRepo.syncNow()).failedCount, 0);
               }
-              if (salinan) {
+              if (python) {
+                final state = await devA.syncRepo.getSyncState();
+                final page = await HttpSyncClient().pullEvents(serverUrl: server.baseUrl,
+                    authToken: state.authToken!, sinceSeq: 0, limit: 500);
+                expect(page.hasMore, isFalse);
+                final records = page.events.where((e) => e.aggregateId == tiket &&
+                    e.eventType == 'rekonsiliasi_sync_selesai');
+                expect(records, hasLength(2));
+                expect(records.map((e) => e.eventId).toSet(), hasLength(2));
+                expect(records.map((e) {
+                  final row = e.payload['konflik'] as Map;
+                  return jsonEncode(jsonDecode(row['detail_json'] as String)['uang_keluar']);
+                }), unorderedEquals(jejak));
+                for (final dev in [devA, devB]) {
+                  final row = (await dev.appDb.db.query('sync_outbox',
+                      where: 'event_id = ?', whereArgs: ['init-${state.deviceId}-rec-$tiket'])).single;
+                  final stored = records.singleWhere((e) => e.serverSeq == row['server_seq']);
+                  expect((stored.payload['konflik'] as Map)['detail_json'],
+                      jsonDecode(row['payload_json'] as String)['konflik']['detail_json']);
+                }
+              } else if (salinan) {
                 final tersimpan = server._events.where((e) =>
                     e['event_type'] == 'rekonsiliasi_sync_selesai' && e['aggregate_id'] == tiket);
                 expect(tersimpan, hasLength(2));

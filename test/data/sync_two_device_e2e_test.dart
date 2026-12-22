@@ -1894,7 +1894,7 @@ void main() {
           devB = _DeviceEnv(appDb: await AppDatabase.openAtPath(
               '${dir.path}/b.db', factory: databaseFactoryFfiNoIsolate), clock: () => clockB);
         }
-        if (aktual) await bukaUlang();
+        await bukaUlang();
         await pairAandB();
         await siapkanStokTempo();
         final (:piutangId, :nota) = await buatNotaCicilan();
@@ -1969,8 +1969,8 @@ void main() {
             expect(jsonDecode(lama!.detailJson!)['uang_keluar']['nominal'], 20000);
           }
           expect(await devA.syncRepo.countOpenConflicts(), 0);
-          await bukaUlang();
         }
+        await bukaUlang();
         final buku = {
           for (final (table, columns) in jejakCicilan)
             table: await devB.appDb.db.query(table, columns: columns),
@@ -1998,6 +1998,7 @@ void main() {
             where: 'aggregate_id = ?', whereArgs: [balikSusulan]), 1);
         for (var i = 0; i < 3; i++) {
           await syncBothDirections();
+          if (i == 2) await bukaUlang();
           for (final dev in [devA, devB]) {
             final db = dev.appDb.db;
             final piutang = (await dev.keuanganRepo.listPiutang()).single;

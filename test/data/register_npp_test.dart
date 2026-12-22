@@ -176,7 +176,13 @@ void main() {
         ],
         aktorId: apj.id,
       );
+      await resepRepo.konfirmasiRsp(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
+        resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+        apotekerId: apj.id, pin: '123456',
+      );
       await resepRepo.simpanSkriningResep(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id,
         administratif: StatusSkrining.sesuai,
         farmasetik: StatusSkrining.sesuai,
@@ -188,6 +194,7 @@ void main() {
       now = DateTime(2026, 12, 6, 10, 0);
       final shift = await shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 0);
       final trx = await trxRepo.simpanPenjualan(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         items: <CartItemRequest>[
           CartItemRequest(
             obat: narkotika.obat,
@@ -334,7 +341,13 @@ void main() {
         ],
         aktorId: apj.id,
       );
+      await resepRepo.konfirmasiRsp(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
+        resepId: draft.resep.id, nomorPenanda: draft.resep.nomorResep,
+        apotekerId: apj.id, pin: '123456',
+      );
       await resepRepo.simpanSkriningResep(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         resepId: draft.resep.id,
         administratif: StatusSkrining.sesuai,
         farmasetik: StatusSkrining.sesuai,
@@ -346,6 +359,7 @@ void main() {
       now = DateTime(2026, 12, 6, 10, 0);
       final shift = await shiftRepo.bukaShift(penggunaId: apj.id, modalAwal: 0);
       final trx = await trxRepo.simpanPenjualan(
+        versiDiperiksa: (await resepRepo.getResepDetail(draft.resep.id))!.versiDiperiksa,
         items: <CartItemRequest>[
           CartItemRequest(
             obat: obat.obat,

@@ -1,3 +1,4 @@
+import 'konfirmasi_rsp.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../data/repositories/obat_repository.dart';
@@ -62,6 +63,7 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
 
   bool _loading = true;
   bool _saving = false;
+  ResepDetail? _diterima;
   String? _error;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
@@ -92,7 +94,6 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
       _resepAsliTersimpan = ex.resepAsliTersimpan;
       _iterDokterCtrl.text = '${ex.jumlahIterDokter}';
       _tuslahCtrl.text = '${ex.tuslahEmbalase}';
-      _catatanCtrl.text = ex.catatan ?? '';
     }
     _initData();
   }
@@ -109,6 +110,9 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
           .where((u) => u.peran.isTenagaKefarmasian)
           .toList();
       if (widget.existing != null) {
+        final note = await widget.resepRepository.catatanForm(widget.existing!.resep);
+        if (!mounted) return;
+        _catatanCtrl.text = note;
         for (final itemDetail in widget.existing!.items) {
           final ob = await widget.obatRepository.getObatWithSatuan(
             itemDetail.item.obatId,
@@ -420,6 +424,10 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
         aktorId: _selectedAktorId,
       );
       if (!mounted) return;
+      if (widget.existing == null) {
+        setState(() => _diterima = detail);
+        return;
+      }
       Navigator.of(context).pop(detail.resep.id);
     } on DomainValidationException catch (e) {
       _onFail(e.message);
@@ -445,6 +453,46 @@ class _ResepFormScreenState extends State<ResepFormScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final diterima = _diterima;
+    if (diterima != null) {
+      return PopScope(
+        canPop: false,
+        child: Scaffold(
+          body: SafeArea(
+            child: AlertDialog(
+              scrollable: true,
+              title: const Text('Resep tersimpan'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Nomor penerimaan dari aplikasi'),
+                  Text(diterima.resep.nomorResep, style: Theme.of(context).textTheme.titleLarge),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Catat nomor RSP ini pada penanda penerimaan yang menyertai resep asli '
+                    'sebelum memilih resep lagi. Untuk resep senama, gunakan penanda ini '
+                    'saat menyerahkan ke kasir dan saat membayar.',
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.of(context).pop(diterima.resep.id),
+                  child: const Text('Tunda konfirmasi')),
+                FilledButton(
+                  onPressed: () async {
+                    final ok = await konfirmasiPenanda(context, widget.resepRepository,
+                        diterima, _kefarmasianUsers);
+                    if (context.mounted && ok) Navigator.of(context).pop(diterima.resep.id);
+                  },
+                  child: const Text('RSP sudah dicatat'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return PopScope(
       canPop: !_saving,
       child: Scaffold(

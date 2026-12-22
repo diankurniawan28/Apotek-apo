@@ -1,3 +1,5 @@
+import 'konfirmasi_rsp.dart';
+import 'konfirmasi_identitas.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../data/repositories/obat_repository.dart';
@@ -46,7 +48,7 @@ class ResepDetailScreen extends StatefulWidget {
   final ThermalPrinterService? thermalPrinterService;
   final DocumentPrinterService? documentPrinterService;
   final DateTime Function()? clock;
-  final void Function(String resepId)? onSerahkanKeKasir;
+  final void Function(ResepDetail detail)? onSerahkanKeKasir;
 
   @override
   State<ResepDetailScreen> createState() => _ResepDetailScreenState();
@@ -64,6 +66,9 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
   String? _bannerMessage;
   bool _bannerWarning = false;
 
+  bool _perluRsp = true;
+  String? _alasanTahan;
+  String? _konflikRsp;
   ResepDetail? _detail;
   PengaturanApotek? _pengaturan;
   List<Pengguna> _allActiveUsers = const <Pengguna>[];
@@ -125,6 +130,11 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
           );
         }
       }
+      final tahan = d == null ? null : await widget.resepRepository.alasanTahan(d.resep);
+      final konflik = d == null ? null : await widget.resepRepository.konflikRsp(d.resep);
+      final perluRsp = d != null && d.resep.status != StatusResep.diserahkan &&
+          d.resep.status != StatusResep.dibatalkan &&
+          !await widget.resepRepository.sudahDicatat(d.resep);
       if (!mounted) return;
       if (d != null) {
         _skrAdmin = d.resep.skriningAdministratif;
@@ -139,6 +149,9 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
           .where((u) => u.peran.isApoteker && u.hasValidSipaOn(today))
           .toList();
       setState(() {
+        _perluRsp = perluRsp;
+        _alasanTahan = tahan;
+        _konflikRsp = konflik;
         _detail = d;
         _pengaturan = cfg;
         _allActiveUsers = users;
@@ -160,6 +173,38 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
     }
   }
 
+  Future<({String alasan, String pin})?> _konfirmasiBatal(String nama) {
+    var alasan = '';
+    var pin = '';
+    return showDialog<({String alasan, String pin})>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Batalkan resep?'),
+        content: SingleChildScrollView(child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('${_detail!.resep.nomorResep} • $nama'),
+            const Text('Periksa resep asli dan riwayat pengambilan. Pembatalan bersifat final. '
+                'Bahan racikan yang terpakai tidak kembali ke stok.'),
+            TextField(key: const Key('alasan-batal-resep'),
+                decoration: const InputDecoration(labelText: 'Alasan pembatalan'),
+                onChanged: (v) => alasan = v),
+            TextField(key: const Key('pin-batal-resep'), obscureText: true,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'PIN apoteker'),
+                onChanged: (v) => pin = v),
+          ],
+        )),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Kembali')),
+          FilledButton(key: const Key('konfirmasi-batal-resep'),
+              onPressed: () => Navigator.pop(ctx, (alasan: alasan, pin: pin)),
+              child: const Text('Ya, batalkan')),
+        ],
+      ),
+    );
+  }
+
   Future<void> _simpanSkrining(StatusResep statusTujuan) async {
     if (_submitting) return;
     final apotekerId = _selectedApotekerId;
@@ -176,8 +221,17 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
       _bannerMessage = null;
     });
     try {
+      final versi = _detail!.versiDiperiksa;
+      final batal = statusTujuan == StatusResep.dibatalkan;
+      final keputusan = batal
+          ? await _konfirmasiBatal(_licensedApotekerList.firstWhere((u) => u.id == apotekerId).nama)
+          : null;
+      if (!mounted || (batal && keputusan == null)) return;
       await widget.resepRepository.simpanSkriningResep(
         resepId: widget.resepId,
+        versiDiperiksa: versi,
+        alasanBatal: keputusan?.alasan,
+        pinBatal: keputusan?.pin,
         administratif: _skrAdmin,
         farmasetik: _skrFarm,
         klinis: _skrKlin,
@@ -377,6 +431,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
   }
 
   Future<void> _openPeracikanDialog(ResepItemDetail itemDetail) async {
+    final versiRacik = _detail!.versiDiperiksa;
     final actors = _kefarmasianList;
     if (actors.isEmpty) {
       setState(() {
@@ -648,6 +703,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                     onPressed: isSubmitting
                         ? null
                         : () async {
+                            if (isSubmitting) return;
                             final jumlah =
                                 int.tryParse(jumlahCtrl.text.trim()) ?? 0;
                             final satuan = satuanCtrl.text;
@@ -663,6 +719,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                             });
                             try {
                               await widget.resepRepository.catatPeracikan(
+                                versiDiperiksa: versiRacik,
                                 resepId: widget.resepId,
                                 resepItemId: itemDetail.item.id,
                                 bentuk: bentuk,
@@ -1101,9 +1158,15 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
       _bannerMessage = null;
     });
     try {
-      await widget.resepRepository.validasiSiapSerahKeKasir(widget.resepId);
+      final detail = await widget.resepRepository.validasiSiapSerahKeKasir(widget.resepId,
+          versiDiperiksa: _detail!.versiDiperiksa);
+      final jumlah = await widget.resepRepository.jumlahSenama(detail.resep);
+      if (!mounted || !await konfirmasiIdentitas(context, detail.resep, jumlah)) return;
       if (!mounted) return;
-      widget.onSerahkanKeKasir?.call(widget.resepId);
+      await widget.resepRepository.validasiSiapSerahKeKasir(widget.resepId,
+          versiDiperiksa: detail.versiDiperiksa);
+      if (!mounted) return;
+      widget.onSerahkanKeKasir?.call(detail);
       Navigator.of(context).pop(true);
     } on DomainValidationException catch (e) {
       if (!mounted) return;
@@ -1129,7 +1192,7 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
     final canHandoff =
         r != null &&
         r.status == StatusResep.terskrin &&
-        widget.onSerahkanKeKasir != null;
+        _alasanTahan == null && widget.onSerahkanKeKasir != null;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -1245,20 +1308,8 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                     minimumSize: const Size.fromHeight(56),
                   ),
                   onPressed: _submitting ? null : _serahkanKeKasir,
-                  icon: _submitting
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              Colors.white,
-                            ),
-                          ),
-                        )
-                      : const Icon(Icons.point_of_sale),
-                  label: Text(
-                    _submitting ? 'Menyerahkan...' : 'Serahkan ke Kasir',
-                  ),
+                  icon: const Icon(Icons.point_of_sale),
+                  label: const Text('Serahkan ke Kasir'),
                 ),
               ],
             ),
@@ -1389,6 +1440,21 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
           ),
         ),
         const SizedBox(height: 12),
+        if (_alasanTahan != null) Text(_alasanTahan!),
+        if (_konflikRsp != null)
+          const Text('Konflik resep. Skrining dan transaksi ditahan. Apoteker harus '
+              'mencocokkan resep asli dengan kedua perangkat. Jika ragu, jangan lanjutkan.'),
+        if (_perluRsp)
+          OutlinedButton(
+            key: const Key('pulihkan-rsp'),
+            onPressed: _submitting ? null : () async {
+              final ok = await konfirmasiPenanda(context, widget.resepRepository,
+                  detail, apotekers, konflik: _konflikRsp);
+              if (mounted && ok) await _loadData();
+            },
+            child: Text(_konflikRsp == null ? 'Perlu konfirmasi RSP oleh apoteker'
+                : 'Periksa konflik resep dengan apoteker'),
+          ),
         _buildSkriningCard(
           detail,
           isKasirOnly: isKasirOnly,
@@ -1571,13 +1637,18 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                             const SizedBox(height: 6),
                             ElevatedButton.icon(
                               key: Key('racik_btn_${item.id}'),
-                              onPressed: () => _openPeracikanDialog(itemDetail),
+                              onPressed: _alasanTahan != null || _perluRsp || r.status != StatusResep.terskrin
+                                  ? null
+                                  : () => _openPeracikanDialog(itemDetail),
                               icon: const Icon(
                                 Icons.science_outlined,
                                 size: 18,
                               ),
                               label: const Text('Racik Sediaan & Hitung BUD'),
                             ),
+                            if (_perluRsp)
+                              const Text('Gunakan Perlu konfirmasi RSP oleh apoteker '
+                                  'pada resep ini sebelum meracik.'),
                           ],
                         ],
                       ),
@@ -1792,6 +1863,13 @@ class _ResepDetailScreenState extends State<ResepDetailScreen> {
                   spacing: 8,
                   runSpacing: 8,
                   children: <Widget>[
+                    if (_konflikRsp == null)
+                      TextButton(
+                        key: const Key('batal-resep'),
+                        onPressed: _submitting || apotekers.isEmpty
+                            ? null : () => _simpanSkrining(StatusResep.dibatalkan),
+                        child: const Text('Batalkan resep'),
+                      ),
                     OutlinedButton(
                       onPressed: _submitting
                           ? null

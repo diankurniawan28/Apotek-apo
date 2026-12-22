@@ -125,6 +125,7 @@ void main() {
       await tap(find.text('OK'));
       expect(find.textContaining('Pilih ED $n · Produk Uji · 2026-12-07'), findsOneWidget);
     }
+    var periksaSemua = true;
     Future<void> confirm(String action, String pin) async {
       await tap(find.text(action));
       expect(find.text('Batch 1: A1'), findsOneWidget);
@@ -143,6 +144,24 @@ void main() {
       final verify = find.widgetWithText(FilledButton, 'Verifikasi PIN');
       expect(tester.widget<FilledButton>(verify).onPressed, isNull);
       await tap(checks.last);
+      if (periksaSemua) {
+        periksaSemua = false;
+        Future<List<Object>> perubahan() async => [
+          for (final tabel in ['obat', 'satuan_obat', 'pembelian', 'pembelian_item',
+              'mutasi_stok', 'batch_obat', 'jurnal', 'audit_apotek', 'sync_outbox'])
+            await appDb.db.query(tabel, orderBy: 'id'),
+        ];
+        final semula = await perubahan();
+        for (var i = 0; i < checks.evaluate().length; i++) {
+          await tap(checks.at(i));
+          expect(tester.widgetList<CheckboxListTile>(checks).where((c) => c.value == false),
+              hasLength(1));
+          expect(tester.widget<FilledButton>(verify).onPressed, isNull, reason: 'kolom $i');
+          expect(await perubahan(), semula);
+          await tap(checks.at(i));
+          expect(tester.widget<FilledButton>(verify).onPressed, isNotNull);
+        }
+      }
       await tap(verify);
     }
 

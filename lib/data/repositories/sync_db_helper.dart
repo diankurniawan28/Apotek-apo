@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
@@ -8,6 +9,26 @@ import '../../domain/models/domain_exceptions.dart';
 import '../../domain/models/obat.dart';
 import '../../domain/models/sync_models.dart';
 import '../../domain/utils/hlc_clock.dart';
+
+String versiDraf(Map<String, Object?> resep, List<Map<String, Object?>> items) {
+  Map<String, Object?> urut(Map<String, Object?> row) => {
+    for (final k in row.keys.toList()..sort())
+      if (k != 'synced_at') k: row[k],
+  };
+  final data = [urut(resep), for (final item in items) urut(item)];
+  return sha256.convert(utf8.encode(jsonEncode(data))).toString();
+}
+
+Future<Map<String, Object?>?> konflikResepAktif(DatabaseExecutor db, String id) async {
+  final rows = await db.query('sync_konflik',
+      where: "id LIKE 'rsp:%' AND entitas_id = ? AND status = 'terbuka'",
+      whereArgs: [id]);
+  return rows.isEmpty ? null : rows.single;
+}
+
+Future<String> versiResepLokal(DatabaseExecutor db, Map<String, Object?> row) async =>
+    versiDraf(row, await db.query('resep_item',
+        where: 'resep_id = ?', whereArgs: [row['id']], orderBy: 'urutan_baris, id'));
 
 const List<String> kBatchHoldConflictTypes = <String>[
   'stok_negatif_gabungan',

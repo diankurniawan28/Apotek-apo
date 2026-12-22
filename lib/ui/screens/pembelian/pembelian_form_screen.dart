@@ -892,8 +892,6 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
   Future<AiReview?> _verifyInvoice(AiDraft draft, int discount) async {
     final supplier = _selectedSupplier!;
     final date = parseTanggalEd(_tanggalFakturCtrl.text);
-    final duplicate = await widget.pembelianRepository.matchPhoto(supplier.id, _nomorFakturCtrl.text, date);
-    if (duplicate != null) throw DomainValidationException(duplicate);
     final count = angkaFoto(_printedCount);
     final total = angkaFoto(_printedTotal);
     checkTotals(_lines.length, _previewCalculation()?.totalFaktur ?? -1, count, total);
@@ -950,6 +948,32 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
         suhuBekuSepuluh = parseSuhuPersepuluh(_suhuBekuCtrl.text);
       }
 
+      final supplier = _selectedSupplier!;
+      final nomor = _nomorFakturCtrl.text.trim();
+      final tanggal = parseTanggalEd(_tanggalFakturCtrl.text);
+      final lain = await widget.pembelianRepository.tanggalAktif(
+          supplier.id, nomor, tanggal, kecuali: _draftId);
+      if (!mounted) return;
+      if (lain == tanggal) throw const DomainValidationException('Faktur sudah ada.');
+      if (lain != null) {
+        final cocok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Nomor sama, tanggal berbeda'),
+            content: Text('${supplier.namaSupplier} • $nomor pernah dicatat pada $lain. '
+                'Pastikan faktur asli bertanggal $tanggal adalah penerimaan berbeda.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Tanggal sudah sesuai')),
+            ],
+          ),
+        );
+        if (!mounted) return;
+        if (cocok != true) {
+          setState(() => _saving = false);
+          return;
+        }
+      }
       final draft = _photo;
       final review = draft == null ? null : await _verifyInvoice(draft, diskonFaktur);
       if (!mounted) return;
@@ -958,15 +982,16 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
         return;
       }
       final saved = await widget.pembelianRepository.saveDraftPembelian(
+        tanggalPembanding: lain,
         photoSource: draft,
         review: review,
         id: _draftId,
-        nomorFaktur: _nomorFakturCtrl.text,
-        supplierId: _selectedSupplier!.id,
+        nomorFaktur: nomor,
+        supplierId: supplier.id,
         suratPesananId: _selectedSpDetail?.suratPesanan.id,
         nomorSpReferensi:
             _selectedSpDetail?.suratPesanan.nomorSp ?? _nomorSpRefCtrl.text,
-        tanggalFakturInput: _tanggalFakturCtrl.text,
+        tanggalFakturInput: tanggal,
         tanggalTerimaInput: _tanggalTerimaCtrl.text,
         metodePembayaran: _metodePembayaran,
         tanggalJatuhTempoInput: _tanggalJatuhTempoCtrl.text,

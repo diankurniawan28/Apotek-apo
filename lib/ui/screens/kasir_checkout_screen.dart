@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/pengaturan_repository.dart';
+import '../../data/repositories/resep_repository.dart';
 import '../../data/repositories/transaksi_repository.dart';
 import '../../domain/enums/kasir_enums.dart';
 import '../../domain/models/domain_exceptions.dart';
@@ -18,6 +19,7 @@ import '../../services/thermal_printer_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
 import '../widgets/kasir_action_bar.dart';
+import 'resep/konfirmasi_identitas.dart';
 import 'transaksi_sukses_screen.dart';
 
 class KasirCheckoutScreen extends StatefulWidget {
@@ -31,6 +33,7 @@ class KasirCheckoutScreen extends StatefulWidget {
     required this.thermalPrinterService,
     this.documentPrinterService,
     this.resepDetail,
+    this.resepRepository,
     this.activeShift,
     this.activePetugas,
     this.clock,
@@ -44,6 +47,7 @@ class KasirCheckoutScreen extends StatefulWidget {
   final ThermalPrinterService thermalPrinterService;
   final DocumentPrinterService? documentPrinterService;
   final ResepDetail? resepDetail;
+  final ResepRepository? resepRepository;
   final ShiftKasir? activeShift;
   final Pengguna? activePetugas;
   final DateTime Function()? clock;
@@ -83,6 +87,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
   bool _konfirmasiCekLasa = false;
   bool _itemJumlahSesuaiResep = false;
   bool _isSaving = false;
+  bool _memeriksa = false;
   bool _transactionCommitted = false;
   String? _errorMessage;
 
@@ -137,7 +142,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
     _noIdentitasController = TextEditingController();
     _verifikasiIdentitas18Controller = TextEditingController();
     _catatanPenyerahanController = TextEditingController(
-      text: resep?.catatan ?? '',
+      text: ResepRepository.catatanPetugas(resep?.catatan),
     );
 
     if (resep != null) {
@@ -246,7 +251,8 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
   }
 
   Future<void> _simpanTransaksi() async {
-    if (_isSaving || _transactionCommitted) return;
+    if (_memeriksa || _isSaving || _transactionCommitted) return;
+    _memeriksa = true;
     FocusScope.of(context).unfocus();
     setState(() => _errorMessage = null);
     try {
@@ -308,6 +314,15 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         itemJumlahSesuaiResep: _itemJumlahSesuaiResep,
       );
 
+      if (resep != null) {
+        final repo = widget.resepRepository;
+        if (repo == null) {
+          throw const DomainValidationException('Tidak dapat memeriksa resep senama.');
+        }
+        final jumlah = await repo.jumlahSenama(resep);
+        if (!mounted || !await konfirmasiIdentitas(context, resep, jumlah)) return;
+        if (!mounted) return;
+      }
       setState(() => _isSaving = true);
       final detail = await widget.transaksiRepository.simpanPenjualan(
         items: widget.items,
@@ -323,6 +338,7 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
         shiftId: widget.activeShift?.id,
         petugasId: widget.activePetugas?.id,
         resepId: widget.resepDetail?.resep.id,
+        versiDiperiksa: widget.resepDetail?.versiDiperiksa,
       );
       _transactionCommitted = true;
       PengaturanApotek latestPengaturan = widget.pengaturan;
@@ -351,6 +367,8 @@ class _KasirCheckoutScreenState extends State<KasirCheckoutScreen> {
       _handleError(e.message);
     } catch (e) {
       _handleError('Gagal menyimpan transaksi: $e');
+    } finally {
+      _memeriksa = false;
     }
   }
 

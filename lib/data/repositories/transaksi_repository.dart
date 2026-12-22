@@ -1,3 +1,4 @@
+import 'resep_repository.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
@@ -69,6 +70,7 @@ class TransaksiRepository {
     String? shiftId,
     String? petugasId,
     String? resepId,
+    String? versiDiperiksa,
     DateTime? waktuTransaksiOverride,
   }) async {
     if (items.isEmpty) {
@@ -94,6 +96,7 @@ class TransaksiRepository {
       shiftId: shiftId,
       petugasId: petugasId,
       resepId: resepId,
+      versiDiperiksa: versiDiperiksa,
       now: now,
       waktuStr: waktuStr,
       nowIso: nowIso,
@@ -281,6 +284,7 @@ class TransaksiRepository {
     required String? shiftId,
     required String? petugasId,
     required String? resepId,
+    String? versiDiperiksa,
     required DateTime now,
     required String waktuStr,
     required String nowIso,
@@ -288,6 +292,7 @@ class TransaksiRepository {
     int? totalDisetujui,
   }) async {
     for (var attempt = 0; attempt <= 3; attempt++) {
+      var hakDipakai = false;
       try {
         return await _db.transaction((txn) async {
       final pengaturan =
@@ -485,6 +490,7 @@ class TransaksiRepository {
 
       var bahanPerBaris = <int, List<MutasiStok>>{};
       Resep? linkedResep;
+      late Map<String, Object?> barisResepAsli;
       if (effectiveResepId != null && effectiveResepId.isNotEmpty) {
         if (!hasV7) {
           throw const DomainValidationException('Data resep tidak tersedia. Pembayaran dibatalkan.');
@@ -500,7 +506,8 @@ class TransaksiRepository {
             'Resep yang ditautkan ke transaksi tidak ditemukan.',
           );
         }
-        linkedResep = Resep.fromDbMap(resepRows.first);
+        barisResepAsli = resepRows.first;
+        linkedResep = Resep.fromDbMap(barisResepAsli);
         if (linkedResep.status != StatusResep.terskrin) {
           throw DomainValidationException(
             'Resep ${linkedResep.nomorResep} berstatus ${linkedResep.status.label}. Hanya resep berstatus Terskrin yang dapat diserahkan.',
@@ -554,6 +561,9 @@ class TransaksiRepository {
         }
       }
 
+      if (linkedResep != null) {
+        await ResepRepository(_appDb).periksaSerah(txn, barisResepAsli, versiDiperiksa);
+      }
       final effectiveInfoFarmasi = linkedResep != null
           ? InfoFarmasiInput(
               resepId: linkedResep.id,
@@ -971,6 +981,9 @@ class TransaksiRepository {
           aktor: petugas,
           detail: <String, Object?>{
             'nomor_resep': linkedResep.nomorResep,
+            'apoteker_skrining_id': linkedResep.apotekerSkriningId,
+            'jumlah_dasar': await txn.query('resep_item', columns: ['id', 'qty_diserahkan_dasar'],
+                where: 'resep_id = ?', whereArgs: [linkedResep.id]),
             'nomor_nota': nomorNota,
             'transaksi_id': transaksiId,
           },
@@ -1166,6 +1179,10 @@ class TransaksiRepository {
       if (penyerahan != null) {
         await swamedikasi.rekamPenyerahan(txn, penyerahan, transaksiId, now);
       }
+      if (linkedResep != null) {
+        _appDb.gunakanHakSerah(linkedResep.id);
+        hakDipakai = true;
+      }
       return TransaksiDetail(
         transaksi: transaksi,
         infoFarmasi: infoRow,
@@ -1174,6 +1191,15 @@ class TransaksiRepository {
       );
         });
       } on DatabaseException catch (e) {
+        if (hakDipakai) {
+          // SQLite dapat membiarkan transaksi terbuka setelah COMMIT ditolak.
+          try {
+            await _db.execute('ROLLBACK');
+          } on DatabaseException catch (rollback) {
+            if (!rollback.toString().toLowerCase().contains('no transaction is active')) rethrow;
+          }
+          rethrow;
+        }
         final message = e.toString().toLowerCase();
         final isNotaUnique = message.contains('unique constraint failed') &&
             message.contains('transaksi.nomor_nota');

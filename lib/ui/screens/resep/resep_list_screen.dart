@@ -49,7 +49,7 @@ class ResepListScreen extends StatefulWidget {
   final DateTime Function()? clock;
   final ValueListenable<int>? refreshSignal;
   final VoidCallback? onDataMutated;
-  final void Function(String resepId)? onSerahkanKeKasir;
+  final void Function(ResepDetail detail)? onSerahkanKeKasir;
 
   @override
   State<ResepListScreen> createState() => _ResepListScreenState();
@@ -67,6 +67,7 @@ class _ResepListScreenState extends State<ResepListScreen> {
   String? _tanggalFilter;
 
   List<Resep> _items = const <Resep>[];
+  Map<String, int> _senama = const {};
   final _estimatedTotals = <String, Future<int?>>{};
   Pengguna? _activeShiftUser;
 
@@ -137,6 +138,7 @@ class _ResepListScreenState extends State<ResepListScreen> {
         query: _searchCtrl.text,
         tanggalFilter: _tanggalFilter,
       );
+      final senama = await widget.resepRepository.jumlahSenamaPerResep();
       Pengguna? shiftUser;
       final shiftRepo = widget.shiftRepository;
       if (shiftRepo != null) {
@@ -151,6 +153,7 @@ class _ResepListScreenState extends State<ResepListScreen> {
       _estimatedTotals.clear();
       setState(() {
         _items = list;
+        _senama = senama;
         _activeShiftUser = shiftUser;
         _loading = false;
       });
@@ -623,6 +626,15 @@ class _ResepListScreenState extends State<ResepListScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
+                if (_senama[r.id] case final int jumlah)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: StatusPill(
+                      text: '$jumlah resep senama',
+                      color: Colors.deepOrange.shade900,
+                      filled: true,
+                    ),
+                  ),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[

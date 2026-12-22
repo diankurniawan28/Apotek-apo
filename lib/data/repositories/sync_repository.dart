@@ -48,6 +48,15 @@ class _PiutangRecoveryConflict extends DomainValidationException {
   final String localId;
 }
 
+class _DuplikatFaktur implements Exception {
+  const _DuplikatFaktur();
+}
+
+class _KonflikResep implements Exception {
+  final String id;
+  const _KonflikResep(this.id);
+}
+
 class SyncRepository {
   SyncRepository(
     this._appDb, {
@@ -684,6 +693,8 @@ class SyncRepository {
             aggregateId: rid,
             eventType: 'resep_synced',
             payload: <String, Object?>{
+              if (const {'draft', 'ditangguhkan'}.contains(rRow['status']))
+                'versi_draf': versiDraf(rRow, rItems),
               'resep': Map<String, Object?>.from(rRow),
               'items': rItems.map(Map<String, Object?>.from).toList(),
               'komunikasi_list': rKom.map(Map<String, Object?>.from).toList(),
@@ -1387,7 +1398,7 @@ class SyncRepository {
       // 10. Konflik yang sudah diselesaikan, beserta seluruh koreksi aktif dan karantina.
       final recRows = await txn.query(
         'sync_konflik',
-        where: "status = 'selesai'",
+        where: "status = 'selesai' AND id NOT LIKE 'rsp:%'",
         orderBy: 'created_at ASC, id ASC',
       );
       for (final recRow in recRows) {
@@ -1678,6 +1689,7 @@ class SyncRepository {
     var appliedCount = 0;
     var skippedCount = 0;
     final failedInPull = <String>{};
+    final jurnalDitahan = <String>{};
     var latestServerSeq = startState.lastPulledSeq;
 
     try {
@@ -1792,6 +1804,12 @@ class SyncRepository {
           if (pullRes.events.isNotEmpty) {
             for (final event in pullRes.events) {
               pulledCount++;
+              if (event.eventType == 'jurnal_posted' &&
+                  await _tahanJurnalTarikBiasa(event)) {
+                jurnalDitahan.add(event.eventId);
+                failedInPull.add(event.eventId);
+                continue;
+              }
               final eventTouched = <String, String>{};
               final legacyPiutang = await _findLegacyPiutangCreation(
                 dependent: event,
@@ -1810,6 +1828,8 @@ class SyncRepository {
                 );
                 if (outcome == 'applied') {
                   trackApplied(event, eventTouched);
+                } else if (outcome == 'gagal') {
+                  failedInPull.add(event.eventId);
                 } else {
                   skippedCount++;
                 }
@@ -1853,6 +1873,7 @@ class SyncRepository {
           if (!pullRes.hasMore || pullRes.events.isEmpty) break;
         }
         await _retryDependencyFailures(
+          jurnalDitahan: jurnalDitahan,
           serverUrl: serverUrl,
           authToken: authToken,
           onApplied: trackRecovered,
@@ -1925,6 +1946,11 @@ class SyncRepository {
         latestServerSeq: latestServerSeq,
       );
     } catch (e) {
+      // Bila basis data ditutup saat siklus masih berjalan (mis. teardown
+      // tes), penanda gagal tidak bisa dan tidak perlu ditulis lagi.
+      if (e is DatabaseException && e.toString().contains('database_closed')) {
+        rethrow;
+      }
       final errNowIso = _clock().toIso8601String();
       await _db.update(
         'sync_state',
@@ -2311,6 +2337,9 @@ class SyncRepository {
           'Tiket konflik ini sudah diselesaikan.',
         );
       }
+      if (konflik.id.startsWith('rsp:')) {
+        throw const DomainValidationException('Selesaikan konflik di detail resep dengan PIN apoteker.');
+      }
       if (!konflik.isTerbuka || konflik.menungguBuktiRefund ||
           konflik.menungguBuktiRetur) {
         throw const DomainValidationException(
@@ -2489,6 +2518,8 @@ class SyncRepository {
       'Pembatalan menunggu pembayaran yang sudah tercakup dalam pengembalian.';
   static const _piutangWithoutMatch =
       'Event menunggu bukti kecocokan Piutang dari sinkronisasi.';
+  static const _fakturBelumAda =
+      'Menunggu faktur sumber dari sinkronisasi.';
   static const _jurnalWithoutReference =
       'Jurnal menunggu bukti jurnal asal dari sinkronisasi.';
   static const _refundWithoutShift =
@@ -2511,7 +2542,85 @@ class SyncRepository {
     };
   }
 
+  static const _periksaJurnal = 'Periksa paket jurnal asli sebelum pembukuan.';
+
+  String _buktiJurnal(SyncPullEvent event) {
+    // Urutan kunci objek dapat berubah saat server menyandikan ulang JSON.
+    Object? urut(Object? nilai) {
+      if (nilai is Map) {
+        final kunci = nilai.keys.cast<String>().toList()..sort();
+        return {for (final key in kunci) key: urut(nilai[key])};
+      }
+      if (nilai is List) return nilai.map(urut).toList();
+      return nilai;
+    }
+
+    return sha256.convert(utf8.encode(jsonEncode([
+      event.eventId, event.serverSeq, event.sourceDeviceId, event.eventType,
+      event.aggregateType, event.aggregateId, event.hlcTimestamp, urut(event.payload),
+    ]))).toString();
+  }
+
+  Future<bool> _cocokJurnalAwal(String id, SyncPullEvent? event) async {
+    final tiket = await _db.query('sync_konflik',
+        where: "tipe_konflik = 'jurnal_beracun' AND entitas_id = ?",
+        whereArgs: [id]);
+    final bukti = event == null ? null : _buktiJurnal(event);
+    if (bukti != null && tiket.isNotEmpty && tiket.every((row) =>
+        _decodeDetailJsonMap(row['detail_json'] as String?)['jurnal_sha256'] == bukti)) {
+      return true;
+    }
+
+    // Tiket yang sudah direkonsiliasi tetap utuh. Jangan ambil bukti dari paket ulang.
+    if (!tiket.any((row) => row['status'] == 'terbuka')) {
+      await _db.insert('sync_konflik', {
+        'id': _uuid.v4(),
+        'tipe_konflik': 'jurnal_beracun',
+        'tingkat': 'sedang',
+        'status': 'terbuka',
+        'entitas_id': id,
+        'is_obat_terkendali': 0,
+        'ringkasan': _periksaJurnal,
+        'detail_json': tiket.isEmpty ? '{}' : tiket.first['detail_json'] ?? '{}',
+        'created_at': _clock().toIso8601String(),
+      });
+    } else {
+      await _db.rawUpdate('''
+        UPDATE sync_konflik SET ringkasan = ? || ' ' || ringkasan
+        WHERE tipe_konflik = 'jurnal_beracun' AND entitas_id = ?
+          AND status = 'terbuka' AND instr(ringkasan, ?) = 0
+      ''', [_periksaJurnal, id, _periksaJurnal]);
+    }
+    return false;
+  }
+
+  Future<bool> _tahanJurnalTarikBiasa(SyncPullEvent event) async {
+    // Putus setelah tiket tersimpan dapat meninggalkan kursor dan status di posisi lama.
+    final rows = await _db.rawQuery('''
+      SELECT k.detail_json, e.status FROM sync_konflik k
+      LEFT JOIN sync_applied_events e ON e.event_id = k.entitas_id
+      WHERE k.tipe_konflik = 'jurnal_beracun' AND k.entitas_id = ?
+        AND (e.status IS NULL OR e.status = 'gagal')
+      LIMIT 1
+    ''', [event.eventId]);
+    if (rows.isEmpty) return false;
+    if (rows.single['status'] == null) {
+      final awal = _decodeDetailJsonMap(rows.single['detail_json'] as String?);
+      await _db.insert('sync_applied_events', {
+        'event_id': event.eventId,
+        'server_seq': awal['server_seq'] is int ? awal['server_seq'] : event.serverSeq,
+        'source_device_id': awal['source_device_id'] is String
+            ? awal['source_device_id'] : event.sourceDeviceId,
+        'event_type': 'jurnal_posted',
+        'applied_at': _clock().toIso8601String(),
+        'status': 'gagal',
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+    return !await _cocokJurnalAwal(event.eventId, event);
+  }
+
   Future<void> _retryDependencyFailures({
+    required Set<String> jurnalDitahan,
     required String serverUrl,
     required String authToken,
     required void Function(SyncPullEvent, Map<String, String>) onApplied,
@@ -2521,10 +2630,13 @@ class SyncRepository {
       SELECT DISTINCT e.event_id, e.server_seq, e.event_type
       FROM sync_applied_events e
       LEFT JOIN sync_konflik k ON k.entitas_id = e.event_id
-        AND k.tipe_konflik = 'jurnal_beracun' AND k.status = 'terbuka'
+        AND k.tipe_konflik = 'jurnal_beracun'
+        AND (k.status = 'terbuka' OR instr(k.ringkasan, ?) > 0
+          OR e.event_type = 'jurnal_posted')
       WHERE e.status = 'gagal' AND e.server_seq > 0
         AND (
-          e.event_type = 'konsinyasi_keputusan_setoran_recorded'
+          (e.event_type = 'jurnal_posted' AND (k.id IS NULL OR instr(k.ringkasan, ?) > 0))
+          OR e.event_type = 'konsinyasi_keputusan_setoran_recorded'
           OR
           (e.event_type = 'konsinyasi_setoran_recorded'
             AND ? >= 18
@@ -2551,6 +2663,9 @@ class SyncRepository {
           (e.event_type = 'retur_penjualan_created'
             AND instr(k.ringkasan, ?) > 0)
           OR
+          (e.event_type IN ('pembelian_reversed', 'jurnal_posted')
+            AND instr(k.ringkasan, ?) > 0)
+          OR
           (e.event_type IN ('jurnal_posted', 'jurnal_manual_draf_upserted')
             AND (instr(k.ringkasan, ?) > 0
               OR k.ringkasan LIKE '%FOREIGN KEY constraint failed%'))
@@ -2558,11 +2673,12 @@ class SyncRepository {
       ORDER BY CASE WHEN e.event_type = 'obat_upserted' THEN 0 ELSE 1 END,
         e.server_seq
     ''', <Object?>[
-      schemaVersion, _voidWithoutSale, _voidWithoutPayments,
-      _piutangWithoutMatch, _refundWithoutShift, _jurnalWithoutReference,
+      _fakturBelumAda, _periksaJurnal, schemaVersion, _voidWithoutSale, _voidWithoutPayments,
+      _piutangWithoutMatch, _refundWithoutShift, _fakturBelumAda, _jurnalWithoutReference,
     ]);
     final legacyCreations = <String, SyncPullEvent?>{};
     for (final row in failures) {
+      if (jurnalDitahan.contains(row['event_id'])) continue;
       final seq = row['server_seq'] as int;
       final event = await _fetchStoredEvent(
         serverUrl: serverUrl,
@@ -2570,7 +2686,11 @@ class SyncRepository {
         seq: seq,
         eventId: row['event_id'] as String,
       );
-      if (event == null) continue;
+      if (row['event_type'] == 'jurnal_posted' &&
+          !await _cocokJurnalAwal(row['event_id'] as String, event)) {
+        continue;
+      }
+      if (event == null || event.eventType != row['event_type']) continue;
       final touched = <String, String>{};
       final legacyPiutang = await _findLegacyPiutangCreation(
         dependent: event,
@@ -2602,6 +2722,7 @@ class SyncRepository {
         if (error is _PiutangRecoveryConflict) {
           await _catatEventGagal(event, error);
         } else if (error.message != _voidWithoutSale &&
+            error.message != _fakturBelumAda &&
             error.message != _jurnalWithoutReference) {
           rethrow;
         }
@@ -2993,13 +3114,36 @@ class SyncRepository {
               event.eventType == 'transaksi_voided' ? event.payload : null,
         );
       }
-      await _dispatchRemoteEvent(
-        txn,
-        event: event,
-        remoteCode: remoteCode,
-        nowIso: nowIso,
-        touchedBatchIds: touchedBatchIds,
-      );
+      var hasil = 'applied';
+      try {
+        await _dispatchRemoteEvent(
+          txn, event: event, remoteCode: remoteCode, nowIso: nowIso,
+          touchedBatchIds: touchedBatchIds,
+        );
+      } on _DuplikatFaktur {
+        hasil = 'skipped_duplicate';
+      } on _KonflikResep catch (konflik) {
+        hasil = 'gagal';
+        final tiket = await konflikResepAktif(txn, konflik.id);
+        final data = {
+          'ringkasan': 'Konflik versi resep. Periksa kedua perangkat di detail resep.',
+          'detail_json': jsonEncode({
+            'event_id': event.eventId,
+            'jumlah_masuk': [for (final i in _asMapList(event.payload['items'])) i['qty_input']],
+            'versi': event.payload['versi_draf'],
+          }),
+          'source_device_id': event.sourceDeviceId,
+        };
+        if (tiket == null) {
+          await txn.insert('sync_konflik', {
+            ...data, 'id': 'rsp:${_uuid.v4()}', 'entitas_id': konflik.id,
+            'tipe_konflik': 'konflik_kode_unik', 'tingkat': 'sedang',
+            'status': 'terbuka', 'created_at': nowIso,
+          });
+        } else {
+          await txn.update('sync_konflik', data, where: 'id = ?', whereArgs: [tiket['id']]);
+        }
+      }
 
       if (deferNegativeCheck) {
         for (final batchId in touchedBatchIds) {
@@ -3029,8 +3173,8 @@ class SyncRepository {
         );
       }
       if (retryFailed) {
-        await _markRecovered(txn, event.eventId, nowIso);
-        return 'applied';
+        await _markRecovered(txn, event.eventId, nowIso, status: hasil);
+        return hasil;
       }
       await txn.insert(
         'sync_applied_events',
@@ -3040,11 +3184,11 @@ class SyncRepository {
           'source_device_id': event.sourceDeviceId,
           'event_type': event.eventType,
           'applied_at': nowIso,
-          'status': 'applied',
+          'status': hasil,
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,
       );
-      return 'applied';
+      return hasil;
     });
     if (creationRecovered) onRecoveredPiutang?.call(legacyPiutang!);
     return outcome;
@@ -3053,11 +3197,12 @@ class SyncRepository {
   Future<bool> _markRecovered(
     Transaction txn,
     String eventId,
-    String nowIso,
-  ) async {
+    String nowIso, {
+    String status = 'applied',
+  }) async {
     final updated = await txn.update(
       'sync_applied_events',
-      <String, Object?>{'status': 'applied', 'applied_at': nowIso},
+      <String, Object?>{'status': status, 'applied_at': nowIso},
       where: "event_id = ? AND status = 'gagal'",
       whereArgs: <Object?>[eventId],
     );
@@ -3066,7 +3211,8 @@ class SyncRepository {
       <String, Object?>{
         'status': 'selesai',
         'diselesaikan_pada': nowIso,
-        'hasil_investigasi': 'Event berhasil diterapkan ulang.',
+        'hasil_investigasi': status == 'skipped_duplicate'
+            ? 'Duplikat faktur ditolak.' : 'Event berhasil diterapkan ulang.',
       },
       where: "entitas_id = ? AND tipe_konflik = 'jurnal_beracun' "
           "AND status = 'terbuka'",
@@ -3124,6 +3270,7 @@ class SyncRepository {
       'server_seq': event.serverSeq,
       'source_device_id': event.sourceDeviceId,
       'error': sebab,
+      if (event.eventType == 'jurnal_posted') 'jurnal_sha256': _buktiJurnal(event),
       'transaksi_id': ?transaksiId,
       if (error is _PiutangRecoveryConflict) ...{
         'piutang_asal_id': error.incomingId,
@@ -5424,6 +5571,50 @@ class SyncRepository {
     }
   }
 
+  Future<bool> _fakturDitahan(Transaction txn, String id) async {
+    final tiket = await txn.query('sync_konflik', columns: ['status', 'detail_json'],
+        where: "tipe_konflik = 'duplikat_faktur_pbf' AND entitas_id = ?", whereArgs: [id]);
+    if (tiket.isEmpty) return false;
+    // Sebelum v30, nomor sama pada tanggal berbeda juga diberi akhiran KONFLIK.
+    final sumber = await txn.query('pembelian', where: 'id = ?', whereArgs: [id]);
+    if (sumber.isEmpty) return true;
+    final faktur = sumber.single;
+    for (final t in tiket) {
+      if (t['status'] != 'selesai') return true;
+      final raw = t['detail_json'] as String?;
+      if (raw == null) return true;
+      try {
+        final data = jsonDecode(raw);
+        if (data is! Map || data['pembelian_id'] != id ||
+            data['resolved_nomor_faktur'] != faktur['nomor_faktur']) {
+          return true;
+        }
+        final nomor = data['original_nomor_faktur'];
+        if (nomor is! String || nomor.trim().isEmpty) return true;
+        final pembanding = await txn.query('pembelian', columns: ['tanggal_faktur'],
+            where: 'supplier_id = ? AND nomor_faktur = ? AND id != ?',
+            whereArgs: [faktur['supplier_id'], nomor.trim(), id]);
+        if (pembanding.isEmpty ||
+            pembanding.any((p) => p['tanggal_faktur'] == faktur['tanggal_faktur'])) {
+          return true;
+        }
+      } on FormatException {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<String?> _fakturKembar(Transaction txn, String id, Map<String, Object?> header) async {
+    final rows = await txn.rawQuery('''
+      SELECT id FROM pembelian WHERE supplier_id = ? AND nomor_faktur = ?
+        AND tanggal_faktur = ? AND status_faktur != 'dibatalkan'
+        AND NOT EXISTS (SELECT 1 FROM pembelian WHERE id = ?) LIMIT 1
+    ''', [header['supplier_id'], (header['nomor_faktur'] as String).trim(),
+          header['tanggal_faktur'], id]);
+    return rows.isEmpty ? null : rows.single['id'] as String;
+  }
+
   Future<void> _applyRemotePembelianPosted(
     Transaction txn, {
     required Map<String, Object?> payload,
@@ -5435,6 +5626,42 @@ class SyncRepository {
     final pbMap = _asMap(payload['pembelian']);
     if (pbMap == null) return;
     final pbId = pbMap['id'] as String;
+    if (await _fakturDitahan(txn, pbId)) throw const _DuplikatFaktur();
+    final lokal = await _fakturKembar(txn, pbId, pbMap);
+    if (lokal != null) {
+      final items = _asMapList(payload['items']);
+      var hasControlled = false;
+      String? firstObatId;
+      for (final it in items) {
+        final oid = await _resolveCanonicalId(
+          txn,
+          'obat',
+          it['obat_id'] as String,
+        );
+        firstObatId ??= oid;
+        final oRows = await txn.query(
+          'obat',
+          columns: <String>['golongan_obat', 'jenis_sp'],
+          where: 'id = ?',
+          whereArgs: <Object?>[oid],
+          limit: 1,
+        );
+        if (oRows.isNotEmpty && _isObatMapTerkendali(oRows.first)) {
+          hasControlled = true;
+        }
+      }
+      await _insertConflictTicket(
+        txn, tipe: TipeKonflikSync.duplikatFakturPbf,
+        tingkat: hasControlled ? TingkatKonflikSync.kritisTerkendali : TingkatKonflikSync.sedang,
+        isObatTerkendali: hasControlled, obatId: firstObatId, entitasId: pbId,
+        ringkasan: 'Faktur ${pbMap['nomor_faktur']} tanggal ${pbMap['tanggal_faktur']} '
+            'sudah ada untuk pemasok ini. Kiriman ditahan, periksa faktur asli.',
+        detail: {'pembelian_id': pbId, 'lokal': lokal, 'supplier_id': pbMap['supplier_id'],
+            'nomor_faktur': pbMap['nomor_faktur'], 'tanggal_faktur': pbMap['tanggal_faktur']},
+        sourceDeviceId: sourceDeviceId, nowIso: nowIso,
+      );
+      throw const _DuplikatFaktur();
+    }
     final resolvedPbMap = await _resolveUniqueHeaderDocs(
       txn,
       table: 'pembelian',
@@ -5459,7 +5686,6 @@ class SyncRepository {
     }
 
     // 2. Batch & mutasi terlebih dahulu (sebelum insert pembelian_item FK).
-    final canonicalBatchIds = <String>[];
     for (final bMap in _asMapList(payload['batches'])) {
       final canonical = await _upsertRemoteBatch(
         txn,
@@ -5468,7 +5694,6 @@ class SyncRepository {
         sourceDeviceId: sourceDeviceId,
         nowIso: nowIso,
       );
-      canonicalBatchIds.add(canonical);
       touchedBatchIds.add(canonical);
     }
     for (final mMap in _asMapList(payload['mutasi_list'])) {
@@ -5488,46 +5713,11 @@ class SyncRepository {
     );
     final isNewPembelian = existingPb.isEmpty;
     if (isNewPembelian) {
-      final supplierId = pbMap['supplier_id'] as String;
-      final origFaktur = (pbMap['nomor_faktur'] as String).trim();
-      var resolvedFaktur = origFaktur;
-      var duplicateDetected = false;
-
-      final dupRows = await txn.rawQuery(
-        '''
-        SELECT id
-        FROM pembelian
-        WHERE supplier_id = ?
-          AND nomor_faktur = ?
-          AND status_faktur != 'dibatalkan'
-          AND id != ?
-        LIMIT 1
-        ''',
-        <Object?>[supplierId, resolvedFaktur, pbId],
-      );
-      if (dupRows.isNotEmpty) {
-        duplicateDetected = true;
-        resolvedFaktur = '$origFaktur-KONFLIK-$remoteCode';
-        final stillDup = await txn.rawQuery(
-          '''
-          SELECT 1
-          FROM pembelian
-          WHERE supplier_id = ? AND nomor_faktur = ? AND status_faktur != 'dibatalkan' AND id != ?
-          LIMIT 1
-          ''',
-          <Object?>[supplierId, resolvedFaktur, pbId],
-        );
-        if (stillDup.isNotEmpty) {
-          resolvedFaktur =
-              '$resolvedFaktur-${pbId.substring(0, pbId.length > 4 ? 4 : pbId.length)}';
-        }
-      }
-
       await txn.insert(
         'pembelian',
         <String, Object?>{
           ...resolvedPbMap,
-          'nomor_faktur': resolvedFaktur,
+          'nomor_faktur': (pbMap['nomor_faktur'] as String).trim(),
           'synced_at': nowIso,
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,
@@ -5582,54 +5772,6 @@ class SyncRepository {
         await _refreshSuratPesananStatus(txn, linkedSpId, nowIso);
       }
 
-      if (duplicateDetected) {
-        final affectedBatchId =
-            canonicalBatchIds.isNotEmpty ? canonicalBatchIds.first : null;
-        var hasControlled = false;
-        String? firstObatId;
-        for (final it in items) {
-          final oid = await _resolveCanonicalId(
-            txn,
-            'obat',
-            it['obat_id'] as String,
-          );
-          firstObatId ??= oid;
-          final oRows = await txn.query(
-            'obat',
-            columns: <String>['golongan_obat', 'jenis_sp'],
-            where: 'id = ?',
-            whereArgs: <Object?>[oid],
-            limit: 1,
-          );
-          if (oRows.isNotEmpty && _isObatMapTerkendali(oRows.first)) {
-            hasControlled = true;
-          }
-        }
-        for (final bId in canonicalBatchIds.isEmpty
-            ? <String?>[null]
-            : canonicalBatchIds.cast<String?>()) {
-          await _insertConflictTicket(
-            txn,
-            tipe: TipeKonflikSync.duplikatFakturPbf,
-            tingkat: hasControlled
-                ? TingkatKonflikSync.kritisTerkendali
-                : TingkatKonflikSync.sedang,
-            isObatTerkendali: hasControlled,
-            obatId: firstObatId,
-            batchId: bId ?? affectedBatchId,
-            entitasId: pbId,
-            ringkasan:
-                'Duplikat nomor faktur PBF "$origFaktur" pada 2 perangkat: disimpan sebagai "$resolvedFaktur" & batch terkait ditahan untuk verifikasi faktur fisik.',
-            detail: <String, Object?>{
-              'pembelian_id': pbId,
-              'original_nomor_faktur': origFaktur,
-              'resolved_nomor_faktur': resolvedFaktur,
-            },
-            sourceDeviceId: sourceDeviceId,
-            nowIso: nowIso,
-          );
-        }
-      }
     }
 
     for (final hppUpdate in _asMapList(payload['updated_obat_hpp'])) {
@@ -5672,6 +5814,19 @@ class SyncRepository {
     required String nowIso,
     required Set<String> touchedBatchIds,
   }) async {
+    final pbId = payload['pembelian_id'] as String?;
+    if (pbId == null) return;
+    if (await _fakturDitahan(txn, pbId)) throw const _DuplikatFaktur();
+    final pbRows = await txn.query(
+      'pembelian',
+      where: 'id = ?',
+      whereArgs: <Object?>[pbId],
+      limit: 1,
+    );
+    if (pbRows.isEmpty) throw const DomainValidationException(_fakturBelumAda);
+    final statusFaktur = pbRows.first['status_faktur'] as String;
+    if (statusFaktur != StatusFaktur.diposting.dbValue) return;
+
     for (final mMap in _asMapList(payload['mutasi_list'])) {
       await _insertRemoteMutasi(
         txn,
@@ -5680,18 +5835,6 @@ class SyncRepository {
         touchedBatchIds: touchedBatchIds,
       );
     }
-    final pbId = payload['pembelian_id'] as String?;
-    if (pbId == null) return;
-    final pbRows = await txn.query(
-      'pembelian',
-      where: 'id = ?',
-      whereArgs: <Object?>[pbId],
-      limit: 1,
-    );
-    if (pbRows.isEmpty) return;
-    final statusFaktur = pbRows.first['status_faktur'] as String;
-    if (statusFaktur != StatusFaktur.diposting.dbValue) return;
-
     final isSnapshot = (payload['is_snapshot'] as bool?) ?? false;
     final statusPembayaranLokal = pbRows.first['status_pembayaran'] as String;
     final metodeLokal = pbRows.first['metode_pembayaran'] as String;
@@ -6030,7 +6173,9 @@ class SyncRepository {
 
     if (konflikMap != null) {
       final incomingId = konflikMap['id'] as String;
+      if (incomingId.startsWith('rsp:')) return;
       kId = await _resolveCanonicalId(txn, 'sync_konflik', incomingId);
+      if (kId.startsWith('rsp:')) return;
       if (kId == incomingId) {
         final legacyId = await _matchLegacyReturResolution(txn, konflikMap);
         if (legacyId != null) {
@@ -7369,6 +7514,48 @@ class SyncRepository {
       limit: 1,
     );
 
+    final items = _asMapList(payload['items']);
+    final statusMasuk = resepMap['status'];
+    if (!StatusResep.values.any((s) => s.dbValue == statusMasuk)) return;
+    final tunda = statusMasuk == 'ditangguhkan';
+    final draf = statusMasuk == 'draft' || tunda;
+    final lokalTunda = existing.isNotEmpty && existing.single['status'] == 'ditangguhkan';
+    final skriningUlang = statusMasuk == 'terskrin' && existing.isNotEmpty &&
+        existing.single['status'] == 'terskrin';
+    final aktif = existing.isNotEmpty &&
+        !const {'diserahkan', 'dibatalkan'}.contains(existing.single['status']);
+    void tahan() {
+      if (aktif && (tunda || lokalTunda || skriningUlang)) throw _KonflikResep(rid);
+    }
+    if (aktif && await konflikResepAktif(txn, rid) != null) throw _KonflikResep(rid);
+    final ids = items.map((item) => item['id']).toSet();
+    if (items.isEmpty || items.length != (payload['items'] as List).length ||
+        ids.length != items.length || items.any((i) => i['resep_id'] != rid)) {
+      tahan();
+      return;
+    }
+    if (!draf && (payload.containsKey('versi_draf') || payload.containsKey('dasar_draf'))) {
+      tahan();
+      return;
+    }
+    if (draf) {
+      if (payload['versi_draf'] != versiDraf(resepMap, items) ||
+          DateTime.tryParse(resepMap['updated_at']?.toString() ?? '') == null) {
+        tahan();
+        return;
+      }
+      for (final (i, item) in items.indexed) {
+        if (item['id'] is! String || item['resep_id'] != rid ||
+            item['urutan_baris'] != i + 1 || item['qty_disiapkan_dasar'] != 0 ||
+            item['qty_diserahkan_dasar'] != 0 ||
+            (item['qty_input'] as int? ?? 0) <= 0 ||
+            (item['qty_dasar'] as int? ?? 0) <= 0) {
+          tahan();
+          return;
+        }
+      }
+    }
+
     if (existing.isEmpty) {
       final resolved = await _resolveUniqueHeaderDocs(
         txn,
@@ -7388,27 +7575,76 @@ class SyncRepository {
         conflictAlgorithm: ConflictAlgorithm.ignore,
       );
     } else {
-      final localStatus = existing.first['status'] as String;
-      // Dokumen resep final (diserahkan / dibatalkan) tidak boleh ditimpa status lebih awal.
-      final localIsFinal =
-          localStatus == 'diserahkan' || localStatus == 'dibatalkan';
-      final localUpd = existing.first['updated_at'] as String;
-      final remoteUpd = (resepMap['updated_at'] as String?) ?? nowIso;
-      if (!localIsFinal && _compareUtcIso(remoteUpd, localUpd) >= 0) {
-        final upd = Map<String, Object?>.from(resepMap)
-          ..remove('id')
-          ..remove('nomor_resep')
-          ..['synced_at'] = nowIso;
-        await txn.update(
-          'resep',
-          upd,
-          where: 'id = ?',
-          whereArgs: <Object?>[rid],
-        );
+      final local = existing.single;
+      final status = local['status'];
+      if (local['source_device_id'] != resepMap['source_device_id']) {
+        if (aktif) throw _KonflikResep(rid);
+        return;
       }
+      if (status == 'diserahkan' || status == 'dibatalkan') return;
+      final waktu = DateTime.tryParse(resepMap['updated_at']?.toString() ?? '');
+      final lama = DateTime.tryParse(local['updated_at'] as String);
+      if (waktu == null || lama == null) {
+        tahan();
+        return;
+      }
+      if (waktu.isBefore(lama) && !tunda) return;
+      final sebelumnya = await txn.query('resep_item',
+          where: 'resep_id = ?', whereArgs: [rid], orderBy: 'urutan_baris, id');
+      final sama = items.length == sebelumnya.length &&
+          sebelumnya.every((item) => ids.contains(item['id']));
+      if (draf) {
+        final versi = versiDraf(local, sebelumnya);
+        if (versi == payload['versi_draf']) return;
+        if ((status != 'draft' && !(tunda && lokalTunda)) || !waktu.isAfter(lama) ||
+            local['nomor_resep'] != resepMap['nomor_resep'] ||
+            payload['dasar_draf'] != versi ||
+            sebelumnya.any((row) => row['qty_disiapkan_dasar'] != 0 ||
+                row['qty_diserahkan_dasar'] != 0)) {
+          tahan();
+          return;
+        }
+        if (sama) {
+          if (versiDraf(resepMap, sebelumnya) != payload['versi_draf']) {
+            tahan();
+            return;
+          }
+        } else {
+          if (sebelumnya.any((row) => ids.contains(row['id']))) {
+            tahan();
+            return;
+          }
+          final riwayat = await txn.rawQuery('''
+            SELECT 1 FROM racikan r JOIN resep_item i ON i.id = r.resep_item_id
+            WHERE i.resep_id = ? LIMIT 1
+          ''', [rid]);
+          if (riwayat.isNotEmpty) {
+            tahan();
+            return;
+          }
+          await txn.delete('resep_item', where: 'resep_id = ?', whereArgs: [rid]);
+        }
+      } else if (!sama) {
+        tahan();
+        return;
+      } else if (skriningUlang || (lokalTunda && statusMasuk == 'terskrin')) {
+        final dasar = versiDraf(local, sebelumnya);
+        final masuk = versiDraf(resepMap, items);
+        if (masuk == dasar) return;
+        if (payload['dasar_skrining'] != dasar ||
+            (lokalTunda && resepMap['catatan'] != local['catatan']) ||
+            versiDraf(resepMap, sebelumnya) != masuk) {
+          throw _KonflikResep(rid);
+        }
+      }
+      final upd = Map<String, Object?>.from(resepMap)
+        ..remove('id')
+        ..remove('nomor_resep')
+        ..['synced_at'] = nowIso;
+      await txn.update('resep', upd, where: 'id = ?', whereArgs: [rid]);
     }
 
-    for (final itemMap in _asMapList(payload['items'])) {
+    for (final itemMap in items) {
       final canonicalObatId = await _resolveCanonicalId(
         txn,
         'obat',
@@ -7428,6 +7664,14 @@ class SyncRepository {
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,
       );
+    }
+
+    if (draf) {
+      final tersimpan = await txn.query('resep_item',
+          where: 'resep_id = ?', whereArgs: [rid], orderBy: 'urutan_baris, id');
+      if (versiDraf(resepMap, tersimpan) != payload['versi_draf']) {
+        throw const DomainValidationException('Isi draf resep tidak lengkap.');
+      }
     }
 
     for (final komMap in _asMapList(payload['komunikasi_list'])) {
@@ -8595,6 +8839,17 @@ class SyncRepository {
     final jurnalId = j['id'] as String?;
     final kunci = j['kunci_idempoten'] as String?;
     if (jurnalId == null || kunci == null) return;
+
+    if (j['tipe_sumber'] == 'pembelian' || j['tipe_sumber'] == 'batal_faktur_pbf') {
+      final id = j['sumber_id'] as String?;
+      if (id == null) throw const DomainValidationException(_fakturBelumAda);
+      if (await _fakturDitahan(txn, id)) throw const _DuplikatFaktur();
+      final rows = await txn.query('pembelian', columns: ['status_faktur'],
+          where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty || rows.single['status_faktur'] == StatusFaktur.draft.dbValue) {
+        throw const DomainValidationException(_fakturBelumAda);
+      }
+    }
 
     final byId = await txn.query(
       'jurnal',

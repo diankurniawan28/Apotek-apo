@@ -218,8 +218,18 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Run Flutter unit and data tests
-        run: flutter test test/data test/domain test/services --reporter expanded
+      - name: Run two-device SQLite tests in isolation
+        run: flutter test test/data/sync_two_device_e2e_test.dart --reporter expanded
+
+      - name: Run remaining Flutter unit and data tests
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          $sync = (Resolve-Path test/data/sync_two_device_e2e_test.dart).Path
+          $files = @(Get-ChildItem test/data,test/domain,test/services -Recurse -Filter '*_test.dart' -File |
+            Where-Object { $_.FullName -ne $sync } | ForEach-Object { $_.FullName })
+          if ($files.Count -eq 0) { throw 'Tidak menemukan tes Flutter' }
+          flutter test @files --reporter expanded
 
       - name: Build Windows release
         run: flutter build windows --release

@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' as foundation;
@@ -46,51 +48,83 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       FlutterSecureStorage.setMockInitialValues({'gemini.free.v1': 'uji'});
       final kiriman = <String>[];
-      await http.runWithClient(() => tester.pumpWidget(MaterialApp(home: FotoPage(kind))),
-          () => MockClient((request) async {
-        kiriman.add(request.body);
-        return http.Response('', 429);
-      }));
-      final check = find.byType(CheckboxListTile);
-      final send = find.widgetWithText(FilledButton, 'Kirim ke Gemini');
-      Future<Uint8List> pilih(String label) async {
-        galeri.gambar = (await tester.runAsync(() => gambarUji(label)))!;
-        await tester.tap(find.text('Pilih gambar'));
-        await tester.pump();
-        for (var i = 0; i < 100; i++) {
-          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-          await tester.pump();
-          if (check.evaluate().isNotEmpty &&
-              tester.widget<CheckboxListTile>(check).onChanged != null) {
-            break;
+      final log = <String>[];
+      final awal = foundation.debugPrint;
+      final asal = Zone.current;
+      final berkas = <String>[];
+      foundation.debugPrint = (String? pesan, {int? wrapWidth}) {
+        log.add(pesan ?? '');
+        awal(pesan, wrapWidth: wrapWidth);
+      };
+      try {
+        await IOOverrides.runZoned(() async {
+          await http.runWithClient(() => tester.pumpWidget(MaterialApp(home: FotoPage(kind))),
+              () => MockClient((request) async {
+            kiriman.add(request.body);
+            return http.Response('', 429);
+          }));
+          final check = find.byType(CheckboxListTile);
+          final send = find.widgetWithText(FilledButton, 'Kirim ke Gemini');
+          Future<Uint8List> pilih(String label) async {
+            galeri.gambar = (await tester.runAsync(() => gambarUji(label)))!;
+            await tester.tap(find.text('Pilih gambar'));
+            await tester.pump();
+            for (var i = 0; i < 100; i++) {
+              await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+              await tester.pump();
+              if (check.evaluate().isNotEmpty &&
+                  tester.widget<CheckboxListTile>(check).onChanged != null) {
+                break;
+              }
+            }
+            await tester.pumpAndSettle();
+            expect(find.textContaining('Jika PIN'), findsOneWidget);
+            expect(tester.widget<CheckboxListTile>(check).value, isFalse);
+            expect(tester.widget<FilledButton>(send).onPressed, isNull);
+            expect(find.text('Kembali ke input manual'), findsOneWidget);
+            expect(kiriman, isEmpty);
+            final preview = tester.widget<Image>(find.descendant(
+                of: find.byType(InteractiveViewer), matching: find.byType(Image)));
+            return (preview.image as MemoryImage).bytes;
           }
-        }
-        await tester.pumpAndSettle();
-        expect(find.textContaining('Jika PIN'), findsOneWidget);
-        expect(tester.widget<CheckboxListTile>(check).value, isFalse);
-        expect(tester.widget<FilledButton>(send).onPressed, isNull);
-        expect(find.text('Kembali ke input manual'), findsOneWidget);
-        expect(kiriman, isEmpty);
-        final preview = tester.widget<Image>(find.descendant(
-            of: find.byType(InteractiveViewer), matching: find.byType(Image)));
-        return (preview.image as MemoryImage).bytes;
-      }
 
-      final lama = await pilih('PIN SINTETIS');
-      await tester.tap(check);
-      await tester.pumpAndSettle();
-      expect(tester.widget<FilledButton>(send).onPressed, isNotNull);
-      final baru = await pilih('UJI ${kind.name}');
-      expect(baru, isNot(orderedEquals(lama)));
-      await tester.tap(check);
-      await tester.pumpAndSettle();
-      await tester.tap(send);
-      await tester.pumpAndSettle();
-      final data = jsonDecode(kiriman.single)['contents'][0]['parts'][0]['inlineData'];
-      expect(data['mimeType'], 'image/png');
-      expect(base64Decode(data['data'] as String), orderedEquals(baru));
-      expect(kiriman.single, isNot(contains(base64Encode(lama))));
-      expect(find.text('Kembali ke input manual'), findsOneWidget);
+          final lama = await pilih('PIN SINTETIS');
+          final cache = painting.PaintingBinding.instance.imageCache;
+          expect(cache.containsKey(MemoryImage(lama)), isTrue);
+          await tester.tap(check);
+          await tester.pumpAndSettle();
+          expect(tester.widget<FilledButton>(send).onPressed, isNotNull);
+          final baru = await pilih('UJI ${kind.name}');
+          expect(baru, isNot(orderedEquals(lama)));
+          expect(cache.statusForKey(MemoryImage(lama)).untracked, isTrue);
+          expect(cache.containsKey(MemoryImage(baru)), isTrue);
+          await tester.tap(check);
+          await tester.pumpAndSettle();
+          await tester.tap(send);
+          await tester.pumpAndSettle();
+          final data = jsonDecode(kiriman.single)['contents'][0]['parts'][0]['inlineData'];
+          expect(data['mimeType'], 'image/png');
+          expect(base64Decode(data['data'] as String), orderedEquals(baru));
+          expect(kiriman.single, isNot(contains(base64Encode(lama))));
+          expect(find.text('Kembali ke input manual'), findsOneWidget);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
+          for (final png in [lama, baru]) {
+            expect(cache.statusForKey(MemoryImage(png)).untracked, isTrue);
+            expect(log.join(), isNot(contains(base64Encode(png))));
+            expect(log.join(), isNot(contains(png.toString())));
+          }
+          expect(log.join(), isNot(contains('PIN SINTETIS')));
+          expect(log.join(), isNot(contains('UJI ${kind.name}')));
+          expect(await const FlutterSecureStorage().readAll(), {'gemini.free.v1': 'uji'});
+          expect(berkas, isEmpty);
+        }, createFile: (path) {
+          berkas.add(path);
+          return asal.run(() => File(path));
+        });
+      } finally {
+        foundation.debugPrint = awal;
+      }
     });
   }
 

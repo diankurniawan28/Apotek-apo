@@ -1769,8 +1769,8 @@ class SyncRepository {
         final ackedSeqByEventId = <String, int>{};
         for (final item in pushRes.results) {
           if (item.status != 'inserted' && item.status != 'duplicate') continue;
-          if (item.status == 'duplicate' && item.eventId.startsWith('tempo-apj:')) {
-            // Server lama hanya mencocokkan ID. Baca kembali isi pada urutan yang diakui.
+          if (item.eventId.startsWith('tempo-apj:')) {
+            // Nomor urut bisa menunjuk bukti lain meski server mengakui kiriman.
             final page = await _client.pullEvents(
               serverUrl: serverUrl, authToken: authToken,
               sinceSeq: item.serverSeq - 1, limit: 1,

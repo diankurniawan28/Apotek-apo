@@ -1903,11 +1903,27 @@ void main() {
             if (python) {
               final proses = await Process.start('python3', [
                 '-c',
-                'import sys; from sync_server.server import ServerConfig, create_server; '
-                's, db = create_server(ServerConfig(port=0, db_path=sys.argv[1], '
-                'bootstrap_secret=sys.argv[2], quiet=True)); '
-                'print(s.server_port, flush=True); s.serve_forever()',
+                '''
+import sys
+from pathlib import Path
+from sync_server.server import ServerConfig, create_server
+s, db = create_server(ServerConfig(port=0, db_path=sys.argv[1],
+                                  bootstrap_secret=sys.argv[2], quiet=True))
+push = db.push_events
+def simulate_ack(*, actor_token, events):
+    marker = Path(sys.argv[3])
+    if marker.exists():
+        seq, status = marker.read_text().split()
+        return dict(latest_server_seq=int(seq), results=[
+            dict(event_id=e['event_id'], server_seq=int(seq), status=status)
+            for e in events])
+    return push(actor_token=actor_token, events=events)
+db.push_events = simulate_ack
+print(s.server_port, flush=True)
+s.serve_forever()
+''',
                 p.join(dir.path, 'server.db'), server.bootstrapSecret,
+                p.join(dir.path, 'jawaban'),
               ]);
               addTearDown(() async {
                 proses.kill();
@@ -2009,6 +2025,47 @@ void main() {
               jejak.add(jsonEncode(jsonDecode(selesai.detailJson!)['uang_keluar']));
             }
             expect(jejak.toSet(), hasLength(2));
+            if (python) {
+              final pertama = aDulu ? devA : devB;
+              final berikut = aDulu ? devB : devA;
+              final marker = File(p.join(dir.path, 'jawaban'));
+              final state = await pertama.syncRepo.getSyncState();
+              final init = 'init-${state.deviceId}-rec-$tiket';
+              Future<Map<String, Object?>> antrean(_DeviceEnv dev) async =>
+                  (await dev.appDb.db.query('sync_outbox', where: 'event_id = ?',
+                      whereArgs: [init])).single;
+              final pending = await antrean(berikut);
+              expect(pending['pushed_at'], isNull);
+              expect((await pertama.syncRepo.syncNow()).failedCount, 0);
+              final terkirim = await antrean(pertama);
+              expect(terkirim['pushed_at'], isNotNull);
+              for (final status in ['duplicate', 'inserted', 'duplicate']) {
+                await marker.writeAsString("${terkirim['server_seq']} $status", flush: true);
+                if (status == 'inserted') {
+                  final aksesA = ulang[devA]!;
+                  final aksesB = ulang[devB]!;
+                  await bukaUlang();
+                  ulang[devA] = aksesA;
+                  ulang[devB] = aksesB;
+                }
+                final tertunda = aDulu ? devB : devA;
+                await expectLater(tertunda.syncRepo.syncNow(), throwsA(isA<SyncClientException>()
+                    .having((e) => e.toString(), 'alasan', contains('Bukti APJ di server tidak cocok'))));
+                expect(await antrean(tertunda), pending);
+                expect(await antrean(aDulu ? devA : devB), terkirim);
+                expect((await tertunda.syncRepo.getConflictById(tiket))!.detailJson,
+                    jsonDecode(pending['payload_json'] as String)['konflik']['detail_json']);
+                final page = await HttpSyncClient().pullEvents(serverUrl: server.baseUrl,
+                    authToken: state.authToken!, sinceSeq: 0, limit: 500);
+                expect(page.hasMore, isFalse);
+                final stored = page.events.where((e) =>
+                    e.eventType == 'rekonsiliasi_sync_selesai' && e.aggregateId == tiket).single;
+                expect(stored.serverSeq, terkirim['server_seq']);
+                expect((stored.payload['konflik'] as Map)['detail_json'],
+                    jsonDecode(terkirim['payload_json'] as String)['konflik']['detail_json']);
+              }
+              await marker.delete();
+            }
             String? aktif;
             for (var i = 0; i < 3; i++) {
               if (i == 1) {

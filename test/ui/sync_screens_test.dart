@@ -725,6 +725,11 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await settleDb(tester);
       await bukaLayar();
+      // Tiket selesai tampil di tab Riwayat, bukan di Konflik Terbuka.
+      final segment = find.widgetWithText(ChoiceChip, 'Riwayat (1)');
+      await tester.ensureVisible(segment);
+      await tester.tap(segment);
+      await settleDb(tester);
       expect(find.text('Kelebihan Cicilan Tempo'), findsOneWidget);
       expect(find.textContaining('Pengeluaran tercatat'), findsOneWidget);
       expect(find.textContaining('BANK-UNIK-1'), findsOneWidget);
@@ -733,10 +738,6 @@ void main() {
       expect(find.textContaining('Verifikasi pada ${fixedToday.toIso8601String()}'),
           findsOneWidget);
       expect(find.text('Catat Penyelesaian'), findsNothing);
-      final segment = find.widgetWithText(ChoiceChip, 'Riwayat (1)');
-      await tester.ensureVisible(segment);
-      await tester.tap(segment);
-      await settleDb(tester);
       expect(find.textContaining('BANK-UNIK-1'), findsOneWidget);
       expect(find.textContaining('Catat Penyelesaian'), findsNothing);
     });

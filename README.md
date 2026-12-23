@@ -37,7 +37,7 @@ Uji produk dan faktur menyiapkan dua PNG bertulisan sintetis sebagai XFile di me
 
 Pada faktur lama tanpa referensi, pengiriman baru dari sumber yang sama dapat mengonfirmasi jurnal yang sudah cocok tanpa menambah stok atau utang. Pengiriman ulang dengan ID yang sama tetap disaring.
 
-Status pengujian masih menunggu CI dan audit QA. Rilis ditahan.
+CI kandidat `ea91211` hijau penuh: analyze & test (UTC dan Asia/Jakarta), Windows Test & Build, dan Build Android APK release semuanya sukses pada [run 51294486203](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51294486203). Uji 2 perangkat memverifikasi kedua alasan APJ tersimpan pada kedua urutan kirim, tiga sinkronisasi dan buka ulang. Audit QA 6 kriteria APJ dan kriteria foto masih menunggu. Rilis tetap ditahan.
 
 ## Status & Riwayat Fase Pengembangan
 

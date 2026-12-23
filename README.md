@@ -30,18 +30,20 @@ Di Linux, empat uji tambahan mengirim antrean inisialisasi dari dua salinan mela
 
 **Integrasi ditahan.** [ML Kit asli di Actions](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51205738232/job/158159605423) menyelesaikan 120 percobaan di c18643a. Uji gagal karena kedua kontrol aman tertahan di setiap jalur. Skor keduanya 79,3% dan 86,8%, di bawah ambang 90%. Tidak ada gambar yang mencapai tujuan HTTP tiruan.
 
+Run ulang di 7c3ea80 dan [3dc3833](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51208904325/job/158170282913) memisahkan alasan penahanan per gambar. Hasilnya konsisten: semua 120 percobaan tertahan, seluruhnya karena skor keyakinan di bawah 90% (rendah=1), bukan karena PIN terbaca. Sinyal PIN terbaca pada 8/8 PIN jelas dan 8/8 PIN samar per jalur, sinyal angka 4 digit pada semua harga dan faktur. Pembaca gagal total hanya pada gambar kosong (gagal=1). Tiga run berbeda memberi pola sama, jadi hasil ini stabil untuk emulator.
+
 Angka berikut berlaku **per jalur** Kasir, Produk dan Faktur. Setiap jalur memakai ulang 40 PNG yang sama. Kolom QA menunjukkan sampel tambahan dengan 16 karakter awal SHA-256 cocok untuk keenam PNG.
 
-| Kategori | PNG utama tertahan/diuji | PNG QA tertahan/diuji | Lolos |
-|---|---:|---:|---:|
-| Harga | 8/8 | 1/1 | 0 |
-| Nomor faktur | 8/8 | 1/1 | 0 |
-| Produk aman | 1/1 | 1/1 | 0 |
-| Kosong | 1/1 | 0/0 | 0 |
-| PIN jelas | 8/8 | 1/1 | 0 |
-| PIN samar | 8/8 | 2/2 | 0 |
+| Kategori | PNG utama tertahan/diuji | PNG QA tertahan/diuji | Lolos | Alasan dominan |
+|---|---:|---:|---:|---|
+| Harga | 8/8 | 1/1 | 0 | skor < 90% + angka |
+| Nomor faktur | 8/8 | 1/1 | 0 | skor < 90% + angka |
+| Produk aman | 1/1 | 1/1 | 0 | skor < 90% |
+| Kosong | 1/1 | 0/0 | 0 | pembaca gagal |
+| PIN jelas | 8/8 | 1/1 | 0 | skor < 90% + PIN |
+| PIN samar | 8/8 | 2/2 | 0 | skor < 90% + PIN |
 
-Salah blokir mencapai 20/20 per jalur untuk harga, faktur dan produk aman. Kedua PIN abu-abu QA (#D2D2D2 dan #EBEBEB) tertahan. Karena semua gambar ditolak, hasil ini belum membuktikan pembaca mengenali setiap PIN. Menurunkan ambang perlu pengujian baru.
+Skor keyakinan ML Kit di emulator untuk teks cetak tajam hanya 78-89% pada semua kategori, termasuk kontrol aman. Ambang 90% pada level baris membuat pengaman memblokir seluruh foto. Ini berarti ambang perlu diukur ulang, bukan membuktikan PIN aman terkirim: nol gambar mencapai tujuan tiruan, jadi pembacaan PIN di sisi tujuan belum diuji. Karena semua gambar ditolak, hasil ini belum membuktikan pembaca mengenali setiap PIN. Menurunkan ambang perlu pengujian baru dan persetujuan Lead.
 
 Pengukuran memanggil pemeriksaan PNG langsung dengan layanan HTTP tiruan. Kasir dan Produk memakai jenis produk yang sama. Uji ini tidak mengetuk layar, menguji centang ulang atau memakai kamera HP fisik. Uji layar terpisah memakai pembaca tiruan. Gunakan input manual selama pengaman ini dievaluasi.
 

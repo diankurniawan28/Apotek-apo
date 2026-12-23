@@ -1,0 +1,41 @@
+name: Ukur ML Kit lokal
+on:
+  push:
+    branches: [test/privasi-foto-lokal-v018]
+    paths: ['tool/**', '.github/workflows/ukur-foto.yml', 'lib/**', 'android/**']
+permissions:
+  contents: read
+jobs:
+  ukur:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install Pillow==13.0.0
+          python tool/sampel_qa.py > tool/sampel_qa.dart
+      - run: flutter build apk --debug --target-platform android-x64 -t tool/ukur_foto.dart
+      - run: cp build/app/outputs/flutter-apk/app-debug.apk build/app/outputs/flutter-apk/ukur.apk
+      - run: flutter build apk --debug --target-platform android-x64 -t tool/distribusi_foto.dart
+      - run: cp build/app/outputs/flutter-apk/app-debug.apk build/app/outputs/flutter-apk/distribusi.apk
+      - run: sudo chgrp "$(id -gn)" /dev/kvm && sudo chmod g+rw /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          script: bash tool/ukur_foto.sh

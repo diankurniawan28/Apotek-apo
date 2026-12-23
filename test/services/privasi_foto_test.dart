@@ -1,0 +1,28 @@
+import 'package:apotek_app/services/privasi_foto.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test('digitBerisiko menahan PIN, mengizinkan uang, faktur, dan tanggal', () {
+    // PIN dan digit lepas tetap berisiko.
+    expect(digitBerisiko('PIN 4826'), isTrue);
+    expect(digitBerisiko('4826'), isTrue);
+    expect(digitBerisiko('PIN: 4826'), isTrue);
+    expect(digitBerisiko('kode 12345'), isTrue);
+    // Uang dengan pemisah ribuan diizinkan.
+    expect(digitBerisiko('Harga Rp 12.500'), isFalse);
+    expect(digitBerisiko('Harga Rp12.500'), isFalse);
+    expect(digitBerisiko('Harga Rpl2.500'), isFalse); // salah-baca ML Kit: 1 -> l
+    expect(digitBerisiko('Harga Rp 12.500 dan PIN 4826'), isTrue);
+    expect(digitBerisiko('Total Rp 1.250.000'), isFalse);
+    expect(digitBerisiko('Rp 250.000'), isFalse);
+    // Kode berformat diizinkan.
+    expect(digitBerisiko('Faktur INV-2026-001'), isFalse);
+    expect(digitBerisiko('INV-2026-001'), isFalse);
+    expect(digitBerisiko('NO. 1234'), isFalse);
+    // Tanggal diizinkan.
+    expect(digitBerisiko('ED 10/2027'), isFalse);
+    expect(digitBerisiko('10-01-2026'), isFalse);
+    // PIN tanpa label tetap tertahan.
+    expect(digitBerisiko('PIN4826'), isTrue);
+  });
+}

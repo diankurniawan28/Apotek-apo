@@ -1,0 +1,1 @@
+const sampel = <String, String>{};

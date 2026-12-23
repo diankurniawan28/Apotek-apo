@@ -205,7 +205,8 @@ class AppDatabase {
     final needsLegacyRepair = needsV7Columns ||
         needsStatusBayar ||
         await _needsNppSnapshotCompat(db) ||
-        await _needsV9Compat(db);
+        await _needsV9Compat(db) ||
+        await _needsJurnalPembalikanCompat(db);
     if (needsLegacyRepair) {
       await db.execute('PRAGMA foreign_keys = OFF');
       try {
@@ -1219,6 +1220,20 @@ class AppDatabase {
       }
     }
 
+    // Jaring CHECK tipe_sumber 'pembalikan_bayar' (v0.18) pada basis data
+    // yang sudah v9 tetapi CHECK jurnal masih versi sebelum pembalikan.
+    final jurnalMaster = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'jurnal'",
+    );
+    final jurnalSql = jurnalMaster.isNotEmpty
+        ? ((jurnalMaster.first['sql'] as String?) ?? '')
+        : '';
+    if (jurnalSql.isNotEmpty && !jurnalSql.contains("'pembalikan_bayar'")) {
+      for (final stmt in kSchemaV30JurnalRebuildStatements) {
+        await db.execute(stmt);
+      }
+    }
+
     for (final statement in kSchemaV9TablesStatements) {
       await db.execute(statement);
     }
@@ -1489,6 +1504,15 @@ class AppDatabase {
         !sql.contains(
           "status_bayar IN ('belum_lunas', 'lunas', 'void', 'retur_sebagian')",
         );
+  }
+
+  /// CHECK jurnal belum mendukung 'pembalikan_bayar' (v0.18): perlu rebuild.
+  static Future<bool> _needsJurnalPembalikanCompat(DatabaseExecutor db) async {
+    final rows = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'jurnal'",
+    );
+    final sql = rows.isEmpty ? '' : ((rows.first['sql'] as String?) ?? '');
+    return sql.isNotEmpty && !sql.contains("'pembalikan_bayar'");
   }
 
   static const Map<String, Map<String, String>> _v7CompatColumns =

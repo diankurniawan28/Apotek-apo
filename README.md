@@ -2,6 +2,76 @@
 
 Aplikasi operasional apotek pribadi **offline-first** berbasis **Flutter** dan **SQLite** yang dirancang khusus untuk alur kerja apotek di Indonesia (Kemenkes / BPOM / CDOB / FI VI).
 
+## Kandidat v0.18 • pembayaran Tempo lintas perangkat
+
+Sesudah penarikan data selesai, aplikasi memeriksa bukti pembayaran dan jurnal pelunasan per nota. Jika jurnal asal belum lengkap, pembalikan otomatis menunggu. Untuk membagi kelebihan, cicilan terkecil dihitung lebih dulu, lalu ID terbesar jika nominal sama. Pembalikan adalah penyesuaian buku. Kasir tetap perlu memeriksa bukti dan keputusan APJ sebelum mengembalikan uang.
+
+Koreksi refund yang terkait jurnal retur mengurangi kelebihan setelah menutup potongan piutang. Untuk nota batal, acuan pengembalian berasal dari bukti void. Perubahan saldo dicatat dengan jurnal tambahan tanpa mengubah pembayaran, jurnal lama, atau mutasi stok. Snapshot awal tanpa jurnal pelunasan tidak mengirim pembalikan terpisah.
+
+Uji dua perangkat memeriksa tiket aktif dan riwayat keputusan secara terpisah. Untuk contoh pembayaran Rp130.000 atas nota Rp100.000 dengan retur Rp40.000, kewajiban awal Rp70.000 terdiri dari kelebihan cicilan Rp30.000 dan potongan retur Rp40.000. Koreksi buku Rp60.000 pada nota yang sama menyisakan Rp10.000 untuk diperiksa. Uji memeriksa alokasi tiap bukti, pasangan debit dan kredit, serta satu mutasi masuk dua unit ke karantina. Catatan penyelesaian dan jurnal koreksi tidak membuktikan uang telah diterima pelanggan.
+
+Untuk nota Tempo tanpa retur atau pembatalan, buka **Rekonsiliasi → Catat Penyelesaian** di perangkat utama. Cocokkan total kelebihan, pengembalian terverifikasi dan sisa. Pilih pembayaran asal, isi nominal Rupiah positif sampai sebesar sisa, metode Kas atau Bank, referensi unik dan catatan. APJ mengonfirmasi dengan PIN setelah memeriksa bukti eksternal. Aplikasi mencatat pelaku, perangkat dan waktu verifikasi. Tidak ada transfer, koneksi bank, jurnal tambahan atau perubahan stok dari tindakan ini.
+
+Contoh sintetis untuk nota Rp100.000 dengan pembayaran Rp120.000 dan uang keluar terverifikasi Rp20.000. Jika cicilan Rp10.000 datang kemudian, sisa yang harus diperiksa Rp10.000. Tanpa bukti, sisa Rp30.000. Bukti parsial menyisakan temuan terbuka. Periksa riwayat sebelum menindaklanjuti bukti yang bertentangan.
+
+Jika dua salinan data perangkat utama mencatat pengeluaran pada tiket yang sama saat luring, kedua konfirmasi APJ tetap ada di riwayat. Waktu verifikasi pada setiap bukti ditampilkan di samping nama apoteker, terpisah dari waktu pembuatan tiket. Jika nota, pembayaran asal, metode, referensi dan nominal sama, pengeluaran dihitung sekali, termasuk saat cicilan susulan mengubah ID tiket. Referensi yang sama pada dua nota berbeda menahan verifikasi keduanya. Pada satu nota, referensi yang sama dengan nominal berbeda juga menahan verifikasi. Jika berbeda, aplikasi menahan verifikasi dan menjaga temuan terbuka. Jangan membayar ulang berdasarkan angka sisa yang ditahan. Cocokkan kedua catatan dengan bukti kas atau bank. Perangkat pendamping tetap tidak bisa menyelesaikan tiket. Jika salinan utama memakai ID perangkat yang sama, sinkronisasi memeriksa ID pengiriman bukti. Selama ada pertentangan, nilai terverifikasi nol tidak berarti pembayaran perlu diulang. Layar menampilkan “Bukti berbeda. Jangan bayar ulang. Periksa kedua bukti bersama APJ.” Angka sisa dan tombol penyelesaian disembunyikan. Pilih **Lihat riwayat bukti** untuk membandingkan referensi, nominal tercatat dan petugas.
+
+**Benturan ID pengiriman.** Untuk bukti pengeluaran Tempo, aplikasi membentuk ID kiriman dari tiket dan isi bukti, termasuk identitas APJ, perangkat dan waktu. Dua bukti berbeda tetap dikirim walau ID antrean lokal sama. Kiriman ulang dengan isi identik hanya disimpan sekali. Jika nomor berita acara sama pada tiket tersebut, riwayat memberi akhiran pada nomor salinan masuk dan menyimpan nomor asal. Saat menerima data, aplikasi membandingkan isi bukti sebelum mengabaikan duplikat atau kiriman sendiri. Perubahan ini tidak memulihkan bukti yang sudah hilang dari server dan seluruh perangkat.
+
+**Kompatibilitas server.** Perbarui aplikasi di semua perangkat. Server yang mendukung push dan pull v1 dengan nomor urut tetap bisa dipakai tanpa pembaruan. Untuk antrean awal, ID lokal berasal dari perangkat dan tiket. Saat dikirim, ID bukti juga memperhitungkan isinya. Untuk setiap konfirmasi bukti APJ, termasuk kiriman pertama dan duplikat, aplikasi membaca kembali bukti pada nomor urut server. Bila isinya berbeda atau tidak dapat diperiksa, sinkronisasi gagal dan bukti tetap mengantre. Risiko khusus bukti uang keluar Tempo tanpa retur ini muncul di kandidat uji sejak b1318e6, termasuk a3c4b48. Tidak ditemukan pada 50 tag hingga v0.17.0. Kenali kandidat lewat asal build karena nomor versi saja tidak membedakannya.
+
+**Sebelum membayar ulang dari kandidat uji**
+1. Tahan pembayaran terkait dan simpan kedua salinan beserta antreannya. Jangan hapus data atau memasang ulang. Perbarui semua perangkat sebelum menyinkronkan satu per satu.
+2. APJ mencocokkan nota, pembayaran asal, nominal, metode, referensi kas/bank, pelaku dan jam verifikasi dari kedua riwayat dengan bukti uang keluar sebenarnya. Minta pengelola memeriksa isi pada nomor urut server, termasuk untuk kiriman bertanda terkirim.
+3. Jika isi berbeda atau belum bisa diperiksa, pertahankan kedua jejak dan terus tahan pembayaran. Laporkan selisih untuk rekonsiliasi. Jangan membuat pembayaran pengganti dari status sinkronisasi. Hanya pertimbangkan sisa kewajiban yang telah dipastikan APJ setelah selisih selesai.
+
+Uji migrasi sintetis meniru pengiriman kandidat ke v1 dan membuka kembali SQLite di kode baru. Tanda terkirim lama dapat tetap ada walau server hanya menyimpan bukti pertama. Ketika sinkronisasi menemukan bukti berbeda untuk tiket yang sama pada nomor urut lama, aplikasi membaca kembali bukti pertama dan mengantrekan salinan bukti lokal dengan ID berdasarkan isinya. Entri lama tetap utuh. Sinkronkan kedua salinan lalu ulangi sampai kedua riwayat tampil di masing-masing perangkat. Sebelum salinan kedua mengirim, perangkat pertama tidak dapat mengetahui bukti yang hilang. Pada konflik aktif pilih **Catat pemeriksaan APJ** di perangkat utama, verifikasi PIN dan tulis hasil pencocokan serta alasan penahanan. Jejak audit menyimpan waktu, APJ, perangkat, tiket dan identitas bukti. Tindakan ini tidak membatalkan bukti, membuka pembayaran atau menutup konflik. Uji ini tidak memasang APK lama.
+
+Di Linux, empat uji tambahan mengirim antrean inisialisasi dari dua salinan melalui HTTP ke server Python dari repo dengan basis data sementara. Uji memeriksa isi kedua bukti dan nomor urut konfirmasi untuk Kas dan Bank dalam dua urutan kirim. Sejak kiriman pertama bukti kedua, server sementara mengembalikan nomor urut bukti pertama tanpa menyimpan bukti kedua. Uji memeriksa antrean hingga percobaan ulang dan buka ulang, lalu mengizinkan penerimaan normal. Server tiruan juga menguji jawaban duplikat dengan isi yang tidak cocok. Pengujian ini tidak memakai server aktif.
+
+**Batas uji pemulihan.** Aplikasi belum menyediakan menu untuk mencadangkan dan memulihkan profil lengkap. Cadangan server sinkronisasi terpisah dari basis data perangkat. Dua belas skenario sintetis mengubah peran pendamping setelah memastikan aksesnya ditolak. Delapan skenario lain menyalin satu berkas SQLite utama yang sudah ditutup ke dua lokasi baru. Aplikasi membuka keduanya, lalu uji memeriksa integritas, ID perangkat dan peran terhadap sumber sebelum mencatat bukti, tanpa mengubah peran. Dalam empat dari delapan skenario ini, kedua antrean memakai ID pengiriman lokal yang sama. Server tiruan juga mengembalikan satu ID untuk dua isi berbeda. Enam skenario tambahan menguji dua urutan kirim untuk tiket berbeda akibat cicilan susulan, pengeluaran identik pada satu nota dan referensi sama pada nota berbeda. Ini simulasi penyalinan basis data. Pemulihan profil lengkap melalui aplikasi atau sistem operasi serta perilaku dua HP fisik belum teruji.
+
+**Privasi foto.** Fitur foto tetap aktif. Sebelum menyetujui pengiriman ke Google, perbesar gambar dan periksa seluruh bidang. Tutupi data pasien, PIN, kata sandi, kunci API dan kode QR sebelum mengambil ulang foto. Di cabang uji Android, pembaca teks Latin lokal memeriksa salinan PNG akhir setelah centang. Kiriman ditahan jika pembacaan gagal, kosong, melebihi 12 detik, nilai keyakinan salah satu baris di bawah 77%, ada penanda seperti PIN, atau sedikitnya empat digit berurutan yang bukan uang, kode berformat, atau tanggal. Ambang 77% dan aturan digit diukur dari 120 percobaan emulator (23 Desember 2026); PIN jelas dan samar tertahan 10/10 per jalur lewat sinyal konten. Tulisan yang terlewat, tulisan tangan, PIN pendek, kode QR dan data tanpa penanda masih bisa lolos. Tidak ada penyamaran otomatis. Jika pembaca lokal tidak tersedia, gunakan input manual. Uji layar memakai pembaca teks dan layanan tujuan tiruan, belum mengukur akurasi di HP. Mengganti foto membatalkan persetujuan sebelumnya. Setelah disetujui dan lolos pemeriksaan, seluruh gambar pratinjau dikirim, termasuk tulisan yang masih terlihat. Google dapat meninjau gambar dan hasilnya. Gunakan input manual jika ragu.
+
+### Hasil emulator Android, 23 Desember 2026
+
+**Integrasi ditahan.** [ML Kit asli di Actions](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51205738232/job/158159605423) menyelesaikan 120 percobaan di c18643a. Uji gagal karena kedua kontrol aman tertahan di setiap jalur. Skor keduanya 79,3% dan 86,8%, di bawah ambang 90%. Tidak ada gambar yang mencapai tujuan HTTP tiruan.
+
+Run ulang di 7c3ea80 dan [3dc3833](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51208904325/job/158170282913) memisahkan alasan penahanan per gambar. Hasilnya konsisten: semua 120 percobaan tertahan, seluruhnya karena skor keyakinan di bawah 90% (rendah=1), bukan karena PIN terbaca. Sinyal PIN terbaca pada 8/8 PIN jelas dan 8/8 PIN samar per jalur, sinyal angka 4 digit pada semua harga dan faktur. Pembaca gagal total hanya pada gambar kosong (gagal=1). Tiga run berbeda memberi pola sama, jadi hasil ini stabil untuk emulator.
+
+Angka berikut berlaku **per jalur** Kasir, Produk dan Faktur. Setiap jalur memakai ulang 40 PNG yang sama. Kolom QA menunjukkan sampel tambahan dengan 16 karakter awal SHA-256 cocok untuk keenam PNG.
+
+| Kategori | PNG utama tertahan/diuji | PNG QA tertahan/diuji | Lolos | Alasan dominan |
+|---|---:|---:|---:|---|
+| Harga | 8/8 | 1/1 | 0 | skor < 90% + angka |
+| Nomor faktur | 8/8 | 1/1 | 0 | skor < 90% + angka |
+| Produk aman | 1/1 | 1/1 | 0 | skor < 90% |
+| Kosong | 1/1 | 0/0 | 0 | pembaca gagal |
+| PIN jelas | 8/8 | 1/1 | 0 | skor < 90% + PIN |
+| PIN samar | 8/8 | 2/2 | 0 | skor < 90% + PIN |
+
+Skor keyakinan ML Kit di emulator untuk teks cetak tajam hanya 78-89% pada semua kategori, termasuk kontrol aman. Ambang 90% pada level baris membuat pengaman memblokir seluruh foto. Ini berarti ambang perlu diukur ulang, bukan membuktikan PIN aman terkirim: nol gambar mencapai tujuan tiruan, jadi pembacaan PIN di sisi tujuan belum diuji. Karena semua gambar ditolak, hasil ini belum membuktikan pembaca mengenali setiap PIN. Menurunkan ambang perlu pengujian baru dan persetujuan Lead.
+
+### Ambang diukur ulang, 23 Desember 2026
+
+Pengukuran diulang dengan tiga perbaikan pada `lib/services/privasi_foto.dart` (head [a7a1d80](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51324712105)):
+
+1. **Ambang keyakinan 0,90 -> 0,77.** Skor terukur semua kategori sah 78,5-90,9%; batas bawah 0,7778. PIN tetap tertahan lewat sinyal konten, bukan skor.
+2. **Deteksi digit sadar-token per baris.** Uang (`Rp12.500`), kode berformat (`INV-2026-001`, `NO.1234`) dan tanggal (`10/2027`) diizinkan; digit lepas 4+ tetap ditahan.
+3. **Salah-baca OCR diakomodasi.** ML Kit membaca `Harga Rp12.500` sebagai `Harga Rpl2.500` (1 -> l); regex uang kini menerima l/I/1/L setelah Rp.
+
+Hasilnya ([run 51324712105](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51324712105)): kontrol biasa **20/20 per jalur** (harga 8, faktur 8, aman 1, dan sampel QA harga/faktur/aman masing-masing 1), PIN jelas 8/8 + 1 sampel QA tertahan, PIN samar 8/8 + 2 sampel QA tertahan, gambar kosong tetap ditahan (pembaca gagal). Semua foto kini mencapai tujuan HTTP tiruan, jadi gambar pratinjau yang dikirim identik dengan yang diperiksa.
+
+Pengukuran memanggil pemeriksaan PNG langsung dengan layanan HTTP tiruan. Kasir dan Produk memakai jenis produk yang sama. Uji ini tidak mengetuk layar, menguji centang ulang atau memakai kamera HP fisik. Uji layar terpisah memakai pembaca tiruan. Gunakan input manual selama pengaman ini dievaluasi.
+
+**Keterbatasan produk yang diterima (keputusan Lead, 24 Desember 2026).** Distribusi 200 sampel sintetis per kategori ([run 51376833796](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51376833796)) menunjukkan foto sah dengan skor keyakinan rendah di emulator x86_64 sering ditahan: faktur 105/200 dan kategori aman 140/200, harga 3/200. Ini mengganggu kenyamanan (pengguna perlu input manual), bukan kebocoran: PIN jelas dan samar tetap tertahan 400/400 lewat sinyal konten. Batas verifikasi: ML Kit hanya diuji di emulator GitHub Actions dengan teks cetak; HP fisik, tulisan tangan, kamera nyata dan pemutusan jaringan level soket belum diuji. Verifikasi HP fisik menjadi syarat rilis berikutnya.
+
+Uji produk dan faktur menyiapkan dua PNG bertulisan sintetis sebagai XFile di memori sebelum memantau akses berkas sejak layar dibuka. Setelah gambar diganti dan layar ditutup, uji memeriksa cache gambar Flutter, keluaran debug, akses berkas Dart dan isi penyimpanan aman tiruan. Pemeriksaan ini terbatas pada layar foto dengan layanan tiruan. Uji ini tidak memeriksa penyimpanan sistem operasi, galeri, log perangkat fisik atau penyimpanan Google.
+
+Pada faktur lama tanpa referensi, pengiriman baru dari sumber yang sama dapat mengonfirmasi jurnal yang sudah cocok tanpa menambah stok atau utang. Pengiriman ulang dengan ID yang sama tetap disaring.
+
+CI kandidat `ea91211` hijau penuh: analyze & test (UTC dan Asia/Jakarta), Windows Test & Build, dan Build Android APK release semuanya sukses pada [run 51294486203](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51294486203). Uji 2 perangkat memverifikasi kedua alasan APJ tersimpan pada kedua urutan kirim, tiga sinkronisasi dan buka ulang. Audit QA 6 kriteria APJ LOLOS di `ea91211` dan kriteria foto 7-8 LOLOS di `e0fdde5` dengan keterbatasan FP yang diterima Lead. Rilis v0.18.0 diproses.
+
 ## Status & Riwayat Fase Pengembangan
 
 Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/latest) untuk versi APK yang sudah terbit. Tabel ini juga mencatat pekerjaan yang sedang disiapkan.

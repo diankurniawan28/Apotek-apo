@@ -1629,6 +1629,52 @@ const List<String> kSchemaV7SyncKonflikRebuildStatements = <String>[
   ''',
 ];
 
+/// Rebuild tabel jurnal saat CHECK tipe_sumber belum mendukung
+/// 'pembalikan_bayar' (jurnal balik otomatis pembayaran ganda hasil
+/// pemulihan cadangan penuh, v0.18). Semua nilai disalin apa adanya,
+/// hanya definisi tabel yang diganti.
+const List<String> kSchemaV30JurnalRebuildStatements = <String>[
+  '''
+  CREATE TABLE jurnal_v30 (
+    id TEXT PRIMARY KEY,
+    nomor_jurnal TEXT NOT NULL UNIQUE,
+    tanggal TEXT NOT NULL CHECK (length(tanggal) = 10),
+    tanggal_kas TEXT CHECK (tanggal_kas IS NULL OR length(tanggal_kas) = 10),
+    waktu_posting TEXT NOT NULL,
+    tipe_sumber TEXT NOT NULL CHECK (tipe_sumber IN ('penjualan', 'hpp_penjualan', 'pembelian', 'pembayaran_utang', 'potongan_retur_pbf', 'penyesuaian_batal', 'piutang', 'pelunasan_piutang', 'pembalikan_bayar', 'retur_penjualan', 'hpp_retur', 'void_penjualan', 'void_hpp', 'opname', 'pemusnahan', 'pemakaian_internal', 'penarikan_recall', 'batal_faktur_pbf', 'beban', 'modal', 'prive', 'aset_tetap', 'saldo_awal', 'koreksi')),
+    sumber_id TEXT,
+    kunci_idempoten TEXT NOT NULL UNIQUE,
+    jurnal_asal_id TEXT REFERENCES jurnal(id),
+    keterangan TEXT,
+    no_bukti TEXT,
+    jumlah_baris INTEGER NOT NULL CHECK (jumlah_baris >= 2),
+    total_debit INTEGER NOT NULL CHECK (total_debit >= 0),
+    total_kredit INTEGER NOT NULL CHECK (total_kredit >= 0),
+    dibuat_oleh TEXT,
+    source_device_id TEXT,
+    synced_at TEXT,
+    created_at TEXT NOT NULL,
+    CHECK (total_debit = total_kredit)
+  )
+  ''',
+  '''
+  INSERT INTO jurnal_v30 (
+    id, nomor_jurnal, tanggal, tanggal_kas, waktu_posting, tipe_sumber,
+    sumber_id, kunci_idempoten, jurnal_asal_id, keterangan, no_bukti,
+    jumlah_baris, total_debit, total_kredit, dibuat_oleh, source_device_id,
+    synced_at, created_at
+  )
+  SELECT
+    id, nomor_jurnal, tanggal, tanggal_kas, waktu_posting, tipe_sumber,
+    sumber_id, kunci_idempoten, jurnal_asal_id, keterangan, no_bukti,
+    jumlah_baris, total_debit, total_kredit, dibuat_oleh, source_device_id,
+    synced_at, created_at
+  FROM jurnal
+  ''',
+  'DROP TABLE jurnal',
+  'ALTER TABLE jurnal_v30 RENAME TO jurnal',
+];
+
 /// Rebuild tabel transaksi saat CHECK status_bayar belum mendukung 'retur_sebagian'
 /// (basis data v7 yang dibuat sebelum nilai ini ada). Semua nilai disalin apa adanya,
 /// hanya definisi tabel yang diganti.
@@ -2284,7 +2330,7 @@ const List<String> kSchemaV9TablesStatements = <String>[
     tanggal TEXT NOT NULL CHECK (length(tanggal) = 10),
     tanggal_kas TEXT CHECK (tanggal_kas IS NULL OR length(tanggal_kas) = 10),
     waktu_posting TEXT NOT NULL,
-    tipe_sumber TEXT NOT NULL CHECK (tipe_sumber IN ('penjualan', 'hpp_penjualan', 'pembelian', 'pembayaran_utang', 'potongan_retur_pbf', 'penyesuaian_batal', 'piutang', 'pelunasan_piutang', 'retur_penjualan', 'hpp_retur', 'void_penjualan', 'void_hpp', 'opname', 'pemusnahan', 'pemakaian_internal', 'penarikan_recall', 'batal_faktur_pbf', 'beban', 'modal', 'prive', 'aset_tetap', 'saldo_awal', 'koreksi')),
+    tipe_sumber TEXT NOT NULL CHECK (tipe_sumber IN ('penjualan', 'hpp_penjualan', 'pembelian', 'pembayaran_utang', 'potongan_retur_pbf', 'penyesuaian_batal', 'piutang', 'pelunasan_piutang', 'pembalikan_bayar', 'retur_penjualan', 'hpp_retur', 'void_penjualan', 'void_hpp', 'opname', 'pemusnahan', 'pemakaian_internal', 'penarikan_recall', 'batal_faktur_pbf', 'beban', 'modal', 'prive', 'aset_tetap', 'saldo_awal', 'koreksi')),
     sumber_id TEXT,
     kunci_idempoten TEXT NOT NULL UNIQUE,
     jurnal_asal_id TEXT REFERENCES jurnal(id),

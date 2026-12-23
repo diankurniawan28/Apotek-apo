@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/sync_repository.dart';
@@ -71,7 +73,49 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
     }
   }
 
+  Future<void> _catatTahan(SyncKonflik konflik) async {
+    final repo = widget.syncRepository;
+    final akses = await Navigator.push<AksesLaporan>(context, MaterialPageRoute(
+      builder: (ctx) => Scaffold(
+        appBar: AppBar(title: const Text('Pemeriksaan APJ')),
+        body: AksesLaporanPrompt(namaLaporan: 'Pemeriksaan bukti Tempo',
+          repository: repo.pengguna, onVerified: (a) => Navigator.pop(ctx, a)),
+      ),
+    ));
+    if (akses == null || !mounted) return;
+    var alasan = '';
+    final hasil = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Pertahankan penahanan'),
+      content: TextField(maxLines: 4, onChanged: (v) => alasan = v,
+        decoration: const InputDecoration(labelText: 'Hasil pemeriksaan dan alasan',
+          helperMaxLines: 4, helperText: 'Bandingkan kedua riwayat, bukti kas atau bank dan isi server. '
+              'Catat yang belum cocok. Pembayaran tetap terkunci.')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, alasan), child: const Text('Catat penahanan')),
+      ],
+    ));
+    if (!mounted || hasil == null) return;
+    try {
+      await repo.catatPenahananTempo(konflik.id, akses, hasil);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Pemeriksaan tercatat. Pembayaran tetap ditahan.')));
+      }
+    } on DomainValidationException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
   Future<void> _openResolveDialog(SyncKonflik konflik) async {
+    if (konflik.buktiDitahan) return;
+    if (konflik.isKelebihanCicilanTempo) {
+      await _load();
+      if (!mounted || _errorMessage != null ||
+          !_conflicts.any((t) => t.id == konflik.id && t.isTerbuka && !t.buktiDitahan)) {
+        return;
+      }
+    }
     final bool? resolved;
     if (konflik.tipeKonflik == TipeKonflikSync.konflikSaldoAwalNominal) {
       resolved = await showDialog<bool>(
@@ -398,7 +442,7 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                 const SizedBox(height: 4),
               ],
               Text(
-                konflik.ringkasan,
+                konflik.ringkasanPemeriksaan,
                 style: const TextStyle(
                   fontSize: 13.5,
                   color: AppTheme.textPrimary,
@@ -418,7 +462,7 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
               ],
               const SizedBox(height: 6),
               Text(
-                'Tercatat: ${konflik.createdAt}',
+                'Tiket dibuat pada ${konflik.createdAt}',
                 style: const TextStyle(
                   fontSize: 12,
                   color: AppTheme.textSecondary,
@@ -451,14 +495,24 @@ class _SyncReconciliationScreenState extends State<SyncReconciliationScreen> {
                   ),
                 if ((konflik.namaApoteker ?? '').isNotEmpty)
                   Text(
-                    'Apoteker: ${konflik.namaApoteker} (SIPA: ${konflik.nomorSipa ?? '-'})',
+                    'Apoteker: ${konflik.namaApoteker}'
+                    "${konflik.waktuVerifikasiApj == null ? '' : ' · Verifikasi pada ${konflik.waktuVerifikasiApj}'}"
+                    ' (SIPA: ${konflik.nomorSipa ?? '-'})',
                     style: const TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
               ],
-              if (isOpen && !konflik.menungguBuktiRefund &&
+              if (isOpen && konflik.buktiDitahan)
+                TextButton(onPressed: () => _catatTahan(konflik),
+                    child: const Text('Catat pemeriksaan APJ')),
+              if (isOpen && konflik.buktiDitahan)
+                TextButton(
+                  onPressed: () => setState(() => _showCompleted = true),
+                  child: const Text('Lihat riwayat bukti'),
+                ),
+              if (isOpen && !konflik.buktiDitahan && !konflik.menungguBuktiRefund &&
                   !konflik.menungguBuktiRetur) ...<Widget>[
                 const SizedBox(height: 12),
                 SizedBox(
@@ -1011,6 +1065,18 @@ class _ReconcileNonStockDialog extends StatefulWidget {
 }
 
 class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
+  late final _detail = widget.konflik.isKelebihanCicilanTempo
+      ? jsonDecode(widget.konflik.detailJson ?? '{}') as Map
+      : const {};
+  bool get _refund => _detail['total_kelebihan'] != null;
+  late final _akun = widget.syncRepository.listAkunApjAktif();
+  final _pin = TextEditingController();
+  final _nominal = TextEditingController();
+  final _ref = TextEditingController();
+  String? _asal;
+  String? _aktor;
+  String? _metode;
+
   final _formKey = GlobalKey<FormState>();
   final _alasanCtrl = TextEditingController();
   final _investigasiCtrl = TextEditingController();
@@ -1021,6 +1087,9 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
 
   @override
   void dispose() {
+    _pin.dispose();
+    _nominal.dispose();
+    _ref.dispose();
     _alasanCtrl.dispose();
     _investigasiCtrl.dispose();
     _apjCtrl.dispose();
@@ -1036,7 +1105,19 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
       _error = null;
     });
     try {
+      BuktiKeluarTempo? bukti;
+      if (_refund) {
+        final akses = await widget.syncRepository.pengguna.verifikasiAksesLaporan(
+            penggunaId: _aktor!, pin: _pin.text);
+        if (!mounted) return;
+        bukti = (
+          transaksiId: _detail['transaksi_id'] as String,
+          pembayaranId: _asal!, nominal: int.tryParse(_nominal.text.trim()) ?? 0,
+          metode: _metode!, referensi: _ref.text, apj: akses,
+        );
+      }
       await widget.syncRepository.selesaikanKonflikNonStok(
+        buktiKeluar: bukti,
         konflikId: widget.konflik.id,
         alasanRekonsiliasi: _alasanCtrl.text,
         hasilInvestigasi: _investigasiCtrl.text,
@@ -1089,7 +1170,64 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
                   widget.konflik.ringkasan,
                   style: const TextStyle(fontSize: 13),
                 ),
-                if (widget.konflik.isKelebihanCicilanTempo ||
+                if (_refund) ...[
+                  const SizedBox(height: 12),
+                  const Text('Hanya catat uang yang sudah keluar. Tidak ada transfer otomatis.'),
+                  DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Pembayaran asal'),
+                    items: [
+                      for (final p in _detail['pembayaran'] as List)
+                        DropdownMenuItem<String>(
+                          value: p['id'] as String,
+                          child: Text("${p['nomor_referensi'] ?? p['id']} · ${formatRupiah(p['nominal'] as int)}"),
+                        ),
+                    ],
+                    onChanged: (v) => _asal = v,
+                    validator: (v) => v == null ? 'Pilih pembayaran asal.' : null,
+                  ),
+                  TextFormField(
+                    controller: _nominal, keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Nominal keluar (Rp)'),
+                    validator: (v) {
+                      final n = int.tryParse(v?.trim() ?? '');
+                      return n == null || n <= 0 || n > (_detail['selisih_refund'] as int)
+                          ? 'Isi Rupiah bulat positif hingga sebesar sisa.' : null;
+                    },
+                  ),
+                  DropdownButtonFormField<String>(
+                    decoration: const InputDecoration(labelText: 'Metode pengembalian'),
+                    items: [
+                      for (final m in ['Kas', 'Bank'])
+                        DropdownMenuItem(value: m, child: Text(m)),
+                    ],
+                    onChanged: (v) => _metode = v,
+                    validator: (v) => v == null ? 'Pilih metode.' : null,
+                  ),
+                  TextFormField(
+                    controller: _ref,
+                    decoration: const InputDecoration(labelText: 'Referensi kas/bank unik'),
+                    validator: (v) => (v ?? '').trim().isEmpty ? 'Isi referensi.' : null,
+                  ),
+                  FutureBuilder<List<Map<String, Object?>>>(
+                    future: _akun,
+                    builder: (_, snapshot) => DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'APJ pemeriksa'),
+                      items: [
+                        for (final a in snapshot.data ?? const <Map<String, Object?>>[])
+                          DropdownMenuItem(value: a['id'] as String, child: Text(a['nama'] as String)),
+                      ],
+                      onChanged: (v) => _aktor = v,
+                      validator: (v) => v == null ? 'Pilih APJ aktif.' : null,
+                    ),
+                  ),
+                  TextFormField(
+                    controller: _pin, obscureText: true, keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'PIN konfirmasi APJ'),
+                    validator: (v) => (v ?? '').isEmpty ? 'Masukkan PIN APJ.' : null,
+                  ),
+                ] else if (widget.konflik.isKelebihanCicilanTempo ||
                     widget.konflik.isReturPiutang)
                   const Text(
                     'Tindakan ini hanya menyimpan catatan pemeriksaan.',
@@ -1155,7 +1293,7 @@ class _ReconcileNonStockDialogState extends State<_ReconcileNonStockDialog> {
         ),
         ElevatedButton(
           onPressed: _isSaving ? null : _submit,
-          child: Text(_isSaving ? 'Menyimpan...' : 'Tandai Selesai'),
+          child: Text(_isSaving ? 'Menyimpan...' : _refund ? 'Konfirmasi uang keluar' : 'Tandai Selesai'),
         ),
       ],
       ),

@@ -1,4 +1,6 @@
+import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:apotek_app/data/db/app_database.dart';
 import 'package:apotek_app/data/repositories/akuntansi_repository.dart';
@@ -371,8 +373,377 @@ void main() {
       },
     );
 
-    testWidgets('Pembalikan retur Tempo dari formulir sampai Rekonsiliasi',
+    for (final sisi in ['A', 'B']) {
+      testWidgets('Tempo tertahan $sisi sebelum dan setelah buka ulang', (tester) async {
+        tester.view.physicalSize = const Size(1000, 1400);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        const waktu = {'A': '2026-12-06T10:15:00Z', 'B': '2026-12-06T11:42:00Z'};
+        final dir = Directory.systemTemp.createTempSync('tempo-ui-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        for (final pertama in [true, false]) {
+          final db = (await tester.runAsync(() => AppDatabase.openAtPath(
+              '${dir.path}/$sisi.db', factory: databaseFactoryFfiNoIsolate)))!;
+          try {
+            if (pertama) {
+              for (final id in ['aktif', sisi, sisi == 'A' ? 'B' : 'A']) {
+                final aktif = id == 'aktif';
+                await db.db.insert('sync_konflik', {
+                  'id': id, 'tipe_konflik': 'jurnal_beracun', 'tingkat': 'sedang',
+                  'entitas_id': '${SyncKonflik.kelebihanCicilanTempoPrefix}nota-uji',
+                  'status': aktif ? 'terbuka' : 'selesai',
+                  'ringkasan': 'Sisa Rp30.000',
+                  if (!aktif) 'nama_apoteker': 'APJ $id',
+                  'created_at': fixedToday.toIso8601String(),
+                  'detail_json': jsonEncode({
+                    'transaksi_id': 'nota-uji', 'total_kelebihan': 30000,
+                    'terverifikasi': 0, 'selisih_refund': 30000,
+                    if (aktif) 'tahan_bukti': true,
+                    if (!aktif) 'uang_keluar': {
+                      'nominal': 20000, 'metode': 'Kas', 'referensi': 'REF-$id',
+                      'pembayaran_id': 'asal', 'perangkat': 'utama',
+                      'waktu': waktu[id],
+                    },
+                  }),
+                });
+              }
+            }
+            final repo = SyncRepository(db, client: _FakeSyncClient());
+            await tester.pumpWidget(MaterialApp(
+                home: SyncReconciliationScreen(syncRepository: repo)));
+            await settleDb(tester);
+            expect(find.text('Bukti berbeda. Jangan bayar ulang. Periksa kedua bukti bersama APJ.')
+                .hitTestable(), findsOneWidget);
+            expect(find.textContaining('Rp30.000'), findsNothing);
+            expect(find.textContaining('Catat Penyelesaian'), findsNothing);
+            expect(find.textContaining('Nominal keluar'), findsNothing);
+            await tester.tap(find.text('Lihat riwayat bukti'));
+            await tester.pumpAndSettle();
+            for (final id in ['A', 'B']) {
+              expect(find.textContaining('REF-$id'), findsOneWidget);
+              expect(find.textContaining('APJ $id'), findsOneWidget);
+              expect(find.textContaining('APJ $id · Verifikasi pada ${waktu[id]}'), findsOneWidget);
+            }
+            expect(find.text('Tiket dibuat pada ${fixedToday.toIso8601String()}'), findsNWidgets(2));
+            expect(find.textContaining('Sisa'), findsNothing);
+            expect(find.textContaining('Catat Penyelesaian'), findsNothing);
+          } finally {
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.runAsync(db.close);
+          }
+        }
+      });
+    }
+
+    testWidgets('Bukti keluar Tempo parsial melalui PIN APJ',
         (tester) async {
+      tester.view.physicalSize = const Size(1000, 1100);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final pengguna = PenggunaRepository(appDb, clock: () => fixedToday);
+      await syncRepo.bootstrapAsPrimary(serverUrl: 'https://apotek-sync.tailnet.ts.net',
+          bootstrapSecret: 'uji', deviceName: 'Utama sintetis');
+      final keuangan = KeuanganRepository(appDb, clock: () => fixedToday);
+      final pembuat = await pengguna.buatPengguna(
+        nama: 'APJ Pembuat', peran: PeranPengguna.apj, pin: '123456',
+        nomorSipa: 'UJI-1',
+      );
+      await pengguna.buatPengguna(
+        nama: 'APJ Kedua', peran: PeranPengguna.apj, pin: '123456',
+        nomorSipa: 'UJI-2',
+      );
+      final shift = await ShiftRepository(appDb, clock: () => fixedToday)
+          .bukaShift(penggunaId: pembuat.id, modalAwal: 0);
+
+      const obat = Obat(
+        id: 'obat-tempo-ui', kodeSku: 'UJI-TEMPO-UI', namaObat: 'Obat Uji Tempo',
+        golonganObat: GolonganObat.bebas, jenisSp: JenisSp.reguler,
+        wajibResep: false, lemariKhususNpp: false, satuanDasar: 'Tablet',
+        hargaJualDasar: 10000, hargaBeliReferensi: 4000,
+        createdAt: '2026-12-06T10:00:00Z', updatedAt: '2026-12-06T10:00:00Z',
+      );
+      const satuan = SatuanObat(
+        id: 'sat-tempo-ui', obatId: 'obat-tempo-ui', namaSatuan: 'Tablet',
+        faktorKeDasar: 1, isSatuanDasar: true, hargaJual: 10000,
+        isSatuanJualDefault: true,
+      );
+      await obatRepo.saveObat(obat: obat, satuanList: [satuan]);
+      await stokRepo.catatStokMasuk(
+        obatId: obat.id, jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'TMP-UI', tanggalEdInput: '12/2028', satuan: satuan,
+        qtyInput: 10, hargaBeliSatuanInput: 4000,
+      );
+      final nota = await trxRepo.simpanPenjualan(
+        items: [const CartItemRequest(obat: obat, satuan: satuan, qtyInput: 10)],
+        infoFarmasi: const InfoFarmasiInput(),
+        metodeBayar: MetodeBayar.tempo, shiftId: shift.id, petugasId: pembuat.id,
+      );
+      final piutang = await keuangan.buatPiutangDariTransaksi(
+        transaksiId: nota.transaksi.id, namaDebitur: 'Contoh Uji',
+        noHpDebitur: '080000000000', alamatDebitur: 'Alamat Dummy',
+        jatuhTempoInput: '2026-12-31', apotekerId: pembuat.id,
+      );
+      await keuangan.catatPembayaranPiutang(
+        piutangId: piutang.piutang.id, tanggalInput: '2026-12-06',
+        nominal: 60000, metode: MetodeBayar.tunai,
+        kasirId: pembuat.id, shiftId: shift.id,
+      );
+      await appDb.db.insert('piutang_pembayaran', {
+        'id': 'kedua', 'piutang_id': piutang.piutang.id, 'nominal': 60000,
+        'metode': 'tunai', 'tanggal': '2026-12-06', 'nomor_referensi': 'ASAL',
+        'created_at': fixedToday.toIso8601String(),
+      });
+      await tester.pumpWidget(MaterialApp(
+        home: SyncReconciliationScreen(syncRepository: syncRepo),
+      ));
+      await settleDb(tester);
+      await tester.ensureVisible(find.text('Catat Penyelesaian'));
+      await tester.tap(find.text('Catat Penyelesaian'));
+      await settleDb(tester);
+      Future<void> pilih(String label, String nilai) async {
+        final field = find.widgetWithText(DropdownButtonFormField<String>, label);
+        await tester.ensureVisible(field);
+        await tester.tap(field);
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining(nilai).last);
+        await tester.pumpAndSettle();
+      }
+      Future<void> isi(String label, String nilai) async {
+        final field = find.widgetWithText(TextFormField, label);
+        await tester.ensureVisible(field);
+        await tester.enterText(field, nilai);
+      }
+      await pilih('Pembayaran asal', 'ASAL');
+      await isi('Nominal keluar (Rp)', '5000');
+      await pilih('Metode pengembalian', 'Kas');
+      await isi('Referensi kas/bank unik', 'KAS-001');
+      await pilih('APJ pemeriksa', 'APJ Pembuat');
+      await isi('PIN konfirmasi APJ', '123456');
+      await isi('Keputusan / Catatan Verifikasi *', 'Bukti kas diperiksa.');
+      await tester.tap(find.text('Konfirmasi uang keluar'));
+      await settleDb(tester);
+      final tiket = (await syncRepo.listConflicts(statusFilter: StatusKonflikSync.terbuka)).single;
+      final data = jsonDecode(tiket.detailJson!);
+      expect(data['terverifikasi'], 5000);
+      expect(data['selisih_refund'], 15000);
+      final akses = await pengguna.verifikasiAksesLaporan(penggunaId: pembuat.id, pin: '123456');
+      await expectLater(syncRepo.selesaikanKonflikNonStok(
+        konflikId: tiket.id, alasanRekonsiliasi: 'Duplikat',
+        buktiKeluar: (transaksiId: nota.transaksi.id, pembayaranId: 'kedua',
+          nominal: 5000, metode: 'Kas', referensi: ' kas-001 ', apj: akses),
+      ), throwsA(isA<DomainValidationException>()));
+    });
+
+    testWidgets('Kelebihan cicilan Tempo dari ketuk tombol sampai PIN, '
+        'batal, simpan, dan buka ulang layar', (tester) async {
+      tester.view.physicalSize = const Size(1000, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final pengguna = PenggunaRepository(appDb, clock: () => fixedToday);
+      await syncRepo.bootstrapAsPrimary(serverUrl: 'https://apotek-sync.tailnet.ts.net',
+          bootstrapSecret: 'uji', deviceName: 'Utama sintetis');
+      final keuangan = KeuanganRepository(appDb, clock: () => fixedToday);
+      final pembuat = await pengguna.buatPengguna(
+        nama: 'APJ Pembuat', peran: PeranPengguna.apj, pin: '123456',
+        nomorSipa: 'UJI-1',
+      );
+      final shift = await ShiftRepository(appDb, clock: () => fixedToday)
+          .bukaShift(penggunaId: pembuat.id, modalAwal: 0);
+
+      const obat = Obat(
+        id: 'obat-tempo-ui', kodeSku: 'UJI-TEMPO-UI', namaObat: 'Obat Uji Tempo',
+        golonganObat: GolonganObat.bebas, jenisSp: JenisSp.reguler,
+        wajibResep: false, lemariKhususNpp: false, satuanDasar: 'Tablet',
+        hargaJualDasar: 10000, hargaBeliReferensi: 4000,
+        createdAt: '2026-12-06T10:00:00Z', updatedAt: '2026-12-06T10:00:00Z',
+      );
+      const satuan = SatuanObat(
+        id: 'sat-tempo-ui', obatId: 'obat-tempo-ui', namaSatuan: 'Tablet',
+        faktorKeDasar: 1, isSatuanDasar: true, hargaJual: 10000,
+        isSatuanJualDefault: true,
+      );
+      await obatRepo.saveObat(obat: obat, satuanList: [satuan]);
+      await stokRepo.catatStokMasuk(
+        obatId: obat.id, jenisMutasi: JenisMutasi.saldoAwal,
+        nomorBatch: 'TMP-UI', tanggalEdInput: '12/2028', satuan: satuan,
+        qtyInput: 10, hargaBeliSatuanInput: 4000,
+      );
+      final nota = await trxRepo.simpanPenjualan(
+        items: [const CartItemRequest(obat: obat, satuan: satuan, qtyInput: 10)],
+        infoFarmasi: const InfoFarmasiInput(),
+        metodeBayar: MetodeBayar.tempo, shiftId: shift.id, petugasId: pembuat.id,
+      );
+      final piutang = await keuangan.buatPiutangDariTransaksi(
+        transaksiId: nota.transaksi.id, namaDebitur: 'Contoh Uji',
+        noHpDebitur: '080000000000', alamatDebitur: 'Alamat Dummy',
+        jatuhTempoInput: '2026-12-31', apotekerId: pembuat.id,
+      );
+      // Nota 100.000; cicilan pertama via repo, sisanya diinsert langsung agar
+      // kelebihan 20.000 terbentuk tanpa memicu validasi overpay repo.
+      await keuangan.catatPembayaranPiutang(
+        piutangId: piutang.piutang.id, tanggalInput: '2026-12-06',
+        nominal: 60000, metode: MetodeBayar.tunai,
+        kasirId: pembuat.id, shiftId: shift.id,
+      );
+      await appDb.db.insert('piutang_pembayaran', {
+        'id': 'kedua', 'piutang_id': piutang.piutang.id, 'nominal': 60000,
+        'metode': 'transfer', 'tanggal': '2026-12-06', 'nomor_referensi': 'BANK-ASAL',
+        'created_at': fixedToday.toIso8601String(),
+      });
+      final saldoSebelum = (await appDb.db.rawQuery('''
+        SELECT akun_id, SUM(debit - kredit) AS saldo FROM jurnal_baris
+        GROUP BY akun_id
+      ''')).map((r) => Map<String, Object?>.from(r)).toList();
+
+      Future<void> bukaLayar() async {
+        await tester.pumpWidget(MaterialApp(
+          home: SyncReconciliationScreen(syncRepository: syncRepo),
+        ));
+        await settleDb(tester);
+      }
+
+      await bukaLayar();
+      expect(find.text('Kelebihan Cicilan Tempo'), findsOneWidget);
+      expect(find.textContaining('Kelebihan cicilan Tempo'), findsWidgets);
+      // Baris "Sisa" sah tampil pada tiket terbuka yang tidak menahan bukti.
+      expect(find.textContaining('Total kelebihan Rp 20.000'), findsOneWidget);
+      expect(find.textContaining('Sisa Rp 20.000'), findsOneWidget);
+      await tester.ensureVisible(find.text('Catat Penyelesaian'));
+      await tester.tap(find.text('Catat Penyelesaian'));
+      await settleDb(tester);
+      expect(find.text('Catat Penyelesaian Kelebihan Cicilan'), findsOneWidget);
+      expect(find.text('Hanya catat uang yang sudah keluar. Tidak ada transfer otomatis.'),
+          findsOneWidget);
+
+      Future<void> isiPin(String pin) => tester.enterText(
+        find.widgetWithText(TextFormField, 'PIN konfirmasi APJ'), pin,
+      );
+      Future<void> pilih(String label, String nilai) async {
+        final field = find.widgetWithText(DropdownButtonFormField<String>, label);
+        await tester.ensureVisible(field);
+        await tester.tap(field);
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining(nilai).last);
+        await tester.pumpAndSettle();
+      }
+      Future<void> isi(String label, String nilai) async {
+        final field = find.widgetWithText(TextFormField, label);
+        await tester.ensureVisible(field);
+        await tester.enterText(field, nilai);
+      }
+
+      // 1) PIN salah: dialog tetap terbuka, pesan PIN salah, tiket tetap terbuka.
+      await pilih('Pembayaran asal', 'BANK-ASAL');
+      await isi('Nominal keluar (Rp)', '20000');
+      await pilih('Metode pengembalian', 'Bank');
+      await isi('Referensi kas/bank unik', 'BANK-UNIK-1');
+      await pilih('APJ pemeriksa', 'APJ Pembuat');
+      await isiPin('000000');
+      await isi('Keputusan / Catatan Verifikasi *', 'Bukti bank diperiksa.');
+      await tester.tap(find.text('Konfirmasi uang keluar'));
+      await settleDb(tester);
+      expect(find.textContaining('PIN salah untuk APJ Pembuat'), findsOneWidget);
+      expect(find.text('Catat Penyelesaian Kelebihan Cicilan'), findsOneWidget);
+      expect(
+        (await appDb.db.query('pengguna', where: 'id = ?', whereArgs: [pembuat.id]))
+            .single['pin_failed_count'],
+        1,
+      );
+      expect(await syncRepo.listConflicts(statusFilter: StatusKonflikSync.selesai), isEmpty);
+      expect(
+        (await syncRepo.listConflicts(statusFilter: StatusKonflikSync.terbuka)).single.detailJson!,
+        isNot(contains('uang_keluar')),
+      );
+
+      // 2) Batal: tiket tetap terbuka tanpa bukti dan tanpa perubahan kas.
+      await tester.tap(find.widgetWithText(TextButton, 'Batal'));
+      await settleDb(tester);
+      expect(find.text('Catat Penyelesaian Kelebihan Cicilan'), findsNothing);
+      final terbukaBatal = await syncRepo.listConflicts(
+        statusFilter: StatusKonflikSync.terbuka,
+      );
+      expect(terbukaBatal, hasLength(1));
+      expect(terbukaBatal.single.detailJson!, isNot(contains('uang_keluar')));
+      expect(await appDb.db.query('sync_audit_log',
+          where: "aksi = 'rekonsiliasi_sync_selesai'"), isEmpty);
+
+      // 3) Buka ulang dialog, PIN benar, alasan dan referensi terisi.
+      await tester.ensureVisible(find.text('Catat Penyelesaian'));
+      await tester.tap(find.text('Catat Penyelesaian'));
+      await settleDb(tester);
+      await pilih('Pembayaran asal', 'BANK-ASAL');
+      await isi('Nominal keluar (Rp)', '20000');
+      await pilih('Metode pengembalian', 'Bank');
+      await isi('Referensi kas/bank unik', 'BANK-UNIK-1');
+      await pilih('APJ pemeriksa', 'APJ Pembuat');
+      await isiPin('123456');
+      await isi('Keputusan / Catatan Verifikasi *', 'Bukti bank asli diperiksa.');
+      await tester.tap(find.text('Konfirmasi uang keluar'));
+      await settleDb(tester);
+      expect(find.text('Catat Penyelesaian Kelebihan Cicilan'), findsNothing);
+
+      // 4) Tiket selesai: identitas APJ, waktu, referensi, nominal tersimpan.
+      final selesai = await syncRepo.listConflicts(
+        statusFilter: StatusKonflikSync.selesai,
+      );
+      expect(selesai, hasLength(1));
+      final tiket = selesai.single;
+      final data = jsonDecode(tiket.detailJson!) as Map<String, Object?>;
+      final keluar = data['uang_keluar'] as Map<String, Object?>;
+      expect(keluar['nominal'], 20000);
+      expect(keluar['metode'], 'Bank');
+      expect(keluar['referensi'], 'BANK-UNIK-1');
+      expect(keluar['pembayaran_id'], isNotEmpty);
+      expect(keluar['apj_id'], pembuat.id);
+      expect(keluar['waktu'], fixedToday.toIso8601String());
+      expect(keluar['perangkat'], isNotEmpty);
+      expect(data['terverifikasi'], 20000);
+      expect(data['selisih_refund'], 0);
+      expect(tiket.namaApoteker, 'APJ Pembuat');
+      expect(tiket.nomorSipa, 'UJI-1');
+      expect(tiket.waktuVerifikasiApj, fixedToday.toIso8601String());
+      expect(tiket.diselesaikanPada, isNotNull);
+      expect(tiket.alasanRekonsiliasi, 'Bukti bank asli diperiksa.');
+      expect(
+        (await appDb.db.query('sync_audit_log',
+            where: "aksi = 'rekonsiliasi_sync_selesai'")),
+        hasLength(1),
+      );
+
+      // 5) Uang keluar tidak membuat jurnal kas baru; saldo jurnal tetap.
+      expect((await appDb.db.rawQuery('''
+        SELECT akun_id, SUM(debit - kredit) AS saldo FROM jurnal_baris
+        GROUP BY akun_id
+      ''')).map((r) => Map<String, Object?>.from(r)), saldoSebelum);
+
+      // 6) Buka ulang layar: tiket pindah ke Riwayat dan ringkasan muncul.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await settleDb(tester);
+      await bukaLayar();
+      // Tiket selesai tampil di tab Riwayat, bukan di Konflik Terbuka.
+      final segment = find.widgetWithText(ChoiceChip, 'Riwayat (1)');
+      await tester.ensureVisible(segment);
+      await tester.tap(segment);
+      await settleDb(tester);
+      expect(find.text('Kelebihan Cicilan Tempo'), findsOneWidget);
+      expect(find.textContaining('Pengeluaran tercatat'), findsOneWidget);
+      expect(find.textContaining('BANK-UNIK-1'), findsOneWidget);
+      expect(find.textContaining('Bukti bank asli diperiksa.'), findsOneWidget);
+      expect(find.textContaining('Apoteker: APJ Pembuat'), findsOneWidget);
+      expect(find.textContaining('Verifikasi pada ${fixedToday.toIso8601String()}'),
+          findsOneWidget);
+      expect(find.text('Catat Penyelesaian'), findsNothing);
+      expect(find.textContaining('BANK-UNIK-1'), findsOneWidget);
+      expect(find.textContaining('Catat Penyelesaian'), findsNothing);
+    });
+
+    testWidgets('Bukti bertentangan menahan tiket kelebihan cicilan dan '
+        'hanya membuka riwayat bukti', (tester) async {
       tester.view.physicalSize = const Size(1000, 1100);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);

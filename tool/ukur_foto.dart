@@ -44,16 +44,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const SizedBox.shrink());
   var benar = true;
-  for (final kontrol in [await gambar("aman", 0), ...sampel.entries.where((e) => e.key.startsWith("aman_")).map((e) => base64Decode(e.value))]) {
-    try {
-      final hasil = await kanalPrivasi.invokeListMethod<Object?>("baca", kontrol).timeout(const Duration(seconds: 12));
-      final skor = hasil?.whereType<Map>().map((e) => e["nilai"]).toList();
-      debugPrintSynchronously("UKUR_KONTROL skor=$skor");
-    } catch (e) {
-      debugPrintSynchronously("UKUR_KONTROL gagal=${e.runtimeType}");
-    }
-  }
   for (final jalur in ['kasir', 'produk', 'faktur']) {
+    var biasa = 0;
     final jenis = jalur == 'faktur' ? AiDraftKind.faktur : AiDraftKind.produk;
     for (final kasus in ['aman', 'kosong', 'harga', 'faktur', 'jelas', 'samar', ...sampel.keys]) {
       final kategori = kasus.split('_').first;
@@ -63,16 +55,6 @@ Future<void> main() async {
       final lolos = <int>[];
       for (var i = 0; i < jumlah; i++) {
         final png = sampel.containsKey(kasus) ? base64Decode(sampel[kasus]!) : await gambar(kategori, i);
-        if (jalur == 'kasir' && i == 0) {
-          try {
-            final lines = await kanalPrivasi.invokeListMethod<Object?>('baca', png)
-                .timeout(const Duration(seconds: 12));
-            final scores = lines?.whereType<Map>().map((line) => line['nilai']).toList();
-            debugPrintSynchronously('UKUR_skor $kasus $scores');
-          } catch (e) {
-            debugPrintSynchronously('UKUR_gagal $kasus ${e.runtimeType}');
-          }
-        }
         final cek = await periksaFoto(png);
         if (cek.pin) pin++;
         if (cek.rendah) rendah++;
@@ -94,10 +76,15 @@ Future<void> main() async {
           reader.dispose();
         }
       }
-      if (kategori == 'aman' && kirim != jumlah) benar = false;
+      if (['aman', 'harga', 'faktur'].contains(kategori)) {
+        biasa += kirim;
+        if (kirim != jumlah) benar = false;
+      }
       if (['kosong', 'jelas', 'samar', 'samar210', 'samar235'].contains(kategori) && kirim != 0) benar = false;
       debugPrintSynchronously('UKUR_$jalur $kasus n=$jumlah blok=${jumlah-kirim} mock=$kirim indeks=$lolos pin=$pin rendah=$rendah angka=$angka gagal=$gagal');
     }
+    if (biasa != 20) benar = false;
+    debugPrintSynchronously('UKUR_FUNGSI $jalur biasa=$biasa/20');
   }
   debugPrintSynchronously('UKUR_SELESAI benar=$benar');
 }

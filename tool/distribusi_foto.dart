@@ -54,6 +54,7 @@ double persentil(List<double> v, double p) {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  runApp(const SizedBox.shrink());
   final acak = math.Random(20261223);
   const kategori = ['harga', 'faktur', 'aman', 'pin_jelas', 'pin_samar', 'kosong'];
   for (final k in kategori) {

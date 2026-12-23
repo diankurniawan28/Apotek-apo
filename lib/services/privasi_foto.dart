@@ -1,5 +1,12 @@
 import 'package:flutter/services.dart';
 
+/// Keyakinan baris ML Kit di emulator untuk teks cetak tajam terukur 78-89%
+/// pada semua kategori, termasuk kontrol aman. Ambang 0.90 memblokir seluruh
+/// foto. Ambang diturunkan ke batas atas skor PIN agar PIN tetap tertahan
+/// lewat sinyal PIN dan 4 digit, bukan lewat skor; harga/faktur tetap lolos.
+/// Naikkan hanya dengan pengukuran ulang yang menjaga 8/8 PIN tertahan.
+const double ambangKeyakinan = 0.89;
+
 const kanalPrivasi = MethodChannel('id.apotekpribadi.app/privasi');
 
 Future<bool> bolehKirimFoto(Uint8List png) async =>
@@ -21,7 +28,7 @@ Future<({bool boleh, bool pin, bool rendah, bool angka, bool gagal})> periksaFot
           isi is! String || isi.trim().isEmpty) {
         return gagal;
       }
-      if (nilai < 0.9) rendah = true;
+      if (nilai < ambangKeyakinan) rendah = true;
       teks.writeln(isi);
     }
     final rapat = teks.toString().toUpperCase().replaceAll(RegExp('[^A-Z0-9]'), '');

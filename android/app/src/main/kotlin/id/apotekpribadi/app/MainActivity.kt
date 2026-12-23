@@ -1,5 +1,8 @@
 package id.apotekpribadi.app
 
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import android.Manifest
 import android.view.WindowManager
 import android.annotation.SuppressLint
@@ -78,6 +81,34 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "id.apotekpribadi.app/privasi")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "baca") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val bytes = call.arguments as? ByteArray
+                val bitmap = bytes?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+                if (bitmap == null) {
+                    result.success(null)
+                    return@setMethodCallHandler
+                }
+                val reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                try {
+                    reader.process(InputImage.fromBitmap(bitmap, 0)).addOnCompleteListener { task ->
+                        reader.close()
+                        bitmap.recycle()
+                        val lines = if (task.isSuccessful) task.result.textBlocks.flatMap { it.lines } else null
+                        result.success(lines?.map {
+                            mapOf("teks" to it.text, "nilai" to it.confidence.toDouble())
+                        })
+                    }
+                } catch (_: Exception) {
+                    reader.close()
+                    bitmap.recycle()
+                    result.success(null)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "id.apotekpribadi.app/foto")
             .setMethodCallHandler { call, result ->
                 if (call.method == "tutupPratinjau") {

@@ -1,3 +1,4 @@
+import '../../../services/privasi_foto.dart';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
@@ -58,10 +59,17 @@ class _FotoState extends State<FotoPage> {
     final png = image;
     if (!consent || png == null) return;
     consent = false;
+    final akhir = Uint8List.fromList(png);
+    if (!await bolehKirimFoto(akhir)) {
+      message = 'Foto ditahan. Ada kemungkinan data rahasia atau teks kurang jelas. '
+          'Tutupi data, pilih ulang foto atau gunakan input manual.';
+      return;
+    }
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     final key = await store.load();
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     if (key == null) throw const AiUnavailableException('Isi kunci di Pengaturan atau lanjut manual.');
-    final draft = await reader.read(widget.kind!, png, key);
+    final draft = await reader.read(widget.kind!, akhir, key);
     if (mounted && ModalRoute.of(context)?.isCurrent == true) {
       Navigator.pop(context, draft);
     }
@@ -99,7 +107,7 @@ class _FotoState extends State<FotoPage> {
           SizedBox(height: 320, child: InteractiveViewer(maxScale: 8, child: Image.memory(image!))),
           const Text('Perbesar foto dan periksa semua sudut. Jika PIN, kata sandi, kunci API, '
               'kode QR atau data pasien terlihat, jangan kirim. Tutupi dulu lalu pilih ulang foto. '
-              'Aplikasi tidak menyamarkan isi gambar secara otomatis.'),
+              'Pemeriksaan lokal bisa melewatkan rahasia dan tidak menyamarkan gambar.'),
           CheckboxListTile(value: consent, onChanged: busy ? null : (v) => setState(() => consent = v == true),
             title: const Text('Saya sudah memeriksa gambar ini. Tidak ada pasien, resep, alamat, telepon, identitas atau data rahasia. Saya setuju mengirim ke Google.')),
           FilledButton(onPressed: busy || !consent ? null : send, child: const Text('Kirim ke Gemini')),

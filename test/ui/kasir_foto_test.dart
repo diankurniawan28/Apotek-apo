@@ -37,6 +37,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'galeri_sintetis.dart';
+import 'pembaca_tiruan.dart';
 
 void main() {
   for (final skenario in ['K2-Bone tanpa barcode, konflik, izin dan batas penjualan',
@@ -191,6 +192,7 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
   }), 200);
 
   Future<void> foto(Map<String, Object> fields, {String? error, Completer<http.Response>? delayed}) async {
+    tiruPembaca(tester);
     FlutterSecureStorage.setMockInitialValues(error == 'key' ? {} : {'gemini.free.v1': 'uji'});
     var calls = 0;
     await http.runWithClient(() async {

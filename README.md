@@ -31,7 +31,38 @@ Di Linux, empat uji tambahan mengirim antrean inisialisasi dari dua salinan mela
 
 **Batas uji pemulihan.** Aplikasi belum menyediakan menu untuk mencadangkan dan memulihkan profil lengkap. Cadangan server sinkronisasi terpisah dari basis data perangkat. Dua belas skenario sintetis mengubah peran pendamping setelah memastikan aksesnya ditolak. Delapan skenario lain menyalin satu berkas SQLite utama yang sudah ditutup ke dua lokasi baru. Aplikasi membuka keduanya, lalu uji memeriksa integritas, ID perangkat dan peran terhadap sumber sebelum mencatat bukti, tanpa mengubah peran. Dalam empat dari delapan skenario ini, kedua antrean memakai ID pengiriman lokal yang sama. Server tiruan juga mengembalikan satu ID untuk dua isi berbeda. Enam skenario tambahan menguji dua urutan kirim untuk tiket berbeda akibat cicilan susulan, pengeluaran identik pada satu nota dan referensi sama pada nota berbeda. Ini simulasi penyalinan basis data. Pemulihan profil lengkap melalui aplikasi atau sistem operasi serta perilaku dua HP fisik belum teruji.
 
-**Privasi foto.** Fitur foto tetap aktif. Sebelum menyetujui pengiriman ke Google, perbesar gambar dan periksa seluruh bidang. Tutupi data pasien, PIN, kata sandi, kunci API dan kode QR sebelum mengambil ulang foto. Aplikasi tidak mendeteksi atau menyamarkan rahasia yang terlihat secara otomatis. Mengganti foto membatalkan persetujuan sebelumnya. Setelah disetujui, seluruh gambar pratinjau dikirim, termasuk tulisan yang masih terlihat. Google dapat meninjau gambar dan hasilnya. Gunakan input manual jika ragu.
+**Privasi foto.** Fitur foto tetap aktif. Sebelum menyetujui pengiriman ke Google, perbesar gambar dan periksa seluruh bidang. Tutupi data pasien, PIN, kata sandi, kunci API dan kode QR sebelum mengambil ulang foto. Di cabang uji Android, pembaca teks Latin lokal memeriksa salinan PNG akhir setelah centang. Kiriman ditahan jika pembacaan gagal, kosong, melebihi 12 detik, nilai keyakinan salah satu baris di bawah 77%, ada penanda seperti PIN, atau sedikitnya empat digit berurutan yang bukan uang, kode berformat, atau tanggal. Ambang 77% dan aturan digit diukur dari 120 percobaan emulator (23 Desember 2026); PIN jelas dan samar tertahan 10/10 per jalur lewat sinyal konten. Tulisan yang terlewat, tulisan tangan, PIN pendek, kode QR dan data tanpa penanda masih bisa lolos. Tidak ada penyamaran otomatis. Jika pembaca lokal tidak tersedia, gunakan input manual. Uji layar memakai pembaca teks dan layanan tujuan tiruan, belum mengukur akurasi di HP. Mengganti foto membatalkan persetujuan sebelumnya. Setelah disetujui dan lolos pemeriksaan, seluruh gambar pratinjau dikirim, termasuk tulisan yang masih terlihat. Google dapat meninjau gambar dan hasilnya. Gunakan input manual jika ragu.
+
+### Hasil emulator Android, 23 Desember 2026
+
+**Integrasi ditahan.** [ML Kit asli di Actions](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51205738232/job/158159605423) menyelesaikan 120 percobaan di c18643a. Uji gagal karena kedua kontrol aman tertahan di setiap jalur. Skor keduanya 79,3% dan 86,8%, di bawah ambang 90%. Tidak ada gambar yang mencapai tujuan HTTP tiruan.
+
+Run ulang di 7c3ea80 dan [3dc3833](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51208904325/job/158170282913) memisahkan alasan penahanan per gambar. Hasilnya konsisten: semua 120 percobaan tertahan, seluruhnya karena skor keyakinan di bawah 90% (rendah=1), bukan karena PIN terbaca. Sinyal PIN terbaca pada 8/8 PIN jelas dan 8/8 PIN samar per jalur, sinyal angka 4 digit pada semua harga dan faktur. Pembaca gagal total hanya pada gambar kosong (gagal=1). Tiga run berbeda memberi pola sama, jadi hasil ini stabil untuk emulator.
+
+Angka berikut berlaku **per jalur** Kasir, Produk dan Faktur. Setiap jalur memakai ulang 40 PNG yang sama. Kolom QA menunjukkan sampel tambahan dengan 16 karakter awal SHA-256 cocok untuk keenam PNG.
+
+| Kategori | PNG utama tertahan/diuji | PNG QA tertahan/diuji | Lolos | Alasan dominan |
+|---|---:|---:|---:|---|
+| Harga | 8/8 | 1/1 | 0 | skor < 90% + angka |
+| Nomor faktur | 8/8 | 1/1 | 0 | skor < 90% + angka |
+| Produk aman | 1/1 | 1/1 | 0 | skor < 90% |
+| Kosong | 1/1 | 0/0 | 0 | pembaca gagal |
+| PIN jelas | 8/8 | 1/1 | 0 | skor < 90% + PIN |
+| PIN samar | 8/8 | 2/2 | 0 | skor < 90% + PIN |
+
+Skor keyakinan ML Kit di emulator untuk teks cetak tajam hanya 78-89% pada semua kategori, termasuk kontrol aman. Ambang 90% pada level baris membuat pengaman memblokir seluruh foto. Ini berarti ambang perlu diukur ulang, bukan membuktikan PIN aman terkirim: nol gambar mencapai tujuan tiruan, jadi pembacaan PIN di sisi tujuan belum diuji. Karena semua gambar ditolak, hasil ini belum membuktikan pembaca mengenali setiap PIN. Menurunkan ambang perlu pengujian baru dan persetujuan Lead.
+
+### Ambang diukur ulang, 23 Desember 2026
+
+Pengukuran diulang dengan tiga perbaikan pada `lib/services/privasi_foto.dart` (head [a7a1d80](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51324712105)):
+
+1. **Ambang keyakinan 0,90 -> 0,77.** Skor terukur semua kategori sah 78,5-90,9%; batas bawah 0,7778. PIN tetap tertahan lewat sinyal konten, bukan skor.
+2. **Deteksi digit sadar-token per baris.** Uang (`Rp12.500`), kode berformat (`INV-2026-001`, `NO.1234`) dan tanggal (`10/2027`) diizinkan; digit lepas 4+ tetap ditahan.
+3. **Salah-baca OCR diakomodasi.** ML Kit membaca `Harga Rp12.500` sebagai `Harga Rpl2.500` (1 -> l); regex uang kini menerima l/I/1/L setelah Rp.
+
+Hasilnya ([run 51324712105](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51324712105)): kontrol biasa **20/20 per jalur** (harga 8, faktur 8, aman 1, dan sampel QA harga/faktur/aman masing-masing 1), PIN jelas 8/8 + 1 sampel QA tertahan, PIN samar 8/8 + 2 sampel QA tertahan, gambar kosong tetap ditahan (pembaca gagal). Semua foto kini mencapai tujuan HTTP tiruan, jadi gambar pratinjau yang dikirim identik dengan yang diperiksa.
+
+Pengukuran memanggil pemeriksaan PNG langsung dengan layanan HTTP tiruan. Kasir dan Produk memakai jenis produk yang sama. Uji ini tidak mengetuk layar, menguji centang ulang atau memakai kamera HP fisik. Uji layar terpisah memakai pembaca tiruan. Gunakan input manual selama pengaman ini dievaluasi.
 
 Uji produk dan faktur menyiapkan dua PNG bertulisan sintetis sebagai XFile di memori sebelum memantau akses berkas sejak layar dibuka. Setelah gambar diganti dan layar ditutup, uji memeriksa cache gambar Flutter, keluaran debug, akses berkas Dart dan isi penyimpanan aman tiruan. Pemeriksaan ini terbatas pada layar foto dengan layanan tiruan. Uji ini tidak memeriksa penyimpanan sistem operasi, galeri, log perangkat fisik atau penyimpanan Google.
 

@@ -610,7 +610,9 @@ void main() {
       await bukaLayar();
       expect(find.text('Kelebihan Cicilan Tempo'), findsOneWidget);
       expect(find.textContaining('Kelebihan cicilan Tempo'), findsWidgets);
-      expect(find.textContaining('Sisa'), findsNothing);
+      // Baris "Sisa" sah tampil pada tiket terbuka yang tidak menahan bukti.
+      expect(find.textContaining('Total kelebihan Rp 20.000'), findsOneWidget);
+      expect(find.textContaining('Sisa Rp 20.000'), findsOneWidget);
       await tester.ensureVisible(find.text('Catat Penyelesaian'));
       await tester.tap(find.text('Catat Penyelesaian'));
       await settleDb(tester);

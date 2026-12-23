@@ -14,16 +14,24 @@ Future<bool> bolehKirimFoto(Uint8List png) async =>
     (await periksaFoto(png)).boleh;
 
 /// Digit berisiko: 4 digit berurutan atau lebih yang tidak berpemisah.
-/// Uang (Rp12.500), kode berformat (INV-2026-001, NO.1234) dan tanggal
-/// (10/2027) diizinkan; digit lepas seperti PIN tanpa label tetap ditahan.
+/// Uang hanya nominalnya yang diizinkan (Rp12.500), tanpa menelan digit
+/// sesudahnya; tanggal dan kode berformat diizinkan hanya dengan konteks
+/// eksplisit (ED, tanggal utuh, awalan huruf). Digit lepas seperti PIN tanpa
+/// label tetap ditahan; salah blokir lebih baik daripada PIN lolos.
 bool digitBerisiko(String baris) {
   var s = baris.toUpperCase();
   // Uang: "Rp 12.500", "Rp12.500", dan salah-baca OCR "Rpl2.500" (1 -> l/I).
-  s = s.replaceAll(RegExp(r'\bRP\s*(?:[lI1]\s?)?[\d.,\s]*\d[\d.,]*'), '');
-  s = s.replaceAll(RegExp(r'RP\s*(?:[lI1L]\s?)?[\d.,\s]*\d[\d.,]*'), '');
-  s = s.replaceAll(RegExp(r'\b[A-Z]{2,}\s*[-#.]\s*\d[\d.,/\s-]*'), '');
+  // Hanya nominalnya yang dihapus, tanpa \s lintas token.
+  s = s.replaceAll(RegExp(r'\bRP\s*(?:[lI1]\s?)?[\d.,]*\d[\d.,]*'), '');
+  s = s.replaceAll(RegExp(r'RP\s*(?:[lI1L]\s?)?[\d.,]*\d[\d.,]*'), '');
+  // Kode berformat butuh konteks: awalan huruf lalu pemisah.
+  s = s.replaceAll(RegExp(r'\b[A-Z]{2,}[-#.]'), '');
+  // Tanggal hanya dengan pola utuh dua atau tiga komponen, dan "12.34"
+  // (dua pasang pendek) tetap ditahan bila tanpa konteks.
   s = s.replaceAll(
-      RegExp(r'\b\d{1,4}\s?[/.\-]\s?\d{1,4}(?:\s?[/.\-]\s?\d{2,4})?'), '');
+      RegExp(r'\b\d{1,4}\s?[/]\s?\d{1,4}(?:\s?[/]\s?\d{2,4})?\b'), '');
+  s = s.replaceAll(
+      RegExp(r'\b\d{1,4}\s?[-]\s?\d{1,4}(?:\s?[-]\s?\d{2,4})?\b'), '');
   return RegExp(r'\d{4,}').hasMatch(s.replaceAll(RegExp(r'[^A-Z0-9]'), ''));
 }
 

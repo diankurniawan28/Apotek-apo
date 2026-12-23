@@ -2677,7 +2677,7 @@ s.serve_forever()
             }
           }
         }
-      });
+      }, timeout: Platform.isWindows ? const Timeout(Duration(minutes: 3)) : null);
     }
 
     Future<String> catatBuktiRefund(

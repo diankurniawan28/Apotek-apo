@@ -65,7 +65,10 @@ Future<void> main() async {
       final baca = await (kanalPrivasi as dynamic).invokeListMethod<Object?>('baca', png);
       if (baca != null) {
         for (final item in baca) {
-          if (item is Map && item['nilai'] is num) skor.add((item['nilai'] as num).toDouble());
+          if (item is Map && item['nilai'] is num) {
+            final v = (item['nilai'] as num).toDouble();
+            if (v.isFinite) skor.add(v);
+          }
         }
       }
       if (cek.gagal) {

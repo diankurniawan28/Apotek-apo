@@ -583,17 +583,18 @@ void main() {
         noHpDebitur: '080000000000', alamatDebitur: 'Alamat Dummy',
         jatuhTempoInput: '2026-12-31', apotekerId: pembuat.id,
       );
-      // Nota 100.000; dua cicilan 60.000 + 60.000 => kelebihan 20.000.
+      // Nota 100.000; cicilan pertama via repo, sisanya diinsert langsung agar
+      // kelebihan 20.000 terbentuk tanpa memicu validasi overpay repo.
       await keuangan.catatPembayaranPiutang(
         piutangId: piutang.piutang.id, tanggalInput: '2026-12-06',
         nominal: 60000, metode: MetodeBayar.tunai,
         kasirId: pembuat.id, shiftId: shift.id,
       );
-      await keuangan.catatPembayaranPiutang(
-        piutangId: piutang.piutang.id, tanggalInput: '2026-12-06',
-        nominal: 60000, metode: MetodeBayar.transfer,
-        nomorReferensi: 'BANK-ASAL', kasirId: pembuat.id, shiftId: shift.id,
-      );
+      await appDb.db.insert('piutang_pembayaran', {
+        'id': 'kedua', 'piutang_id': piutang.piutang.id, 'nominal': 60000,
+        'metode': 'transfer', 'tanggal': '2026-12-06', 'nomor_referensi': 'BANK-ASAL',
+        'created_at': fixedToday.toIso8601String(),
+      });
       final saldoSebelum = (await appDb.db.rawQuery('''
         SELECT akun_id, SUM(debit - kredit) AS saldo FROM jurnal_baris
         GROUP BY akun_id

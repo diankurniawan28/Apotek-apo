@@ -14,7 +14,8 @@ for i in {1..450}; do
   sleep 2
 done
 grep -q 'UKUR_SELESAI benar=true' "$RUNNER_TEMP/ukur.txt" || { tail -50 "$RUNNER_TEMP/ukur.txt"; exit 1; }
-adb shell pm clear id.apotekpribadi.app >/dev/null
+adb shell pm clear id.apotekpribadi.app >/dev/null || true
+adb uninstall id.apotekpribadi.app >/dev/null || true
 adb install build/app/outputs/flutter-apk/distribusi.apk
 adb logcat -c
 adb shell am start -W -n id.apotekpribadi.app/.MainActivity || true

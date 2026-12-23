@@ -4,7 +4,7 @@ adb shell svc data disable
 adb install build/app/outputs/flutter-apk/app-debug.apk
 adb logcat -c
 adb shell am start -W -n id.apotekpribadi.app/.MainActivity
-for i in {1..120}; do
+for i in {1..450}; do
   adb logcat -d -s flutter:I AndroidRuntime:E > "$RUNNER_TEMP/ukur.txt"
   if grep -q 'UKUR_SELESAI' "$RUNNER_TEMP/ukur.txt"; then
     grep 'UKUR_' "$RUNNER_TEMP/ukur.txt" | tee -a "$GITHUB_STEP_SUMMARY"

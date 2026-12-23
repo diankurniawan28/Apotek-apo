@@ -53,6 +53,16 @@ Future<void> main() async {
       final lolos = <int>[];
       for (var i = 0; i < jumlah; i++) {
         final png = sampel.containsKey(kasus) ? base64Decode(sampel[kasus]!) : await gambar(kategori, i);
+        if (jalur == 'kasir' && i == 0) {
+          try {
+            final lines = await kanalPrivasi.invokeListMethod<Object?>('baca', png)
+                .timeout(const Duration(seconds: 12));
+            final scores = lines?.whereType<Map>().map((line) => line['nilai']).toList();
+            debugPrintSynchronously('UKUR_skor $kasus $scores');
+          } catch (e) {
+            debugPrintSynchronously('UKUR_gagal $kasus ${e.runtimeType}');
+          }
+        }
         if (!await bolehKirimFoto(png)) continue;
         final reader = GeminiFotoService(client: MockClient((req) async {
           final data = jsonDecode(req.body)['contents'][0]['parts'][0]['inlineData']['data'];

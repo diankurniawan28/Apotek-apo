@@ -3915,7 +3915,7 @@ s.serve_forever()
         }
       });
       await ukurRetur(sengketaV26, ujiSengketaV26);
-    });
+    }, timeout: Platform.isWindows ? const Timeout(Duration(minutes: 3)) : null);
 
     for (final (label, dipilih, buktiShiftSama) in [
       ('konfirmasi lalu bukti shift yang sama', true, true),

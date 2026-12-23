@@ -64,11 +64,13 @@ Hasilnya ([run 51324712105](https://github.com/diankurniawan28/Apotek-apo/action
 
 Pengukuran memanggil pemeriksaan PNG langsung dengan layanan HTTP tiruan. Kasir dan Produk memakai jenis produk yang sama. Uji ini tidak mengetuk layar, menguji centang ulang atau memakai kamera HP fisik. Uji layar terpisah memakai pembaca tiruan. Gunakan input manual selama pengaman ini dievaluasi.
 
+**Keterbatasan produk yang diterima (keputusan Lead, 24 Desember 2026).** Distribusi 200 sampel sintetis per kategori ([run 51376833796](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51376833796)) menunjukkan foto sah dengan skor keyakinan rendah di emulator x86_64 sering ditahan: faktur 105/200 dan kategori aman 140/200, harga 3/200. Ini mengganggu kenyamanan (pengguna perlu input manual), bukan kebocoran: PIN jelas dan samar tetap tertahan 400/400 lewat sinyal konten. Batas verifikasi: ML Kit hanya diuji di emulator GitHub Actions dengan teks cetak; HP fisik, tulisan tangan, kamera nyata dan pemutusan jaringan level soket belum diuji. Verifikasi HP fisik menjadi syarat rilis berikutnya.
+
 Uji produk dan faktur menyiapkan dua PNG bertulisan sintetis sebagai XFile di memori sebelum memantau akses berkas sejak layar dibuka. Setelah gambar diganti dan layar ditutup, uji memeriksa cache gambar Flutter, keluaran debug, akses berkas Dart dan isi penyimpanan aman tiruan. Pemeriksaan ini terbatas pada layar foto dengan layanan tiruan. Uji ini tidak memeriksa penyimpanan sistem operasi, galeri, log perangkat fisik atau penyimpanan Google.
 
 Pada faktur lama tanpa referensi, pengiriman baru dari sumber yang sama dapat mengonfirmasi jurnal yang sudah cocok tanpa menambah stok atau utang. Pengiriman ulang dengan ID yang sama tetap disaring.
 
-CI kandidat `ea91211` hijau penuh: analyze & test (UTC dan Asia/Jakarta), Windows Test & Build, dan Build Android APK release semuanya sukses pada [run 51294486203](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51294486203). Uji 2 perangkat memverifikasi kedua alasan APJ tersimpan pada kedua urutan kirim, tiga sinkronisasi dan buka ulang. Audit QA 6 kriteria APJ dan kriteria foto masih menunggu. Rilis tetap ditahan.
+CI kandidat `ea91211` hijau penuh: analyze & test (UTC dan Asia/Jakarta), Windows Test & Build, dan Build Android APK release semuanya sukses pada [run 51294486203](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51294486203). Uji 2 perangkat memverifikasi kedua alasan APJ tersimpan pada kedua urutan kirim, tiga sinkronisasi dan buka ulang. Audit QA 6 kriteria APJ LOLOS di `ea91211` dan kriteria foto 7-8 LOLOS di `e0fdde5` dengan keterbatasan FP yang diterima Lead. Rilis v0.18.0 diproses.
 
 ## Status & Riwayat Fase Pengembangan
 

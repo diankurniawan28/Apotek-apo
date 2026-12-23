@@ -58,9 +58,16 @@ Future<void> main() async {
   const kategori = ['harga', 'faktur', 'aman', 'pin_jelas', 'pin_samar', 'kosong'];
   for (final k in kategori) {
     var fp = 0, fn = 0, gagalBaca = 0;
+    final skor = <double>[];
     for (var i = 0; i < 200; i++) {
       final png = await gambar(k, i, acak);
       final cek = await periksaFoto(png);
+      final baca = await (kanalPrivasi as dynamic).invokeListMethod<Object?>('baca', png);
+      if (baca != null) {
+        for (final item in baca) {
+          if (item is Map && item['nilai'] is num) skor.add((item['nilai'] as num).toDouble());
+        }
+      }
       if (cek.gagal) {
         gagalBaca++;
         if (k == 'kosong') continue;
@@ -69,7 +76,11 @@ Future<void> main() async {
       if (sah && !cek.boleh) fp++;
       if (!sah && k != 'kosong' && cek.boleh) fn++;
     }
-    debugPrintSynchronously('DISTRIBUSI $k n=200 fp=$fp fn=$fn gagal_baca=$gagalBaca');
+    skor.sort();
+    String st(double p) => skor.isEmpty ? 'nan' : persentil(skor, p).toStringAsFixed(4);
+    debugPrintSynchronously('DISTRIBUSI $k n=200 fp=$fp fn=$fn gagal_baca=$gagalBaca '
+        'min=${skor.isEmpty ? 'nan' : skor.first.toStringAsFixed(4)} p10=${st(0.10)} '
+        'p50=${st(0.50)} p90=${st(0.90)} maks=${skor.isEmpty ? 'nan' : skor.last.toStringAsFixed(4)}');
   }
   debugPrintSynchronously('DISTRIBUSI_SELESAI');
 }

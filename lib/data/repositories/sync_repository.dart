@@ -3298,14 +3298,27 @@ class SyncRepository {
             columns: ['id', 'detail_json', 'alasan_rekonsiliasi',
               'hasil_investigasi', 'diselesaikan_pada', 'diselesaikan_oleh'],
             where: 'id = ?', whereArgs: [event.aggregateId]);
-        milikSendiri = _idBuktiTempo(lokal.firstOrNull) == idBukti ||
-            (await txn.query('sync_konflik',
-                columns: ['id'],
-                where: "status = 'selesai' AND entitas_id LIKE ? AND detail_json LIKE ?",
-                whereArgs: [
-                  '${SyncKonflik.kelebihanCicilanTempoPrefix}%',
-                  '%${rekonsiliasi!['id'] as String}%',
-                ], limit: 1)).isNotEmpty;
+        if (_idBuktiTempo(lokal.firstOrNull) == idBukti) {
+          milikSendiri = true;
+        } else {
+          // Fallback hanya untuk salinan/tiket yang identitasnya benar-benar
+          // sama: cocokkan hash penuh, bukan sekadar kemunculan id tiket di
+          // detail_json (id tiket asal bisa ikut di nomor asal salinan).
+          final kandidat = await txn.query('sync_konflik',
+              columns: ['id', 'detail_json', 'alasan_rekonsiliasi',
+                'hasil_investigasi', 'diselesaikan_pada', 'diselesaikan_oleh'],
+              where: "status = 'selesai' AND entitas_id LIKE ?",
+              whereArgs: ['${SyncKonflik.kelebihanCicilanTempoPrefix}%']);
+          final incoming = rekonsiliasi!;
+          final buktiMasuk = _asMap(
+              _decodeDetailJsonMap(incoming['detail_json'] as String?)['uang_keluar']);
+          milikSendiri = kandidat.any((row) =>
+              _idBuktiTempo(row) == idBukti ||
+              (buktiMasuk != null &&
+              _asMap(_decodeDetailJsonMap(
+                      row['detail_json'] as String?)['uang_keluar'])
+                  .toString() == buktiMasuk.toString()));
+        }
       }
       if (milikSendiri) {
         await txn.insert(

@@ -70,6 +70,6 @@ Future<void> main() async {
       if (!sah && k != 'kosong' && cek.boleh) fn++;
     }
     debugPrintSynchronously('DISTRIBUSI $k n=200 fp=$fp fn=$fn gagal_baca=$gagalBaca');
-    debugPrintSynchronously('DISTRIBUSI_SELESAI');
   }
+  debugPrintSynchronously('DISTRIBUSI_SELESAI');
 }

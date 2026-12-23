@@ -1687,13 +1687,22 @@ class SyncRepository {
   }
 
   // Server menyaring ID sebelum membaca isi. Dua salinan bisa membawa ID lokal sama.
+  // Identitas keputusan APJ memuat alasan, APJ, dan waktu penyelesaian, bukan hanya
+  // bukti uang: dua keputusan berbeda untuk bukti sama harus menjadi dua record.
   String? _idBuktiTempo(Map<String, Object?>? tiket) {
     if (tiket == null) return null;
     final detail = _decodeDetailJsonMap(tiket['detail_json'] as String?);
     final bukti = _asMap(detail['uang_keluar']);
     if (bukti == null) return null;
     final keys = bukti.keys.toList()..sort();
-    final isi = jsonEncode([tiket['id'], {for (final k in keys) k: bukti[k]}]);
+    final isi = jsonEncode([
+      tiket['id'],
+      {for (final k in keys) k: bukti[k]},
+      (tiket['alasan_rekonsiliasi'] as String?) ?? '',
+      (tiket['hasil_investigasi'] as String?) ?? '',
+      (tiket['diselesaikan_pada'] as String?) ?? '',
+      (tiket['diselesaikan_oleh'] as String?) ?? '',
+    ]);
     return 'tempo-apj:${sha256.convert(utf8.encode(isi))}';
   }
 

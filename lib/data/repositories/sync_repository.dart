@@ -2564,6 +2564,14 @@ class SyncRepository {
             'detail_json': jsonEncode({
               ...detail,
               'uang_keluar': keluar,
+              // Uang keluar yang baru sah mengganti hitungan sementara saat
+              // tiket terbuka; tanpa ini snapshot "terverifikasi: 0" dari masa
+              // terbuka ikut tersimpan padahal bukti sudah tercatat.
+              'terverifikasi': (detail['terverifikasi'] as int? ?? 0) +
+                  (buktiKeluar?.nominal ?? 0),
+              'selisih_refund': (detail['total_kelebihan'] as int? ?? 0) -
+                  ((detail['terverifikasi'] as int? ?? 0) +
+                      (buktiKeluar?.nominal ?? 0)),
               // Semua keputusan APJ tersimpan sebagai daftar append-only;
               // keputusan kedua tidak menimpa yang pertama.
               'keputusan_apj': [

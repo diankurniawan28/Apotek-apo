@@ -11,6 +11,8 @@ void main() {
     // Uang dengan pemisah ribuan diizinkan.
     expect(digitBerisiko('Harga Rp 12.500'), isFalse);
     expect(digitBerisiko('Harga Rp12.500'), isFalse);
+    expect(digitBerisiko('Harga Rpl2.500'), isFalse); // salah-baca ML Kit: 1 -> l
+    expect(digitBerisiko('Harga Rp 12.500 dan PIN 4826'), isTrue);
     expect(digitBerisiko('Total Rp 1.250.000'), isFalse);
     expect(digitBerisiko('Rp 250.000'), isFalse);
     // Kode berformat diizinkan.

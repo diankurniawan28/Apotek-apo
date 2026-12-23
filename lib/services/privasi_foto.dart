@@ -18,7 +18,9 @@ Future<bool> bolehKirimFoto(Uint8List png) async =>
 /// (10/2027) diizinkan; digit lepas seperti PIN tanpa label tetap ditahan.
 bool digitBerisiko(String baris) {
   var s = baris.toUpperCase();
-  s = s.replaceAll(RegExp(r'\bRP\s*[\d.,\s]*\d[\d.,]*'), '');
+  // Uang: "Rp 12.500", "Rp12.500", dan salah-baca OCR "Rpl2.500" (1 -> l/I).
+  s = s.replaceAll(RegExp(r'\bRP\s*(?:[lI1]\s?)?[\d.,\s]*\d[\d.,]*'), '');
+  s = s.replaceAll(RegExp(r'RP\s*(?:[lI1L]\s?)?[\d.,\s]*\d[\d.,]*'), '');
   s = s.replaceAll(RegExp(r'\b[A-Z]{2,}\s*[-#.]\s*\d[\d.,/\s-]*'), '');
   s = s.replaceAll(
       RegExp(r'\b\d{1,4}\s?[/.\-]\s?\d{1,4}(?:\s?[/.\-]\s?\d{2,4})?'), '');

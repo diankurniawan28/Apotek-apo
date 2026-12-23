@@ -6464,19 +6464,20 @@ class SyncRepository {
           }
         }
       }
-      // Id turunan tidak punya baris lokal sendiri; petakan ke tiket aslinya
-      // agar alias, entitas, dan status tiket terbuka tetap satu kesatuan.
+      // Tiket turunan (keputusan APJ kedua dst.) harus menjadi barisnya
+      // sendiri: alias ke tiket asal membuat kId kembali ke tiket asal sehingga
+      // keputusan kedua menimpa detail tiket pertama saat merge.
       if (incomingId.startsWith('apj-tempo:')) {
-        await _saveAlias(txn, 'sync_konflik', incomingId,
-            incomingId.split(':')[1], nowIso);
-      }
-      kId = await _resolveCanonicalId(txn, 'sync_konflik', incomingId);
-      if (kId.startsWith('rsp:')) return;
-      if (kId == incomingId) {
-        final legacyId = await _matchLegacyReturResolution(txn, konflikMap);
-        if (legacyId != null) {
-          kId = legacyId;
-          await _saveAlias(txn, 'sync_konflik', incomingId, kId, nowIso);
+        kId = incomingId;
+      } else {
+        kId = await _resolveCanonicalId(txn, 'sync_konflik', incomingId);
+        if (kId.startsWith('rsp:')) return;
+        if (kId == incomingId) {
+          final legacyId = await _matchLegacyReturResolution(txn, konflikMap);
+          if (legacyId != null) {
+            kId = legacyId;
+            await _saveAlias(txn, 'sync_konflik', incomingId, kId, nowIso);
+          }
         }
       }
       final origBatchId = konflikMap['batch_id'] as String?;

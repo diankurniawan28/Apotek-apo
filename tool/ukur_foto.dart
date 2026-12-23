@@ -55,6 +55,11 @@ Future<void> main() async {
       final lolos = <int>[];
       for (var i = 0; i < jumlah; i++) {
         final png = sampel.containsKey(kasus) ? base64Decode(sampel[kasus]!) : await gambar(kategori, i);
+        final bacaan = await (kanalPrivasi as dynamic).invokeListMethod<Object?>('baca', png);
+        debugPrintSynchronously('UKUR_TEKS $jalur $kasus#$i '
+            '${bacaan?.map((e) => e is Map ? e['teks'] : e).join(' | ')}');
+        debugPrintSynchronously('UKUR_SKOR $jalur $kasus#$i '
+            '${bacaan?.map((e) => e is Map ? e['nilai'] : null).toList()}');
         final cek = await periksaFoto(png);
         if (cek.pin) pin++;
         if (cek.rendah) rendah++;

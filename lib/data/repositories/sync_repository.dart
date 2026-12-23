@@ -2561,7 +2561,33 @@ class SyncRepository {
           'diselesaikan_oleh': petugasFinal,
           'diselesaikan_pada': nowIso,
           if (keluar != null) ...{
-            'detail_json': jsonEncode({...detail, 'uang_keluar': keluar}),
+            'detail_json': jsonEncode({
+              ...detail,
+              'uang_keluar': keluar,
+              // Semua keputusan APJ tersimpan sebagai daftar append-only;
+              // keputusan kedua tidak menimpa yang pertama.
+              'keputusan_apj': [
+                ...((detail['keputusan_apj'] as List?) ?? const []),
+                {
+                  'id': _idBuktiTempo({
+                    'id': konflikId,
+                    'detail_json': jsonEncode({...detail, 'uang_keluar': keluar}),
+                    'alasan_rekonsiliasi': cleanAlasan,
+                    'hasil_investigasi': cleanInvestigasi,
+                    'diselesaikan_pada': nowIso,
+                    'diselesaikan_oleh': petugasFinal,
+                  }),
+                  'alasan': cleanAlasan,
+                  if (cleanInvestigasi.isNotEmpty)
+                    'hasil_investigasi': cleanInvestigasi,
+                  'nama_apoteker': cleanApj,
+                  'nomor_sipa': cleanSipa,
+                  'diselesaikan_oleh': petugasFinal,
+                  'diselesaikan_pada': nowIso,
+                  'perangkat': syncState.deviceId,
+                },
+              ],
+            }),
             'ringkasan': '${konflik.ringkasan}\nAPJ $cleanApj memverifikasi '
                 '${formatRupiah(buktiKeluar!.nominal)} via ${buktiKeluar.metode} '
                 '· ${keluar['referensi']} · ${buktiKeluar.pembayaranId}',

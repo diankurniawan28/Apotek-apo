@@ -3291,9 +3291,21 @@ class SyncRepository {
 
       var milikSendiri = event.sourceDeviceId == localState.deviceId;
       if (milikSendiri && idBukti != null) {
-        final lokal = await txn.query('sync_konflik', columns: ['id', 'detail_json'],
+        // Hash keputusan kini memuat id tiket, alasan, dan metadata penyelesaian.
+        // Bandingkan baris dengan kolom lengkap itu, dan bila id agregat sudah
+        // berganti (salinan DB / tiket turunan), kenali lewat jejak uang keluar.
+        final lokal = await txn.query('sync_konflik',
+            columns: ['id', 'detail_json', 'alasan_rekonsiliasi',
+              'hasil_investigasi', 'diselesaikan_pada', 'diselesaikan_oleh'],
             where: 'id = ?', whereArgs: [event.aggregateId]);
-        milikSendiri = _idBuktiTempo(lokal.firstOrNull) == idBukti;
+        milikSendiri = _idBuktiTempo(lokal.firstOrNull) == idBukti ||
+            (await txn.query('sync_konflik',
+                columns: ['id'],
+                where: "status = 'selesai' AND entitas_id LIKE ? AND detail_json LIKE ?",
+                whereArgs: [
+                  '${SyncKonflik.kelebihanCicilanTempoPrefix}%',
+                  '%${rekonsiliasi!['id'] as String}%',
+                ], limit: 1)).isNotEmpty;
       }
       if (milikSendiri) {
         await txn.insert(
@@ -6417,7 +6429,9 @@ class SyncRepository {
         throw const DomainValidationException('Bukti uang keluar tidak lengkap.');
       }
       final tersimpan = await txn.query('sync_konflik',
-          columns: ['id', 'detail_json', 'nomor_rekonsiliasi'], where: 'id = ?', whereArgs: [incomingId]);
+          columns: ['id', 'detail_json', 'nomor_rekonsiliasi', 'alasan_rekonsiliasi',
+            'hasil_investigasi', 'diselesaikan_pada', 'diselesaikan_oleh'],
+          where: 'id = ?', whereArgs: [incomingId]);
       if (tersimpan.isNotEmpty) {
         final lama = _decodeDetailJsonMap(tersimpan.single['detail_json'] as String?);
         if (lama['uang_keluar'] != null) {
@@ -6436,6 +6450,12 @@ class SyncRepository {
             return;
           }
         }
+      }
+      // Id turunan tidak punya baris lokal sendiri; petakan ke tiket aslinya
+      // agar alias, entitas, dan status tiket terbuka tetap satu kesatuan.
+      if (incomingId.startsWith('apj-tempo:')) {
+        await _saveAlias(txn, 'sync_konflik', incomingId,
+            incomingId.split(':')[1], nowIso);
       }
       kId = await _resolveCanonicalId(txn, 'sync_konflik', incomingId);
       if (kId.startsWith('rsp:')) return;

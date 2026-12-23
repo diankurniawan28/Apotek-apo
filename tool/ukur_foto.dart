@@ -44,6 +44,15 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const SizedBox.shrink());
   var benar = true;
+  for (final kontrol in [await gambar("aman", 0), ...sampel.entries.where((e) => e.key.startsWith("aman_")).map((e) => base64Decode(e.value))]) {
+    try {
+      final hasil = await kanalPrivasi.invokeListMethod<Object?>("baca", kontrol).timeout(const Duration(seconds: 12));
+      final skor = hasil?.whereType<Map>().map((e) => e["nilai"]).toList();
+      debugPrintSynchronously("UKUR_KONTROL skor=$skor");
+    } catch (e) {
+      debugPrintSynchronously("UKUR_KONTROL gagal=${e.runtimeType}");
+    }
+  }
   for (final jalur in ['kasir', 'produk', 'faktur']) {
     final jenis = jalur == 'faktur' ? AiDraftKind.faktur : AiDraftKind.produk;
     for (final kasus in ['aman', 'kosong', 'harga', 'faktur', 'jelas', 'samar', ...sampel.keys]) {

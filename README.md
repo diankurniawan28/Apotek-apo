@@ -26,6 +26,25 @@ Di Linux, empat uji tambahan mengirim antrean inisialisasi dari dua salinan mela
 
 **Privasi foto.** Fitur foto tetap aktif. Sebelum menyetujui pengiriman ke Google, perbesar gambar dan periksa seluruh bidang. Tutupi data pasien, PIN, kata sandi, kunci API dan kode QR sebelum mengambil ulang foto. Di cabang uji Android, pembaca teks Latin lokal memeriksa salinan PNG akhir setelah centang. Kiriman ditahan jika pembacaan gagal, kosong, melebihi 12 detik, nilai keyakinan salah satu baris di bawah 90%, ada penanda seperti PIN atau sedikitnya empat digit berurutan setelah spasi dan tanda baca dihapus. Ambang ini sementara. Nomor faktur, harga dan batch bisa ikut tertahan. Tulisan yang terlewat, tulisan tangan, PIN pendek, kode QR dan data tanpa penanda masih bisa lolos. Tidak ada penyamaran otomatis. Jika pembaca lokal tidak tersedia, gunakan input manual. Uji layar memakai pembaca teks dan layanan tujuan tiruan, belum mengukur akurasi di HP. Mengganti foto membatalkan persetujuan sebelumnya. Setelah disetujui dan lolos pemeriksaan, seluruh gambar pratinjau dikirim, termasuk tulisan yang masih terlihat. Google dapat meninjau gambar dan hasilnya. Gunakan input manual jika ragu.
 
+### Hasil emulator Android, 23 Desember 2026
+
+**Integrasi ditahan.** [ML Kit asli di Actions](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51205738232/job/158159605423) menyelesaikan 120 percobaan di c18643a. Uji gagal karena kedua kontrol aman tertahan di setiap jalur. Skor keduanya 79,3% dan 86,8%, di bawah ambang 90%. Tidak ada gambar yang mencapai tujuan HTTP tiruan.
+
+Angka berikut berlaku **per jalur** Kasir, Produk dan Faktur. Setiap jalur memakai ulang 40 PNG yang sama. Kolom QA menunjukkan sampel tambahan dengan 16 karakter awal SHA-256 cocok untuk keenam PNG.
+
+| Kategori | PNG utama tertahan/diuji | PNG QA tertahan/diuji | Lolos |
+|---|---:|---:|---:|
+| Harga | 8/8 | 1/1 | 0 |
+| Nomor faktur | 8/8 | 1/1 | 0 |
+| Produk aman | 1/1 | 1/1 | 0 |
+| Kosong | 1/1 | 0/0 | 0 |
+| PIN jelas | 8/8 | 1/1 | 0 |
+| PIN samar | 8/8 | 2/2 | 0 |
+
+Salah blokir mencapai 20/20 per jalur untuk harga, faktur dan produk aman. Kedua PIN abu-abu QA (#D2D2D2 dan #EBEBEB) tertahan. Karena semua gambar ditolak, hasil ini belum membuktikan pembaca mengenali setiap PIN. Menurunkan ambang perlu pengujian baru.
+
+Pengukuran memanggil pemeriksaan PNG langsung dengan layanan HTTP tiruan. Kasir dan Produk memakai jenis produk yang sama. Uji ini tidak mengetuk layar, menguji centang ulang atau memakai kamera HP fisik. Uji layar terpisah memakai pembaca tiruan. Gunakan input manual selama pengaman ini dievaluasi.
+
 Uji produk dan faktur menyiapkan dua PNG bertulisan sintetis sebagai XFile di memori sebelum memantau akses berkas sejak layar dibuka. Setelah gambar diganti dan layar ditutup, uji memeriksa cache gambar Flutter, keluaran debug, akses berkas Dart dan isi penyimpanan aman tiruan. Pemeriksaan ini terbatas pada layar foto dengan layanan tiruan. Uji ini tidak memeriksa penyimpanan sistem operasi, galeri, log perangkat fisik atau penyimpanan Google.
 
 Pada faktur lama tanpa referensi, pengiriman baru dari sumber yang sama dapat mengonfirmasi jurnal yang sudah cocok tanpa menambah stok atau utang. Pengiriman ulang dengan ID yang sama tetap disaring.

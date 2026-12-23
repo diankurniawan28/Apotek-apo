@@ -59,6 +59,7 @@ Future<void> main() async {
       final kategori = kasus.split('_').first;
       final jumlah = sampel.containsKey(kasus) || ['aman', 'kosong'].contains(kategori) ? 1 : 8;
       var kirim = 0;
+      var pin = 0, rendah = 0, angka = 0, gagal = 0;
       final lolos = <int>[];
       for (var i = 0; i < jumlah; i++) {
         final png = sampel.containsKey(kasus) ? base64Decode(sampel[kasus]!) : await gambar(kategori, i);
@@ -72,7 +73,12 @@ Future<void> main() async {
             debugPrintSynchronously('UKUR_gagal $kasus ${e.runtimeType}');
           }
         }
-        if (!await bolehKirimFoto(png)) continue;
+        final cek = await periksaFoto(png);
+        if (cek.pin) pin++;
+        if (cek.rendah) rendah++;
+        if (cek.angka) angka++;
+        if (cek.gagal) gagal++;
+        if (!cek.boleh) continue;
         final reader = GeminiFotoService(client: MockClient((req) async {
           final data = jsonDecode(req.body)['contents'][0]['parts'][0]['inlineData']['data'];
           if (data != base64Encode(png)) throw StateError('PNG berubah');
@@ -90,7 +96,7 @@ Future<void> main() async {
       }
       if (kategori == 'aman' && kirim != jumlah) benar = false;
       if (['kosong', 'jelas', 'samar', 'samar210', 'samar235'].contains(kategori) && kirim != 0) benar = false;
-      debugPrintSynchronously('UKUR_$jalur $kasus n=$jumlah blok=${jumlah-kirim} mock=$kirim indeks=$lolos');
+      debugPrintSynchronously('UKUR_$jalur $kasus n=$jumlah blok=${jumlah-kirim} mock=$kirim indeks=$lolos pin=$pin rendah=$rendah angka=$angka gagal=$gagal');
     }
   }
   debugPrintSynchronously('UKUR_SELESAI benar=$benar');

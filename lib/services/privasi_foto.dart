@@ -2,27 +2,37 @@ import 'package:flutter/services.dart';
 
 const kanalPrivasi = MethodChannel('id.apotekpribadi.app/privasi');
 
-Future<bool> bolehKirimFoto(Uint8List png) async {
+Future<bool> bolehKirimFoto(Uint8List png) async =>
+    (await periksaFoto(png)).boleh;
+
+Future<({bool boleh, bool pin, bool rendah, bool angka, bool gagal})> periksaFoto(Uint8List png) async {
+  const gagal = (boleh: false, pin: false, rendah: false, angka: false, gagal: true);
   try {
     final baris = await kanalPrivasi.invokeListMethod<Object?>('baca', png)
         .timeout(const Duration(seconds: 12));
-    if (baris == null || baris.isEmpty) return false;
+    if (baris == null || baris.isEmpty) return gagal;
+    var rendah = false;
     final teks = StringBuffer();
     for (final item in baris) {
-      if (item is! Map) return false;
+      if (item is! Map) return gagal;
       final nilai = item['nilai'];
       final isi = item['teks'];
-      if (nilai is! num || !nilai.isFinite || nilai < 0.9 || nilai > 1 ||
+      if (nilai is! num || !nilai.isFinite || nilai > 1 ||
           isi is! String || isi.trim().isEmpty) {
-        return false;
+        return gagal;
       }
+      if (nilai < 0.9) rendah = true;
       teks.writeln(isi);
     }
     final rapat = teks.toString().toUpperCase().replaceAll(RegExp('[^A-Z0-9]'), '');
-    if (rapat.isEmpty || RegExp('[0-9]{4}').hasMatch(rapat)) return false;
-    return !RegExp('P[I1L]N|OTP|PASSWORD|SANDI|APIKEY|KUNCIAPI|PASIEN|RESEP|ALAMAT|TELEPON|RAHASIA')
+    if (rapat.isEmpty) return gagal;
+    final angka = RegExp('[0-9]{4}').hasMatch(rapat);
+    final pin = RegExp('P[I1L]N').hasMatch(rapat);
+    final rahasia = RegExp('P[I1L]N|OTP|PASSWORD|SANDI|APIKEY|KUNCIAPI|PASIEN|RESEP|ALAMAT|TELEPON|RAHASIA')
         .hasMatch(rapat);
+    return (boleh: !rendah && !angka && !rahasia, pin: pin, rendah: rendah,
+        angka: angka, gagal: false);
   } catch (_) {
-    return false;
+    return gagal;
   }
 }

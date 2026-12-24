@@ -39,7 +39,9 @@ Future<({bool boleh, bool pin, bool rendah, bool angka, bool gagal})> periksaFot
   try {
     final baris = await kanalPrivasi.invokeListMethod<Object?>('baca', png)
         .timeout(const Duration(seconds: 12));
-    if (baris == null || baris.isEmpty) return gagal;
+    if (baris == null) return gagal;
+    // Baris kosong (pembaca tak menemukan teks) bukan kegagalan: foto sah
+    // tanpa teks tetap boleh kirim, bukan ditahan.
     var rendah = false;
     var angka = false;
     final teks = StringBuffer();
@@ -48,7 +50,7 @@ Future<({bool boleh, bool pin, bool rendah, bool angka, bool gagal})> periksaFot
       final nilai = item['nilai'];
       final isi = item['teks'];
       if (nilai is! num || !nilai.isFinite || nilai > 1 ||
-          isi is! String || isi.trim().isEmpty) {
+          isi is! String) {
         return gagal;
       }
       if (nilai < ambangKeyakinan) rendah = true;

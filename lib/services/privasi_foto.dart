@@ -17,8 +17,15 @@ Future<bool> bolehKirimFoto(Uint8List png) async =>
 /// sesudahnya; tanggal dan kode berformat diizinkan hanya dengan konteks
 /// eksplisit (ED, tanggal utuh, awalan huruf). Digit lepas seperti PIN tanpa
 /// label tetap ditahan; salah blokir lebih baik daripada PIN lolos.
+/// OCR sering salah baca 1 sebagai I/l (PIN I457): sebelum membuang digit,
+/// I/l di antara huruf diembalikan jadi 1 bila diapit digit, dan I/l setelah
+/// label PIN dianggap 1 supaya deretan digit tetap terdeteksi.
 bool digitBerisiko(String baris) {
   var s = baris.toUpperCase();
+  // Kembalikan salah-baca OCR digit: I/l di antara digit, dan setelah label
+  // PIN (P1N I457 -> P1N 1457).
+  s = s.replaceAll(RegExp(r'(?<=\d)[IL](?=\d)'), '1');
+  s = s.replaceAllMapped(RegExp(r'P[I1L]N\s*[IL]\d'), (m) => m.group(0)!.replaceAll(RegExp('[IL]'), '1'));
   // Uang: "Rp 12.500", "Rp12.500", dan salah-baca OCR "Rpl2.500" (1 -> l/I).
   // Hanya nominalnya yang dihapus, tanpa \s lintas token.
   s = s.replaceAll(RegExp(r'\bRP\s*(?:[lI1]\s?)?[\d.,]*\d[\d.,]*'), '');

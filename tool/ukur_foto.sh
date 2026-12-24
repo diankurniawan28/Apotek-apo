@@ -21,7 +21,7 @@ adb logcat -c
 adb shell am start -W -n id.apotekpribadi.app/.MainActivity || true
 adb logcat -c
 sleep 5
-for i in {1..3000}; do
+for i in {1..4500}; do
   adb logcat -d -s flutter:I AndroidRuntime:E > "$RUNNER_TEMP/distribusi.txt"
   if grep -q 'DISTRIBUSI_SELESAI' "$RUNNER_TEMP/distribusi.txt"; then
     grep 'DISTRIBUSI' "$RUNNER_TEMP/distribusi.txt" | tee -a "$GITHUB_STEP_SUMMARY"

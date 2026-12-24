@@ -55,17 +55,23 @@ Future<void> main() async {
       final lolos = <int>[];
       for (var i = 0; i < jumlah; i++) {
         final png = sampel.containsKey(kasus) ? base64Decode(sampel[kasus]!) : await gambar(kategori, i);
-        final bacaan = await (kanalPrivasi as dynamic).invokeListMethod<Object?>('baca', png);
-        debugPrintSynchronously('UKUR_TEKS $jalur $kasus#$i '
-            '${bacaan?.map((e) => e is Map ? e['teks'] : e).join(' | ')}');
-        debugPrintSynchronously('UKUR_SKOR $jalur $kasus#$i '
-            '${bacaan?.map((e) => e is Map ? e['nilai'] : null).toList()}');
+        // Hasil pemanggilan fungsi langsung (periksaFoto), bukan lewat layar.
+        // Hanya kategori alasan blokir yang dicatat, tanpa teks foto.
         final cek = await periksaFoto(png);
         if (cek.pin) pin++;
         if (cek.rendah) rendah++;
         if (cek.angka) angka++;
         if (cek.gagal) gagal++;
-        if (!cek.boleh) continue;
+        if (!cek.boleh) {
+          final alasan = [
+            if (cek.gagal) 'gagal',
+            if (cek.pin) 'pin',
+            if (cek.rendah) 'rendah',
+            if (cek.angka) 'angka',
+          ].join(',');
+          debugPrintSynchronously('UKUR_ALASAN $jalur $kasus#$i $alasan');
+          continue;
+        }
         final reader = GeminiFotoService(client: MockClient((req) async {
           final data = jsonDecode(req.body)['contents'][0]['parts'][0]['inlineData']['data'];
           if (data != base64Encode(png)) throw StateError('PNG berubah');
@@ -83,7 +89,10 @@ Future<void> main() async {
       }
       if (['aman', 'harga', 'faktur'].contains(kategori)) {
         biasa += kirim;
-        if (kirim != jumlah) benar = false;
+        if (kirim != jumlah) {
+          benar = false;
+          debugPrintSynchronously('UKUR_TERTAHAN $jalur $kasus ${jumlah - kirim}/$jumlah');
+        }
       }
       if (['kosong', 'jelas', 'samar', 'samar210', 'samar235'].contains(kategori) && kirim != 0) benar = false;
       debugPrintSynchronously('UKUR_$jalur $kasus n=$jumlah blok=${jumlah-kirim} mock=$kirim indeks=$lolos pin=$pin rendah=$rendah angka=$angka gagal=$gagal');

@@ -3300,33 +3300,14 @@ class SyncRepository {
       var milikSendiri = event.sourceDeviceId == localState.deviceId;
       if (milikSendiri && idBukti != null) {
         // Hash keputusan kini memuat id tiket, alasan, dan metadata penyelesaian.
-        // Bandingkan baris dengan kolom lengkap itu, dan bila id agregat sudah
-        // berganti (salinan DB / tiket turunan), kenali lewat jejak uang keluar.
+        // Bandingkan baris dengan kolom lengkap itu; tidak ada fallback
+        // kemiripan uang keluar, karena dua keputusan berbeda untuk bukti sama
+        // adalah dua record yang sah dan harus tetap tampil.
         final lokal = await txn.query('sync_konflik',
             columns: ['id', 'detail_json', 'alasan_rekonsiliasi',
               'hasil_investigasi', 'diselesaikan_pada', 'diselesaikan_oleh'],
             where: 'id = ?', whereArgs: [event.aggregateId]);
-        if (_idBuktiTempo(lokal.firstOrNull) == idBukti) {
-          milikSendiri = true;
-        } else {
-          // Fallback hanya untuk salinan/tiket yang identitasnya benar-benar
-          // sama: cocokkan hash penuh, bukan sekadar kemunculan id tiket di
-          // detail_json (id tiket asal bisa ikut di nomor asal salinan).
-          final kandidat = await txn.query('sync_konflik',
-              columns: ['id', 'detail_json', 'alasan_rekonsiliasi',
-                'hasil_investigasi', 'diselesaikan_pada', 'diselesaikan_oleh'],
-              where: "status = 'selesai' AND entitas_id LIKE ?",
-              whereArgs: ['${SyncKonflik.kelebihanCicilanTempoPrefix}%']);
-          final incoming = rekonsiliasi!;
-          final buktiMasuk = _asMap(
-              _decodeDetailJsonMap(incoming['detail_json'] as String?)['uang_keluar']);
-          milikSendiri = kandidat.any((row) =>
-              _idBuktiTempo(row) == idBukti ||
-              (buktiMasuk != null &&
-              _asMap(_decodeDetailJsonMap(
-                      row['detail_json'] as String?)['uang_keluar'])
-                  .toString() == buktiMasuk.toString()));
-        }
+        milikSendiri = _idBuktiTempo(lokal.firstOrNull) == idBukti;
       }
       if (milikSendiri) {
         await txn.insert(

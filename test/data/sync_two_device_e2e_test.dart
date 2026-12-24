@@ -2363,10 +2363,11 @@ s.serve_forever()
     }
 
     for (final aDulu in [true, false]) {
-      for (final kasus in ['lintas nota', 'susulan parsial', 'susulan identik']) {
+      for (final kasus in ['lintas nota', 'susulan parsial', 'susulan identik',
+        if (aDulu) 'susulan identik alasan beda']) {
         test('Tempo salinan tiket berbeda $kasus A dulu $aDulu', () async {
           final lintas = kasus == 'lintas nota';
-          final identik = kasus == 'susulan identik';
+          final identik = kasus.startsWith('susulan identik');
           final dir = await createDatabaseDirectory('tempo-salinan-');
           Future<void> buka({bool salin = false}) async {
             await devA.close();
@@ -2440,8 +2441,10 @@ s.serve_forever()
                 peran: PeranPengguna.apj, pin: '123456', nomorSipa: 'UJI-$nama');
             final akses = await dev.penggunaRepo.verifikasiAksesLaporan(
                 penggunaId: apj.id, pin: '123456');
+            final alasan = kasus == 'susulan identik alasan beda'
+                ? 'Periksa ulang $nama' : 'Periksa $nama';
             final hasil = await dev.syncRepo.selesaikanKonflikNonStok(
-              konflikId: tiket.id, alasanRekonsiliasi: 'Periksa $nama',
+              konflikId: tiket.id, alasanRekonsiliasi: alasan,
               buktiKeluar: (transaksiId: n.nota.transaksi.id,
                 pembayaranId: a ? asal.first : asal.last, nominal: a || identik || lintas ? 10000 : 15000,
                 metode: 'Bank', referensi: 'REF-SAMA', apj: akses),

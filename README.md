@@ -72,6 +72,8 @@ Pada faktur lama tanpa referensi, pengiriman baru dari sumber yang sama dapat me
 
 CI kandidat `ea91211` hijau penuh: analyze & test (UTC dan Asia/Jakarta), Windows Test & Build, dan Build Android APK release semuanya sukses pada [run 51294486203](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51294486203). Uji 2 perangkat memverifikasi kedua alasan APJ tersimpan pada kedua urutan kirim, tiga sinkronisasi dan buka ulang. Audit QA 6 kriteria APJ LOLOS di `ea91211` dan kriteria foto 7-8 LOLOS di `e0fdde5` dengan keterbatasan FP yang diterima Lead. Rilis v0.18.0 diproses.
 
+Patch v0.18.1+52 (audit QA [run 51432595575](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51432595575) hijau 4/4): dua perbaikan pasca-audit. Pertama, fallback perbandingan uang keluar pada penerimaan rekonsiliasi dihapus; keputusan APJ kini dikenali hanya dari hash keputusan penuh (`_idBuktiTempo`: id tiket + bukti + alasan + metadata), sehingga dua keputusan berbeda untuk bukti sama tetap tersimpan dan tampil di Riwayat. Kedua, `digitBerisiko` diperketat: uang hanya nominalnya yang diizinkan, kode berformat butuh awalan huruf, dan `NO. 1234`, `Total Rp 10.000 4826`, `12.34` kini ditahan; kontrol harga, ED, tanggal dan faktur tetap lolos, PIN jelas dan samar tetap tertahan 400/400.
+
 ## Status & Riwayat Fase Pengembangan
 
 Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/latest) untuk versi APK yang sudah terbit. Tabel ini juga mencatat pekerjaan yang sedang disiapkan.

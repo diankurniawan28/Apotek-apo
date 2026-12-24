@@ -109,7 +109,7 @@ void main() {
             [{'teks': 'PIN SINTETIS', 'nilai': 0.99}],
             [{'teks': 'P 1 N', 'nilai': 0.99}],
             [{'teks': '12 34', 'nilai': 0.99}],
-            [{'teks': 'UJI', 'nilai': 0.41}],
+            [{'teks': 'KODE 12345', 'nilai': 0.41}],
             [],
             null,
           ]) {
@@ -120,28 +120,22 @@ void main() {
             await tester.tap(send);
             await tester.pumpAndSettle();
             expect(diperiksa.last, orderedEquals(lama));
-            if (hasil != null && hasil.isNotEmpty && hasil.first is Map && (hasil.first as Map)['teks'] != 'UJI') {
-              expect(find.textContaining('Foto ditahan'), findsWidgets,
-                  reason: 'penahan tetap menyala untuk kasus $hasil');
-            }
+            expect(find.textContaining('Foto ditahan'), findsWidgets,
+                reason: 'penahan tetap menyala untuk kasus $hasil');
             expect(tester.widget<CheckboxListTile>(check).value, isFalse);
             expect(find.text('Kembali ke input manual'), findsOneWidget);
             // Jalan keluar terakhir: tombol 'Tetap pakai foto ini' mengirim
             // foto yang sama tanpa input manual (keputusan owner v0.19.1).
-            // Hanya ada bila foto ditahan (penahan bukan kosong/gagal).
             final sebelum = kiriman.length;
-            final penahanAda = find.byKey(const ValueKey('tetap-pakai-foto')).evaluate().isNotEmpty;
-            if (penahanAda) {
-              await tester.tap(find.byKey(const ValueKey('tetap-pakai-foto')));
-              await tester.pumpAndSettle();
-              expect(kiriman.length, sebelum + 1);
-              expect(base64Decode(jsonDecode(kiriman.last)['contents'][0]['parts'][0]['inlineData']['data'] as String),
-                  orderedEquals(lama));
-              expect(find.textContaining('Foto ditahan'), findsNothing);
-              // Foto 'Tetap pakai' sudah terkirim; bersihkan untuk kelanjutan
-              // skenario pratinjau terakhir yang dijamin uji ini.
-              kiriman.clear();
-            }
+            await tester.tap(find.byKey(const ValueKey('tetap-pakai-foto')));
+            await tester.pumpAndSettle();
+            expect(kiriman.length, sebelum + 1);
+            expect(base64Decode(jsonDecode(kiriman.last)['contents'][0]['parts'][0]['inlineData']['data'] as String),
+                orderedEquals(lama));
+            expect(find.textContaining('Foto ditahan'), findsNothing);
+            // Foto 'Tetap pakai' sudah terkirim; bersihkan untuk kelanjutan
+            // skenario pratinjau terakhir yang dijamin uji ini.
+            kiriman.clear();
             await tester.tap(check);
             await tester.pumpAndSettle();
           }

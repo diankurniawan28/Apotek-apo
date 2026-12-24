@@ -1,7 +1,7 @@
 name: Ukur ML Kit lokal
 on:
   push:
-    branches: [test/privasi-foto-lokal-v018]
+    branches: [fix/foto-ambang-072, test/privasi-foto-lokal-v018]
     paths: ['tool/**', '.github/workflows/ukur-foto.yml', 'lib/**', 'android/**']
 permissions:
   contents: read

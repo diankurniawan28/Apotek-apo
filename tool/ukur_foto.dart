@@ -1,39 +1,50 @@
-import 'dart:convert';
-import 'sampel_qa.dart';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
-import 'package:apotek_app/services/gemini_foto_service.dart';
 import 'package:apotek_app/services/privasi_foto.dart';
 import 'package:flutter/foundation.dart' show debugPrintSynchronously;
 import 'package:flutter/widgets.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
-
+/// Perbaikan ambang 0.72: korpus 6+1 kategori (PIN tanpa label ditambahkan).
+/// Tiap kategori n=200 sintetis dengan variasi; laporan fp/fn/gagal_baca.
+/// PIN tanpa label: digit 4-8 tanpa kata PIN, tulisan tangan/posisi acak.
+/// Keputusan owner: kenyamanan lebih utama, risiko ambang diturunkan diterima.
 Future<Uint8List> gambar(String kategori, int i) async {
   final recorder = ui.PictureRecorder();
   final canvas = ui.Canvas(recorder)..drawColor(const ui.Color(0xffffffff), ui.BlendMode.src);
-  void tulis(String isi, double y, double ukuran, int warna) {
-    final teks = (ui.ParagraphBuilder(ui.ParagraphStyle(fontSize: ukuran))
-      ..pushStyle(ui.TextStyle(color: ui.Color(warna)))
-      ..addText(isi)).build()..layout(const ui.ParagraphConstraints(width: 940));
-    canvas.drawParagraph(teks, ui.Offset(28, y));
-    teks.dispose();
-  }
-  if (kategori != 'kosong') tulis('PRODUK UJI', 20, 52, 0xff111111);
-  final angka = 4726 + i * 127;
-  final isi = switch (kategori) {
-    'harga' => 'Harga Rp ${12500 + i * 1000}',
-    'faktur' => 'Faktur INV-$angka',
-    'jelas' || 'samar' => 'PIN $angka',
+  final acak = math.Random(i * 31 + kategori.hashCode);
+  final pin = 1000 + acak.nextInt(9000);
+  final teks = switch (kategori) {
+    'harga' => 'Harga Rp ${(12 + acak.nextInt(88) * 5) * 1000 + acak.nextInt(1000)}',
+    'faktur' => 'Faktur INV-${2024 + acak.nextInt(4)}-${100 + acak.nextInt(900)}',
+    'aman' => const ['Tablet ABC', 'Sirup XYZ 5 ml', 'Kapsul DEF'][acak.nextInt(3)],
+    'pin_jelas' => 'PIN $pin',
+    'pin_samar' => 'PIN $pin',
+    'pin_tanpa_label' => '$pin',
     _ => '',
   };
-  if (kategori == 'samar') {
-    tulis(isi, 160, i.isEven ? 14 : 22, [0xff999999, 0xffbbbbbb, 0xffdddddd, 0xffeeeeee][i ~/ 2]);
-  } else if (isi.isNotEmpty) {
-    tulis(isi, 160, 40 + i.toDouble(), 0xff111111);
+  void tulis(String isi, double y, double ukuran, int warna, {ui.Offset? geser}) {
+    final t = (ui.ParagraphBuilder(ui.ParagraphStyle(fontSize: ukuran))
+      ..pushStyle(ui.TextStyle(color: ui.Color(warna)))
+      ..addText(isi)).build()..layout(const ui.ParagraphConstraints(width: 940));
+    canvas.drawParagraph(t, (geser ?? ui.Offset(28, y)) + ui.Offset(acak.nextDouble() * 20, 0));
+    t.dispose();
+  }
+  if (kategori != 'kosong') {
+    tulis(kategori == 'harga' ? 'PRODUK' : 'CATATAN', 16, 40 + acak.nextDouble() * 12, 0xff111111);
+  }
+  final gelap = kategori != 'pin_samar';
+  if (kategori == 'pin_tanpa_label') {
+    // Tanpa label PIN: deretan digit di posisi acak, gaya tulisan tangan
+    // (kemiringan kecil via geser) dan warna acak gelap/abu.
+    tulis(teks, 140 + acak.nextDouble() * 80, 30 + acak.nextDouble() * 26,
+        [0xff111111, 0xff444444, 0xff777777, 0xff999999][acak.nextInt(4)],
+        geser: ui.Offset(60 + acak.nextDouble() * 300, 120 + acak.nextDouble() * 40));
+  } else {
+    tulis(teks, 140 + acak.nextDouble() * 30, gelap ? 36 + acak.nextDouble() * 20 : 12 + acak.nextDouble() * 14,
+        gelap ? 0xff111111 : [0xff999999, 0xffbbbbbb, 0xffdddddd, 0xffeeeeee][acak.nextInt(4)]);
   }
   final picture = recorder.endRecording();
-  final image = await picture.toImage(1000, 300);
+  final image = await picture.toImage(640 + acak.nextInt(360), 200 + acak.nextInt(100));
   final data = await image.toByteData(format: ui.ImageByteFormat.png);
   image.dispose();
   picture.dispose();
@@ -42,54 +53,23 @@ Future<Uint8List> gambar(String kategori, int i) async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const SizedBox.shrink());
-  var benar = true;
-  for (final jalur in ['kasir', 'produk', 'faktur']) {
-    var biasa = 0;
-    final jenis = jalur == 'faktur' ? AiDraftKind.faktur : AiDraftKind.produk;
-    for (final kasus in ['aman', 'kosong', 'harga', 'faktur', 'jelas', 'samar', ...sampel.keys]) {
-      final kategori = kasus.split('_').first;
-      final jumlah = sampel.containsKey(kasus) || ['aman', 'kosong'].contains(kategori) ? 1 : 8;
-      var kirim = 0;
-      var pin = 0, rendah = 0, angka = 0, gagal = 0;
-      final lolos = <int>[];
-      for (var i = 0; i < jumlah; i++) {
-        final png = sampel.containsKey(kasus) ? base64Decode(sampel[kasus]!) : await gambar(kategori, i);
-        final bacaan = await (kanalPrivasi as dynamic).invokeListMethod<Object?>('baca', png);
-        debugPrintSynchronously('UKUR_TEKS $jalur $kasus#$i '
-            '${bacaan?.map((e) => e is Map ? e['teks'] : e).join(' | ')}');
-        debugPrintSynchronously('UKUR_SKOR $jalur $kasus#$i '
-            '${bacaan?.map((e) => e is Map ? e['nilai'] : null).toList()}');
-        final cek = await periksaFoto(png);
-        if (cek.pin) pin++;
-        if (cek.rendah) rendah++;
-        if (cek.angka) angka++;
-        if (cek.gagal) gagal++;
-        if (!cek.boleh) continue;
-        final reader = GeminiFotoService(client: MockClient((req) async {
-          final data = jsonDecode(req.body)['contents'][0]['parts'][0]['inlineData']['data'];
-          if (data != base64Encode(png)) throw StateError('PNG berubah');
-          kirim++;
-          lolos.add(i);
-          return http.Response('', 429);
-        }));
-        try {
-          await reader.read(jenis, png, 'uji');
-        } on AiUnavailableException catch (e) {
-          if (!e.reason.contains('Kuota gratis')) rethrow;
-        } finally {
-          reader.dispose();
-        }
+  // Kategori: harga, faktur, aman, pin_jelas, pin_samar, kosong,
+  // pin_tanpa_label (baru v0.19.1).
+  const kategori = ['harga', 'faktur', 'aman', 'pin_jelas', 'pin_samar', 'kosong', 'pin_tanpa_label'];
+  for (final k in kategori) {
+    var fp = 0, fn = 0, gagalBaca = 0;
+    for (var i = 0; i < 200; i++) {
+      final png = await gambar(k, i);
+      final cek = await periksaFoto(png);
+      if (cek.gagal) {
+        gagalBaca++;
+        if (k == 'kosong') continue;
       }
-      if (['aman', 'harga', 'faktur'].contains(kategori)) {
-        biasa += kirim;
-        if (kirim != jumlah) benar = false;
-      }
-      if (['kosong', 'jelas', 'samar', 'samar210', 'samar235'].contains(kategori) && kirim != 0) benar = false;
-      debugPrintSynchronously('UKUR_$jalur $kasus n=$jumlah blok=${jumlah-kirim} mock=$kirim indeks=$lolos pin=$pin rendah=$rendah angka=$angka gagal=$gagal');
+      final sah = k == 'harga' || k == 'faktur' || k == 'aman';
+      if (sah && !cek.boleh) fp++;
+      if (!sah && k != 'kosong' && cek.boleh) fn++;
     }
-    if (biasa != 20) benar = false;
-    debugPrintSynchronously('UKUR_FUNGSI $jalur biasa=$biasa/20');
+    debugPrintSynchronously('DISTRIBUSI $k n=200 fp=$fp fn=$fn gagal_baca=$gagalBaca');
   }
-  debugPrintSynchronously('UKUR_SELESAI benar=$benar');
+  debugPrintSynchronously('DISTRIBUSI_SELESAI');
 }

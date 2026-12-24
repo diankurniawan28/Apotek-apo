@@ -85,6 +85,8 @@ Fase ini memperluas sinkronisasi dari 2 perangkat ke 3 perangkat atau lebih, dan
 
 **Batas verifikasi fase ini:** uji 3 perangkat dijalankan sebagai tes integrasi SQLite + server uji lokal di CI (emulasi perangkat), belum uji HP fisik atau Windows desktop secara manual. Uji otomatis memverifikasi logika multi-perangkat, bukan perilaku jaringan Tailscale produksi. Pengujian fisik 3 perangkat dan sinkron Windows tetap menjadi bagian QA rilis.
 
+Rilis [v0.19.0](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.19.0) berisi `apotek-app-release-signed.apk`, `apotek-app-windows.zip`, dan `SHA256SUMS.txt`. QA LOLOS untuk PR #63; CI main commit `1305cda` hijau 4/4 (Analyze & Test UTC dan Asia/Jakarta, Windows Test & Build, Build Android APK).
+
 ## Status & Riwayat Fase Pengembangan
 
 Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/latest) untuk versi APK yang sudah terbit. Tabel ini juga mencatat pekerjaan yang sedang disiapkan.
@@ -329,7 +331,7 @@ GitHub Actions menjalankan pemeriksaan rilis Android dengan JDK 21 karena parser
 ## Windows 1 (`v0.15.0+47`)
 
 1. Pastikan [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) terpasang. Pilih unduhan X64 pada halaman resmi Microsoft. Paket ini menyediakan pustaka yang dibutuhkan aplikasi; jika Windows menyebut `VCRUNTIME140.dll` atau `MSVCP140.dll` tidak ditemukan, pasang atau perbaiki paket tersebut lalu coba lagi.
-2. Unduh `apotek-app-windows.zip` dan `SHA256SUMS.txt` dari [rilis v0.16.1](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.16.1).
+2. Unduh `apotek-app-windows.zip` dan `SHA256SUMS.txt` dari [rilis v0.19.0](https://github.com/diankurniawan28/Apotek-apo/releases/tag/v0.19.0).
 3. Bandingkan hasil `Get-FileHash .\apotek-app-windows.zip -Algorithm SHA256` di PowerShell dengan `SHA256SUMS.txt` dari rilis yang sama.
 4. Ekstrak seluruh isi ZIP ke satu folder dan jalankan `apotek.exe`. Jangan pindahkan EXE terpisah dari DLL dan folder `data\`.
 

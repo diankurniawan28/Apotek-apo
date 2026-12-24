@@ -9,7 +9,7 @@ for i in {1..1500}; do
   adb logcat -d -s flutter:I AndroidRuntime:E UKUR_OCR:I > "$RUNNER_TEMP/ukur.txt"
   if grep -q 'DISTRIBUSI_SELESAI' "$RUNNER_TEMP/ukur.txt"; then
     grep 'DISTRIBUSI\|UKUR ' "$RUNNER_TEMP/ukur.txt" | tee -a "$GITHUB_STEP_SUMMARY"
-    grep 'UKUR_OCR' "$RUNNER_TEMP/ukur.txt" | tail -60 | tee -a "$GITHUB_STEP_SUMMARY"
+    grep 'UKUR_OCR' "$RUNNER_TEMP/ukur.txt" | tail -420 | tee -a "$GITHUB_STEP_SUMMARY"
     exit 0
   fi
   sleep 2

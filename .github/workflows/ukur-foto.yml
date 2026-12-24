@@ -16,6 +16,8 @@ jobs:
             kategori: 'harga,faktur,aman'
           - nama: pin
             kategori: 'pin_jelas,pin_samar,kosong,pin_tanpa_label'
+          - nama: pinsamar
+            kategori: 'pin_samar'
     name: Ukur ${{ matrix.kelompok.nama }}
     env:
       KATEGORI: ${{ matrix.kelompok.kategori }}

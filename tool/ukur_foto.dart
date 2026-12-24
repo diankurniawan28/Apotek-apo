@@ -68,11 +68,18 @@ Future<void> main() async {
       final cek = await periksaFoto(png);
       if (cek.gagal) {
         gagalBaca++;
+        debugPrintSynchronously('UKUR $k i=$i gagal_baca');
         if (k == 'kosong') continue;
       }
       final sah = k == 'harga' || k == 'faktur' || k == 'aman';
-      if (sah && !cek.boleh) fp++;
-      if (!sah && k != 'kosong' && cek.boleh) fn++;
+      if (sah && !cek.boleh) {
+        fp++;
+        debugPrintSynchronously('UKUR $k i=$i FP');
+      }
+      if (!sah && k != 'kosong' && cek.boleh) {
+        fn++;
+        debugPrintSynchronously('UKUR $k i=$i FN');
+      }
     }
     debugPrintSynchronously('DISTRIBUSI $k n=200 fp=$fp fn=$fn gagal_baca=$gagalBaca');
   }

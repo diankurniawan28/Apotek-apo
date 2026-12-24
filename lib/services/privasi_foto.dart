@@ -1,12 +1,11 @@
 import 'package:flutter/services.dart';
 
-/// Keyakinan baris ML Kit di emulator untuk teks cetak tajam terukur 78-89%
-/// pada semua kategori, termasuk kontrol aman, sehingga ambang 0.90 memblokir
-/// seluruh 120 foto. Ambang 0.77 mengikuti batas bawah terukur (0.7778);
-/// PIN tetap tertahan lewat sinyal konten (label PIN dan digit lepas), bukan
-/// lewat skor. Naikkan hanya dengan pengukuran ulang yang tetap menjaga
-/// PIN jelas dan PIN samar tertahan di ketiga jalur.
-const double ambangKeyakinan = 0.77;
+/// Ambang skor keyakinan dibuang sebagai penahan (keputusan owner
+/// v0.19.1): skor ML Kit tidak memisahkan PIN dari foto sah, dan foto
+/// sah yang ditahan mengganggu pemakaian sehari-hari. Penahan foto kini
+/// hanya sinyal konten pasti: label PIN eksplisit dan digitBerisiko.
+/// Konstanta tetap ada untuk kompatibilitas layar/pengujian; selalu 0.
+const double ambangKeyakinan = 0.0;
 
 const kanalPrivasi = MethodChannel('id.apotekpribadi.app/privasi');
 

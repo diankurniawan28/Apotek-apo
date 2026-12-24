@@ -120,10 +120,21 @@ void main() {
             await tester.tap(send);
             await tester.pumpAndSettle();
             expect(diperiksa.last, orderedEquals(lama));
-            expect(kiriman, isEmpty);
-            expect(find.textContaining('Foto ditahan'), findsOneWidget);
+            expect(find.textContaining('Foto ditahan'), findsWidgets);
             expect(tester.widget<CheckboxListTile>(check).value, isFalse);
             expect(find.text('Kembali ke input manual'), findsOneWidget);
+            // Jalan keluar terakhir: tombol 'Tetap pakai foto ini' mengirim
+            // foto yang sama tanpa input manual (keputusan owner v0.19.1).
+            final sebelum = kiriman.length;
+            await tester.tap(find.byKey(const ValueKey('tetap-pakai-foto')));
+            await tester.pumpAndSettle();
+            expect(kiriman.length, sebelum + 1);
+            expect(base64Decode(jsonDecode(kiriman.last)['contents'][0]['parts'][0]['inlineData']['data'] as String),
+                orderedEquals(lama));
+            expect(find.textContaining('Foto ditahan'), findsNothing);
+            // Foto 'Tetap pakai' sudah terkirim; bersihkan untuk kelanjutan
+            // skenario pratinjau terakhir yang dijamin uji ini.
+            kiriman.clear();
             await tester.tap(check);
             await tester.pumpAndSettle();
           }

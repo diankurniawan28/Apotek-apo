@@ -19,6 +19,7 @@ class _FotoState extends State<FotoPage> {
   final reader = GeminiFotoService();
   final keyInput = TextEditingController();
   Uint8List? image;
+  Uint8List? ditahan;
   bool consent = false;
   bool busy = false;
   String message = '';
@@ -55,14 +56,13 @@ class _FotoState extends State<FotoPage> {
     image = await pilihFoto(camera);
   });
 
-  void send() => run(() async {
-    final png = image;
-    if (!consent || png == null) return;
-    consent = false;
+  Future<void> kirim([Uint8List? paksa]) => run(() async {
+    final png = paksa ?? image;
+    if (png == null) return;
+    if (paksa == null) consent = false;
     final akhir = Uint8List.fromList(png);
-    if (!await bolehKirimFoto(akhir)) {
-      message = 'Foto ditahan. Ada kemungkinan data rahasia atau teks kurang jelas. '
-          'Tutupi data, pilih ulang foto atau gunakan input manual.';
+    if (paksa == null && !await bolehKirimFoto(akhir)) {
+      setState(() => ditahan = akhir);
       return;
     }
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
@@ -110,7 +110,20 @@ class _FotoState extends State<FotoPage> {
               'Pemeriksaan lokal bisa melewatkan rahasia dan tidak menyamarkan gambar.'),
           CheckboxListTile(value: consent, onChanged: busy ? null : (v) => setState(() => consent = v == true),
             title: const Text('Saya sudah memeriksa gambar ini. Tidak ada pasien, resep, alamat, telepon, identitas atau data rahasia. Saya setuju mengirim ke Google.')),
-          FilledButton(onPressed: busy || !consent ? null : send, child: const Text('Kirim ke Gemini')),
+          FilledButton(onPressed: busy || !consent ? null : () => kirim(), child: const Text('Kirim ke Gemini')),
+        ],
+        if (ditahan != null) ...[
+          const Text('Foto ditahan: ada tanda data rahasia (label PIN atau deretan digit). '
+              'Periksa dulu; bila yakin tidak ada data rahasia, lanjutkan dengan risiko Anda.'),
+          FilledButton.tonal(
+            key: const ValueKey('tetap-pakai-foto'),
+            onPressed: busy ? null : () {
+              final foto = ditahan;
+              setState(() { ditahan = null; });
+              if (foto != null) kirim(foto);
+            },
+            child: const Text('Tetap pakai foto ini'),
+          ),
         ],
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Kembali ke input manual')),
       ],

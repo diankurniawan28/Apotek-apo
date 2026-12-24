@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'resep_repository.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
@@ -50,6 +52,10 @@ class TransaksiRepository {
   final JurnalRepository _jurnalRepository;
   final Uuid _uuid;
   final DateTime Function() _clock;
+
+  /// Dipicu setelah transaksi penjualan benar-benar COMMIT; pemiliknya
+  /// (koordinator auto-sync) yang menangani kegagalan sinkronisasi.
+  void Function()? onPenjualanTersimpan;
 
   Database get _db => _appDb.db;
 
@@ -294,7 +300,7 @@ class TransaksiRepository {
     for (var attempt = 0; attempt <= 3; attempt++) {
       var hakDipakai = false;
       try {
-        return await _db.transaction((txn) async {
+        final detail = await _db.transaction((txn) async {
       final pengaturan =
           await _pengaturanRepository.getPengaturanInExecutor(txn);
       final hasV7 = await hasV7Fase4Schema(txn);
@@ -1183,13 +1189,19 @@ class TransaksiRepository {
         _appDb.gunakanHakSerah(linkedResep.id);
         hakDipakai = true;
       }
-      return TransaksiDetail(
+      final detail = TransaksiDetail(
         transaksi: transaksi,
         infoFarmasi: infoRow,
         items: itemDetails,
         returList: const <ReturPenjualanDetail>[],
       );
+      return detail;
         });
+        // COMMIT sudah sukses saat blok transaction selesai; baru picu sync.
+        unawaited(
+          Future<void>.sync(() => onPenjualanTersimpan?.call()),
+        );
+        return detail;
       } on DatabaseException catch (e) {
         if (hakDipakai) {
           // SQLite dapat membiarkan transaksi terbuka setelah COMMIT ditolak.

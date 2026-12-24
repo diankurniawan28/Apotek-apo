@@ -29,6 +29,7 @@ import 'package:apotek_app/data/repositories/stok_repository.dart';
 import 'package:apotek_app/data/repositories/supplier_repository.dart';
 import 'package:apotek_app/data/repositories/sync_repository.dart';
 import 'package:apotek_app/data/repositories/sync_db_helper.dart';
+import 'package:apotek_app/data/repositories/auto_sync_coordinator.dart';
 import 'package:apotek_app/data/repositories/target_penjualan_repository.dart';
 import 'package:apotek_app/data/repositories/transaksi_repository.dart';
 import 'package:apotek_app/domain/enums/akuntansi_enums.dart';
@@ -152,6 +153,9 @@ class _DeviceEnv {
   final SupplierRepository supplierRepo;
   final PembelianRepository pembelianRepo;
   final SyncRepository syncRepo;
+
+  String? deviceCode;
+  String? deviceId;
   late final TransaksiRepository trxRepo;
   late final StokOpnameRepository soRepo;
   late final PenggunaRepository penggunaRepo;
@@ -12008,4 +12012,350 @@ s.serve_forever()
       expect(await devB.appDb.db.query('jadwal_shift'), hasLength(1));
     });
   });
+
+  grupV019();
+}
+
+/// grup v0.19.0: 3+ perangkat (2 HP kasir A/B + pendamping C = simulasi
+/// Windows), auto-sync berkala, dan jual barengan batch sama.
+void grupV019() {
+  group('v0.19.0 — Multi-perangkat 3 perangkat, auto-sync, jual barengan', () {
+  late _LocalSyncTestServer server;
+  late _DeviceEnv devA;
+  late _DeviceEnv devB;
+  late _DeviceEnv devC;
+  late DateTime clockA;
+  late DateTime clockB;
+  late DateTime clockC;
+
+  Future<void> pairAandBandC() async {
+    await devA.syncRepo.bootstrapAsPrimary(
+      serverUrl: server.baseUrl,
+      bootstrapSecret: server.bootstrapSecret,
+      deviceName: 'HP Kasir 1',
+    );
+    final stateA = await devA.syncRepo.getSyncState();
+    devA.deviceCode = stateA.deviceCode;
+    devA.deviceId = stateA.deviceId;
+    final codeB = await devA.syncRepo.createPairingCode();
+    final stateB = await devB.syncRepo.claimAsCompanion(
+      serverUrl: server.baseUrl,
+      pairingCode: codeB.pairingCode,
+      deviceName: 'HP Kasir 2',
+    );
+    devB.deviceCode = stateB.deviceCode;
+    devB.deviceId = stateB.deviceId;
+    final codeC = await devA.syncRepo.createPairingCode();
+    final stateC = await devC.syncRepo.claimAsCompanion(
+      serverUrl: server.baseUrl,
+      pairingCode: codeC.pairingCode,
+      deviceName: 'Pendamping Windows',
+    );
+    devC.deviceCode = stateC.deviceCode;
+    devC.deviceId = stateC.deviceId;
+  }
+
+  Future<void> syncAllDevices() async {
+    await devA.syncRepo.syncNow();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    await devB.syncRepo.syncNow();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    await devC.syncRepo.syncNow();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    await devA.syncRepo.syncNow();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    await devB.syncRepo.syncNow();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    await devC.syncRepo.syncNow();
+  }
+
+  setUp(() async {
+    clockA = DateTime(2026, 12, 20, 8, 0);
+    clockB = DateTime(2026, 12, 20, 8, 1);
+    clockC = DateTime(2026, 12, 20, 8, 2);
+    server = _LocalSyncTestServer();
+    await server.start();
+    devA = _DeviceEnv(
+      appDb: await AppDatabase.openForTesting(
+        factory: databaseFactoryFfiNoIsolate,
+      ),
+      clock: () => clockA,
+    );
+    devB = _DeviceEnv(
+      appDb: await AppDatabase.openForTesting(
+        factory: databaseFactoryFfiNoIsolate,
+      ),
+      clock: () => clockB,
+    );
+    devC = _DeviceEnv(
+      appDb: await AppDatabase.openForTesting(
+        factory: databaseFactoryFfiNoIsolate,
+      ),
+      clock: () => clockC,
+    );
+  });
+
+  tearDown(() async {
+    await devA.close();
+    await devB.close();
+    await devC.close();
+    await server.stop();
+  });
+
+  test('Semua event dari 3 perangkat sampai, idempoten, server_seq konsisten',
+      () async {
+    await pairAandBandC();
+    const obat = Obat(
+      id: 'obat-v019', kodeSku: 'SKU-V019', namaObat: 'Obat Uji 3 Perangkat',
+      golonganObat: GolonganObat.bebas, jenisSp: JenisSp.reguler,
+      wajibResep: false, lemariKhususNpp: false, satuanDasar: 'Tablet',
+      hargaJualDasar: 1000, hargaBeliReferensi: 800,
+      createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z',
+    );
+    const satuan = SatuanObat(
+      id: 'v019-tablet', obatId: 'obat-v019', namaSatuan: 'Tablet',
+      faktorKeDasar: 1, isSatuanDasar: true, hargaJual: 1000,
+      isSatuanJualDefault: true,
+    );
+    await devA.obatRepo.saveObat(obat: obat, satuanList: const [satuan]);
+
+    // Setiap perangkat menulis data berbeda lewat jalur normal masing-masing.
+    final apjC = await devC.penggunaRepo.buatPengguna(
+      nama: 'APJ Pendamping C', peran: PeranPengguna.apj, pin: '123456',
+      nomorSipa: 'SIPA-C-V019',
+      pinIterationsOverride: PinHasher.minIterations,
+    );
+    final memberC = await MemberRepository(
+      devC.appDb, clock: () => clockC,
+    ).simpanMember(
+      nama: 'Member dari C', telepon: '08111111111',
+      aktorId: apjC.id,
+    );
+
+    await syncAllDevices();
+
+    // Obat dari A sampai di B dan C; member dari C sampai di A dan B.
+    expect(
+      (await devB.obatRepo.listObatSummaries(
+        hariIni: clockB, query: 'Obat Uji 3 Perangkat',
+      ))
+          .items,
+      hasLength(1),
+    );
+    expect(
+      (await devC.obatRepo.listObatSummaries(
+        hariIni: clockC, query: 'Obat Uji 3 Perangkat',
+      ))
+          .items,
+      hasLength(1),
+    );
+    final memberRepoB = MemberRepository(devB.appDb, clock: () => clockB);
+    final memberRepoA = MemberRepository(devA.appDb, clock: () => clockA);
+    final memberA = (await memberRepoA.listMember(hanyaAktif: false)).firstOrNull;
+    final memberB = (await memberRepoB.listMember(hanyaAktif: false)).firstOrNull;
+
+
+    expect(memberA, isNotNull, reason: 'member dari C harus sampai di A');
+    expect(memberB, isNotNull, reason: 'member dari C harus sampai di B');
+    expect(memberA!.member.id, memberC.id);
+    expect(memberB!.member.id, memberC.id);
+
+    // Idempoten: sync berulang tidak menambah baris.
+    await syncAllDevices();
+    await syncAllDevices();
+    expect(await memberRepoA.listMember(hanyaAktif: false), hasLength(1));
+    expect(await devB.appDb.db.query('obat'), hasLength(1));
+
+    // server_seq di semua perangkat konsisten dengan server.
+    final stateA = await devA.syncRepo.getSyncState();
+    final stateB = await devB.syncRepo.getSyncState();
+    final stateC = await devC.syncRepo.getSyncState();
+    expect(stateA.lastPulledSeq, server._events.length);
+    expect(stateB.lastPulledSeq, server._events.length);
+    expect(stateC.lastPulledSeq, server._events.length);
+    expect(server._eventSeqById.values, everyElement(lessThanOrEqualTo(
+      server._events.length,
+    )));
+  });
+
+  test('Jual barengan batch sama dari 2 HP: online dan offline', () async {
+    await pairAandBandC();
+    const obat = Obat(
+      id: 'obat-bareng', kodeSku: 'SKU-BARENG', namaObat: 'Obat Bareng',
+      golonganObat: GolonganObat.bebas, jenisSp: JenisSp.reguler,
+      wajibResep: false, lemariKhususNpp: false, satuanDasar: 'Tablet',
+      hargaJualDasar: 2000, hargaBeliReferensi: 1500,
+      createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z',
+    );
+    const satuan = SatuanObat(
+      id: 'bareng-tablet', obatId: 'obat-bareng', namaSatuan: 'Tablet',
+      faktorKeDasar: 1, isSatuanDasar: true, hargaJual: 2000,
+      isSatuanJualDefault: true,
+    );
+    await devA.obatRepo.saveObat(obat: obat, satuanList: const [satuan]);
+    await devA.stokRepo.catatStokMasuk(
+      obatId: obat.id,
+      jenisMutasi: JenisMutasi.saldoAwal,
+      nomorBatch: 'BATCH-BARENG',
+      tanggalEdInput: '12/2027',
+      satuan: satuan,
+      qtyInput: 10,
+      hargaBeliSatuanInput: 1500,
+    );
+
+    // Stok awal sampai ke B dan C.
+    await syncAllDevices();
+    final saldoB = await devB.stokRepo.listBatchSummaries(obat.id);
+    final saldoC = await devC.stokRepo.listBatchSummaries(obat.id);
+    expect(saldoB.single.saldoAktif, 10);
+    expect(saldoC.single.saldoAktif, 10);
+
+    // Mode online: dua HP menjual batch sama bersamaan.
+    Future<TransaksiDetail> jual(_DeviceEnv perangkat, {int qty = 3}) =>
+        perangkat.trxRepo.simpanPenjualan(
+          items: [
+            CartItemRequest(obat: obat, satuan: satuan, qtyInput: qty),
+          ],
+          infoFarmasi: const InfoFarmasiInput(),
+          metodeBayar: MetodeBayar.tunai,
+          nominalDiterima: 2000 * qty,
+        );
+
+    final jualA = jual(devA);
+    final jualB = jual(devB);
+    await Future.wait([jualA, jualB]);
+
+    // Stok lokal masing-masing berkurang 3, tidak minus.
+    expect((await devA.stokRepo.listBatchSummaries(obat.id)).single.saldoAktif,
+        7);
+    expect((await devB.stokRepo.listBatchSummaries(obat.id)).single.saldoAktif,
+        7);
+
+    await syncAllDevices();
+
+    // Setelah sync: stok akhir = 10 - 2 penjualan = 4 di KETIGA perangkat,
+    // tanpa duplikat nota atau mutasi.
+    for (final dev in [devA, devB, devC]) {
+      final saldo = (await dev.stokRepo.listBatchSummaries(obat.id)).single;
+      expect(saldo.saldoAktif, 4, reason: 'stok di perangkat uji');
+      expect(
+        await dev.appDb.db.query('transaksi'),
+        hasLength(2),
+        reason: 'nota dari A dan B di perangkat uji',
+      );
+      final mutasi = await dev.appDb.db.query(
+        'mutasi_stok',
+        where: 'jenis_mutasi = ?',
+        whereArgs: [JenisMutasi.penjualanDispensing.dbValue],
+      );
+      expect(mutasi, hasLength(2),
+          reason: '2 mutasi penjualan di perangkat ketiga');
+    }
+
+    // Mode offline: B dan C menjual batch sama tanpa server (server tetap
+    // jalan, cukup tidak memanggil sync sampai kedua penjualan selesai).
+
+    final jualB2 = jual(devB, qty: 2);
+    final jualC2 = jual(devC, qty: 2);
+    await Future.wait([jualB2, jualC2]);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    // Stok offline masing-masing berkurang dari stok yang diketahui (4).
+    expect((await devB.stokRepo.listBatchSummaries(obat.id)).single.saldoAktif,
+        2);
+    expect((await devC.stokRepo.listBatchSummaries(obat.id)).single.saldoAktif,
+        2);
+
+    await syncAllDevices();
+
+    // Setelah sync offline: stok = 4 - 2 - 2 = 0 di ketiganya, tanpa minus.
+    for (final dev in [devA, devB, devC]) {
+      final saldo = (await dev.stokRepo.listBatchSummaries(obat.id)).single;
+      expect(saldo.saldoAktif, 0,
+          reason: 'stok akhir offline di perangkat ketiga');
+      expect(
+        await dev.appDb.db.query('transaksi'),
+        hasLength(4),
+        reason: '4 nota total di perangkat ketiga',
+      );
+      final mutasi = await dev.appDb.db.query(
+        'mutasi_stok',
+        where: 'jenis_mutasi = ?',
+        whereArgs: [JenisMutasi.penjualanDispensing.dbValue],
+      );
+      expect(mutasi, hasLength(4),
+          reason: '4 mutasi penjualan di perangkat ketiga');
+      expect(saldo.ditahanRekonsiliasi, isFalse,
+          reason: 'stok tidak minus, tidak ditahan rekonsiliasi');
+    }
+  });
+
+  test('Auto-sync: timer 45 detik dan pemicu pasca-penjualan', () async {
+    final jamAuto = DateTime(2026, 12, 20, 9, 0);
+    final devAuto = _DeviceEnv(
+      appDb: await AppDatabase.openForTesting(
+        factory: databaseFactoryFfiNoIsolate,
+      ),
+      clock: () => jamAuto,
+    );
+    addTearDown(devAuto.close);
+    await devAuto.syncRepo.bootstrapAsPrimary(
+      serverUrl: server.baseUrl,
+      bootstrapSecret: server.bootstrapSecret,
+      deviceName: 'HP Auto',
+    );
+    final autoSync = AutoSyncCoordinator(
+      syncRepository: devAuto.syncRepo,
+      transaksiRepository: devAuto.trxRepo,
+      interval: const Duration(milliseconds: 50),
+    );
+    autoSync.start();
+    addTearDown(autoSync.dispose);
+
+    // Timer periodik jalan meski tanpa transaksi.
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    final state = await devAuto.syncRepo.getSyncState();
+    expect(state.lastSyncAt, isNotNull);
+
+    // Pemicu pasca-penjualan: transaksi tersimpan lalu event terkirim.
+    const obat = Obat(
+      id: 'obat-auto', kodeSku: 'SKU-AUTO', namaObat: 'Obat Auto Sync',
+      golonganObat: GolonganObat.bebas, jenisSp: JenisSp.reguler,
+      wajibResep: false, lemariKhususNpp: false, satuanDasar: 'Tablet',
+      hargaJualDasar: 500, hargaBeliReferensi: 400,
+      createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z',
+    );
+    const satuan = SatuanObat(
+      id: 'auto-tablet', obatId: 'obat-auto', namaSatuan: 'Tablet',
+      faktorKeDasar: 1, isSatuanDasar: true, hargaJual: 500,
+      isSatuanJualDefault: true,
+    );
+    await devAuto.obatRepo.saveObat(obat: obat, satuanList: const [satuan]);
+    await devAuto.stokRepo.catatStokMasuk(
+      obatId: obat.id,
+      jenisMutasi: JenisMutasi.saldoAwal,
+      nomorBatch: 'BATCH-AUTO',
+      tanggalEdInput: '12/2027',
+      satuan: satuan,
+      qtyInput: 5,
+      hargaBeliSatuanInput: 400,
+    );
+    await devAuto.trxRepo.simpanPenjualan(
+      items: [
+        const CartItemRequest(obat: obat, satuan: satuan, qtyInput: 1),
+      ],
+      infoFarmasi: const InfoFarmasiInput(),
+      metodeBayar: MetodeBayar.tunai,
+      nominalDiterima: 500,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    // Penjualan di-push ke server oleh pemicu pasca-transaksi.
+    expect(server._events.any((e) => e['event_type'] == 'transaksi_created'), isTrue);
+  });
+  });
+}
+
+class FakeClock {
+  FakeClock(this.now);
+  final DateTime Function() now;
 }

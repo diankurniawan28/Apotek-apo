@@ -33,6 +33,7 @@ import 'data/repositories/stok_opname_repository.dart';
 import 'data/repositories/stok_repository.dart';
 import 'data/repositories/supplier_repository.dart';
 import 'data/repositories/sync_repository.dart';
+import 'data/repositories/auto_sync_coordinator.dart';
 import 'data/repositories/target_penjualan_repository.dart';
 import 'data/repositories/transaksi_repository.dart';
 import 'data/repositories/usul_belanja_repository.dart';
@@ -78,6 +79,11 @@ Future<void> main() async {
     appDb,
     jurnalRepository: JurnalRepository(appDb),
   );
+  final autoSyncCoordinator = AutoSyncCoordinator(
+    syncRepository: syncRepository,
+    transaksiRepository: transaksiRepository,
+  );
+  autoSyncCoordinator.start();
   final penggunaRepository = PenggunaRepository(appDb);
   final shiftRepository = ShiftRepository(
     appDb,

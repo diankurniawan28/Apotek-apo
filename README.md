@@ -74,6 +74,17 @@ CI kandidat `ea91211` hijau penuh: analyze & test (UTC dan Asia/Jakarta), Window
 
 Patch v0.18.1+52 (audit QA [run 51432595575](https://github.com/diankurniawan28/Apotek-apo/actions/runs/51432595575) hijau 4/4): dua perbaikan pasca-audit. Pertama, fallback perbandingan uang keluar pada penerimaan rekonsiliasi dihapus; keputusan APJ kini dikenali hanya dari hash keputusan penuh (`_idBuktiTempo`: id tiket + bukti + alasan + metadata), sehingga dua keputusan berbeda untuk bukti sama tetap tersimpan dan tampil di Riwayat. Kedua, `digitBerisiko` diperketat: uang hanya nominalnya yang diizinkan, kode berformat butuh awalan huruf, dan `NO. 1234`, `Total Rp 10.000 4826`, `12.34` kini ditahan; kontrol harga, ED, tanggal dan faktur tetap lolos, PIN jelas dan samar tetap tertahan 400/400.
 
+## Multi-perangkat & sinkron otomatis (`v0.19.0`)
+
+Fase ini memperluas sinkronisasi dari 2 perangkat ke 3 perangkat atau lebih, dan menambahkan sinkron otomatis sehingga kasir tidak perlu menekan tombol sinkron setiap selesai menjual.
+
+- **Uji 3 perangkat end-to-end:** perangkat A (utama), B (kasir kedua), dan C (pendamping) berpasangan ke server uji yang sama. Semua event dari ketiganya sampai, idempoten (event_id sama tidak diduplikasi), dan `server_seq` konsisten. Jual barengan batch sama dari 2 HP, saat online maupun offline, tetap menghasilkan stok akhir sama di ketiga perangkat tanpa nota atau mutasi ganda.
+- **Sinkron otomatis berkala:** `AutoSyncCoordinator` menjalankan siklus tarik/push tiap 45 detik selama aplikasi terbuka dan perangkat sudah berpasangan. Gagal jaringan diam-diam dan dicoba lagi pada siklus berikutnya; transaksi tidak pernah gagal karena sinkron.
+- **Pemicu pasca-transaksi:** setelah penjualan tersimpan (COMMIT sukses), sinkron dipicu segera di latar (`fire-and-forget`), sehingga event masuk server targetnya dalam hitungan detik saat online.
+- **Windows:** job `windows_test_and_build` di CI menguji suite data, build rilis x64, lalu mengemas `apotek-app-windows.zip` beserta `SHA256SUMS.txt` sebagai artifact. Cara pasang tetap di bagian Windows 1 di atas.
+
+**Batas verifikasi fase ini:** uji 3 perangkat dijalankan sebagai tes integrasi SQLite + server uji lokal di CI (emulasi perangkat), belum uji HP fisik atau Windows desktop secara manual. Uji otomatis memverifikasi logika multi-perangkat, bukan perilaku jaringan Tailscale produksi. Pengujian fisik 3 perangkat dan sinkron Windows tetap menjadi bagian QA rilis.
+
 ## Status & Riwayat Fase Pengembangan
 
 Lihat [GitHub Releases](https://github.com/diankurniawan28/Apotek-apo/releases/latest) untuk versi APK yang sudah terbit. Tabel ini juga mencatat pekerjaan yang sedang disiapkan.

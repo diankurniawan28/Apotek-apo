@@ -55,7 +55,12 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Kategori: harga, faktur, aman, pin_jelas, pin_samar, kosong,
   // pin_tanpa_label (baru v0.19.1).
-  const kategori = ['harga', 'faktur', 'aman', 'pin_jelas', 'pin_samar', 'kosong', 'pin_tanpa_label'];
+  // Dipecah per job CI via env KATEGORI (dipisah koma) agar run tidak timeout.
+  final kategori = const String.fromEnvironment('KATEGORI',
+          defaultValue: 'harga,faktur,aman,pin_jelas,pin_samar,kosong,pin_tanpa_label')
+      .split(',')
+      .where((e) => e.isNotEmpty)
+      .toList();
   for (final k in kategori) {
     var fp = 0, fn = 0, gagalBaca = 0;
     for (var i = 0; i < 200; i++) {

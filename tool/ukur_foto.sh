@@ -14,20 +14,3 @@ for i in {1..450}; do
   sleep 2
 done
 grep -q 'UKUR_SELESAI benar=true' "$RUNNER_TEMP/ukur.txt" || { tail -50 "$RUNNER_TEMP/ukur.txt"; exit 1; }
-adb shell pm clear id.apotekpribadi.app >/dev/null || true
-adb uninstall id.apotekpribadi.app >/dev/null || true
-adb install build/app/outputs/flutter-apk/distribusi.apk
-adb logcat -c
-adb shell am start -W -n id.apotekpribadi.app/.MainActivity || true
-adb logcat -c
-sleep 5
-for i in {1..3000}; do
-  adb logcat -d -s flutter:I AndroidRuntime:E > "$RUNNER_TEMP/distribusi.txt"
-  if grep -q 'DISTRIBUSI_SELESAI' "$RUNNER_TEMP/distribusi.txt"; then
-    grep 'DISTRIBUSI' "$RUNNER_TEMP/distribusi.txt" | tee -a "$GITHUB_STEP_SUMMARY"
-    exit 0
-  fi
-  sleep 2
-done
-tail -50 "$RUNNER_TEMP/distribusi.txt"
-exit 1

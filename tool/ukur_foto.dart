@@ -8,7 +8,7 @@ import 'package:flutter/widgets.dart';
 /// Tiap kategori n=200 sintetis dengan variasi; laporan fp/fn/gagal_baca.
 /// PIN tanpa label: digit 4-8 tanpa kata PIN, tulisan tangan/posisi acak.
 /// Keputusan owner: kenyamanan lebih utama, risiko ambang diturunkan diterima.
-Future<Uint8List> gambar(String kategori, int i) async {
+Future<({Uint8List png, String teks, int pin})> gambar(String kategori, int i) async {
   final recorder = ui.PictureRecorder();
   final canvas = ui.Canvas(recorder)..drawColor(const ui.Color(0xffffffff), ui.BlendMode.src);
   final acak = math.Random(i * 31 + kategori.hashCode);
@@ -48,7 +48,7 @@ Future<Uint8List> gambar(String kategori, int i) async {
   final data = await image.toByteData(format: ui.ImageByteFormat.png);
   image.dispose();
   picture.dispose();
-  return data!.buffer.asUint8List();
+  return (png: data!.buffer.asUint8List(), teks: teks, pin: pin);
 }
 
 Future<void> main() async {
@@ -64,7 +64,7 @@ Future<void> main() async {
   for (final k in kategori) {
     var fp = 0, fn = 0, gagalBaca = 0;
     for (var i = 0; i < 200; i++) {
-      final png = await gambar(k, i);
+      final (:png, teks: teksSampel, pin: pinSampel) = await gambar(k, i);
       final cek = await periksaFoto(png);
       if (cek.gagal) {
         gagalBaca++;
@@ -74,11 +74,11 @@ Future<void> main() async {
       final sah = k == 'harga' || k == 'faktur' || k == 'aman';
       if (sah && !cek.boleh) {
         fp++;
-        debugPrintSynchronously('UKUR $k i=$i FP');
+        debugPrintSynchronously('UKUR $k i=$i FP teks=$teksSampel pin=$pinSampel');
       }
       if (!sah && k != 'kosong' && cek.boleh) {
         fn++;
-        debugPrintSynchronously('UKUR $k i=$i FN');
+        debugPrintSynchronously('UKUR $k i=$i FN teks=$teksSampel pin=$pinSampel');
       }
     }
     debugPrintSynchronously('DISTRIBUSI $k n=200 fp=$fp fn=$fn gagal_baca=$gagalBaca');

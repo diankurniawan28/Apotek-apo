@@ -101,7 +101,7 @@ class MainActivity : FlutterActivity() {
                         val lines = if (task.isSuccessful) task.result.textBlocks.flatMap { it.lines } else null
                         if (lines != null) {
                             for (l in lines) {
-                                android.util.Log.i("UKUR_OCR", "teks=[${l.text}] n="${l.confidence}")
+                                android.util.Log.i("UKUR_OCR", "teks=[${l.text}] n=${l.confidence}")
                             }
                         }
                         result.success(lines?.map {

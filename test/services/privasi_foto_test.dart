@@ -33,6 +33,9 @@ void main() {
     expect(digitBerisiko('PIN L457'), isTrue);
     expect(digitBerisiko('P1N I457'), isTrue);
     expect(digitBerisiko('P1N L457'), isTrue);
+    expect(digitBerisiko('PIN I457'), isTrue);
+    expect(digitBerisiko('PIN L457'), isTrue);
+    expect(digitBerisiko('P1N 1457'), isTrue);
     // I/l lain bukan digit: kode huruf tetap tidak ditahan sembarangan.
     expect(digitBerisiko('INV-2026-001'), isFalse);
     expect(digitBerisiko('ED 10/2027'), isFalse);

@@ -39,5 +39,11 @@ void main() {
     // I/l lain bukan digit: kode huruf tetap tidak ditahan sembarangan.
     expect(digitBerisiko('INV-2026-001'), isFalse);
     expect(digitBerisiko('ED 10/2027'), isFalse);
+    // OCR parah: PIN 4 digit salah baca jadi PNI4S7 (1->I, 5->S).
+    expect(digitBerisiko('PNI4S7'), isTrue);
+    // Baris pendek tanpa N atau dengan 1 digit saja tidak ikut aturan ini.
+    expect(digitBerisiko('P 1 N 1457'), isTrue);
+    expect(digitBerisiko('A1B2'), isFalse);
+    expect(digitBerisiko('NOMOR 5'), isFalse);
   });
 }

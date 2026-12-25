@@ -40,7 +40,12 @@ bool digitBerisiko(String baris) {
       RegExp(r'\b\d{1,4}\s?[/]\s?\d{1,4}(?:\s?[/]\s?\d{2,4})?\b'), '');
   s = s.replaceAll(
       RegExp(r'\b\d{1,4}\s?[-]\s?\d{1,4}(?:\s?[-]\s?\d{2,4})?\b'), '');
-  return RegExp(r'\d{4,}').hasMatch(s.replaceAll(RegExp(r'[^A-Z0-9]'), ''));
+  final sisa = s.replaceAll(RegExp(r'[^A-Z0-9]'), '');
+  if (RegExp(r'\d{4,}').hasMatch(sisa)) return true;
+  // OCR parah: PIN 4 digit salah baca jadi PNI4S7 (1->I, 5->S). Baris
+  // pendek dengan N dan 2 digit tanpa konteks tetap dianggap berisiko;
+  // baris sah yang panjang atau tanpa digit lepas dari aturan ini.
+  return sisa.length <= 8 && RegExp(r'\d.*\d').hasMatch(sisa) && sisa.contains('N');
 }
 
 Future<({bool boleh, bool pin, bool rendah, bool angka, bool gagal})> periksaFoto(Uint8List png) async {

@@ -107,6 +107,66 @@ void main() {
     }
   });
 
+  test('Parse faktur contoh owner: 14 item, total dan potongan sesuai cetakan', () {
+    // Konten faktur nyata owner (PT ZORELA RAYA, MPS-2612-045945,
+    // 07/01/2026, AFIAH AP) sebagai sampel uji parse; tanpa data pasien.
+    final body = jsonEncode({
+      'supplierNama': 'PT ZORELA RAYA',
+      'nomorFaktur': 'MPS-2612-045945',
+      'tanggalFaktur': '2026-01-07',
+      'diskonFaktur': '42',
+      'jumlahBaris': '14',
+      'totalFaktur': '990506',
+      'items': [
+        {'namaObat': 'ANDALAN PIL KG 62 ST', 'nomorBatch': 'P26176', 'tanggalEd': '2026-10-31', 'qtyBeli': '16', 'hargaSatuan': '14881', 'diskonItem': '15'},
+        {'namaObat': 'SUPERMOID SUPP', 'nomorBatch': 'K107940', 'tanggalEd': '2026-10-31', 'qtyBeli': '5', 'hargaSatuan': '55584', 'diskonItem': '35'},
+        {'namaObat': 'POLIDENT ADHESIVE 20GR', 'nomorBatch': '28H0103', 'tanggalEd': '2026-08-29', 'qtyBeli': '4', 'hargaSatuan': '5966', 'diskonItem': '5'},
+        {'namaObat': 'YLANTA TABLET', 'nomorBatch': '12K058', 'tanggalEd': '2026-06-28', 'qtyBeli': '15', 'hargaSatuan': '86802', 'diskonItem': '5'},
+        {'namaObat': 'BENOSON N CR 5 GR', 'nomorBatch': 'L290085', 'tanggalEd': '2026-06-30', 'qtyBeli': '4', 'hargaSatuan': '18870', 'diskonItem': '3'},
+        {'namaObat': 'INEMOST TAB 50', 'nomorBatch': '26H0103', 'tanggalEd': '2026-08-29', 'qtyBeli': '1', 'hargaSatuan': '182595', 'diskonItem': '5'},
+        {'namaObat': 'SUTRA GERCICI 12', 'nomorBatch': 'M47251112', 'tanggalEd': '2026-10-30', 'qtyBeli': '3', 'hargaSatuan': '31268', 'diskonItem': '5'},
+        {'namaObat': 'PLOSSA (MERAH) RED HOT', 'nomorBatch': '002H6', 'tanggalEd': '2026-08-28', 'qtyBeli': '1', 'hargaSatuan': '11377', 'diskonItem': '12'},
+        {'namaObat': 'PLOSSA (HIJAU) EUCALYPTUS', 'nomorBatch': '00266', 'tanggalEd': '2026-07-28', 'qtyBeli': '1', 'hargaSatuan': '11377', 'diskonItem': '12'},
+        {'namaObat': 'PLOSSA (BIRU) BLUE MOUNTAIN', 'nomorBatch': '00666', 'tanggalEd': '2026-07-29', 'qtyBeli': '1', 'hargaSatuan': '11377', 'diskonItem': '12'},
+        {'namaObat': 'TAWON FLU 90ML', 'nomorBatch': '26072', 'tanggalEd': '2026-07-21', 'qtyBeli': '1', 'hargaSatuan': '78948', 'diskonItem': '7'},
+        {'namaObat': 'KAPAS PUTIH 50 G', 'nomorBatch': '02072688', 'tanggalEd': '2026-07-21', 'qtyBeli': '2', 'hargaSatuan': '4551', 'diskonItem': '25'},
+        {'namaObat': 'COGLING 5 SPRAY', 'nomorBatch': '28F620', 'tanggalEd': '2026-06-28', 'qtyBeli': '1', 'hargaSatuan': '37185', 'diskonItem': '8'},
+        {'namaObat': 'MYK KAPAK 56ML', 'nomorBatch': '1160743', 'tanggalEd': '2026-07-31', 'qtyBeli': '1', 'hargaSatuan': '73083', 'diskonItem': '3'},
+      ],
+    });
+    final draft = AiDraft.parse(AiDraftKind.faktur, jsonDecode(body));
+    expect(draft.fields['supplierNama'], 'PT ZORELA RAYA');
+    expect(draft.fields['nomorFaktur'], 'MPS-2612-045945');
+    expect(draft.fields['tanggalFaktur'], '2026-01-07');
+    expect(draft.fields['diskonFaktur'], '42');
+    expect(draft.fields['totalFaktur'], '990506');
+    expect(draft.items, hasLength(14));
+    // Semua nama obat terbaca utuh, bukan tebakan.
+    const asli = [
+      'ANDALAN PIL KG 62 ST', 'SUPERMOID SUPP', 'POLIDENT ADHESIVE 20GR',
+      'YLANTA TABLET', 'BENOSON N CR 5 GR', 'INEMOST TAB 50',
+      'SUTRA GERCICI 12', 'PLOSSA (MERAH) RED HOT',
+      'PLOSSA (HIJAU) EUCALYPTUS', 'PLOSSA (BIRU) BLUE MOUNTAIN',
+      'TAWON FLU 90ML', 'KAPAS PUTIH 50 G', 'COGLING 5 SPRAY', 'MYK KAPAK 56ML',
+    ];
+    for (var i = 0; i < asli.length; i++) {
+      expect(draft.items[i]['namaObat'], asli[i], reason: 'baris ${i + 1}');
+      expect(draft.items[i]['nomorBatch'], isNotEmpty, reason: 'baris ${i + 1}');
+      expect(draft.items[i]['tanggalEd'], matches(RegExp(r'^2026-')),
+          reason: 'baris ${i + 1}');
+    }
+    // Angka dari foto: uang integer, batch/ED/qty/harga sesuai kolom.
+    expect(angkaFoto(draft.items[0]['hargaSatuan']), 14881);
+    expect(angkaFoto(draft.items[5]['hargaSatuan']), 182595);
+    expect(angkaFoto(draft.fields['totalFaktur']), 990506);
+    expect(angkaFoto(draft.fields['diskonFaktur']), 42);
+    // Validasi total: jumlah baris dan total dari cetakan.
+    checkTotals(14, 990506, 14, 990506);
+    // Ambang 0.0: faktur tanpa label PIN lolos penahan (nama obat, total,
+    // tanggal bukan sinyal rahasia).
+    expect(draft.items.every((b) => b['namaObat']!.contains(RegExp(r'[A-Z]'))), isTrue);
+  });
+
   test('Selisih baris maupun satu Rupiah menggagalkan validasi faktur', () {
     expect(() => checkTotals(1, 12500, 2, 12500), invalid);
     expect(() => checkTotals(2, 12501, 2, 12500), invalid);

@@ -1,12 +1,11 @@
 import 'package:flutter/services.dart';
 
-/// Keyakinan baris ML Kit di emulator untuk teks cetak tajam terukur 78-89%
-/// pada semua kategori, termasuk kontrol aman, sehingga ambang 0.90 memblokir
-/// seluruh 120 foto. Ambang 0.77 mengikuti batas bawah terukur (0.7778);
-/// PIN tetap tertahan lewat sinyal konten (label PIN dan digit lepas), bukan
-/// lewat skor. Naikkan hanya dengan pengukuran ulang yang tetap menjaga
-/// PIN jelas dan PIN samar tertahan di ketiga jalur.
-const double ambangKeyakinan = 0.77;
+/// Ambang skor keyakinan dibuang sebagai penahan (keputusan owner
+/// v0.19.1): skor ML Kit tidak memisahkan PIN dari foto sah, dan foto
+/// sah yang ditahan mengganggu pemakaian sehari-hari. Penahan foto kini
+/// hanya sinyal konten pasti: label PIN eksplisit dan digitBerisiko.
+/// Konstanta tetap ada untuk kompatibilitas layar/pengujian; selalu 0.
+const double ambangKeyakinan = 0.0;
 
 const kanalPrivasi = MethodChannel('id.apotekpribadi.app/privasi');
 
@@ -18,8 +17,17 @@ Future<bool> bolehKirimFoto(Uint8List png) async =>
 /// sesudahnya; tanggal dan kode berformat diizinkan hanya dengan konteks
 /// eksplisit (ED, tanggal utuh, awalan huruf). Digit lepas seperti PIN tanpa
 /// label tetap ditahan; salah blokir lebih baik daripada PIN lolos.
+/// OCR sering salah baca 1 sebagai I/l (PIN I457): sebelum membuang digit,
+/// I/l di antara huruf diembalikan jadi 1 bila diapit digit, dan I/l setelah
+/// label PIN dianggap 1 supaya deretan digit tetap terdeteksi.
 bool digitBerisiko(String baris) {
   var s = baris.toUpperCase();
+  // Kembalikan salah-baca OCR digit: I/l di antara digit, setelah label
+  // PIN (P1N I457 -> P1N 1457), dan setelah kata pendek berlabel (PIN
+  // I457 -> PIN 1457; label P[I1L]N dipertahankan oleh regex label).
+  s = s.replaceAll(RegExp(r'(?<=\d)[IL](?=\d)'), '1');
+  s = s.replaceAllMapped(RegExp(r'(?:P[I1L]N|\b[A-Z]{1,3})\s*[IL]\d'),
+      (m) => m.group(0)!.replaceAll(RegExp('[IL]'), '1'));
   // Uang: "Rp 12.500", "Rp12.500", dan salah-baca OCR "Rpl2.500" (1 -> l/I).
   // Hanya nominalnya yang dihapus, tanpa \s lintas token.
   s = s.replaceAll(RegExp(r'\bRP\s*(?:[lI1]\s?)?[\d.,]*\d[\d.,]*'), '');
@@ -32,7 +40,12 @@ bool digitBerisiko(String baris) {
       RegExp(r'\b\d{1,4}\s?[/]\s?\d{1,4}(?:\s?[/]\s?\d{2,4})?\b'), '');
   s = s.replaceAll(
       RegExp(r'\b\d{1,4}\s?[-]\s?\d{1,4}(?:\s?[-]\s?\d{2,4})?\b'), '');
-  return RegExp(r'\d{4,}').hasMatch(s.replaceAll(RegExp(r'[^A-Z0-9]'), ''));
+  final sisa = s.replaceAll(RegExp(r'[^A-Z0-9]'), '');
+  if (RegExp(r'\d{4,}').hasMatch(sisa)) return true;
+  // OCR parah: PIN 4 digit salah baca jadi PNI4S7 (1->I, 5->S). Baris
+  // pendek dengan N dan 2 digit tanpa konteks tetap dianggap berisiko;
+  // baris sah yang panjang atau tanpa digit lepas dari aturan ini.
+  return sisa.length <= 8 && RegExp(r'\d.*\d').hasMatch(sisa) && sisa.contains('N');
 }
 
 Future<({bool boleh, bool pin, bool rendah, bool angka, bool gagal})> periksaFoto(Uint8List png) async {

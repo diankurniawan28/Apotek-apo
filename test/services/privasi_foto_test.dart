@@ -28,5 +28,22 @@ void main() {
     expect(digitBerisiko('Kode akses 12.34'), isTrue);
     expect(digitBerisiko('NO. 1234'), isTrue);
     expect(digitBerisiko('NO.1234'), isTrue);
+    // Salah-baca OCR 1 -> I/l tetap ditahan (FN pin_samar run 51651209253).
+    expect(digitBerisiko('PIN I457'), isTrue);
+    expect(digitBerisiko('PIN L457'), isTrue);
+    expect(digitBerisiko('P1N I457'), isTrue);
+    expect(digitBerisiko('P1N L457'), isTrue);
+    expect(digitBerisiko('PIN I457'), isTrue);
+    expect(digitBerisiko('PIN L457'), isTrue);
+    expect(digitBerisiko('P1N 1457'), isTrue);
+    // I/l lain bukan digit: kode huruf tetap tidak ditahan sembarangan.
+    expect(digitBerisiko('INV-2026-001'), isFalse);
+    expect(digitBerisiko('ED 10/2027'), isFalse);
+    // OCR parah: PIN 4 digit salah baca jadi PNI4S7 (1->I, 5->S).
+    expect(digitBerisiko('PNI4S7'), isTrue);
+    // Baris pendek tanpa N atau dengan 1 digit saja tidak ikut aturan ini.
+    expect(digitBerisiko('P 1 N 1457'), isTrue);
+    expect(digitBerisiko('A1B2'), isFalse);
+    expect(digitBerisiko('NOMOR 5'), isFalse);
   });
 }

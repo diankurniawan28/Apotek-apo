@@ -99,6 +99,11 @@ class MainActivity : FlutterActivity() {
                         reader.close()
                         bitmap.recycle()
                         val lines = if (task.isSuccessful) task.result.textBlocks.flatMap { it.lines } else null
+                        if (lines != null) {
+                            for (l in lines) {
+                                android.util.Log.i("UKUR_OCR", "teks=[${l.text}] n=${l.confidence}")
+                            }
+                        }
                         result.success(lines?.map {
                             mapOf("teks" to it.text, "nilai" to it.confidence.toDouble())
                         })

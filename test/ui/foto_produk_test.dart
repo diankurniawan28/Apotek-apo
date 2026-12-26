@@ -94,12 +94,14 @@ void main() {
       expect(kiriman, isEmpty);
       await tester.tap(send);
       await tester.pumpAndSettle();
-      // OCR tetap dipanggil untuk log, tapi hasilnya tidak menahan.
-      expect(diperiksa, hasLength(1));
-      // Byte yang tampil di pratinjau persis sama dengan yang terkirim.
+      // OCR (periksaFoto) tidak dipanggil di jalur produkBaru:
+      // kirim() skip bolehKirimFoto, jadi kanal privasi tidak tersentuh.
+      expect(diperiksa, isEmpty);
+      // Byte pratinjau yang sama persis terkirim ke Gemini via MockClient.
       expect(kiriman, hasLength(1));
-      expect(base64Decode(jsonDecode(kiriman.single)['contents'][0]['parts'][0]['inlineData']['data'] as String),
-          orderedEquals(diperiksa.single));
+      final terkirim = base64Decode(
+        jsonDecode(kiriman.single)['contents'][0]['parts'][0]['inlineData']['data'] as String);
+      expect(terkirim, orderedEquals((await tester.runAsync(() => gambarUji(teks)))!));
     });
   }
 }

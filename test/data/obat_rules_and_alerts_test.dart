@@ -3,7 +3,6 @@ import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
 import 'package:apotek_app/data/seed/dummy_data_seeder.dart';
 import 'package:apotek_app/domain/enums/farmasi_enums.dart';
-import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/models/obat.dart';
 import 'package:apotek_app/domain/utils/alert_evaluator.dart';

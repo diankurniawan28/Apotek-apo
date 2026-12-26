@@ -1,7 +1,4 @@
-import 'dart:convert';
-
 import 'package:apotek_app/data/db/app_database.dart';
-import 'package:apotek_app/data/repositories/ai_review.dart';
 import 'package:apotek_app/data/repositories/obat_repository.dart';
 import 'package:apotek_app/data/repositories/stok_repository.dart';
 import 'package:apotek_app/data/seed/dummy_data_seeder.dart';
@@ -10,9 +7,6 @@ import 'package:apotek_app/domain/enums/fase4_enums.dart';
 import 'package:apotek_app/domain/models/domain_exceptions.dart';
 import 'package:apotek_app/domain/models/obat.dart';
 import 'package:apotek_app/domain/utils/alert_evaluator.dart';
-import 'package:apotek_app/domain/utils/obat_rules.dart';
-import 'package:apotek_app/domain/utils/pin_hasher.dart';
-import 'package:apotek_app/services/gemini_foto_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -60,55 +54,28 @@ void main() {
   ];
 
   for (final sell in [false, true]) {
-    test('Foto obat statusDijual=$sell mengikat status dan stok minimal sebelum simpan', () async {
-      final users = obatRepo.reviewers;
-      final apj = await users.buatPengguna(
-        nama: 'APJ Uji', peran: PeranPengguna.apj, nomorSipa: 'SIPA-UJI',
-        sipaKadaluarsa: '2099-12-31', pin: '123456', pinIterationsOverride: PinHasher.minIterations,
-      );
-      final access = await users.verifikasiAksesLaporan(penggunaId: apj.id, pin: '123456');
+    test('Simpan produk dari foto statusDijual=$sell langsung tanpa gerbang verifikasi', () async {
       final drug = obat.copyWith(statusDijual: sell, stokMinimal: 7);
-      const source = AiDraft({'namaObat': 'Contoh'}, [], captureId: 'sesi-status');
-      final values = AiReview.productValues(drug, units);
-      final label = sell ? 'Dijual' : 'Tidak Dijual';
-      expect(values['Status Penjualan'], label);
-      expect(values['Stok Minimal'], '7');
-
-      Future<List<Object>> snapshot() async => [
-        for (final table in ['obat', 'satuan_obat', 'batch_obat', 'mutasi_stok', 'audit_apotek', 'sync_outbox'])
-          await appDb.db.query(table, orderBy: 'id'),
-      ];
-      final before = await snapshot();
-      Future<void> save(Obat item, Fields checked) => obatRepo.saveObat(
-        obat: item, satuanList: units, photoSource: source, review: AiReview(access, source, checked),
-      );
-      for (final attempt in [
-        () => save(drug, {...values}..remove('Status Penjualan')),
-        () => save(drug.copyWith(statusDijual: !sell), values),
-        () => save(drug, {...values}..remove('Stok Minimal')),
-        () => save(drug.copyWith(stokMinimal: 8), values),
-      ]) {
-        await expectLater(attempt(), throwsA(isA<AuthorizationException>()));
-        expect(await snapshot(), before);
-      }
-      await save(drug, values);
+      await obatRepo.saveObat(obat: drug, satuanList: units);
       final saved = (await appDb.db.query('obat')).single;
       expect(saved['status_dijual'], sell ? 1 : 0);
       expect(saved['stok_minimal'], 7);
-      final audit = (await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'")).single;
-      expect(audit['entitas_id'], saved['id']);
-      expect(jsonDecode(audit['detail_json'] as String)['konfirmasi'], values);
+      expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), isEmpty);
       expect(await appDb.db.query('mutasi_stok'), isEmpty);
       expect(await appDb.db.query('batch_obat'), isEmpty);
     });
   }
 
+  test('Simpan produk dari foto tanpa gerbang verifikasi, tetap validasi duplikat kemasan', () async {
+    // v0.19.3: jalur produk baru tidak lagi meminta konfirmasi apoteker;
+    // simpan langsung, audit verifikasi_foto tidak dibuat di jalur ini.
+    await obatRepo.saveObat(obat: obat, satuanList: units);
+    final saved = (await appDb.db.query('obat')).single;
+    expect(saved['status_dijual'], 1);
+    expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), isEmpty);
+  });
+
   test('Kemasan beli Dus 100 dan Blister 10 terpisah, kemasan identik ditolak', () async {
-    final users = obatRepo.reviewers;
-    final apj = await users.buatPengguna(nama: 'APJ Uji', peran: PeranPengguna.apj,
-      nomorSipa: 'SIPA-UJI', sipaKadaluarsa: '2099-12-31',
-      pin: '123456', pinIterationsOverride: PinHasher.minIterations);
-    final access = await users.verifikasiAksesLaporan(penggunaId: apj.id, pin: '123456');
     Future<void> save(String id, String pack, int count) {
       final drug = obat.copyWith(id: id, kodeSku: 'OBT-$id');
       final packs = [
@@ -116,51 +83,9 @@ void main() {
         SatuanObat(id: '$id-pack', obatId: id, namaSatuan: pack,
           faktorKeDasar: count, isSatuanDasar: false, isSatuanBeliDefault: true, hargaJual: count * 500),
       ];
-      final draft = AiDraft({'kemasan': pack}, const [], captureId: 'sesi-$id');
-      final review = AiReview(access, draft, AiReview.productValues(drug, packs));
-      expect(identical(draft, review.source), isFalse);
-      return obatRepo.saveObat(obat: drug, satuanList: packs, photoSource: draft, review: review);
+      return obatRepo.saveObat(obat: drug, satuanList: packs);
     }
 
-    final source = AiDraft.parse(AiDraftKind.produk, {'kemasan': 'Tablet'}, captureId: 'produk-A');
-    final values = AiReview.productValues(obat, units);
-    final confirmed = AiReview(access, source, values);
-    final queue = await appDb.db.query('sync_outbox');
-    final audit = await appDb.db.query('audit_apotek');
-    Future<void> reject(AiDraft? draft, AiReview? review, {Obat? changed}) async {
-      await expectLater(obatRepo.saveObat(
-        obat: changed ?? obat, satuanList: units, photoSource: draft, review: review,
-      ), throwsA(isA<AuthorizationException>()));
-    }
-
-    await reject(null, confirmed);
-    await reject(source, null);
-    for (final id in <String?>[null, '', '  ']) {
-      final missing = AiDraft(source.fields, const [], captureId: id);
-      await reject(missing, AiReview(access, missing, values));
-    }
-    await reject(AiDraft(source.fields, const [], captureId: 'produk-B'), confirmed);
-    await reject(source, AiReview(access, source, const {'Kemasan': 'Tablet'}));
-    for (final key in values.keys) {
-      await reject(source, AiReview(access, source, {...values}..remove(key)));
-    }
-    await reject(source, confirmed, changed: obat.copyWith(kekuatan: '10 mg'));
-    await reject(source, confirmed, changed: obat.copyWith(hargaBeliReferensi: 123));
-    await reject(source, AiReview(access, source, {...values, 'Kemasan Tablet': '10 Tablet, Rp500'}));
-    await expectLater(obatRepo.saveObat(
-      obat: obat, satuanList: const [], photoSource: source, review: confirmed,
-    ), throwsA(isA<DomainValidationException>()
-        .having((e) => e.message, 'satuan kosong', contains('minimal satu satuan'))));
-    await expectLater(obatRepo.saveObat(
-      obat: obat, satuanList: units, photoSource: source,
-      review: AiReview(access, source, const {}),
-    ), throwsA(isA<AuthorizationException>()));
-    for (final table in ['obat', 'satuan_obat', 'mutasi_stok']) {
-      expect(await appDb.db.query(table), isEmpty);
-    }
-    expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), isEmpty);
-    expect(await appDb.db.query('sync_outbox'), queue);
-    expect(await appDb.db.query('audit_apotek'), audit);
     await save('0061', 'Dus', 100);
     await save('0062', 'Blister', 10);
     await expectLater(save('0061', 'Botol', 30), throwsA(isA<AuthorizationException>()));
@@ -169,81 +94,21 @@ void main() {
     await expectLater(obatRepo.saveObat(
       obat: conflict,
       satuanList: conflictUnits,
-      photoSource: source,
-      review: AiReview(access, source, AiReview.productValues(conflict, conflictUnits)),
     ), throwsA(isA<DomainValidationException>()
         .having((e) => e.message, 'konflik sesudah audit', contains('Kode SKU'))));
-    expect(await appDb.db.query('audit_apotek', where: "entitas_id = 'conflict'"), isEmpty);
     expect(await appDb.db.query('satuan_obat', where: "obat_id = 'conflict'"), isEmpty);
     await expectLater(save('0063', 'dus', 100), throwsA(isA<DomainValidationException>()
       .having((e) => e.message, 'alasan', contains('Produk sudah ada'))));
     expect(await appDb.db.query('obat'), hasLength(2));
-    expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), hasLength(2));
   });
 
-  test('Draf kasir ditolak untuk obat baru dan ID lama dengan NIE berbeda', () async {
-    final users = obatRepo.reviewers;
-    const pin = '123456';
-    final cashier = await users.buatPengguna(
-      nama: 'Kasir sintetis',
-      peran: PeranPengguna.kasir,
-      pin: pin,
-      pinIterationsOverride: PinHasher.minIterations,
-    );
-    final access = await users.verifikasiAksesLaporan(penggunaId: cashier.id, pin: pin);
-    const draft = AiDraft({'namaObat': 'Contoh'}, [], captureId: 'kasir-A');
-    const obat = Obat(
-      id: 'foto-uji',
-      kodeSku: 'OBT-0060',
-      namaObat: 'Contoh',
-      nieBpom: 'ABC1234567890A1',
-      bentukSediaan: 'Tablet',
-      kekuatan: '5 mg',
-      golonganObat: GolonganObat.bebas,
-      jenisSp: JenisSp.reguler,
-      wajibResep: false,
-      lemariKhususNpp: false,
-      satuanDasar: 'Tablet',
-      hargaJualDasar: 500,
-      createdAt: '2026-12-06T00:00:00Z',
-      updatedAt: '2026-12-06T00:00:00Z',
-    );
-    const units = [
-      SatuanObat(
-        id: 'foto-satuan',
-        obatId: 'foto-uji',
-        namaSatuan: 'Tablet',
-        faktorKeDasar: 1,
-        isSatuanDasar: true,
-        hargaJual: 500,
-      ),
-    ];
-    final review = AiReview(access, draft, AiReview.productValues(obat, units));
-    await expectLater(
-      obatRepo.saveObat(obat: obat, satuanList: units, photoSource: review.source, review: null),
-      throwsA(isA<AuthorizationException>()),
-    );
-    await expectLater(
-      obatRepo.saveObat(obat: obat, satuanList: units, photoSource: draft, review: review),
-      throwsA(isA<AuthorizationException>()),
-    );
-    expect(await appDb.db.query('obat'), isEmpty);
-    expect(await appDb.db.query('satuan_obat'), isEmpty);
-
+  test('NIE lama tetap bisa diedit manual tanpa gerbang verifikasi', () async {
     await obatRepo.saveObat(obat: obat, satuanList: units);
     final before = await appDb.db.query('obat');
     expect(before.single['status_dijual'], 1);
     final changed = obat.copyWith(nieBpom: 'ABC1234567890A2');
-    await expectLater(
-      obatRepo.saveObat(
-        obat: changed,
-        satuanList: units,
-        photoSource: draft,
-        review: AiReview(access, draft, AiReview.productValues(changed, units)),
-      ),
-      throwsA(isA<AuthorizationException>()),
-    );
-    expect(await appDb.db.query('obat'), before);
+    await obatRepo.saveObat(obat: changed, satuanList: units);
+    expect((await appDb.db.query('obat')).single['nie_bpom'], 'ABC1234567890A2');
     expect(await appDb.db.query('audit_apotek', where: "aksi = 'verifikasi_foto'"), isEmpty);
   });
 

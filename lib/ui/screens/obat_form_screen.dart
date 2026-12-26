@@ -537,6 +537,7 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
       await widget.obatRepository.saveObat(
         obat: obat,
         satuanList: satuanList,
+        dariFotoProdukBaru: photo != null,
       );
       if (!mounted) return;
       Navigator.of(context).pop(true);

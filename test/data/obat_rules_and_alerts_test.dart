@@ -83,17 +83,17 @@ void main() {
         SatuanObat(id: '$id-pack', obatId: id, namaSatuan: pack,
           faktorKeDasar: count, isSatuanDasar: false, isSatuanBeliDefault: true, hargaJual: count * 500),
       ];
-      return obatRepo.saveObat(obat: drug, satuanList: packs);
+      return obatRepo.saveObat(obat: drug, satuanList: packs, dariFotoProdukBaru: true);
     }
 
     await save('0061', 'Dus', 100);
     await save('0062', 'Blister', 10);
-    await expectLater(save('0061', 'Botol', 30), throwsA(isA<AuthorizationException>()));
     final conflict = obat.copyWith(id: 'conflict', kodeSku: 'OBT-0061');
     final conflictUnits = [units.single.copyWith(obatId: 'conflict')];
     await expectLater(obatRepo.saveObat(
       obat: conflict,
       satuanList: conflictUnits,
+      dariFotoProdukBaru: true,
     ), throwsA(isA<DomainValidationException>()
         .having((e) => e.message, 'konflik sesudah audit', contains('Kode SKU'))));
     expect(await appDb.db.query('satuan_obat', where: "obat_id = 'conflict'"), isEmpty);

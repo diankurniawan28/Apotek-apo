@@ -68,6 +68,7 @@ class ObatRepository {
   Future<void> saveObat({
     required Obat obat,
     required List<SatuanObat> satuanList,
+    bool dariFotoProdukBaru = false,
   }) async {
     validateObatDanSatuan(obat: obat, satuanList: satuanList);
 
@@ -81,7 +82,7 @@ class ObatRepository {
           limit: 1,
         );
         String? baseUpdatedAt;
-        if (existing.isEmpty) {
+        if (dariFotoProdukBaru && existing.isEmpty) {
           regularOnly(obat);
           final packs = satuanList.where((s) => s.isSatuanBeliDefault);
           if (packs.length > 1 || (packs.isEmpty && satuanList.length > 1)) {

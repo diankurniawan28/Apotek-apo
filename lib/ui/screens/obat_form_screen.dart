@@ -14,11 +14,9 @@ import '../theme/app_theme.dart';
 import '../widgets/farmasi_badges.dart';
 import '../widgets/segmented_toggle.dart';
 import '../widgets/sticky_save_bar.dart';
-import '../../data/repositories/ai_review.dart';
 import '../../domain/utils/ai_farmasi_rules.dart';
 import '../../services/gemini_foto_service.dart';
 import 'ai/foto.dart';
-import 'ai/faktur.dart';
 
 class ObatFormScreen extends StatefulWidget {
   const ObatFormScreen({
@@ -524,7 +522,10 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
       );
 
       setState(() => _isSaving = true);
-      AiReview? review;
+      // Jalur produk baru (v0.19.3): simpan langsung tanpa gerbang
+      // verifikasi apoteker. Kemasan wajar memuat Wajib Resep/alamat/
+      // telepon/NIE yang dulu memicu penahan; keputusan owner: tidak
+      // ada penolakan di jalur ini, cukup catatan non-blocking.
       final photo = _photo;
       if (photo != null) {
         regularOnly(obat);
@@ -532,17 +533,11 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
           throw const DomainValidationException('Obat wajib memiliki minimal satu satuan dasar.');
         }
         masterKey(obat, satuanList.first);
-        final values = AiReview.productValues(obat, satuanList);
-        final access = await verifyDraft(context, widget.obatRepository.reviewers, values);
-        if (!mounted) return;
-        if (access == null) { setState(() => _isSaving = false); return; }
-        review = AiReview(access, photo, values);
       }
       await widget.obatRepository.saveObat(
         obat: obat,
         satuanList: satuanList,
-        photoSource: photo,
-        review: review,
+        dariFotoProdukBaru: photo != null,
       );
       if (!mounted) return;
       Navigator.of(context).pop(true);

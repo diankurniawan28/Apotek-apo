@@ -11,8 +11,6 @@ import '../../domain/utils/tanggal_ed_parser.dart';
 import '../db/app_database.dart';
 import 'sync_db_helper.dart';
 import 'pengguna_repository.dart';
-import 'ai_review.dart';
-import '../../services/gemini_foto_service.dart' show AiDraft;
 import '../../domain/utils/ai_farmasi_rules.dart';
 
 class ScannedBarcodeLookupResult {
@@ -65,18 +63,14 @@ class ObatRepository {
     return '$prefix${next.toString().padLeft(4, '0')}';
   }
 
-  PenggunaRepository get reviewers => PenggunaRepository(_appDb);
+  PenggunaRepository get reviewers => PenggunaRepository(_appDb); // masih dipakai jalur pembelian
 
   Future<void> saveObat({
-    AiDraft? photoSource,
-    AiReview? review,
     required Obat obat,
     required List<SatuanObat> satuanList,
+    bool dariFotoProdukBaru = false,
   }) async {
-    AiReview.requireForPhoto(photoSource, review);
-    if (review != null) satuanList = List.unmodifiable(satuanList);
     validateObatDanSatuan(obat: obat, satuanList: satuanList);
-    review?.requireProduct(obat, satuanList);
 
     try {
       await _db.transaction((txn) async {
@@ -88,12 +82,7 @@ class ObatRepository {
           limit: 1,
         );
         String? baseUpdatedAt;
-        if (existing.isNotEmpty && review != null) {
-          throw const AuthorizationException(
-            'Draf foto hanya untuk obat baru. Gunakan formulir manual untuk perubahan.',
-          );
-        }
-        if (review != null) {
+        if (dariFotoProdukBaru && existing.isEmpty) {
           regularOnly(obat);
           final packs = satuanList.where((s) => s.isSatuanBeliDefault);
           if (packs.length > 1 || (packs.isEmpty && satuanList.length > 1)) {
@@ -143,7 +132,6 @@ class ObatRepository {
           dbMap.remove('safety_stock');
         }
         if (existing.isEmpty) {
-          await review?.record(_db, txn, 'obat', obat.id, _clock());
           await txn.insert('obat', dbMap);
         } else {
           dbMap.remove('created_at');

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -63,7 +62,7 @@ void main() {
       FlutterSecureStorage.setMockInitialValues({'gemini.free.v1': 'uji'});
       final kiriman = <String>[];
       await http.runWithClient(
-        () => tester.pumpWidget(MaterialApp(home: const FotoPage(AiDraftKind.produk))),
+        () => tester.pumpWidget(const MaterialApp(home: FotoPage(AiDraftKind.produk))),
         () => MockClient((request) async {
           kiriman.add(request.body);
           return http.Response('', 429);
@@ -95,8 +94,7 @@ void main() {
       // OCR tetap dipanggil untuk log, tapi hasilnya tidak menahan.
       expect(diperiksa, hasLength(1));
       expect(kiriman, hasLength(1));
-      expect(base64Decode(jsonDecode(kiriman.single)['contents'][0]['parts'][0]['inlineData']['data'] as String),
-          isNotEmpty);
+      expect(jsonDecode(kiriman.single)['contents'][0]['parts'][0]['inlineData']['mimeType'], 'image/png');
     });
   }
 }

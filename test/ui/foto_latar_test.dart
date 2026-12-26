@@ -36,7 +36,9 @@ Future<Uint8List> gambarUji(String label) async {
 }
 
 void main() {
-  for (final kind in AiDraftKind.values) {
+  // Jalur produk (bebas penahan sejak v0.19.2) diuji terpisah di
+  // foto_produk_test.dart; di sini faktur tetap memakai penahan penuh.
+  for (final kind in AiDraftKind.values.where((k) => k != AiDraftKind.produk)) {
     testWidgets('Privasi ${kind.name}: hanya pratinjau terakhir yang disetujui dikirim',
         (tester) async {
       final asli = FileSelectorPlatform.instance;
@@ -231,8 +233,7 @@ void main() {
         final cache = painting.PaintingBinding.instance.imageCache;
         expect(cache.containsKey(foto), isTrue);
         if (akhir != 'batal') {
-          await tester.tap(check);
-          await tester.pumpAndSettle();
+          // Jalur produk bebas penahan sejak v0.19.2: langsung kirim.
           await tester.tap(find.text('Kirim ke Gemini'));
           await tester.pumpAndSettle();
         }
@@ -253,7 +254,7 @@ void main() {
     });
   }
 
-  for (final kind in AiDraftKind.values) {
+  for (final kind in AiDraftKind.values.where((k) => k != AiDraftKind.produk)) {
     testWidgets('FotoPage ${kind.name}: Home mempertahankan centang dan foto tanpa kirim otomatis',
         (tester) async {
       final original = FileSelectorPlatform.instance;

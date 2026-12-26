@@ -56,12 +56,19 @@ class _FotoState extends State<FotoPage> {
     image = await pilihFoto(camera);
   });
 
+  /// Jalur produk baru (kind = AiDraftKind.produk) tidak ditahan sama
+  /// sekali sejak v0.19.2 (keputusan owner, risiko diterima): kemasan
+  /// obat wajar memuat kata "Wajib Resep", alamat, telepon, dan NIE
+  /// sehingga penahan PIN/rahasia selalu salah blokir di jalur ini.
+  /// Kasir dan faktur tetap memakai periksaFoto penuh.
+  bool get bebasPenahan => widget.kind == AiDraftKind.produk;
+
   Future<void> kirim([Uint8List? paksa]) => run(() async {
     final png = paksa ?? image;
     if (png == null) return;
     if (paksa == null) consent = false;
     final akhir = Uint8List.fromList(png);
-    if (paksa == null && !await bolehKirimFoto(akhir)) {
+    if (!bebasPenahan && paksa == null && !await bolehKirimFoto(akhir)) {
       setState(() => ditahan = akhir);
       return;
     }
@@ -105,12 +112,18 @@ class _FotoState extends State<FotoPage> {
         OutlinedButton(onPressed: busy ? null : () => pick(false), child: const Text('Pilih gambar')),
         if (image != null) ...[
           SizedBox(height: 320, child: InteractiveViewer(maxScale: 8, child: Image.memory(image!))),
-          const Text('Perbesar foto dan periksa semua sudut. Jika PIN, kata sandi, kunci API, '
-              'kode QR atau data pasien terlihat, jangan kirim. Tutupi dulu lalu pilih ulang foto. '
-              'Pemeriksaan lokal bisa melewatkan rahasia dan tidak menyamarkan gambar.'),
-          CheckboxListTile(value: consent, onChanged: busy ? null : (v) => setState(() => consent = v == true),
-            title: const Text('Saya sudah memeriksa gambar ini. Tidak ada pasien, resep, alamat, telepon, identitas atau data rahasia. Saya setuju mengirim ke Google.')),
-          FilledButton(onPressed: busy || !consent ? null : () => kirim(), child: const Text('Kirim ke Gemini')),
+          if (bebasPenahan) ...[
+            const Text('Foto kemasan untuk produk baru tidak ditahan. '
+                'Periksa kembali nama, NIE, batch, dan ED hasil bacaan AI sebelum menyimpan: '
+                'draf AI bisa salah baca tulisan kemasan.'),
+          ] else ...[
+            const Text('Perbesar foto dan periksa semua sudut. Jika PIN, kata sandi, kunci API, '
+                'kode QR atau data pasien terlihat, jangan kirim. Tutupi dulu lalu pilih ulang foto. '
+                'Pemeriksaan lokal bisa melewatkan rahasia dan tidak menyamarkan gambar.'),
+            CheckboxListTile(value: consent, onChanged: busy ? null : (v) => setState(() => consent = v == true),
+              title: const Text('Saya sudah memeriksa gambar ini. Tidak ada pasien, resep, alamat, telepon, identitas atau data rahasia. Saya setuju mengirim ke Google.')),
+          ],
+          FilledButton(onPressed: busy || (!bebasPenahan && !consent) ? null : () => kirim(), child: const Text('Kirim ke Gemini')),
         ],
         if (ditahan != null) ...[
           const Text('Foto ditahan: ada tanda data rahasia (label PIN atau deretan digit). '

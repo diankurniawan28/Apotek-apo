@@ -31,10 +31,11 @@ Future<Uint8List> gambarUji(String label) async {
   return png!.buffer.asUint8List();
 }
 
-/// Keputusan owner v0.19.2: foto kemasan untuk tambah produk baru tidak
-/// boleh ditahan sama sekali (kemasan wajar memuat "Wajib Resep", alamat,
-/// telepon, NIE, yang dulu memicu penahan rahasia/digitBerisiko).
-/// Consent juga tidak wajib di jalur ini.
+/// Keputusan owner v0.19.2: foto kemasan untuk tambah produk baru
+/// (FotoJalur.produkBaru) tidak boleh ditahan sama sekali (kemasan wajar
+/// memuat "Wajib Resep", alamat, telepon, NIE, yang dulu memicu penahan
+/// rahasia/digitBerisiko). Consent juga tidak wajib di jalur ini. Kasir
+/// dan faktur tetap memakai penahan penuh.
 void main() {
   for (final teks in [
     'WAJIB RESEP',
@@ -44,7 +45,7 @@ void main() {
     'PIN 4567',
     'RAHASIA',
   ]) {
-    testWidgets('Produk bebas penahan: "$teks" langsung kirim tanpa ditahan',
+    testWidgets('Produk bebas penahan: "$teks" langsung kirim byte yang sama',
         (tester) async {
       final asli = FileSelectorPlatform.instance;
       final galeri = GaleriSintetis();
@@ -60,41 +61,46 @@ void main() {
         return [{'teks': teks, 'nilai': 0.99}];
       });
       FlutterSecureStorage.setMockInitialValues({'gemini.free.v1': 'uji'});
-      final kiriman = <String>[];
-      await http.runWithClient(
-        () => tester.pumpWidget(const MaterialApp(home: FotoPage(AiDraftKind.produk))),
-        () => MockClient((request) async {
-          kiriman.add(request.body);
-          return http.Response('', 429);
-        }),
-      );
+      final kiriman = <Uint8List>[];
       final gambar = XFile.fromData(
         (await tester.runAsync(() => gambarUji(teks)))!,
         name: 'sintetis.png',
       );
       galeri.gambar = gambar;
-      await tester.tap(find.text('Pilih gambar'));
-      await tester.pump();
-      for (var i = 0; i < 100; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      // runWithClient membungkus SELURUH alur tes supaya request Gemini
+      // benar-benar sampai ke MockClient, bukan ke klien sungguhan.
+      await http.runWithClient(() async {
+        await tester.pumpWidget(const MaterialApp(home: FotoPage(
+          AiDraftKind.produk, jalur: FotoJalur.produkBaru,
+        )));
+        await tester.tap(find.text('Pilih gambar'));
         await tester.pump();
-        if (find.textContaining('tidak ditahan').evaluate().isNotEmpty) break;
-      }
-      await tester.pumpAndSettle();
-      // Catatan non-blocking, tanpa consent dan tanpa tombol lewati.
-      expect(find.textContaining('tidak ditahan'), findsOneWidget);
-      expect(find.byType(CheckboxListTile), findsNothing);
-      expect(find.textContaining('Foto ditahan'), findsNothing);
-      expect(find.byKey(const ValueKey('tetap-pakai-foto')), findsNothing);
-      final send = find.widgetWithText(FilledButton, 'Kirim ke Gemini');
-      expect(tester.widget<FilledButton>(send).onPressed, isNotNull);
-      expect(kiriman, isEmpty);
-      await tester.tap(send);
-      await tester.pumpAndSettle();
+        for (var i = 0; i < 100; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+          await tester.pump();
+          if (find.textContaining('tidak ditahan').evaluate().isNotEmpty) break;
+        }
+        await tester.pumpAndSettle();
+        // Catatan non-blocking, tanpa consent dan tanpa tombol lewati.
+        expect(find.textContaining('tidak ditahan'), findsOneWidget);
+        expect(find.byType(CheckboxListTile), findsNothing);
+        expect(find.textContaining('Foto ditahan'), findsNothing);
+        expect(find.byKey(const ValueKey('tetap-pakai-foto')), findsNothing);
+        final send = find.widgetWithText(FilledButton, 'Kirim ke Gemini');
+        expect(tester.widget<FilledButton>(send).onPressed, isNotNull);
+        expect(kiriman, isEmpty);
+        await tester.tap(send);
+        await tester.pumpAndSettle();
+      }, () => MockClient((request) async {
+        kiriman.add(base64Decode(
+            jsonDecode(request.body)['contents'][0]['parts'][0]['inlineData']['data'] as String));
+        return http.Response('', 429);
+      }));
       // OCR tetap dipanggil untuk log, tapi hasilnya tidak menahan.
       expect(diperiksa, hasLength(1));
+      // Byte yang tampil di pratinjau persis sama dengan yang terkirim.
       expect(kiriman, hasLength(1));
-      expect(jsonDecode(kiriman.single)['contents'][0]['parts'][0]['inlineData']['mimeType'], 'image/png');
+      expect(kiriman.single, orderedEquals(diperiksa.single));
     });
   }
 }

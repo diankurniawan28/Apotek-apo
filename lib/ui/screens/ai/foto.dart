@@ -7,9 +7,17 @@ import '../../../services/gemini_foto_service.dart';
 
 const draftLabel = 'Draf AI, belum diverifikasi';
 
+/// Jalur pemakaian FotoPage. Hanya produkBaru yang bebas penahan sejak
+/// v0.19.2 (keputusan owner, risiko diterima): kemasan obat wajar memuat
+/// kata "Wajib Resep", alamat, telepon, dan NIE sehingga penahan
+/// PIN/rahasia selalu salah blokir di jalur tambah produk baru.
+/// Kasir dan faktur tetap memakai periksaFoto penuh seperti v0.19.1.
+enum FotoJalur { produkBaru, lain }
+
 class FotoPage extends StatefulWidget {
-  const FotoPage(this.kind, {super.key});
+  const FotoPage(this.kind, {this.jalur = FotoJalur.lain, super.key});
   final AiDraftKind? kind;
+  final FotoJalur jalur;
   @override
   State<FotoPage> createState() => _FotoState();
 }
@@ -56,12 +64,9 @@ class _FotoState extends State<FotoPage> {
     image = await pilihFoto(camera);
   });
 
-  /// Jalur produk baru (kind = AiDraftKind.produk) tidak ditahan sama
-  /// sekali sejak v0.19.2 (keputusan owner, risiko diterima): kemasan
-  /// obat wajar memuat kata "Wajib Resep", alamat, telepon, dan NIE
-  /// sehingga penahan PIN/rahasia selalu salah blokir di jalur ini.
-  /// Kasir dan faktur tetap memakai periksaFoto penuh.
-  bool get bebasPenahan => widget.kind == AiDraftKind.produk;
+  /// Hanya jalur produkBaru yang lewat tanpa penahan; kasir dan faktur
+  /// tetap ditahan oleh periksaFoto penuh.
+  bool get bebasPenahan => widget.jalur == FotoJalur.produkBaru;
 
   Future<void> kirim([Uint8List? paksa]) => run(() async {
     final png = paksa ?? image;

@@ -206,7 +206,7 @@ void main() {
         await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) => Scaffold(
           body: TextButton(onPressed: () async {
             hasil = await Navigator.push<AiDraft>(context, MaterialPageRoute(
-              builder: (_) => const FotoPage(AiDraftKind.produk)));
+              builder: (_) => const FotoPage(AiDraftKind.produk, jalur: FotoJalur.produkBaru)));
           }, child: const Text('Mulai')),
         ))));
         await http.runWithClient(() async {

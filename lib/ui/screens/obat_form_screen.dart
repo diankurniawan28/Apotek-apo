@@ -651,7 +651,7 @@ class _ObatFormScreenState extends State<ObatFormScreen> {
           children: <Widget>[
             if (!_isEdit && _photo == null)
               TextButton(onPressed: _isSaving ? null : () async {
-                final draft = await Navigator.push<AiDraft>(context, MaterialPageRoute(builder: (_) => const FotoPage(AiDraftKind.produk)));
+                final draft = await Navigator.push<AiDraft>(context, MaterialPageRoute(builder: (_) => const FotoPage(AiDraftKind.produk, jalur: FotoJalur.produkBaru)));
                 if (mounted && draft != null) setState(() => _applyPhoto(draft));
               }, child: const Text('Isi dari foto kemasan')),
             if (_photo != null) InfoBannerBox(isWarning: true, text: '$draftLabel. Perlu cek manual NIE dan kemasan: ${_photo!.fields['kemasan'] ?? 'tidak terbaca'}. Pilih satuan dan golongan sesuai kemasan asli.'),

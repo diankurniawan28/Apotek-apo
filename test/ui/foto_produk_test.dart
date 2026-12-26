@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -61,46 +62,45 @@ void main() {
         return [{'teks': teks, 'nilai': 0.99}];
       });
       FlutterSecureStorage.setMockInitialValues({'gemini.free.v1': 'uji'});
-      final kiriman = <Uint8List>[];
+      final kiriman = <String>[];
+      await http.runWithClient(
+        () => tester.pumpWidget(const MaterialApp(home: FotoPage(
+          AiDraftKind.produk, jalur: FotoJalur.produkBaru,
+        ))),
+        () => MockClient((request) async {
+          kiriman.add(request.body);
+          return http.Response('', 429);
+        }),
+      );
       final gambar = XFile.fromData(
         (await tester.runAsync(() => gambarUji(teks)))!,
         name: 'sintetis.png',
       );
       galeri.gambar = gambar;
-      // runWithClient membungkus SELURUH alur tes supaya request Gemini
-      // benar-benar sampai ke MockClient, bukan ke klien sungguhan.
-      await http.runWithClient(() async {
-        await tester.pumpWidget(const MaterialApp(home: FotoPage(
-          AiDraftKind.produk, jalur: FotoJalur.produkBaru,
-        )));
-        await tester.tap(find.text('Pilih gambar'));
+      await tester.tap(find.text('Pilih gambar'));
+      await tester.pump();
+      for (var i = 0; i < 100; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
         await tester.pump();
-        for (var i = 0; i < 100; i++) {
-          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-          await tester.pump();
-          if (find.textContaining('tidak ditahan').evaluate().isNotEmpty) break;
-        }
-        await tester.pumpAndSettle();
-        // Catatan non-blocking, tanpa consent dan tanpa tombol lewati.
-        expect(find.textContaining('tidak ditahan'), findsOneWidget);
-        expect(find.byType(CheckboxListTile), findsNothing);
-        expect(find.textContaining('Foto ditahan'), findsNothing);
-        expect(find.byKey(const ValueKey('tetap-pakai-foto')), findsNothing);
-        final send = find.widgetWithText(FilledButton, 'Kirim ke Gemini');
-        expect(tester.widget<FilledButton>(send).onPressed, isNotNull);
-        expect(kiriman, isEmpty);
-        await tester.tap(send);
-        await tester.pumpAndSettle();
-      }, () => MockClient((request) async {
-        kiriman.add(base64Decode(
-            jsonDecode(request.body)['contents'][0]['parts'][0]['inlineData']['data'] as String));
-        return http.Response('', 429);
-      }));
+        if (find.textContaining('tidak ditahan').evaluate().isNotEmpty) break;
+      }
+      await tester.pumpAndSettle();
+      // Catatan non-blocking, tanpa consent dan tanpa tombol lewati.
+      expect(find.textContaining('tidak ditahan'), findsOneWidget);
+      expect(find.byType(CheckboxListTile), findsNothing);
+      expect(find.textContaining('Foto ditahan'), findsNothing);
+      expect(find.byKey(const ValueKey('tetap-pakai-foto')), findsNothing);
+      final send = find.widgetWithText(FilledButton, 'Kirim ke Gemini');
+      expect(tester.widget<FilledButton>(send).onPressed, isNotNull);
+      expect(kiriman, isEmpty);
+      await tester.tap(send);
+      await tester.pumpAndSettle();
       // OCR tetap dipanggil untuk log, tapi hasilnya tidak menahan.
       expect(diperiksa, hasLength(1));
       // Byte yang tampil di pratinjau persis sama dengan yang terkirim.
       expect(kiriman, hasLength(1));
-      expect(kiriman.single, orderedEquals(diperiksa.single));
+      expect(base64Decode(jsonDecode(kiriman.single)['contents'][0]['parts'][0]['inlineData']['data'] as String),
+          orderedEquals(diperiksa.single));
     });
   }
 }

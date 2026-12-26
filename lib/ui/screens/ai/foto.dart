@@ -12,10 +12,10 @@ const draftLabel = 'Draf AI, belum diverifikasi';
 /// kata "Wajib Resep", alamat, telepon, dan NIE sehingga penahan
 /// PIN/rahasia selalu salah blokir di jalur tambah produk baru.
 /// Kasir dan faktur tetap memakai periksaFoto penuh seperti v0.19.1.
-enum FotoJalur { produkBaru, lain }
+enum FotoJalur { produkBaru, kasir, faktur }
 
 class FotoPage extends StatefulWidget {
-  const FotoPage(this.kind, {this.jalur = FotoJalur.lain, super.key});
+  const FotoPage(this.kind, {this.jalur = FotoJalur.kasir, super.key});
   final AiDraftKind? kind;
   final FotoJalur jalur;
   @override

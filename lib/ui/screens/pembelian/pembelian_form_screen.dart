@@ -831,7 +831,7 @@ class _PembelianFormScreenState extends State<PembelianFormScreen> {
 
   Future<void> _readInvoice() async {
     final draft = await (widget.readInvoice?.call() ?? Navigator.push<AiDraft>(
-      context, MaterialPageRoute(builder: (_) => const FotoPage(AiDraftKind.faktur))));
+      context, MaterialPageRoute(builder: (_) => const FotoPage(AiDraftKind.faktur, jalur: FotoJalur.faktur))));
     if (draft == null || !mounted) return;
     final header = draft.fields;
     final suppliers = _suppliers.where((s) => s.isAktif &&

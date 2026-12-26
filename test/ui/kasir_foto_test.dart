@@ -213,10 +213,14 @@ Future<void> ujiKasir(WidgetTester tester, String skenario) async {
     }
     await tester.pumpAndSettle();
     final send = find.widgetWithText(FilledButton, 'Kirim ke Gemini');
-    // Jalur produk bebas penahan sejak v0.19.2: consent tidak wajib,
-    // tombol kirim langsung aktif setelah foto dipilih.
+    // Jalur kasir tetap penahan penuh v0.19.1: consent wajib sebelum
+    // tombol kirim aktif, tanpa consent kirim tidak boleh jalan.
+    expect(tester.widget<FilledButton>(send).onPressed, isNull);
+    expect(calls, 0);
+    await tester.ensureVisible(check);
+    await tester.tap(check);
+    await tester.pumpAndSettle();
     expect(tester.widget<FilledButton>(send).onPressed, isNotNull);
-    expect(check, findsNothing);
     expect(calls, 0);
     await tester.tap(send);
     if (delayed == null) {

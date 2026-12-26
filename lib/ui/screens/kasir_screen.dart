@@ -684,7 +684,7 @@ class _KasirScreenState extends State<KasirScreen> {
     final sequence = _loadSeq;
     try {
       final draft = await Navigator.push<AiDraft>(context, MaterialPageRoute(
-        builder: (_) => const FotoPage(AiDraftKind.produk),
+        builder: (_) => const FotoPage(AiDraftKind.produk, jalur: FotoJalur.kasir),
       ));
       if (!_fotoAktif(sequence) || draft == null) return;
       final katalog = await widget.obatRepository.listObatSummaries(hariIni: _now());

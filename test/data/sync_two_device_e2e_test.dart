@@ -7821,7 +7821,27 @@ s.serve_forever()
         'http://127.0.0.1:8787',
       );
       expect(
+        HttpSyncClient.normalizeServerUrl('http://100.72.10.19:8443'),
+        'http://100.72.10.19:8443',
+      );
+      expect(
+        HttpSyncClient.normalizeServerUrl('http://100.64.0.1:8443/'),
+        'http://100.64.0.1:8443',
+      );
+      expect(
+        HttpSyncClient.normalizeServerUrl('http://[fd7a:115c:a1e0:1::2]:8443'),
+        'http://[fd7a:115c:a1e0:1::2]:8443',
+      );
+      expect(
         () => HttpSyncClient.validateServerUrl('http://apotek.tailnet.ts.net'),
+        throwsA(isA<DomainValidationException>()),
+      );
+      expect(
+        () => HttpSyncClient.validateServerUrl('http://203.0.113.5:8443'),
+        throwsA(isA<DomainValidationException>()),
+      );
+      expect(
+        () => HttpSyncClient.validateServerUrl('http://99.10.20.30:8443'),
         throwsA(isA<DomainValidationException>()),
       );
     });

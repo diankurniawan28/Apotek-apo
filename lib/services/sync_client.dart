@@ -92,7 +92,7 @@ class HttpSyncClient implements SyncApiClient {
     final uri = Uri.tryParse(trimmed);
     if (uri == null || !uri.hasScheme || uri.host.trim().isEmpty) {
       throw const DomainValidationException(
-        'Format URL server sync tidak valid. Contoh: https://apotek-sync.tailnet.ts.net',
+        'Format URL server sync tidak valid. Contoh: http://100.x.y.z:8443 atau https://apotek-sync.tailnet.ts.net',
       );
     }
     final scheme = uri.scheme.toLowerCase();
@@ -100,13 +100,27 @@ class HttpSyncClient implements SyncApiClient {
     if (scheme == 'https') {
       return uri;
     }
-    if (scheme == 'http' &&
-        (host == '127.0.0.1' || host == 'localhost' || host == '::1')) {
+    if (scheme == 'http' && (isLoopbackHost(host) || isTailscaleHost(host))) {
       return uri;
     }
     throw const DomainValidationException(
-      'URL server sync wajib menggunakan HTTPS (Tailscale *.ts.net). HTTP non-terenkripsi hanya diizinkan untuk loopback 127.0.0.1 / localhost saat pengujian lokal.',
+      'URL server sync wajib HTTPS, atau HTTP hanya untuk alamat IP Tailscale (100.64.0.0/10) karena lalu lintasnya sudah terenkripsi WireGuard di dalam tailnet. HTTP ke alamat publik ditolak.',
     );
+  }
+
+  static bool isLoopbackHost(String host) =>
+      host == '127.0.0.1' || host == 'localhost' || host == '::1';
+
+  /// True untuk alamat IP Tailscale: IPv4 100.64.0.0/10 atau IPv6 fd7a:115c:a1e0::/48.
+  /// Hanya alamat IP, bukan nama MagicDNS (*.ts.net).
+  static bool isTailscaleHost(String host) {
+    final parts = host.split('.');
+    if (parts.length == 4) {
+      final oktet = parts.map(int.tryParse).toList();
+      if (oktet.any((v) => v == null)) return false;
+      return oktet[0] == 100 && oktet[1]! >= 64 && oktet[1]! <= 127;
+    }
+    return host.startsWith('fd7a:115c:a1e0:');
   }
 
   @override

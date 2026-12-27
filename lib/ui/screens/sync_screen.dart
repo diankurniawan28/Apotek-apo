@@ -596,7 +596,7 @@ class _SyncScreenState extends State<SyncScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             const Text(
-              'Server Sync Privat (Tailscale HTTPS)',
+              'Server Sync Privat (Tailscale IP 100.x)',
               style: TextStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w700,
@@ -614,8 +614,8 @@ class _SyncScreenState extends State<SyncScreen> {
               key: const Key('sync_url_server'),
               controller: _serverUrlCtrl,
               decoration: const InputDecoration(
-                labelText: 'URL Server Sync HTTPS',
-                hintText: 'https://apotek-sync.tailnet.ts.net',
+                labelText: 'URL Server Sync (IP Tailscale)',
+                hintText: 'http://100.72.10.19:8443',
               ),
             ),
             if (_connectionInfo != null) ...<Widget>[

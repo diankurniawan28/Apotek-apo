@@ -18,13 +18,13 @@ APOTEK_SYNC_BOOTSTRAP_SECRET=<isi-secret-acak-minimal-32-karakter>
 # APOTEK_SYNC_BACKUP_PASSPHRASE=<passphrase-kuat>
 ```
 
-## 3. Publikasi HTTPS Privat via Tailscale Serve
-Server mengikat khusus `127.0.0.1:8787` dan tidak pernah mengekspos HTTP ke internet publik:
+## 3. Publikasi HTTP Privat via Tailscale Serve
+Server mengikat khusus `127.0.0.1:8787` dan tidak pernah mengekspos port ke internet publik; koneksi dari perangkat lain tetap terenkripsi WireGuard oleh Tailscale di dalam tailnet:
 ```bash
-sudo tailscale serve --bg --https=8443 http://127.0.0.1:8787
+sudo tailscale serve --bg --http=8443 http://127.0.0.1:8787
 ```
-Alamat yang dimasukkan di Android (`Pengaturan -> Sinkronisasi 2 Perangkat`) adalah:
-`https://<nama-host>.<tailnet>.ts.net:8443`
+Alamat yang dimasukkan di Android (`Pengaturan -> Sinkronisasi 2 Perangkat`) adalah alamat IP Tailscale host, bukan nama MagicDNS:
+`http://100.x.y.z:8443` (contoh `http://100.72.10.19:8443`). Cek IP Tailscale host dengan `tailscale ip -4`.
 
 ## 4. Uji Restore Backup
 ```bash
